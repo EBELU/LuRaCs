@@ -525,15 +525,30 @@ impl LuRaCsApp {
 
         match self.top_tab {
             TopTab::Spectrum => {
-                let theme_def = self.theme_manager.current();
-                let settings_guard = self.settings.read_settings();
-                self.spectrum_screen.render(
-                    &mut self.spectrum_manager,
-                    &settings_guard,
-                    theme_def,
-                    self.render_state.as_ref(),
-                    ui,
-                );
+                let empty_action = {
+                    let theme_def = self.theme_manager.current();
+                    let settings_guard = self.settings.read_settings();
+                    self.spectrum_screen.render(
+                        &mut self.spectrum_manager,
+                        &settings_guard,
+                        theme_def,
+                        self.render_state.as_ref(),
+                        ui,
+                    )
+                };
+                if let Some(action) = empty_action {
+                    match action {
+                        crate::gui::PlotEmptyAction::Import => {
+                            menu_bar::open_import_dialog(self, ui.ctx());
+                        }
+                        crate::gui::PlotEmptyAction::OpenLibrary => {
+                            self.data_library.open = true;
+                        }
+                        crate::gui::PlotEmptyAction::ConnectDetector => {
+                            self.usb_window.open = true;
+                        }
+                    }
+                }
             }
             TopTab::Spectrogram => {
                 let devices = self.run_manager.list_devices();
@@ -959,6 +974,17 @@ impl LuRaCsApp {
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.dispatch_all_events(ui.ctx());
         FileDialogQueue::poll(self);
+
+        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            menu_bar::import_files_from_paths(self, &dropped);
+        }
 
         // --- Menu bar ---
         egui::Panel::top("menu_bar").show(ui, |ui| {

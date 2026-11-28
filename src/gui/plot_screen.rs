@@ -49,6 +49,34 @@ use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use crate::settings::Settings;
 use crate::theme_manager;
 
+fn render_empty_state(ui: &mut egui::Ui) -> Option<PlotEmptyAction> {
+    let mut action = None;
+    ui.centered_and_justified(|ui| {
+        egui::Frame::group(ui.style())
+            .inner_margin(egui::Margin::same(20))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.heading("No spectra loaded");
+                    ui.add_space(4.0);
+                    ui.weak("Drop .n42 / .spe / .tka / .csv files onto the window, or:");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Import Spectrum…").clicked() {
+                            action = Some(PlotEmptyAction::Import);
+                        }
+                        if ui.button("Open Data Library").clicked() {
+                            action = Some(PlotEmptyAction::OpenLibrary);
+                        }
+                        if ui.button("Connect Detector…").clicked() {
+                            action = Some(PlotEmptyAction::ConnectDetector);
+                        }
+                    });
+                });
+            });
+    });
+    action
+}
+
 // ===========================================================================
 // Mode
 // ===========================================================================
@@ -58,6 +86,13 @@ pub enum PlotMode {
     #[default]
     Combined,
     Tabbed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlotEmptyAction {
+    Import,
+    OpenLibrary,
+    ConnectDetector,
 }
 
 // ===========================================================================
@@ -356,8 +391,12 @@ impl SpectrumScreen {
         theme_def: &theme_manager::ThemeDefinition,
         render_state: Option<&RenderState>,
         ui: &mut egui::Ui,
-    ) {
+    ) -> Option<PlotEmptyAction> {
         self.sync_spectra(spectrum_manager, render_state);
+
+        if spectrum_manager.get_spectra_dict().is_empty() {
+            return render_empty_state(ui);
+        }
 
         match self.mode {
             PlotMode::Combined => {
@@ -382,11 +421,12 @@ impl SpectrumScreen {
                         }
                     }
                     None => {
-                        ui.label("No spectra loaded — connect a detector or import a file");
+                        return render_empty_state(ui);
                     }
                 }
             }
         }
+        None
     }
 
     // -----------------------------------------------------------------------

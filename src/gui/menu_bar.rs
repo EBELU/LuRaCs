@@ -40,6 +40,8 @@ use crate::utils::InstrumentData;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuBarCommand {
     Import,
+    OpenRecentFile(std::path::PathBuf),
+    ClearRecentFiles,
     OpenDataLibrary,
     ExportDataLibrary,
     ImportDataLibrary,
@@ -83,6 +85,7 @@ pub struct MenuBarViewState {
     pub recent_connections: Vec<String>,
     pub si_mode: bool,
     pub tabbed_spectrum_view: bool,
+    pub recent_files: Vec<std::path::PathBuf>,
 }
 
 pub fn draw_menus(state: &mut MenuBarViewState, ui: &mut egui::Ui) -> Vec<MenuBarCommand> {
@@ -92,6 +95,29 @@ pub fn draw_menus(state: &mut MenuBarViewState, ui: &mut egui::Ui) -> Vec<MenuBa
             if ui.button("Import").clicked() {
                 cmds.push(MenuBarCommand::Import);
             }
+            ui.menu_button("Recent Files", |ui| {
+                if state.recent_files.is_empty() {
+                    ui.label("No recent files");
+                } else {
+                    for path in &state.recent_files {
+                        let label = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map_or_else(|| path.display().to_string(), str::to_string);
+                        if ui
+                            .button(label)
+                            .on_hover_text(path.display().to_string())
+                            .clicked()
+                        {
+                            cmds.push(MenuBarCommand::OpenRecentFile(path.clone()));
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Clear Recent").clicked() {
+                        cmds.push(MenuBarCommand::ClearRecentFiles);
+                    }
+                }
+            });
             ui.separator();
             if ui.button("Data Library").clicked() {
                 cmds.push(MenuBarCommand::OpenDataLibrary);
@@ -253,6 +279,7 @@ pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
             recent_connections: s.connections.recent.iter().cloned().collect(),
             si_mode: app.si_mode,
             tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
+            recent_files: s.session.recent_files.clone(),
         }
     };
 
@@ -274,35 +301,14 @@ pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
 
 fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
     match cmd {
-        MenuBarCommand::Import => {
-            let dlg = app
-                .io_manager
-                .importer
-                .build_pick_files_dialog(ImportFilter::All);
-            app.file_dialogs.pick_files(ui.ctx(), dlg, |app, files| {
-                let Some(paths) = files else { return };
-                if paths.is_empty() {
-                    return;
-                }
-                if let Some(parent) = paths[0].parent() {
-                    app.io_manager
-                        .importer
-                        .set_last_opened_dir(parent.to_path_buf());
-                }
-                let spec_lib = app
-                    .settings
-                    .read()
-                    .unwrap()
-                    .paths
-                    .spectrogram_library
-                    .clone();
-                let outcomes = app.io_manager.importer.import_paths(
-                    &paths,
-                    ImportFilter::All,
-                    &spec_lib,
-                );
-                dispatch_import_outcomes(app, outcomes);
-            });
+        MenuBarCommand::Import => open_import_dialog(app, ui.ctx()),
+        MenuBarCommand::OpenRecentFile(path) => {
+            if path.is_file() {
+                import_files_from_paths(app, &[path]);
+            }
+        }
+        MenuBarCommand::ClearRecentFiles => {
+            app.settings.write_settings().session.recent_files.clear();
         }
         MenuBarCommand::OpenDataLibrary => app.data_library.open(),
         MenuBarCommand::ExportDataLibrary => {
@@ -477,6 +483,49 @@ fn import_third_party_drivers(app: &mut LuRaCsApp, ctx: &egui::Context) {
             }
         }
     });
+}
+
+pub fn open_import_dialog(app: &mut LuRaCsApp, ctx: &egui::Context) {
+    let dlg = app
+        .io_manager
+        .importer
+        .build_pick_files_dialog(ImportFilter::All);
+    app.file_dialogs.pick_files(ctx, dlg, |app, files| {
+        let Some(paths) = files else { return };
+        import_files_from_paths(app, &paths);
+    });
+}
+
+/// Import a batch of files (from file dialog, recent files, or drag-and-drop),
+/// updating `last_opened_dir` and `session.recent_files`.
+pub fn import_files_from_paths(app: &mut LuRaCsApp, paths: &[std::path::PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(parent) = paths[0].parent() {
+        app.io_manager
+            .importer
+            .set_last_opened_dir(parent.to_path_buf());
+        app.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+    }
+    {
+        let mut s = app.settings.write_settings();
+        for p in paths {
+            s.session.record_recent_file(p);
+        }
+    }
+    let spec_lib = app
+        .settings
+        .read()
+        .unwrap()
+        .paths
+        .spectrogram_library
+        .clone();
+    let outcomes = app
+        .io_manager
+        .importer
+        .import_paths(paths, ImportFilter::All, &spec_lib);
+    dispatch_import_outcomes(app, outcomes);
 }
 
 fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {

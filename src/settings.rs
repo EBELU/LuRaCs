@@ -157,6 +157,7 @@ impl Category {
                 "last_map_url",
                 "last_deconv_response_file",
                 "last_network_ip",
+                "recent_files",
             ],
         }
     }
@@ -428,6 +429,16 @@ pub struct Session {
     pub last_map_url: String,
     pub last_deconv_response_file: String,
     pub last_network_ip: String,
+    pub recent_files: Vec<PathBuf>,
+}
+
+impl Session {
+    /// Prepend `path` to `recent_files`, deduplicating and capping at 10 entries.
+    pub fn record_recent_file(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        self.recent_files.truncate(10);
+    }
 }
 
 // ===========================================================================
