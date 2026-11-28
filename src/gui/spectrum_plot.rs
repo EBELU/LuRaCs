@@ -1273,8 +1273,8 @@ fn snap_peak_bounds(spectrum: &crate::containers::Spectrum, click_x: f64) -> Opt
     }
 
     let fwhm = (x[right_idx] - x[left_idx]).max((x[x.len() - 1] - x[0]) * 0.01);
-    let lo = (x[peak_idx] - 1.5 * fwhm).max(x[0]);
-    let hi = (x[peak_idx] + 1.5 * fwhm).min(x[x.len() - 1]);
+    let lo = 1.5f64.mul_add(-fwhm, x[peak_idx]).max(x[0]);
+    let hi = 1.5f64.mul_add(fwhm, x[peak_idx]).min(x[x.len() - 1]);
     (hi > lo).then_some((lo, hi))
 }
 
@@ -1304,22 +1304,26 @@ fn draw_live_drag_readout(
         return;
     };
 
-    let text = match &roi.fit {
-        Some(fit) => format!(
-            "{}: {:.1}–{:.1}  |  Net: {:.0} ± {:.0}  |  μ: {:.2}  |  FWHM: {:.2}",
-            roi.alias,
-            roi.roi_bound.0,
-            roi.roi_bound.1,
-            fit.n,
-            fit.n_err,
-            fit.mu(),
-            fit.fwhm()
-        ),
-        None => format!(
-            "{}: {:.1}–{:.1}  |  Counts: {:.0}",
-            roi.alias, roi.roi_bound.0, roi.roi_bound.1, roi.roi_counts
-        ),
-    };
+    let text = roi.fit.as_ref().map_or_else(
+        || {
+            format!(
+                "{}: {:.1}–{:.1}  |  Counts: {:.0}",
+                roi.alias, roi.roi_bound.0, roi.roi_bound.1, roi.roi_counts
+            )
+        },
+        |fit| {
+            format!(
+                "{}: {:.1}–{:.1}  |  Net: {:.0} ± {:.0}  |  μ: {:.2}  |  FWHM: {:.2}",
+                roi.alias,
+                roi.roi_bound.0,
+                roi.roi_bound.1,
+                fit.n,
+                fit.n_err,
+                fit.mu(),
+                fit.fwhm()
+            )
+        },
+    );
 
     let painter = ui.painter_at(plot_area);
     let pos = plot_area.left_top() + egui::vec2(10.0, 10.0);
