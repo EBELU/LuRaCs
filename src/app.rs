@@ -918,22 +918,8 @@ impl LuRaCsApp {
                     tracing::info!(%address, "Network GPS requested for {driver_name}");
                 }
 
-                let stripped = address
-                    .trim()
-                    .strip_prefix("http://")
-                    .or_else(|| address.trim().strip_prefix("https://"))
-                    .unwrap_or_else(|| address.trim());
-                let authority = stripped.split('/').next().unwrap_or(stripped);
-                let (host, port) = if let Some((h, p)) = authority.rsplit_once(':')
-                    && let Ok(parsed) = p.parse::<u16>()
-                {
-                    (h.to_string(), parsed)
-                } else {
-                    (authority.to_string(), 80)
-                };
-
                 drop(self.run_manager.add_device(
-                    DeviceAddress::Network { host, port },
+                    DeviceAddress::from_network_str(&address),
                     driver_name.into(),
                     ConnectionType::Network,
                 ));

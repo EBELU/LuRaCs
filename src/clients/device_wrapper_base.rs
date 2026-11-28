@@ -229,6 +229,25 @@ impl DeviceAddress {
             Self::Other(s) => s.clone(),
         }
     }
+
+    /// Parse an IP, `host:port`, or `http(s)://host:port/path` string into
+    /// [`DeviceAddress::Network`] (defaulting to port 80).
+    pub fn from_network_str(address: &str) -> Self {
+        let trimmed = address.trim();
+        let stripped = trimmed
+            .strip_prefix("http://")
+            .or_else(|| trimmed.strip_prefix("https://"))
+            .unwrap_or(trimmed);
+        let authority = stripped.split('/').next().unwrap_or(stripped);
+        let (host, port) = if let Some((h, p)) = authority.rsplit_once(':')
+            && let Ok(parsed) = p.parse::<u16>()
+        {
+            (h.to_string(), parsed)
+        } else {
+            (authority.to_string(), 80)
+        };
+        Self::Network { host, port }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -718,6 +737,15 @@ mod tests {
 
         let other = DeviceAddress::Other("COM3".to_string());
         assert_eq!(other.display_name(), "COM3");
+
+        assert_eq!(
+            DeviceAddress::from_network_str("http://127.0.0.1:9000/api").display_name(),
+            "NET:127.0.0.1:9000"
+        );
+        assert_eq!(
+            DeviceAddress::from_network_str("192.168.1.50").display_name(),
+            "NET:192.168.1.50:80"
+        );
     }
 
     #[test]

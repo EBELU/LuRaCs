@@ -230,8 +230,13 @@ fn dispatch_cli_args(
 
     if let Some(ips) = &cli.network {
         for ip in ips {
-            // run_manager.add_device(ip, "detective_x", ConnectionType::Network);
-            tracing::info!(ip, "--network: network devices not yet implemented");
+            let addr = crate::clients::DeviceAddress::from_network_str(ip);
+            drop(run_manager.add_device(
+                addr,
+                "detective_x".to_string(),
+                crate::clients::ConnectionType::Network,
+            ));
+            tracing::info!(ip, "--network: added Detective-X device");
         }
     }
 
