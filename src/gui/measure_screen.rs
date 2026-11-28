@@ -1049,9 +1049,7 @@ fn export_measurement_report(app: &mut LuRaCsApp, ctx: &egui::Context) {
         .set_file_name(&default_name);
 
     let last_dir = app.settings.read_settings().paths.last_opened_dir.clone();
-    if last_dir.is_dir() {
-        dialog = dialog.set_directory(&last_dir);
-    }
+    dialog = dialog.set_directory(crate::core::initial_dialog_dir(&last_dir));
 
     app.file_dialogs.save_file(ctx, dialog, |app, path| {
         let Some(path) = path else {

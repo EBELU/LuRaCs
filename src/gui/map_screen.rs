@@ -903,11 +903,9 @@ impl MapScreen {
 
         if action_import_track {
             let last_dir = app.settings.read_settings().paths.last_opened_dir.clone();
-            let mut dialog =
-                rfd::FileDialog::new().add_filter("Track Files", &["geojson", "rctrk"]);
-            if last_dir.is_dir() {
-                dialog = dialog.set_directory(&last_dir);
-            }
+            let dialog = rfd::FileDialog::new()
+                .add_filter("Track Files", &["geojson", "rctrk"])
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
             app.file_dialogs.pick_file(ui.ctx(), dialog, |app, path| {
                 let Some(path) = path else { return };
                 match MapTrack::import_from_file(&path) {

@@ -531,7 +531,16 @@ impl Paths {
         let mut paths = Self::from_base_and_appdata(base, config, appdata);
         paths.last_opened_dir = match ov.last_opened_dir {
             Some(d) => d,
-            None => home_dir()?,
+            None => {
+                let tests_data = paths.base.join("tests").join("data");
+                if tests_data.is_dir() {
+                    tests_data
+                } else if Path::new("tests/data").is_dir() {
+                    PathBuf::from("tests/data")
+                } else {
+                    home_dir()?
+                }
+            }
         };
         Ok(paths)
     }

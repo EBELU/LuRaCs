@@ -512,6 +512,18 @@ pub struct Importer {
     pub tabbed_spectrum_view: bool,
 }
 
+/// Return `last_opened_dir` when it points to an existing directory, otherwise
+/// `tests/data` (if present) and finally `/`.
+pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
+    if !last_opened_dir.as_os_str().is_empty() && last_opened_dir.is_dir() {
+        last_opened_dir
+    } else if Path::new("tests/data").is_dir() {
+        Path::new("tests/data")
+    } else {
+        Path::new("/")
+    }
+}
+
 impl Importer {
     pub const fn new(last_opened_dir: PathBuf, tabbed_spectrum_view: bool) -> Self {
         Self {
@@ -523,7 +535,7 @@ impl Importer {
     /// Build a `FileDialog` pre-configured for `filter` and `last_opened_dir`.
     pub fn build_pick_files_dialog(&self, filter: ImportFilter) -> FileDialog {
         let mut dlg = FileDialog::new()
-            .set_directory(&self.last_opened_dir)
+            .set_directory(initial_dialog_dir(&self.last_opened_dir))
             .add_filter(filter.rfd_name(), filter.extensions());
         if filter == ImportFilter::All {
             for f in [
@@ -676,6 +688,7 @@ impl Importer {
 
     pub fn build_import_library_dialog(&self) -> FileDialog {
         FileDialog::new()
+            .set_directory(initial_dialog_dir(&self.last_opened_dir))
             .set_title("Import zipped data library")
             .add_filter("Zip file", &["zip"])
     }
@@ -851,7 +864,7 @@ impl Exporter {
 
     pub fn build_export_library_dialog(&self) -> FileDialog {
         FileDialog::new()
-            .set_directory(&self.last_opened_dir)
+            .set_directory(initial_dialog_dir(&self.last_opened_dir))
             .set_title("Export zipped data library")
             .add_filter("Zip file", &["zip"])
     }
@@ -926,7 +939,9 @@ mod tests {
         std::fs::create_dir_all(&spec_dir).unwrap();
 
         let save_spec: SaveFn = Box::new(move |input| match input {
-            SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
+            SaveInput::Spectrum(s) => {
+                save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string())
+            }
             _ => Err("unsupported".into()),
         });
         let noop_save = || -> SaveFn { Box::new(|_| Err("noop".into())) };
@@ -966,8 +981,16 @@ mod tests {
             .unwrap();
         assert!(saved.exists());
         assert_eq!(io.file_index.indexer(IndexKind::Spectrum).len(), 1);
-        assert!(io.file_index.indexer(IndexKind::Spectrum).get(&saved).is_some());
-        assert_eq!(io.file_index.indexer(IndexKind::Spectrum).paths().count(), 1);
+        assert!(
+            io.file_index
+                .indexer(IndexKind::Spectrum)
+                .get(&saved)
+                .is_some()
+        );
+        assert_eq!(
+            io.file_index.indexer(IndexKind::Spectrum).paths().count(),
+            1
+        );
 
         let renamed = saved.with_file_name("RenamedSpec.xml");
         io.file_index
@@ -1000,7 +1023,12 @@ mod tests {
             .indexer_mut(IndexKind::Spectrum)
             .delete_file(&updated)
             .unwrap();
-        assert!(io.file_index.indexer(IndexKind::Spectrum).get(&updated).is_none());
+        assert!(
+            io.file_index
+                .indexer(IndexKind::Spectrum)
+                .get(&updated)
+                .is_none()
+        );
 
         io.file_index.run_index_all();
         assert!(!io.file_index.drain_events().is_empty());
@@ -1017,7 +1045,11 @@ mod tests {
             &dir,
         );
         assert_eq!(outcomes.len(), 4);
-        assert!(io.importer.parse_spectrum(Path::new("tests/data/HPGeEU152.TKA")).is_some());
+        assert!(
+            io.importer
+                .parse_spectrum(Path::new("tests/data/HPGeEU152.TKA"))
+                .is_some()
+        );
 
         let roi_outcomes = io.importer.import_paths(
             &[PathBuf::from("tests/data/Raysid-GRF-Eu152.xml")],
@@ -1059,14 +1091,20 @@ mod tests {
         let bad_idx = Indexer::new(ParserKind::Db, "[invalid-glob");
         let mut bad_idx = bad_idx;
         bad_idx.run_index();
-        assert!(io.importer.parse_spectrum(Path::new("unknown.xyz")).is_none());
+        assert!(
+            io.importer
+                .parse_spectrum(Path::new("unknown.xyz"))
+                .is_none()
+        );
 
         // Zip & unzip library
         let zip_path = dir.join("lib.zip");
         io.exporter.do_export_library(&dir, &zip_path).unwrap();
         assert!(zip_path.exists());
         let restore_dir = dir.join("restored");
-        io.importer.do_import_library(&zip_path, &restore_dir).unwrap();
+        io.importer
+            .do_import_library(&zip_path, &restore_dir)
+            .unwrap();
 
         drop(std::fs::remove_dir_all(&dir));
     }
@@ -1100,12 +1138,16 @@ mod tests {
         std::fs::create_dir_all(&ui_dir).unwrap();
 
         let save_spec: SaveFn = Box::new(move |input| match input {
-            SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
+            SaveInput::Spectrum(s) => {
+                save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string())
+            }
             _ => Err("unsupported".into()),
         });
         let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
 
         // tabbed_spectrum_view = true
+        assert_eq!(initial_dialog_dir(Path::new("")), Path::new("tests/data"));
+        assert_eq!(initial_dialog_dir(&dir), dir.as_path());
         let mut io = IoManager::new(&dir, dir.clone(), true, save_spec, noop(), noop(), noop());
         io.importer.set_last_opened_dir(dir.clone());
         io.exporter.set_last_opened_dir(dir.clone());
@@ -1190,7 +1232,9 @@ mod tests {
         .write_out()
         .unwrap();
         let inst_path = inst_base.with_extension("xml");
-        let inst_outcomes = io.importer.import_paths(&[inst_path], ImportFilter::Instrument, &dir);
+        let inst_outcomes = io
+            .importer
+            .import_paths(&[inst_path], ImportFilter::Instrument, &dir);
         assert!(matches!(
             inst_outcomes.first(),
             Some(ImportOutcome::Instrument(_))
