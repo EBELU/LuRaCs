@@ -108,3 +108,22 @@ fn test_egui_widget_renders_vertical_and_horizontal() {
     });
     out.textures_delta.clear();
 }
+
+#[test]
+fn test_level_bounds_and_auto_level_detection() {
+    let mut state = HistogramLutState::new(GradientPreset::Viridis);
+    state.set_data(&[0.0, 5.0, 10.0], 8, true);
+    state.set_level_bounds(Some((0.0, 20.0)));
+    state.auto_level();
+    assert_eq!(state.levels, (0.0, 20.0));
+    assert!(state.is_at_auto_level());
+
+    // Clamps outside [0.0, 20.0]
+    state.set_levels(-5.0, 30.0);
+    assert_eq!(state.levels, (0.0, 20.0));
+    assert!(state.is_at_auto_level());
+
+    // Moving inside turns off auto-level
+    state.set_levels(2.0, 20.0);
+    assert!(!state.is_at_auto_level());
+}

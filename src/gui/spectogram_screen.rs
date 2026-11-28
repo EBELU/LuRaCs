@@ -280,8 +280,16 @@ impl SpectrogramScreen {
                     .size(egui::vec2(128.0, (h - 36.0).max(120.0)))
                     .show(ui, &mut self.lut_state);
                 if resp.levels_changed {
-                    self.lut_auto = false;
                     self.lut_dirty = true;
+                }
+                if resp.levels_drag_stopped {
+                    if self.lut_state.is_at_auto_level() {
+                        self.lut_auto = true;
+                        self.lut_state.auto_level();
+                        self.lut_dirty = true;
+                    } else {
+                        self.lut_auto = false;
+                    }
                 }
                 if resp.gradient_changed {
                     self.lut_dirty = true;
@@ -700,8 +708,9 @@ impl SpectrogramScreen {
                 let samples: Vec<f64> =
                     data.iter().step_by(stride).map(|&v| f64::from(v)).collect();
                 self.lut_state.set_data(&samples, 48, false);
+                let vmax = f64::from(max_val).max(5.0);
+                self.lut_state.set_level_bounds(Some((0.0, vmax)));
                 if self.lut_auto {
-                    let vmax = f64::from(max_val).max(5.0);
                     self.lut_state.set_levels(0.0, vmax);
                     if is_new_spec {
                         self.lut_state.auto_range();

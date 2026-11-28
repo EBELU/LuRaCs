@@ -75,6 +75,8 @@ impl HistogramData {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistogramLutState {
     pub levels: (f64, f64),
+    /// Optional hard `[min_min, max_max]` clamp applied to `levels` when dragging or setting.
+    pub level_bounds: Option<(f64, f64)>,
     pub view_range: (f64, f64),
     pub data_range: (f64, f64),
     pub gradient: Gradient,
@@ -89,6 +91,7 @@ impl Default for HistogramLutState {
     fn default() -> Self {
         Self {
             levels: (0.0, 1.0),
+            level_bounds: None,
             view_range: (0.0, 1.0),
             data_range: (0.0, 1.0),
             gradient: Gradient::default(),
@@ -146,17 +149,43 @@ impl HistogramLutState {
 
     /// Set the active `[min, max]` level bounds (mirrors `HistogramLUTItem.setLevels`).
     pub fn set_levels(&mut self, min: f64, max: f64) {
-        let lo = min.min(max);
-        let hi = max.max(min + 1e-9);
+        let mut lo = min.min(max);
+        let mut hi = max.max(min + 1e-9);
+        if let Some((b_lo, b_hi)) = self.level_bounds {
+            lo = lo.clamp(b_lo, b_hi - 1e-9);
+            hi = hi.clamp(lo + 1e-9, b_hi);
+        }
         self.levels = (lo, hi);
     }
 
-    /// Reset `levels` to `data_range`.
+    /// Set optional `[min_min, max_max]` hard bounds for the draggable level handles.
+    pub fn set_level_bounds(&mut self, bounds: Option<(f64, f64)>) {
+        self.level_bounds = bounds.map(|(a, b)| {
+            let lo = a.min(b);
+            let hi = b.max(lo + 1e-9);
+            (lo, hi)
+        });
+        self.set_levels(self.levels.0, self.levels.1);
+    }
+
+    /// Target `(min, max)` used by [`Self::auto_level`].
+    #[must_use]
+    pub fn auto_level_target(&self) -> (f64, f64) {
+        let (lo, hi) = self.level_bounds.unwrap_or(self.data_range);
+        (lo, hi.max(lo + 1e-9))
+    }
+
+    /// Whether `levels` currently matches [`Self::auto_level_target`] within a small tolerance.
+    #[must_use]
+    pub fn is_at_auto_level(&self) -> bool {
+        let (auto_lo, auto_hi) = self.auto_level_target();
+        let tol = ((auto_hi - auto_lo) * 0.005).max(1e-6);
+        (self.levels.0 - auto_lo).abs() <= tol && (self.levels.1 - auto_hi).abs() <= tol
+    }
+
+    /// Reset `levels` to `level_bounds` (if set) or `data_range`.
     pub fn auto_level(&mut self) {
-        self.levels = (
-            self.data_range.0,
-            self.data_range.1.max(self.data_range.0 + 1e-9),
-        );
+        self.levels = self.auto_level_target();
     }
 
     /// Reset `view_range` to encompass both `data_range` and `levels`.
@@ -187,6 +216,8 @@ impl HistogramLutState {
 pub struct HistogramLutResponse {
     /// True if `levels` changed this frame.
     pub levels_changed: bool,
+    /// True if a level handle drag ended this frame.
+    pub levels_drag_stopped: bool,
     /// True if the gradient (preset, mode, or ticks) changed this frame.
     pub gradient_changed: bool,
     /// Current `(min, max)` levels.
@@ -297,11 +328,14 @@ impl HistogramLutWidget {
         }
 
         // 2. Histogram + Pan/Zoom + LinearRegionItem
+        let mut levels_drag_stopped = false;
         if self.show_histogram && hist_rect.width() > 0.0 && hist_rect.height() > 0.0 {
             self.draw_histogram(ui, hist_rect, state, &xform);
             self.interact_hist_pan_zoom(ui, base_id, hist_rect, state, &xform);
-            levels_changed |=
+            let (changed, stopped) =
                 self.interact_linear_region(ui, base_id, hist_rect, state, min_level_span, &xform);
+            levels_changed |= changed;
+            levels_drag_stopped |= stopped;
         }
 
         // 3. GradientEditorItem (colorbar + draggable color ticks + context menu)
@@ -315,6 +349,7 @@ impl HistogramLutWidget {
 
         HistogramLutResponse {
             levels_changed,
+            levels_drag_stopped,
             gradient_changed,
             levels: state.levels,
         }
@@ -575,7 +610,7 @@ impl HistogramLutWidget {
         state: &mut HistogramLutState,
         min_level_span: f64,
         xform: &PlotTransform,
-    ) -> bool {
+    ) -> (bool, bool) {
         let mut levels_changed = false;
         let painter = ui.painter_at(hist_rect);
         let p_lo = xform.pos_of(state.levels.0);
@@ -600,7 +635,11 @@ impl HistogramLutWidget {
         if hi_resp.dragged_by(egui::PointerButton::Primary)
             && let Some(ptr) = hi_resp.interact_pointer_pos()
         {
-            state.levels.1 = xform.val_of_pos(ptr).max(state.levels.0 + min_level_span);
+            let mut hi = xform.val_of_pos(ptr).max(state.levels.0 + min_level_span);
+            if let Some((_, b_hi)) = state.level_bounds {
+                hi = hi.min(b_hi);
+            }
+            state.levels.1 = hi;
             levels_changed = true;
         }
 
@@ -608,7 +647,11 @@ impl HistogramLutWidget {
         if lo_resp.dragged_by(egui::PointerButton::Primary)
             && let Some(ptr) = lo_resp.interact_pointer_pos()
         {
-            state.levels.0 = xform.val_of_pos(ptr).min(state.levels.1 - min_level_span);
+            let mut lo = xform.val_of_pos(ptr).min(state.levels.1 - min_level_span);
+            if let Some((b_lo, _)) = state.level_bounds {
+                lo = lo.max(b_lo);
+            }
+            state.levels.0 = lo;
             levels_changed = true;
         }
 
@@ -638,7 +681,7 @@ impl HistogramLutWidget {
         draw_bound(xform.pos_of(state.levels.1), hi_resp.hovered() || hi_resp.dragged());
         draw_bound(xform.pos_of(state.levels.0), lo_resp.hovered() || lo_resp.dragged());
 
-        levels_changed
+        (levels_changed, hi_resp.drag_stopped() || lo_resp.drag_stopped())
     }
 
     fn draw_gradient_bar(
