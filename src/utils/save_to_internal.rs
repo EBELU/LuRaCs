@@ -4,16 +4,6 @@
 //! Port of `luracs.utils.save_to_internal`. Each function takes the target
 //! library directory explicitly — the Python version read `Settings.Paths`,
 //! which we don't want to reintroduce as a global.
-//!
-//! ## Known limitation
-//!
-//! `N42Writer` currently writes `UniqueInstrument` only
-//! (`Spectrum.instrument: Option<Arc<UniqueInstrument>>`).
-//! `save_instrument_to_library` therefore returns
-//! `SaveError::GenericInstrumentUnsupported` for `GenericInstrument`.
-//! Extend `n42_writer::write_instrument_data` to accept a
-//! `GenericInstrument` variant and remove that branch once generic export
-//! is needed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +11,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::containers::{GenericInstrument, Spectrum, UniqueInstrument};
-use crate::utils::file_io::{N42Error, N42Writer, WriteOptions};
+use crate::utils::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument_xml};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -33,8 +23,6 @@ pub enum SaveError {
     Io(#[from] std::io::Error),
     #[error("N42 write error: {0}")]
     N42(#[from] N42Error),
-    #[error("generic instrument export not yet supported by N42Writer")]
-    GenericInstrumentUnsupported,
 }
 
 pub type SaveResult<T> = std::result::Result<T, SaveError>;
@@ -83,8 +71,7 @@ impl<'a> From<&'a GenericInstrument> for InstrumentRef<'a> {
 /// Write an instrument to its library as a stub XML file.
 ///
 /// - Unique instruments go to `unique_library` under `instrument.name`.
-/// - Generic instruments go to `generic_library` under `instrument.model`
-///   — **not yet implemented** (see module doc).
+/// - Generic instruments go to `generic_library` under `instrument.model`.
 pub fn save_instrument_to_library(
     instrument: InstrumentRef<'_>,
     unique_library: &Path,
@@ -114,12 +101,13 @@ pub fn save_instrument_to_library(
             tracing::debug!(path = %new_file.display(), "instrument saved to library");
             Ok(new_file)
         }
-        InstrumentRef::Generic(_) => {
-            // Building a stub file would require either a
-            // `Option<Arc<GenericInstrument>>` on `Spectrum` or a
-            // standalone `write_generic_instrument_xml` helper. Neither
-            // exists yet; return an error so the caller notices.
-            Err(SaveError::GenericInstrumentUnsupported)
+        InstrumentRef::Generic(g) => {
+            std::fs::create_dir_all(generic_library)?;
+            let stem = generic_library.join(&g.model);
+            let new_file = stem.with_extension("xml");
+            write_generic_instrument_xml(g, &stem)?;
+            tracing::debug!(path = %new_file.display(), "generic instrument saved to library");
+            Ok(new_file)
         }
     }
 }
@@ -201,9 +189,16 @@ mod tests {
             save_instrument_to_library(InstrumentRef::from(&unique), &uniq_dir, &gen_dir).unwrap();
         assert!(uniq_path.exists());
 
-        let err = save_instrument_to_library(InstrumentRef::from(&generic), &uniq_dir, &gen_dir)
-            .unwrap_err();
-        assert!(matches!(err, SaveError::GenericInstrumentUnsupported));
+        let gen_path =
+            save_instrument_to_library(InstrumentRef::from(&generic), &uniq_dir, &gen_dir).unwrap();
+        assert!(gen_path.exists());
+        let parsed = crate::utils::file_io::XmlParser::open(&gen_path, false).unwrap();
+        match parsed.get_instrument_owned() {
+            Some(crate::utils::file_io::InstrumentData::Generic(g)) => {
+                assert_eq!(g.model, "GenModel");
+            }
+            other => panic!("expected GenericInstrument, got {other:?}"),
+        }
 
         let roi_path = save_rois_to_library(&spec, &roi_dir).unwrap();
         assert!(roi_path.exists());

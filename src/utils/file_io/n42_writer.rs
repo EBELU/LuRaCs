@@ -600,6 +600,39 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
 // Instrument extension
 // ---------------------------------------------------------------------------
 
+/// Write a standalone stub N42 XML file containing only a `GenericInstrument`.
+pub fn write_generic_instrument_xml(
+    instrument: &GenericInstrument,
+    file_name: impl Into<PathBuf>,
+) -> N42Result<()> {
+    let mut dummy = Spectrum::new(1, "Dummy");
+    dummy.instrument_model = Some(instrument.model.clone());
+    let writer = N42Writer::new(
+        &dummy,
+        file_name,
+        WriteOptions {
+            export_spectrum: false,
+            export_rois: false,
+            export_instrument: false,
+            comment: None,
+        },
+    )?;
+    let mut root = writer.build_root()?;
+    let mut ext = XmlNode::new("LRC:LuRaCs").attr("version", "1");
+    let mut section = XmlNode::new("Instrument").attr("generic_instrument", "true");
+    write_generic_instrument_fields(instrument, &mut section)?;
+    if !instrument.remark.is_empty() {
+        append_text(
+            &mut section,
+            "Remark",
+            XmlValue::scalar(instrument.remark.clone()),
+        );
+    }
+    ext.push(section);
+    root.push(ext);
+    writer.write_root(&root)
+}
+
 fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N42Result<()> {
     let mut section = XmlNode::new("Instrument").attr("generic_instrument", "false");
 
@@ -609,42 +642,94 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
         "Name",
         XmlValue::scalar(instrument.name.clone()),
     );
+    write_generic_instrument_fields(instrument, &mut section)?;
+
+    // --- Calibration (UniqueInstrument only) ---
+    // --- Calibration (UniqueInstrument only) ---
+    if let Some(coeffs) = &instrument.calibration_coefficients {
+        let mut cal = XmlNode::new("Calibration");
+        append_text(
+            &mut cal,
+            "PolynomialOrder",
+            XmlValue::int(instrument.calibration_poly_order.unwrap_or(0) as i64),
+        );
+        append_text(
+            &mut cal,
+            "Coefficients",
+            XmlValue::floats(coeffs.iter().copied()),
+        );
+
+        let mut points = XmlNode::new("CalibrationPoints").attr("energy_unit", "keV");
+        if let (Some(e_pts), Some(c_pts)) = (
+            &instrument.calibration_energy_points,
+            &instrument.calibration_channel_points,
+        ) {
+            let cols = vec![
+                e_pts.iter().map(|v| v.to_string()).collect(),
+                c_pts.iter().map(|v| v.to_string()).collect(),
+            ];
+            write_coupled_points(&mut points, "DataPoint", &["Energy", "Channel"], &cols);
+        }
+        cal.push(points);
+
+        if let Some(dt) = &instrument.calibration_date {
+            append_text(&mut cal, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+        }
+        section.push(cal);
+    }
+
+    if !instrument.remark.is_empty() {
+        append_text(
+            &mut section,
+            "Remark",
+            XmlValue::scalar(instrument.remark.clone()),
+        );
+    }
+
+    root.push(section);
+    Ok(())
+}
+
+fn write_generic_instrument_fields(
+    instrument: &GenericInstrument,
+    section: &mut XmlNode,
+) -> N42Result<()> {
     append_text(
-        &mut section,
+        section,
         "Model",
         XmlValue::scalar(instrument.model.clone()),
     );
     append_text(
-        &mut section,
+        section,
         "Manufacturer",
         XmlValue::scalar(instrument.manufacturer.clone()),
     );
 
     if let Some(m) = &instrument.detector_material {
         append_text(
-            &mut section,
+            section,
             "DetectorMaterial",
             XmlValue::scalar(m.clone()),
         );
     }
     if let Some(s) = &instrument.detector_shape {
-        append_text(&mut section, "DetectorShape", XmlValue::scalar(s.clone()));
+        append_text(section, "DetectorShape", XmlValue::scalar(s.clone()));
     }
     append_text(
-        &mut section,
+        section,
         "DetectorType",
         XmlValue::scalar(instrument.detector_type.clone()),
     );
 
     if let Some(dims) = &instrument.detector_dimensions_cm {
         append_text_attrs(
-            &mut section,
+            section,
             "DetectorDimensions",
             XmlValue::floats(dims.iter().map(|q| q.value.mean())),
             &[("unit", "cm")],
         );
         append_text_attrs(
-            &mut section,
+            section,
             "DetectorDimensionsUncertainty",
             XmlValue::floats(dims.iter().map(|q| q.value.std_dev())),
             &[("unit", "cm")],
@@ -761,7 +846,7 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
             |s| format!("{} {}", s[0], s[1]),
         );
         append_text_attrs(
-            &mut section,
+            section,
             "ResponseMatrix",
             XmlValue::scalar(encoded),
             &[
@@ -771,48 +856,6 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
         );
     }
 
-    // --- Calibration (UniqueInstrument only) ---
-    if let Some(coeffs) = &instrument.calibration_coefficients {
-        let mut cal = XmlNode::new("Calibration");
-        append_text(
-            &mut cal,
-            "PolynomialOrder",
-            XmlValue::int(instrument.calibration_poly_order.unwrap_or(0) as i64),
-        );
-        append_text(
-            &mut cal,
-            "Coefficients",
-            XmlValue::floats(coeffs.iter().copied()),
-        );
-
-        let mut points = XmlNode::new("CalibrationPoints").attr("energy_unit", "keV");
-        if let (Some(e_pts), Some(c_pts)) = (
-            &instrument.calibration_energy_points,
-            &instrument.calibration_channel_points,
-        ) {
-            let cols = vec![
-                e_pts.iter().map(|v| v.to_string()).collect(),
-                c_pts.iter().map(|v| v.to_string()).collect(),
-            ];
-            write_coupled_points(&mut points, "DataPoint", &["Energy", "Channel"], &cols);
-        }
-        cal.push(points);
-
-        if let Some(dt) = &instrument.calibration_date {
-            append_text(&mut cal, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
-        }
-        section.push(cal);
-    }
-
-    if !instrument.remark.is_empty() {
-        append_text(
-            &mut section,
-            "Remark",
-            XmlValue::scalar(instrument.remark.clone()),
-        );
-    }
-
-    root.push(section);
     Ok(())
 }
 
