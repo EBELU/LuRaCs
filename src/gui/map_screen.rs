@@ -823,20 +823,22 @@ impl MapScreen {
             let my_position = gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
             let mut tiles = self.tiles.take();
 
-            let active_track = self.tracks.get(&self.selected_track);
-            let plugin = TrackOverlayPlugin {
-                track: active_track,
-                data_key: &self.selected_data_key,
-                lut_state: &self.lut_state,
-                alpha: point_alpha,
-                gps_pos,
-                hover_out: &mut self.hover_lat_lon,
-            };
-
+            let has_map = tiles.is_some();
             let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
-            let map_widget = Map::new(tiles_ref, &mut self.map_memory, my_position)
-                .with_plugin(plugin)
-                .zoom_with_ctrl(false);
+            let mut map_widget =
+                Map::new(tiles_ref, &mut self.map_memory, my_position).zoom_with_ctrl(false);
+            if has_map {
+                let active_track = self.tracks.get(&self.selected_track);
+                let plugin = TrackOverlayPlugin {
+                    track: active_track,
+                    data_key: &self.selected_data_key,
+                    lut_state: &self.lut_state,
+                    alpha: point_alpha,
+                    gps_pos,
+                    hover_out: &mut self.hover_lat_lon,
+                };
+                map_widget = map_widget.with_plugin(plugin);
+            }
 
             ui.add(map_widget);
             self.tiles = tiles;
