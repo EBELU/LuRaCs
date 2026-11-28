@@ -343,6 +343,31 @@ pub fn render(
 
     handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2);
 
+    // Double-click on the plot snaps a new fitted ROI to the nearest local peak
+    if response.response.double_clicked()
+        && let Some(pos) = response.response.interact_pointer_pos()
+        && transform.area.contains(pos)
+    {
+        let click_x = transform.pixel_to_data(pos).0;
+        if click_x.is_finite()
+            && let Some(bounds) = primary_spectrum_for_view(state, spectrum_manager)
+                .and_then(|spec| snap_peak_bounds(spec, click_x))
+        {
+            let mut nr = crate::core::NewRoi::new(bounds.0, bounds.1);
+            nr.owner_spectrum = state.owned_spectrum.clone();
+            let tag = spectrum_manager.roi_manager.add_roi(nr);
+            spectrum_manager.roi_manager.select_roi(&tag);
+            spectrum_manager.roi_manager.on_roi_change(
+                &mut spectrum_manager.spectrum_registry,
+                &tag,
+                use_chi2,
+                true,
+            );
+        }
+    }
+
+    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, use_chi2);
+
     // --- Peak ID HUD ---
     let mut peak_id_cache = std::mem::take(&mut state.peak_id_cache);
     peak_id_cache.update_if_needed(state, spectrum_manager);
@@ -1140,6 +1165,127 @@ fn visible_y_range(
     }
 }
 
+fn primary_spectrum_for_view<'a>(
+    state: &SpectrumPlotState,
+    spectrum_manager: &'a SpectrumManager,
+) -> Option<&'a crate::containers::Spectrum> {
+    if let Some(owned) = &state.owned_spectrum {
+        return spectrum_manager.get_spectrum(owned);
+    }
+    spectrum_manager
+        .spectrum_registry
+        .values()
+        .find(|s| s.show_in_plot && s.foreground.is_some())
+}
+
+/// Find the local peak near `click_x` and return `(lo, hi)` bounds around it.
+fn snap_peak_bounds(spectrum: &crate::containers::Spectrum, click_x: f64) -> Option<(f64, f64)> {
+    let fg = spectrum.foreground.as_ref()?;
+    let x = spectrum.x_axis.as_slice()?;
+    let y = fg.y_axis.as_slice()?;
+    if x.len() < 3 || x.len() != y.len() {
+        return None;
+    }
+
+    // Closest channel to click_x
+    let mut center_idx = 0usize;
+    let mut best_dist = f64::INFINITY;
+    for (i, &xi) in x.iter().enumerate() {
+        let d = (xi - click_x).abs();
+        if d < best_dist {
+            best_dist = d;
+            center_idx = i;
+        }
+    }
+
+    // Search local maximum within ±15 channels
+    let search_lo = center_idx.saturating_sub(15);
+    let search_hi = (center_idx + 15).min(y.len() - 1);
+    let mut peak_idx = center_idx;
+    for (i, &yi) in y.iter().enumerate().take(search_hi + 1).skip(search_lo) {
+        if yi > y[peak_idx] {
+            peak_idx = i;
+        }
+    }
+
+    let peak_y = y[peak_idx];
+    let half_max = peak_y * 0.5;
+    let mut left_idx = peak_idx;
+    while left_idx > 0 && y[left_idx] > half_max && y[left_idx - 1] <= y[left_idx] {
+        left_idx -= 1;
+    }
+    let mut right_idx = peak_idx;
+    while right_idx + 1 < y.len() && y[right_idx] > half_max && y[right_idx + 1] <= y[right_idx] {
+        right_idx += 1;
+    }
+
+    let fwhm = (x[right_idx] - x[left_idx]).max((x[x.len() - 1] - x[0]) * 0.01);
+    let lo = (x[peak_idx] - 1.5 * fwhm).max(x[0]);
+    let hi = (x[peak_idx] + 1.5 * fwhm).min(x[x.len() - 1]);
+    (hi > lo).then_some((lo, hi))
+}
+
+fn draw_live_drag_readout(
+    ui: &egui::Ui,
+    plot_area: egui::Rect,
+    state: &SpectrumPlotState,
+    spectrum_manager: &mut SpectrumManager,
+    use_chi2: bool,
+) {
+    let dragged_tag = match &state.roi_view.interaction {
+        crate::containers::RoiInteraction::DraggingEdge { tag, .. }
+        | crate::containers::RoiInteraction::DraggingRegion { tag, .. } => {
+            tag.clone()
+        }
+        _ => return,
+    };
+
+    spectrum_manager.roi_manager.on_roi_change(
+        &mut spectrum_manager.spectrum_registry,
+        &dragged_tag,
+        use_chi2,
+        true,
+    );
+
+    let Some(roi) = spectrum_manager.roi_manager.get_roi(&dragged_tag) else {
+        return;
+    };
+
+    let text = match &roi.fit {
+        Some(fit) => format!(
+            "{}: {:.1}–{:.1}  |  Net: {:.0} ± {:.0}  |  μ: {:.2}  |  FWHM: {:.2}",
+            roi.alias,
+            roi.roi_bound.0,
+            roi.roi_bound.1,
+            fit.n,
+            fit.n_err,
+            fit.mu(),
+            fit.fwhm()
+        ),
+        None => format!(
+            "{}: {:.1}–{:.1}  |  Counts: {:.0}",
+            roi.alias, roi.roi_bound.0, roi.roi_bound.1, roi.roi_counts
+        ),
+    };
+
+    let painter = ui.painter_at(plot_area);
+    let pos = plot_area.left_top() + egui::vec2(10.0, 10.0);
+    let galley = painter.layout_no_wrap(
+        text,
+        egui::FontId::monospace(11.5),
+        ui.visuals().text_color(),
+    );
+    let bg_rect = egui::Rect::from_min_size(pos - egui::vec2(6.0, 4.0), galley.size() + egui::vec2(12.0, 8.0));
+    painter.rect_filled(bg_rect, 4.0, ui.visuals().window_fill.gamma_multiply(0.92));
+    painter.rect_stroke(
+        bg_rect,
+        4.0,
+        ui.visuals().window_stroke(),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(pos, galley, ui.visuals().text_color());
+}
+
 fn handle_plot_shortcuts(
     ui: &egui::Ui,
     state: &mut SpectrumPlotState,
@@ -1344,6 +1490,33 @@ mod tests {
         let (w_lo, w_hi) = roi_bounds_from_view(&wide);
         let expected_width = 0.30 * 8192.0;
         assert!(((w_hi - w_lo) - expected_width).abs() < 1e-9);
+
+        // Snap-to-peak helper
+        let mut snap_spec = crate::containers::Spectrum::new(201, "Snap");
+        let y_vals: Vec<f64> = (0..201)
+            .map(|i| {
+                let dx = i as f64 - 100.0;
+                1000.0 * (-0.5 * (dx / 3.0).powi(2)).exp()
+            })
+            .collect();
+        snap_spec.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from_vec(y_vals),
+                channels: 201,
+                total_counts: 7500,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        let (s_lo, s_hi) = snap_peak_bounds(&snap_spec, 103.0).unwrap();
+        assert!(s_lo < 100.0 && s_hi > 100.0);
 
         drop(std::fs::remove_dir_all(&dir));
     }
