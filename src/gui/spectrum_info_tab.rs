@@ -77,7 +77,13 @@ impl SpectrumInfoTab {
                             if let Some(fg) = spect.foreground.as_ref() {
                                 let mut fg_col = spect.color_foreground;
                                 ui.horizontal(|ui| {
-                                    if ui.color_edit_button_srgba(&mut fg_col).changed() {
+                                    if egui::color_picker::color_edit_button_srgba(
+                                        ui,
+                                        &mut fg_col,
+                                        egui::color_picker::Alpha::OnlyBlend,
+                                    )
+                                    .changed()
+                                    {
                                         new_color = Some((name.clone(), "foreground", fg_col));
                                     }
                                     ui.menu_button("...", |ui| {
@@ -116,7 +122,13 @@ impl SpectrumInfoTab {
                             if let Some(bg) = spect.background.as_ref() {
                                 let mut bg_col = spect.color_background;
                                 ui.horizontal(|ui| {
-                                    if ui.color_edit_button_srgba(&mut bg_col).changed() {
+                                    if egui::color_picker::color_edit_button_srgba(
+                                        ui,
+                                        &mut bg_col,
+                                        egui::color_picker::Alpha::OnlyBlend,
+                                    )
+                                    .changed()
+                                    {
                                         new_color = Some((name.clone(), "background", bg_col));
                                     }
                                     ui.menu_button("...", |ui| {
