@@ -420,6 +420,7 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
         }
         MenuBarCommand::SetSpectrumTabbed(tabbed) => {
             app.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
+            app.io_manager.importer.tabbed_spectrum_view = tabbed;
             let mode = if tabbed {
                 PlotMode::Tabbed
             } else {
@@ -700,6 +701,8 @@ mod tests {
                     dispatch_command(app, ui, MenuBarCommand::ToggleSiMode(true));
                     dispatch_command(app, ui, MenuBarCommand::SetSpectrumTabbed(true));
                     assert!(app.settings.read_settings().plotting.tabbed_spectrum_view);
+                    assert!(app.io_manager.importer.tabbed_spectrum_view);
+                    assert_eq!(app.spectrum_screen.mode, PlotMode::Tabbed);
                     dispatch_command(app, ui, MenuBarCommand::OpenDocumentation);
                     assert!(app.documentation_dialog.open);
                     dispatch_command(app, ui, MenuBarCommand::OpenBibliography);

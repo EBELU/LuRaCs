@@ -150,7 +150,7 @@ impl LuRaCsApp {
         cc: &eframe::CreationContext<'_>,
         settings: SharedSettings,
         run_manager: RunManager,
-        spectrum_manager: SpectrumManager,
+        mut spectrum_manager: SpectrumManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -197,6 +197,9 @@ impl LuRaCsApp {
         let initial_theme_version = theme_manager.version();
 
         let mut spectrum_screen = SpectrumScreen::new(&render_state);
+        if settings.read_settings().plotting.tabbed_spectrum_view {
+            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed, &mut spectrum_manager);
+        }
         let mut spectrogram_screen = SpectrogramScreen::new(&render_state);
 
         let real_time_scheme = settings.read_settings().theme.color_rotator_scheme;
@@ -280,7 +283,7 @@ impl LuRaCsApp {
     pub(crate) fn new_headless(
         settings: SharedSettings,
         run_manager: RunManager,
-        spectrum_manager: SpectrumManager,
+        mut spectrum_manager: SpectrumManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -299,6 +302,10 @@ impl LuRaCsApp {
         let initial_theme_version = theme_manager.version();
 
         let real_time_scheme = settings.read_settings().theme.color_rotator_scheme;
+        let mut spectrum_screen = SpectrumScreen::new_headless();
+        if settings.read_settings().plotting.tabbed_spectrum_view {
+            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed, &mut spectrum_manager);
+        }
         Self {
             settings,
             run_manager,
@@ -317,7 +324,7 @@ impl LuRaCsApp {
             closing: false,
             last_theme_version: initial_theme_version,
 
-            spectrum_screen: SpectrumScreen::new_headless(),
+            spectrum_screen,
             spectrogram_screen: SpectrogramScreen::new_headless(),
             map_screen: MapScreen::new(),
             measure_screen: MeasureScreen::new_headless(real_time_scheme),
