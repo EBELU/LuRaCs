@@ -468,7 +468,7 @@ fn render_toolbar(
         }
 
         if ui.toggle_value(&mut state.log, "Log").changed() {
-            state.request_reset();
+            refit_y_preserving_x(state, spectrum_manager);
         }
         // Warn when log is on and the user has brush configured: the fill is
         // silently disabled in log mode (update_curve_spec poisons the log
@@ -492,7 +492,7 @@ fn render_toolbar(
         ui.add_enabled_ui(cps_enabled, |ui| {
             if ui.toggle_value(&mut state.cps, "CPS").changed() {
                 state.user_cps_pref = state.cps;
-                state.request_reset();
+                refit_y_preserving_x(state, spectrum_manager);
             }
         });
 
@@ -1094,7 +1094,7 @@ fn set_bkg_mode(
         }
     }
     state.bkg_mode = mode;
-    state.request_reset();
+    refit_y_preserving_x(state, spectrum_manager);
 
     let SpectrumManager {
         roi_manager,
@@ -1128,6 +1128,16 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 ///
 /// Returns `None` when the window contains no finite data (empty region,
 /// spectrum not loaded, or all-zero data in log mode → all NaN).
+fn refit_y_preserving_x(state: &mut SpectrumPlotState, spectrum_manager: &SpectrumManager) {
+    if let Some((lo, hi)) = visible_y_range(state, spectrum_manager)
+        && let Some(plot_widget) = &mut state.plot
+    {
+        let plot = plot_widget.plot_mut();
+        let (x0, x1, _, _) = plot.limits;
+        plot.limits = (x0, x1, lo, hi);
+    }
+}
+
 fn visible_y_range(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -1384,7 +1394,7 @@ fn handle_plot_shortcuts(
     }
     if l_pressed {
         state.log = !state.log;
-        state.request_reset();
+        refit_y_preserving_x(state, spectrum_manager);
     }
 }
 
