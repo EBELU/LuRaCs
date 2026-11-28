@@ -20,6 +20,8 @@ pub enum RoiInteraction {
         grab_x: f64,
         initial_bound: (f64, f64),
     },
+    /// User is Shift+dragging on the plot to create a new ROI.
+    Creating { start_x: f64, current_x: f64 },
     /// Modal editor is open for this ROI.
     Editing { tag: String },
 }

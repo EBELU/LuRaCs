@@ -308,15 +308,40 @@ pub fn render(
 
     let use_chi2 = settings.optimizer.use_chi2_weight;
     for event in roi_events {
-        if let RoiEvent::SettingsUpdated(tag) = event {
-            spectrum_manager.roi_manager.on_roi_change(
-                &mut spectrum_manager.spectrum_registry,
-                &tag,
-                use_chi2,
-                true,
-            );
+        match event {
+            RoiEvent::SettingsUpdated(tag) => {
+                spectrum_manager.roi_manager.on_roi_change(
+                    &mut spectrum_manager.spectrum_registry,
+                    &tag,
+                    use_chi2,
+                    true,
+                );
+            }
+            RoiEvent::CreateRequested { lo, hi } => {
+                let mut nr = crate::core::NewRoi::new(lo, hi);
+                nr.owner_spectrum = state.owned_spectrum.clone();
+                let tag = spectrum_manager.roi_manager.add_roi(nr);
+                spectrum_manager.roi_manager.select_roi(&tag);
+                spectrum_manager.roi_manager.on_roi_change(
+                    &mut spectrum_manager.spectrum_registry,
+                    &tag,
+                    use_chi2,
+                    true,
+                );
+            }
+            RoiEvent::DeleteRequested(tag) => {
+                spectrum_manager.roi_manager.remove_roi(
+                    &mut spectrum_manager.spectrum_registry,
+                    &tag,
+                    true,
+                    use_chi2,
+                );
+            }
+            RoiEvent::Selected(_) => {}
         }
     }
+
+    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2);
 
     // --- Peak ID HUD ---
     let mut peak_id_cache = std::mem::take(&mut state.peak_id_cache);
@@ -1112,6 +1137,52 @@ fn visible_y_range(
         Some(((y_max - 6.0).max(1.0), y_max + 0.5))
     } else {
         Some((0.0, f64::mul_add(y_max, 1.05, 1.0)))
+    }
+}
+
+fn handle_plot_shortcuts(
+    ui: &egui::Ui,
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &mut SpectrumManager,
+    use_chi2: bool,
+) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+
+    let (delete_pressed, esc_pressed, r_pressed, l_pressed) = ui.input(|i| {
+        let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
+        (
+            i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+            i.key_pressed(egui::Key::Escape),
+            no_mods && i.key_pressed(egui::Key::R),
+            no_mods && i.key_pressed(egui::Key::L),
+        )
+    });
+
+    if delete_pressed
+        && let Some(tag) = spectrum_manager.roi_manager.selected_roi().map(str::to_string)
+    {
+        spectrum_manager.roi_manager.remove_roi(
+            &mut spectrum_manager.spectrum_registry,
+            &tag,
+            true,
+            use_chi2,
+        );
+    }
+    if esc_pressed {
+        if state.roi_view.interaction.is_active() {
+            state.roi_view.interaction = Default::default();
+        } else {
+            spectrum_manager.roi_manager.clear_selection();
+        }
+    }
+    if r_pressed {
+        state.request_reset();
+    }
+    if l_pressed {
+        state.log = !state.log;
+        state.request_reset();
     }
 }
 

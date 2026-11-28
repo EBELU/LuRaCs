@@ -41,7 +41,11 @@ pub fn draw_rois(
         {
             let data_x = px_to_x(pointer.x);
             if data_x.is_finite() {
-                apply_drag(roi_manager, view, data_x);
+                if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
+                    *current_x = data_x;
+                } else {
+                    apply_drag(roi_manager, view, data_x);
+                }
             }
         }
 
@@ -50,6 +54,12 @@ pub fn draw_rois(
                 RoiInteraction::DraggingEdge { tag, .. }
                 | RoiInteraction::DraggingRegion { tag, .. } => {
                     events.push(RoiEvent::SettingsUpdated(tag.clone()));
+                }
+                RoiInteraction::Creating { start_x, current_x } => {
+                    let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
+                    if hi - lo >= MIN_ROI_WIDTH {
+                        events.push(RoiEvent::CreateRequested { lo, hi });
+                    }
                 }
                 RoiInteraction::Idle | RoiInteraction::Editing { .. } => {}
             }
@@ -82,6 +92,9 @@ pub fn draw_rois(
                 RoiInteraction::DraggingRegion { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
+                RoiInteraction::Creating { .. } => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
                 _ => match &hit {
                     Some((_, Some(_), true)) => {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -104,30 +117,32 @@ pub fn draw_rois(
                     .or_else(|| plot_response.interact_pointer_pos())
                 && plot_area.contains(press_pos)
             {
-                let start_hit = hit_test_rois(
-                    roi_manager.registry(),
-                    &is_visible,
-                    &x_to_px,
-                    press_pos.x,
-                );
-                match start_hit {
-                    Some((tag, Some(edge), true)) => {
-                        view.interaction = RoiInteraction::DraggingEdge { tag, edge };
-                        if let Some(cur_pos) = plot_response.interact_pointer_pos() {
-                            let data_x = px_to_x(cur_pos.x);
-                            if data_x.is_finite() {
-                                apply_drag(roi_manager, view, data_x);
-                            }
-                        }
+                if ui.input(|i| i.modifiers.shift) {
+                    let start_x = px_to_x(press_pos.x);
+                    if start_x.is_finite() {
+                        let current_x = plot_response
+                            .interact_pointer_pos()
+                            .map_or(start_x, |p| px_to_x(p.x))
+                            .clamp(0.0, f64::MAX);
+                        view.interaction = RoiInteraction::Creating {
+                            start_x: start_x.max(0.0),
+                            current_x: if current_x.is_finite() {
+                                current_x
+                            } else {
+                                start_x.max(0.0)
+                            },
+                        };
                     }
-                    Some((tag, None, true)) => {
-                        let grab_x = px_to_x(press_pos.x);
-                        if let (true, Some(roi)) = (grab_x.is_finite(), roi_manager.get_roi(&tag)) {
-                            view.interaction = RoiInteraction::DraggingRegion {
-                                tag,
-                                grab_x,
-                                initial_bound: roi.roi_bound,
-                            };
+                } else {
+                    let start_hit = hit_test_rois(
+                        roi_manager.registry(),
+                        &is_visible,
+                        &x_to_px,
+                        press_pos.x,
+                    );
+                    match start_hit {
+                        Some((tag, Some(edge), true)) => {
+                            view.interaction = RoiInteraction::DraggingEdge { tag, edge };
                             if let Some(cur_pos) = plot_response.interact_pointer_pos() {
                                 let data_x = px_to_x(cur_pos.x);
                                 if data_x.is_finite() {
@@ -135,10 +150,28 @@ pub fn draw_rois(
                                 }
                             }
                         }
-                    }
-                    Some(_) => {} // ROI is locked (`movable == false`)
-                    None => {
-                        roi_manager.clear_selection();
+                        Some((tag, None, true)) => {
+                            let grab_x = px_to_x(press_pos.x);
+                            if let (true, Some(roi)) =
+                                (grab_x.is_finite(), roi_manager.get_roi(&tag))
+                            {
+                                view.interaction = RoiInteraction::DraggingRegion {
+                                    tag,
+                                    grab_x,
+                                    initial_bound: roi.roi_bound,
+                                };
+                                if let Some(cur_pos) = plot_response.interact_pointer_pos() {
+                                    let data_x = px_to_x(cur_pos.x);
+                                    if data_x.is_finite() {
+                                        apply_drag(roi_manager, view, data_x);
+                                    }
+                                }
+                            }
+                        }
+                        Some(_) => {} // ROI is locked (`movable == false`)
+                        None => {
+                            roi_manager.clear_selection();
+                        }
                     }
                 }
             }
@@ -226,6 +259,21 @@ pub fn draw_rois(
 
         painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], lo_stroke);
         painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], hi_stroke);
+    }
+
+    if let RoiInteraction::Creating { start_x, current_x } = &view.interaction {
+        let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
+        let lo_px = x_to_px(lo);
+        let hi_px = x_to_px(hi);
+        let preview_color = Color32::from_rgb(100, 220, 255);
+        painter.rect_filled(
+            Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
+            0.0,
+            preview_color.gamma_multiply(0.18),
+        );
+        let preview_stroke = Stroke::new(1.5, preview_color);
+        painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], preview_stroke);
+        painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], preview_stroke);
     }
 
     // --- 4. Hover tooltip (suppressed while actively dragging) -----------
@@ -974,5 +1022,79 @@ mod tests {
             }
         ));
         assert_eq!(mgr_fast.get_roi(&tag_fast).unwrap().roi_bound, (80.0, 200.0));
+
+        // 4. Shift+drag state (`Creating`) renders preview and emits `CreateRequested` on release
+        let mut mgr_shift = RoiManager::default();
+        let ctx_shift = egui::Context::default();
+        let mut view_shift = RoiViewState::default();
+        drop(run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        ));
+        drop(run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(120.0, 150.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(120.0, 150.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        ));
+        view_shift.interaction = RoiInteraction::Creating {
+            start_x: 120.0,
+            current_x: 150.0,
+        };
+        let (_, out_creating) = run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerMoved(egui::pos2(180.0, 150.0))],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        );
+        assert_eq!(out_creating.platform_output.cursor_icon, egui::CursorIcon::Crosshair);
+        let (ev_shift, _) = run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerButton {
+                    pos: egui::pos2(180.0, 150.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        );
+        assert!(matches!(
+            ev_shift.as_slice(),
+            [RoiEvent::CreateRequested { lo, hi }] if (*lo - 120.0).abs() < 1e-6 && (*hi - 180.0).abs() < 1e-6
+        ));
     }
 }

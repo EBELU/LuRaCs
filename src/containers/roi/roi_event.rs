@@ -4,4 +4,5 @@ pub enum RoiEvent {
     DeleteRequested(String),
     Selected(String),
     SettingsUpdated(String),
+    CreateRequested { lo: f64, hi: f64 },
 }
