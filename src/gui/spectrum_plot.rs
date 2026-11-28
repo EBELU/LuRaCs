@@ -1116,8 +1116,16 @@ fn visible_y_range(
 }
 
 fn roi_bounds_from_view(state: &SpectrumPlotState) -> (f64, f64) {
-    let (x_min, x_max) = state.x_range;
-    let diff = (x_max - x_min).min(400.0);
+    let (x_min, x_max) = state
+        .plot
+        .as_ref()
+        .map(|p| {
+            let (x0, x1, _, _) = p.plot().limits;
+            (x0, x1)
+        })
+        .filter(|&(x0, x1)| x1 > x0)
+        .unwrap_or(state.x_range);
+    let diff = (x_max - x_min).max(1e-6);
     (
         f64::mul_add(diff, 0.15, x_min),
         f64::mul_add(diff, 0.45, x_min),
@@ -1260,6 +1268,10 @@ mod tests {
         assert!(lin_range.is_some());
         assert_ne!(plot_id_from("A"), plot_id_from("B"));
         assert_eq!(with_alpha(Color32::RED, 42).a(), 42);
+        let mut wide = SpectrumPlotState::new_headless();
+        wide.x_range = (0.0, 8192.0);
+        let (w_lo, w_hi) = roi_bounds_from_view(&wide);
+        assert!(((w_hi - w_lo) - 0.30 * 8192.0).abs() < 1e-9);
 
         drop(std::fs::remove_dir_all(&dir));
     }

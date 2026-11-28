@@ -12,7 +12,7 @@ use super::roi_event::RoiEvent;
 use super::roi_view_state::{Edge, RoiEditDraft, RoiInteraction, RoiViewState};
 
 const GRAB_PX: f32 = 6.0;
-const MIN_ROI_WIDTH: f64 = 1.0;
+const MIN_ROI_WIDTH: f64 = 1e-3;
 
 /// Draw and handle interaction for all ROIs visible in `plot_area`.
 #[allow(clippy::too_many_arguments)]
@@ -293,11 +293,15 @@ fn hit_test_rois(
         let lo_px = x_to_px(roi.roi_bound.0);
         let hi_px = x_to_px(roi.roi_bound.1);
 
-        if (px_x - lo_px).abs() <= GRAB_PX {
-            return Some((roi.tag.clone(), Some(Edge::Lower), roi.movable));
-        }
-        if (px_x - hi_px).abs() <= GRAB_PX {
-            return Some((roi.tag.clone(), Some(Edge::Upper), roi.movable));
+        let dist_lo = (px_x - lo_px).abs();
+        let dist_hi = (px_x - hi_px).abs();
+        if dist_lo <= GRAB_PX || dist_hi <= GRAB_PX {
+            let edge = if dist_lo <= dist_hi {
+                Edge::Lower
+            } else {
+                Edge::Upper
+            };
+            return Some((roi.tag.clone(), Some(edge), roi.movable));
         }
         if interior_hit.is_none() && px_x > lo_px && px_x < hi_px {
             interior_hit = Some((roi.tag.clone(), roi.movable));
@@ -390,6 +394,18 @@ mod tests {
         // Miss
         assert_eq!(hit_test_rois(&reg, &visible_s1, &x_to_px, 50.0), None);
 
+        // Narrow ROI (both edges within GRAB_PX): closer edge wins
+        let mut narrow = HashMap::new();
+        narrow.insert("n".to_string(), make_roi("n", 100.0, 104.0, true, None));
+        assert_eq!(
+            hit_test_rois(&narrow, &|_| true, &x_to_px, 103.5),
+            Some(("n".to_string(), Some(Edge::Upper), true))
+        );
+        assert_eq!(
+            hit_test_rois(&narrow, &|_| true, &x_to_px, 100.5),
+            Some(("n".to_string(), Some(Edge::Lower), true))
+        );
+
         // apply_drag tests
         let mut mgr = RoiManager::default();
         let mut spec = crate::core::NewRoi::new(100.0, 200.0);
@@ -428,11 +444,11 @@ mod tests {
         apply_drag(&mut mgr, &view_reg, 170.0);
         assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (140.0, 270.0));
 
-        // Clamping to MIN_ROI_WIDTH (1.0) on both edges
+        // Clamping to MIN_ROI_WIDTH (1e-3) on both edges
         apply_drag(&mut mgr, &view_lo, 500.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (269.0, 270.0));
+        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (270.0 - MIN_ROI_WIDTH, 270.0));
         apply_drag(&mut mgr, &view_hi, 10.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (269.0, 270.0));
+        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (270.0 - MIN_ROI_WIDTH, 270.0));
     }
 
     fn run_draw_frame(
@@ -803,11 +819,11 @@ mod tests {
         ));
 
         // 8. Non-movable ROI edge hover must NOT highlight either edge
-        let mut locked_spec = crate::core::NewRoi::new(220.0, 260.0);
+        let mut locked_spec = crate::core::NewRoi::new(240.0, 280.0);
         locked_spec.owner_spectrum = Some("s1".to_string());
         locked_spec.movable = false;
         let _locked_tag = mgr.add_roi(locked_spec);
-        for edge_x in [220.0, 260.0] {
+        for edge_x in [240.0, 280.0] {
             let (_, out) = run_draw_frame(
                 &ctx,
                 egui::RawInput {
