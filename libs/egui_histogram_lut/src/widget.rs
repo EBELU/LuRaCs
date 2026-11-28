@@ -127,11 +127,6 @@ impl HistogramLutState {
             if reset_levels {
                 self.levels = (lo, hi);
                 self.view_range = (lo, hi);
-            } else {
-                self.view_range = (
-                    self.view_range.0.min(lo).min(self.levels.0),
-                    self.view_range.1.max(hi).max(self.levels.1),
-                );
             }
         }
         self.histogram = hist;
