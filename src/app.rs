@@ -781,6 +781,15 @@ impl LuRaCsApp {
                 settings_dialog.open = false;
             }
             self.settings_dialog = settings_dialog;
+            let tabbed = self.settings.read_settings().plotting.tabbed_spectrum_view;
+            self.io_manager.importer.tabbed_spectrum_view = tabbed;
+            let desired_mode = if tabbed {
+                crate::gui::PlotMode::Tabbed
+            } else {
+                crate::gui::PlotMode::Combined
+            };
+            self.spectrum_screen
+                .set_mode(desired_mode, &mut self.spectrum_manager);
         }
         let handle = self.run_manager.runtime_handle().clone();
         if let Some(req) = self.bluetooth_window.render(ui, &handle) {
