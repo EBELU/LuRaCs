@@ -252,9 +252,8 @@ pub fn render(
     // --- Log mode ---
     plot.set_y_log(state.log);
 
-    // Match pyqtgraph: log mode floors at log10(y) = -10 (y ≈ 1e-10);
-    // linear mode floors at y = 0.
-    plot.set_y_min_pos(Some(if state.log { -10.0 } else { 0.0 }));
+    // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
+    plot.set_y_min_pos(Some(if state.log { 1e-6 } else { 0.0 }));
     if !state.log {
         plot.set_y_max_pos(Some(1e16));
     }
@@ -703,8 +702,8 @@ fn collect_primary_curves(
         }
 
         let y = match state.bkg_mode {
-            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, state.log, state.bkg_scale),
-            _ => spectrum.get_foreground(state.log, state.cps),
+            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, false, state.bkg_scale),
+            _ => spectrum.get_foreground(false, state.cps),
         };
         let Some(y) = y else { continue };
         let Some(x) = spectrum.x_axis.as_slice() else {
@@ -744,7 +743,7 @@ fn collect_background_curves(
         {
             continue;
         }
-        let Some(y) = scaled_background(spectrum, state.log, state.cps, state.bkg_scale) else {
+        let Some(y) = scaled_background(spectrum, false, state.cps, state.bkg_scale) else {
             continue;
         };
         let Some(x) = spectrum.x_axis.as_slice() else {
@@ -1151,8 +1150,8 @@ fn visible_y_range(
             continue;
         }
         let y = match state.bkg_mode {
-            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, state.log, state.bkg_scale),
-            _ => spectrum.get_foreground(state.log, state.cps),
+            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, false, state.bkg_scale),
+            _ => spectrum.get_foreground(false, state.cps),
         };
         let Some(y) = y else { continue };
         let Some(x) = spectrum.x_axis.as_slice() else {
@@ -1160,7 +1159,7 @@ fn visible_y_range(
         };
 
         for (&xi, &yi) in x.iter().zip(y.iter()) {
-            if xi >= xmin && xi <= xmax && yi.is_finite() {
+            if xi >= xmin && xi <= xmax && yi.is_finite() && (!state.log || yi > 0.0) {
                 any = true;
                 if yi > y_max {
                     y_max = yi;
@@ -1174,7 +1173,7 @@ fn visible_y_range(
     }
 
     if state.log {
-        Some(((y_max - 6.0).max(1.0), y_max + 0.5))
+        Some(((y_max * 1e-5).max(1e-6), (y_max * 3.0).max(1e-3)))
     } else {
         Some((0.0, f64::mul_add(y_max, 1.05, 1.0)))
     }
@@ -1613,6 +1612,38 @@ mod tests {
         let sub = scaled_bkg_sub(&bkg_spec, false, 2.0).unwrap();
         assert!((sub[0] - 6.0).abs() < 1e-12);
         assert!((sub[1] - 12.0).abs() < 1e-12);
+
+        // Log + CPS visible_y_range with sub-1.0 CPS values (must stay positive, lo < y_max < hi)
+        let mut sm_log_cps = SpectrumManager::new(
+            crate::gui::ColorScheme::default(),
+            Path::new("/nonexistent").to_path_buf(),
+            Path::new("/nonexistent"),
+        )
+        .unwrap();
+        let mut low_cps = crate::containers::Spectrum::new(2, "LowCps");
+        low_cps.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from_vec(vec![10.0, 20.0]),
+                channels: 2,
+                total_counts: 30,
+                live_time: 100.0,
+                real_time: Some(100.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        sm_log_cps.spectrum_registry.insert("LowCps".into(), low_cps);
+        let mut ps_log_cps = SpectrumPlotState::new_headless();
+        ps_log_cps.log = true;
+        ps_log_cps.cps = true;
+        ps_log_cps.x_range = (0.0, 2.0);
+        let (lo_lc, hi_lc) = visible_y_range(&ps_log_cps, &sm_log_cps).unwrap();
+        assert!(lo_lc > 0.0 && lo_lc < 0.2 && hi_lc > 0.2);
 
         drop(std::fs::remove_dir_all(&dir));
     }

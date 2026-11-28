@@ -306,18 +306,11 @@ pub fn draw_peak_id_hud(
         } else {
             badge.peak_counts
         };
-        let y_data = if state.log {
-            if raw_y > 0.0 {
-                raw_y.log10()
-            } else {
-                continue;
-            }
-        } else {
-            raw_y
-        };
-
+        if state.log && raw_y <= 0.0 {
+            continue;
+        }
         let px_x = x_to_px(badge.energy_kev);
-        let px_y = y_to_px(y_data);
+        let px_y = y_to_px(raw_y);
         if !px_x.is_finite()
             || !px_y.is_finite()
             || px_x < plot_area.left()
