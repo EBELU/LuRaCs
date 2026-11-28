@@ -1271,7 +1271,8 @@ mod tests {
         let mut wide = SpectrumPlotState::new_headless();
         wide.x_range = (0.0, 8192.0);
         let (w_lo, w_hi) = roi_bounds_from_view(&wide);
-        assert!(((w_hi - w_lo) - 0.30 * 8192.0).abs() < 1e-9);
+        let expected_width = 0.30 * 8192.0;
+        assert!(((w_hi - w_lo) - expected_width).abs() < 1e-9);
 
         drop(std::fs::remove_dir_all(&dir));
     }
