@@ -51,7 +51,12 @@ use crate::theme_manager;
 
 fn render_empty_state(ui: &mut egui::Ui) -> Option<PlotEmptyAction> {
     let mut action = None;
-    ui.centered_and_justified(|ui| {
+    let rect = ui.available_rect_before_wrap();
+    ui.allocate_rect(rect, egui::Sense::hover());
+
+    let card_size = egui::vec2(440.0_f32.min(rect.width()), 120.0_f32.min(rect.height()));
+    let card_rect = egui::Rect::from_center_size(rect.center(), card_size);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
         egui::Frame::group(ui.style())
             .inner_margin(egui::Margin::same(20))
             .show(ui, |ui| {
