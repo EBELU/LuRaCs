@@ -1,0 +1,104 @@
+{
+    "citation_ref": "NDS 59 - 1999",
+    "Nuclide": "Re-188m",
+    "Element": "Rhenium",
+    "Z": "75",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Re-188",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1116.0,
+        6.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.99e+18,
+        1.1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 39.0,
+            "I error (%)": 5.0,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 59.7186,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.2,
+            "I error (%)": 2.0,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 61.141,
+            "Energy error (keV)": -1.0,
+            "I (%)": 32.0,
+            "I error (%)": 4.0,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 63.6,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.6,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 69.3527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.7,
+            "I error (%)": 1.4,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 71.3993,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.0,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 92.5,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.2,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 105.9,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.8,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 156.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.62,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 169.5,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Re-188"
+        }
+    ]
+}

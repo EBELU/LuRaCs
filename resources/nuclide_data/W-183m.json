@@ -1,0 +1,112 @@
+{
+    "citation_ref": "NDS 134, 149 - 2015",
+    "Nuclide": "W-183m",
+    "Element": "Tungsten",
+    "Z": "74",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "W-183",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5.3,
+        0.08
+    ],
+    "Specific activity (Bq/g)": [
+        4.3e+20,
+        6e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.5321,
+            "Energy error (keV)": -1.0,
+            "I (%)": 67.4,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "W"
+        },
+        {
+            "Energy (keV)": 46.4838,
+            "Energy error (keV)": 0.0005,
+            "I (%)": 6.13,
+            "I error (%)": 0.17,
+            "Type": "g",
+            "Origin": "W-183"
+        },
+        {
+            "Energy (keV)": 52.5938,
+            "Energy error (keV)": 0.001,
+            "I (%)": 6.76,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "W-183"
+        },
+        {
+            "Energy (keV)": 57.9823,
+            "Energy error (keV)": -1.0,
+            "I (%)": 35.8,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "W"
+        },
+        {
+            "Energy (keV)": 59.3189,
+            "Energy error (keV)": -1.0,
+            "I (%)": 62.1,
+            "I error (%)": 1.1,
+            "Type": "x-ray",
+            "Origin": "W"
+        },
+        {
+            "Energy (keV)": 67.287,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.6,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "W"
+        },
+        {
+            "Energy (keV)": 69.2707,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.64,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "W"
+        },
+        {
+            "Energy (keV)": 99.0739,
+            "Energy error (keV)": 0.0009,
+            "I (%)": 8.14,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "W-183"
+        },
+        {
+            "Energy (keV)": 102.4809,
+            "Energy error (keV)": 0.0043,
+            "I (%)": 2.4,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "W-183"
+        },
+        {
+            "Energy (keV)": 107.9248,
+            "Energy error (keV)": 0.0019,
+            "I (%)": 18.9,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "W-183"
+        },
+        {
+            "Energy (keV)": 160.5126,
+            "Energy error (keV)": 0.0018,
+            "I (%)": 5.12,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "W-183"
+        }
+    ]
+}

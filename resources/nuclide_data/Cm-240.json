@@ -1,0 +1,120 @@
+{
+    "citation_ref": "NDS 182, 2 - 2022",
+    "Nuclide": "Cm-240",
+    "Element": "Curium",
+    "Z": "96",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Pu-236",
+            99.7
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2330000.0,
+        90000.0
+    ],
+    "Specific activity (Bq/g)": [
+        746000000000000.0,
+        28000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 17.0545,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.02,
+            "I error (%)": 0.28,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 44.63,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0389,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Pu-236"
+        },
+        {
+            "Energy (keV)": 99.525,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000248,
+            "I error (%)": 5e-06,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 102.82,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.004425,
+            "I error (%)": 1.1e-05,
+            "Type": "g",
+            "Origin": "Pu-236"
+        },
+        {
+            "Energy (keV)": 103.734,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000392,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 117.13,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000144,
+            "I error (%)": 4e-06,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 121.0173,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.99e-05,
+            "I error (%)": 1.4e-06,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 158.35,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.004446,
+            "I error (%)": 1.3e-05,
+            "Type": "g",
+            "Origin": "Pu-236"
+        },
+        {
+            "Energy (keV)": 5989.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01396,
+            "I error (%)": 4e-05,
+            "Type": "alpha",
+            "Origin": "Cm-240"
+        },
+        {
+            "Energy (keV)": 6147.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.05184,
+            "I error (%)": 0.00016,
+            "Type": "alpha",
+            "Origin": "Cm-240"
+        },
+        {
+            "Energy (keV)": 6247.7,
+            "Energy error (keV)": 0.5,
+            "I (%)": 28.8,
+            "I error (%)": 0.8,
+            "Type": "alpha",
+            "Origin": "Cm-240"
+        },
+        {
+            "Energy (keV)": 6290.5,
+            "Energy error (keV)": 0.5,
+            "I (%)": 70.9,
+            "I error (%)": 0.8,
+            "Type": "alpha",
+            "Origin": "Cm-240"
+        }
+    ]
+}

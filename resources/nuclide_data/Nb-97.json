@@ -1,0 +1,137 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, NDS 71 - 1999",
+    "Nuclide": "Nb-97",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(B-)",
+            "Mo-97",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Nb-97m",
+            100.0
+        ],
+        [
+            "Zr-97",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        4327.0,
+        43.0
+    ],
+    "Specific activity (Bq/g)": [
+        9.94e+17,
+        1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 178.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.049,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 238.37,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.049,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 549.25,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.049,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 657.94,
+            "Energy error (keV)": 0.09,
+            "I (%)": 98.23,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 719.53,
+            "Energy error (keV)": 0.19,
+            "I (%)": 0.09,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 857.5,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.045,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 909.57,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.039,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1024.53,
+            "Energy error (keV)": 0.3,
+            "I (%)": 1.08,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1117.01,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.086,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1148.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.049,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1268.63,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.147,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1515.59,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.122,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Mo-97"
+        },
+        {
+            "Energy (keV)": 1629.13,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.024,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Mo-97"
+        }
+    ]
+}

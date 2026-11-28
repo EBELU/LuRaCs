@@ -1,0 +1,64 @@
+{
+    "citation_ref": "KRI - 2014",
+    "Nuclide": "Cr-51",
+    "Element": "Chromium",
+    "Z": "24",
+    "Daughters": [
+        [
+            "(EC)",
+            "V-51",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2393630.0,
+        350.0
+    ],
+    "Specific activity (Bq/g)": [
+        3419400000000000.0,
+        490000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.53715,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.56,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 4.9447,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.79,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 4.95224,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.36,
+            "I error (%)": 0.27,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 5.4452,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.69,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 320.0835,
+            "Energy error (keV)": 0.0004,
+            "I (%)": 9.89,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "V-51"
+        }
+    ]
+}

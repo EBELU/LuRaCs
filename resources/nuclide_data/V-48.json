@@ -1,0 +1,152 @@
+{
+    "citation_ref": "NDS 179, 1 - 2021",
+    "Nuclide": "V-48",
+    "Element": "Vanadium",
+    "Z": "23",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Ti-48",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1380150.0,
+        260.0
+    ],
+    "Specific activity (Bq/g)": [
+        6301000000000000.0,
+        1200000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.47905,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.016,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.50491,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.01,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.5109,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.92,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.9471,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.18,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 100.7,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 802.917,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.136,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 928.324,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.7828,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 937.722,
+            "Energy error (keV)": 0.045,
+            "I (%)": 0.00014,
+            "I error (%)": 5e-05,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 944.129,
+            "Energy error (keV)": 0.011,
+            "I (%)": 7.87,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 983.5243,
+            "Energy error (keV)": 0.004,
+            "I (%)": 99.98,
+            "I error (%)": 0.042,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1063.129,
+            "Energy error (keV)": 0.041,
+            "I (%)": 0.005,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1312.104,
+            "Energy error (keV)": 0.008,
+            "I (%)": 98.18,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1437.51,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.12,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 2240.401,
+            "Energy error (keV)": 0.009,
+            "I (%)": 2.333,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 2375.202,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0087,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 2421.003,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0067,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Ti-48"
+        }
+    ]
+}

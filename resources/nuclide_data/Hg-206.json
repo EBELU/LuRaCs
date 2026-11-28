@@ -1,0 +1,109 @@
+{
+    "citation_ref": "ANL - 2011",
+    "Nuclide": "Hg-206",
+    "Element": "Mercury",
+    "Z": "80",
+    "Daughters": [
+        [
+            "(B-)",
+            "Tl-206",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pb-210",
+            1.9e-06
+        ]
+    ],
+    "Half-life (s)": [
+        499.2,
+        4.2
+    ],
+    "Specific activity (Bq/g)": [
+        4.059e+18,
+        3.4e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.84465,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.9,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 70.8325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.3,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 72.8725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.9,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 82.6033,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.32,
+            "I error (%)": 0.25,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 85.1387,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.39,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 265.832,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.012,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Tl-206"
+        },
+        {
+            "Energy (keV)": 304.896,
+            "Energy error (keV)": 0.006,
+            "I (%)": 26.0,
+            "I error (%)": 5.0,
+            "Type": "g",
+            "Origin": "Tl-206"
+        },
+        {
+            "Energy (keV)": 344.52,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.55,
+            "I error (%)": 0.11,
+            "Type": "g",
+            "Origin": "Tl-206"
+        },
+        {
+            "Energy (keV)": 383.59,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.012,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Tl-206"
+        },
+        {
+            "Energy (keV)": 649.42,
+            "Energy error (keV)": 0.05,
+            "I (%)": 2.2,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Tl-206"
+        }
+    ]
+}

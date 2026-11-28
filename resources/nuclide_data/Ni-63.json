@@ -1,0 +1,23 @@
+{
+    "citation_ref": "KRISS - 2005",
+    "Nuclide": "Ni-63",
+    "Element": "Nickel",
+    "Z": "28",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cu-63",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3110000000.0,
+        80000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        2130000000000.0,
+        50000000000.0
+    ],
+    "Emissions": []
+}

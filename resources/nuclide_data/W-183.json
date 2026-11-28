@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS 52 & 65 - 2001",
+    "Nuclide": "W-183",
+    "Element": "Tungsten",
+    "Z": "74",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Hf-179",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "W-183m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        4.10240038e+26,
+        0.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.5601603787928e-06,
+        0.0
+    ],
+    "Emissions": []
+}

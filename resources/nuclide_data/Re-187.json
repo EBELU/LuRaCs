@@ -1,0 +1,28 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Re-187",
+    "Element": "Rhenium",
+    "Z": "75",
+    "Daughters": [
+        [
+            "(B-)",
+            "Os-187",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "W-187",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1.357e+18,
+        4.1e+16
+    ],
+    "Specific activity (Bq/g)": [
+        1645.0,
+        50.0
+    ],
+    "Emissions": []
+}

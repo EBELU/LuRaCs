@@ -1,0 +1,88 @@
+{
+    "citation_ref": "INEEL, KRI - 2014",
+    "Nuclide": "Sc-46",
+    "Element": "Scandium",
+    "Z": "21",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ti-46",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        7239200.0,
+        1400.0
+    ],
+    "Specific activity (Bq/g)": [
+        1253510000000000.0,
+        240000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.47905,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00012,
+            "I error (%)": 3e-05,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.50491,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00155,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.5109,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00306,
+            "I error (%)": 8e-05,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.9471,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000612,
+            "I error (%)": 1.8e-05,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00034,
+            "I error (%)": 4e-06,
+            "Type": "g",
+            "Origin": "Ti-46"
+        },
+        {
+            "Energy (keV)": 889.271,
+            "Energy error (keV)": 0.002,
+            "I (%)": 99.98374,
+            "I error (%)": 0.00025,
+            "Type": "g",
+            "Origin": "Ti-46"
+        },
+        {
+            "Energy (keV)": 1120.537,
+            "Energy error (keV)": 0.003,
+            "I (%)": 99.97,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Ti-46"
+        },
+        {
+            "Energy (keV)": 2009.785,
+            "Energy error (keV)": 0.004,
+            "I (%)": 1.3e-05,
+            "I error (%)": 1e-05,
+            "Type": "g",
+            "Origin": "Ti-46"
+        }
+    ]
+}

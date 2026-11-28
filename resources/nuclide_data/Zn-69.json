@@ -1,0 +1,45 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1999",
+    "Nuclide": "Zn-69",
+    "Element": "Zinc",
+    "Z": "30",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ga-69",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Zn-69m",
+            99.967
+        ]
+    ],
+    "Half-life (s)": [
+        3380.0,
+        50.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.788e+18,
+        2.9e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 318.4,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0012,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Ga-69"
+        },
+        {
+            "Energy (keV)": 871.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00025,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Ga-69"
+        }
+    ]
+}

@@ -1,0 +1,88 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, INEEL - 2005",
+    "Nuclide": "Zn-65",
+    "Element": "Zinc",
+    "Z": "30",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Cu-65",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        21082000.0,
+        8000.0
+    ],
+    "Specific activity (Bq/g)": [
+        304610000000000.0,
+        110000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.9165,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.305,
+            "I error (%)": 0.021,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.02792,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.76,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.04787,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.91,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.9412,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.82,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 344.95,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00254,
+            "I error (%)": 0.00018,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.842,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 770.64,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.00269,
+            "I error (%)": 0.00022,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 1115.539,
+            "Energy error (keV)": 0.002,
+            "I (%)": 50.22,
+            "I error (%)": 0.11,
+            "Type": "g",
+            "Origin": "Cu-65"
+        }
+    ]
+}

@@ -1,0 +1,149 @@
+{
+    "citation_ref": "CNDC - 2026",
+    "Nuclide": "Nb-95m",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Nb-95",
+            96.6
+        ],
+        [
+            "(B-)",
+            "Mo-95",
+            3.4
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        311800.0,
+        2900.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.409e+16,
+        130000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.2843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.51,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 2.42445,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00474,
+            "I error (%)": 0.00018,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 16.5213,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.7,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.6152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 24.3,
+            "I error (%)": 2.2,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 17.3745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0233,
+            "I error (%)": 0.0014,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 17.47954,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0445,
+            "I error (%)": 0.0027,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 18.6697,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.3,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.94,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 19.6576,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0117,
+            "I error (%)": 0.0007,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 19.9817,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0018,
+            "I error (%)": 0.00013,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 204.1161,
+            "Energy error (keV)": 0.0017,
+            "I (%)": 2.36,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Mo-95"
+        },
+        {
+            "Energy (keV)": 235.69,
+            "Energy error (keV)": 0.02,
+            "I (%)": 25.1,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Nb-95"
+        },
+        {
+            "Energy (keV)": 786.1922,
+            "Energy error (keV)": 0.0027,
+            "I (%)": 0.016,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Mo-95"
+        },
+        {
+            "Energy (keV)": 820.622,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.00038,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Mo-95"
+        },
+        {
+            "Energy (keV)": 835.146,
+            "Energy error (keV)": 0.006,
+            "I (%)": 2.5e-05,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Mo-95"
+        }
+    ]
+}

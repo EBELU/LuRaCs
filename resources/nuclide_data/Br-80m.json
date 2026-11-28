@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 105, 223 - 2005",
+    "Nuclide": "Br-80m",
+    "Element": "Bromine",
+    "Z": "35",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Br-80",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        15913.8,
+        2.9
+    ],
+    "Specific activity (Bq/g)": [
+        3.2788e+17,
+        60000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.537,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.4,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Br"
+        },
+        {
+            "Energy (keV)": 11.8778,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.6,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Br"
+        },
+        {
+            "Energy (keV)": 11.9244,
+            "Energy error (keV)": -1.0,
+            "I (%)": 43.7,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Br"
+        },
+        {
+            "Energy (keV)": 13.3241,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.36,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Br"
+        },
+        {
+            "Energy (keV)": 13.4696,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.8,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Br"
+        },
+        {
+            "Energy (keV)": 37.052,
+            "Energy error (keV)": 0.002,
+            "I (%)": 39.1,
+            "I error (%)": 0.8,
+            "Type": "g",
+            "Origin": "Br-80"
+        },
+        {
+            "Energy (keV)": 48.85,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.317,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Br-80"
+        }
+    ]
+}

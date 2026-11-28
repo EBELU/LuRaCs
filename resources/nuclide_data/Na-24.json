@@ -1,0 +1,109 @@
+{
+    "citation_ref": "KRI - 2014",
+    "Nuclide": "Na-24",
+    "Element": "Sodium",
+    "Z": "11",
+    "Daughters": [
+        [
+            "(B-)",
+            "Mg-24",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Na-24m",
+            99.5
+        ]
+    ],
+    "Half-life (s)": [
+        53849.0,
+        7.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.2299e+17,
+        43000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.25361,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.13e-05,
+            "I error (%)": 4e-07,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 1.25361,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.25e-05,
+            "I error (%)": 8e-07,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 1.3022,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.8e-07,
+            "I error (%)": 1.4e-07,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.144,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 996.86,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.00145,
+            "I error (%)": 0.00025,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 1368.63,
+            "Energy error (keV)": 0.005,
+            "I (%)": 99.9934,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 2754.049,
+            "Energy error (keV)": 0.013,
+            "I (%)": 99.862,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 2869.38,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.00025,
+            "I error (%)": 3e-05,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 3866.12,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.066,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Mg-24"
+        },
+        {
+            "Energy (keV)": 4237.84,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.00084,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Mg-24"
+        }
+    ]
+}

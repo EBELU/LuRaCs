@@ -1,0 +1,88 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2006",
+    "Nuclide": "Pb-203",
+    "Element": "Lead",
+    "Z": "82",
+    "Daughters": [
+        [
+            "(EC)",
+            "Tl-203",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        186944.0,
+        36.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.09994e+16,
+        2100000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.84465,
+            "Energy error (keV)": -1.0,
+            "I (%)": 33.2,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 70.8325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 25.61,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 72.8725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 43.24,
+            "I error (%)": 0.25,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 82.6033,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.7,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 85.1387,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.37,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 279.1952,
+            "Energy error (keV)": 0.001,
+            "I (%)": 80.94,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Tl-203"
+        },
+        {
+            "Energy (keV)": 401.32,
+            "Energy error (keV)": 0.003,
+            "I (%)": 3.43,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Tl-203"
+        },
+        {
+            "Energy (keV)": 680.515,
+            "Energy error (keV)": 0.003,
+            "I (%)": 0.754,
+            "I error (%)": 0.018,
+            "Type": "g",
+            "Origin": "Tl-203"
+        }
+    ]
+}

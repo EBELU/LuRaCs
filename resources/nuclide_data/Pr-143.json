@@ -1,0 +1,37 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Pr-143",
+    "Element": "Praseodymium",
+    "Z": "59",
+    "Daughters": [
+        [
+            "(B-)",
+            "Nd-143",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ce-143",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1172400.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        2489700000000000.0,
+        3700000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 742.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 1.2e-06,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Nd-143"
+        }
+    ]
+}

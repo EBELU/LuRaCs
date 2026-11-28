@@ -1,0 +1,36 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "In-115",
+    "Element": "Indium",
+    "Z": "49",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sn-115",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "In-115m",
+            95.0
+        ],
+        [
+            "Cd-115",
+            100.0
+        ],
+        [
+            "Cd-115m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1.39e+22,
+        8e+20
+    ],
+    "Specific activity (Bq/g)": [
+        0.261,
+        0.015
+    ],
+    "Emissions": []
+}

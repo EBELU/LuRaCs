@@ -1,0 +1,136 @@
+{
+    "citation_ref": "NDS 111, 2425 - 2009",
+    "Nuclide": "Ni-65",
+    "Element": "Nickel",
+    "Z": "28",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cu-65",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        9061.9,
+        0.9
+    ],
+    "Specific activity (Bq/g)": [
+        7.0867e+17,
+        70000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.95235,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00021,
+            "I error (%)": 4e-06,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.02792,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00191,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.04787,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00372,
+            "I error (%)": 6e-05,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 8.9412,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000783,
+            "I error (%)": 1.5e-05,
+            "Type": "x-ray",
+            "Origin": "Cu"
+        },
+        {
+            "Energy (keV)": 366.274,
+            "Energy error (keV)": 0.03,
+            "I (%)": 4.81,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 507.87,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.2925,
+            "I error (%)": 0.0048,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 609.44,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.1545,
+            "I error (%)": 0.0041,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 770.64,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.104,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 852.78,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.097,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 954.35,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0035385,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 1115.5458,
+            "Energy error (keV)": 0.004,
+            "I (%)": 15.43,
+            "I error (%)": 0.13,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 1481.812,
+            "Energy error (keV)": 0.03,
+            "I (%)": 23.59,
+            "I error (%)": 0.14,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 1623.41,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.498,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Cu-65"
+        },
+        {
+            "Energy (keV)": 1724.98,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.399,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Cu-65"
+        }
+    ]
+}

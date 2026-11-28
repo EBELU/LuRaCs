@@ -1,0 +1,181 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Sb-122",
+    "Element": "Antimony",
+    "Z": "51",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Sn-122",
+            2.6
+        ],
+        [
+            "(B-)",
+            "Te-122",
+            97.4
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        233300.0,
+        900.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.467e+16,
+        50000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.75,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.17,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 4.1325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.024,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 25.0443,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.54,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 25.2716,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.0,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.088,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.165,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 28.5479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.29,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 29.1316,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.03,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 31.1044,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.048,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.7623,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0055,
+            "I error (%)": 0.0002,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0126,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Sn-122"
+        },
+        {
+            "Energy (keV)": 564.09,
+            "Energy error (keV)": 0.05,
+            "I (%)": 70.55,
+            "I error (%)": 0.35,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 692.79,
+            "Energy error (keV)": 0.05,
+            "I (%)": 3.7,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 793.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.011,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 1095.0,
+            "Energy error (keV)": 7.0,
+            "I (%)": 0.11,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 1140.46,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.74,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Sn-122"
+        },
+        {
+            "Energy (keV)": 1188.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.005,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 1256.91,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.78,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Te-122"
+        },
+        {
+            "Energy (keV)": 1752.8,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.007,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Te-122"
+        }
+    ]
+}

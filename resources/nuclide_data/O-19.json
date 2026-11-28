@@ -1,0 +1,128 @@
+{
+    "citation_ref": "NP A595 - 1999",
+    "Nuclide": "O-19",
+    "Element": "Oxygen",
+    "Z": "8",
+    "Daughters": [
+        [
+            "(B-)",
+            "F-19",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        26.91,
+        0.08
+    ],
+    "Specific activity (Bq/g)": [
+        8.164e+20,
+        2.4e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 109.894,
+            "Energy error (keV)": 0.005,
+            "I (%)": 2.54,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 197.142,
+            "Energy error (keV)": 0.004,
+            "I (%)": 95.9,
+            "I error (%)": 2.1,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 1149.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0005,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 1236.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.017,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 1356.843,
+            "Energy error (keV)": 0.008,
+            "I (%)": 50.4,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 1444.085,
+            "Energy error (keV)": 0.01,
+            "I (%)": 2.64,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 1553.97,
+            "Energy error (keV)": 0.008,
+            "I (%)": 1.39,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 2354.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.00181,
+            "I error (%)": 0.00023,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 2582.52,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0189,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 3710.64,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0011,
+            "I error (%)": 0.00015,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 3797.87,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00133,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 3907.74,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00384,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "F-19"
+        },
+        {
+            "Energy (keV)": 4180.06,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0792,
+            "I error (%)": 0.0017,
+            "Type": "g",
+            "Origin": "F-19"
+        }
+    ]
+}

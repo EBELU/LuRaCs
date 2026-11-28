@@ -1,0 +1,49 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2015",
+    "Nuclide": "Y-90",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(B-)",
+            "Zr-90",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Y-90m",
+            99.9981
+        ],
+        [
+            "Sr-90",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        230550.0,
+        110.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.0117e+16,
+        10000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00638,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Zr-90"
+        },
+        {
+            "Energy (keV)": 2186.254,
+            "Energy error (keV)": 0.01,
+            "I (%)": 1.4e-06,
+            "I error (%)": 3e-07,
+            "Type": "g",
+            "Origin": "Zr-90"
+        }
+    ]
+}

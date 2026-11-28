@@ -1,0 +1,88 @@
+{
+    "citation_ref": "KRI - 2006",
+    "Nuclide": "In-111",
+    "Element": "Indium",
+    "Z": "49",
+    "Daughters": [
+        [
+            "(EC)",
+            "Cd-111",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        242343.0,
+        35.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.55175e+16,
+        2200000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.36,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.78,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 22.9843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 23.65,
+            "I error (%)": 0.18,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 23.1738,
+            "Energy error (keV)": -1.0,
+            "I (%)": 44.47,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 26.1538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.4,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 26.6773,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.26,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 150.81,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0015,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Cd-111"
+        },
+        {
+            "Energy (keV)": 171.28,
+            "Energy error (keV)": 0.03,
+            "I (%)": 90.61,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Cd-111"
+        },
+        {
+            "Energy (keV)": 245.35,
+            "Energy error (keV)": 0.04,
+            "I (%)": 94.12,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Cd-111"
+        }
+    ]
+}

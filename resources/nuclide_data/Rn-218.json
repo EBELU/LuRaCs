@@ -1,0 +1,93 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2007",
+    "Nuclide": "Rn-218",
+    "Element": "Radon",
+    "Z": "86",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Po-214",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "At-218",
+            0.1
+        ]
+    ],
+    "Half-life (s)": [
+        0.036,
+        0.0019
+    ],
+    "Specific activity (Bq/g)": [
+        5.32e+22,
+        2.8e+21
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.935,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0008,
+            "I error (%)": 3e-05,
+            "Type": "x-ray",
+            "Origin": "Po"
+        },
+        {
+            "Energy (keV)": 76.864,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00052,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Po"
+        },
+        {
+            "Energy (keV)": 79.293,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00086,
+            "I error (%)": 6e-05,
+            "Type": "x-ray",
+            "Origin": "Po"
+        },
+        {
+            "Energy (keV)": 89.8087,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000296,
+            "I error (%)": 2.1e-05,
+            "Type": "x-ray",
+            "Origin": "Po"
+        },
+        {
+            "Energy (keV)": 92.6213,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.2e-05,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Po"
+        },
+        {
+            "Energy (keV)": 609.31,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.124,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Po-214"
+        },
+        {
+            "Energy (keV)": 6531.1,
+            "Energy error (keV)": 1.9,
+            "I (%)": 0.127,
+            "I error (%)": 0.007,
+            "Type": "alpha",
+            "Origin": "Rn-218"
+        },
+        {
+            "Energy (keV)": 7129.2,
+            "Energy error (keV)": 1.9,
+            "I (%)": 99.873,
+            "I error (%)": 0.007,
+            "Type": "alpha",
+            "Origin": "Rn-218"
+        }
+    ]
+}

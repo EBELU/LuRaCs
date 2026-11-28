@@ -1,0 +1,85 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Sn-121m",
+    "Element": "Tin",
+    "Z": "50",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Sn-121",
+            77.6
+        ],
+        [
+            "(B-)",
+            "Sb-121",
+            22.4
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1389000000.0,
+        32000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        2480000000000.0,
+        60000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.7,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.7,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 3.89105,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.47,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 26.1111,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.4,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 26.3594,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.2,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 29.7884,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.32,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 30.4466,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.48,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 37.15,
+            "Energy error (keV)": 0.04,
+            "I (%)": 1.89,
+            "I error (%)": 0.17,
+            "Type": "g",
+            "Origin": "Sb-121"
+        }
+    ]
+}

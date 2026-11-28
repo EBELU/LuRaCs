@@ -1,0 +1,104 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "Cu-67",
+    "Element": "Copper",
+    "Z": "29",
+    "Daughters": [
+        [
+            "(B-)",
+            "Zn-67",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        222550.0,
+        180.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.7995e+16,
+        23000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.03485,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.183,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.61587,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.77,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.63896,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.44,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 9.611,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.737,
+            "I error (%)": 0.018,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 91.27,
+            "Energy error (keV)": 0.01,
+            "I (%)": 6.32,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 93.31,
+            "Energy error (keV)": 0.009,
+            "I (%)": 14.76,
+            "I error (%)": 0.23,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 184.579,
+            "Energy error (keV)": 0.01,
+            "I (%)": 44.2,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 208.943,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.1068,
+            "I error (%)": 0.0024,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 300.212,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.729,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 393.521,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.1985,
+            "I error (%)": 0.0048,
+            "Type": "g",
+            "Origin": "Zn-67"
+        }
+    ]
+}

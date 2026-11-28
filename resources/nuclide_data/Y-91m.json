@@ -1,0 +1,72 @@
+{
+    "citation_ref": "NDS 114, 1293 - 2013",
+    "Nuclide": "Y-91m",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Y-91",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2982.6,
+        2.4
+    ],
+    "Specific activity (Bq/g)": [
+        1.5379e+18,
+        1200000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.01735,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.152,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.8829,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.897,
+            "I error (%)": 0.016,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.9585,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.72,
+            "I error (%)": 0.029,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 16.7813,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.432,
+            "I error (%)": 0.009,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 17.0259,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0596,
+            "I error (%)": 0.0025,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 555.58,
+            "Energy error (keV)": 0.05,
+            "I (%)": 95.0,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Y-91"
+        }
+    ]
+}

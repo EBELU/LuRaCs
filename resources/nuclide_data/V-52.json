@@ -1,0 +1,184 @@
+{
+    "citation_ref": "NDS 128, 185 - 2015",
+    "Nuclide": "V-52",
+    "Element": "Vanadium",
+    "Z": "23",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cr-52",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        224.58,
+        0.3
+    ],
+    "Specific activity (Bq/g)": [
+        3.5744e+19,
+        4.8e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.59889,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.6e-06,
+            "I error (%)": 6e-07,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 5.40557,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000544,
+            "I error (%)": 1.5e-05,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 5.41479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.001068,
+            "I error (%)": 2.9e-05,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 5.9669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000217,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 398.152,
+            "Energy error (keV)": 0.037,
+            "I (%)": 0.008,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 647.47,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.024,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 704.64,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0018,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 768.114,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 935.506,
+            "Energy error (keV)": 0.024,
+            "I (%)": 0.061,
+            "I error (%)": 0.0031,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1045.613,
+            "Energy error (keV)": 0.046,
+            "I (%)": 0.01,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1213.004,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1333.651,
+            "Energy error (keV)": 0.032,
+            "I (%)": 0.588,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1434.06,
+            "Energy error (keV)": 0.01,
+            "I (%)": 100.0,
+            "I error (%)": 1.4,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1530.67,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.116,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1727.54,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.007,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1981.099,
+            "Energy error (keV)": 0.041,
+            "I (%)": 0.005,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 2337.8,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0015,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 2964.685,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0005,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3161.55,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.0009,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3771.8,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.001,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Cr-52"
+        }
+    ]
+}

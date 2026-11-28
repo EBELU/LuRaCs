@@ -1,0 +1,72 @@
+{
+    "citation_ref": "ANL - 2006",
+    "Nuclide": "Cm-246",
+    "Element": "Curium",
+    "Z": "96",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Pu-242",
+            99.97385
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        149000000000.0,
+        900000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        11380000000.0,
+        70000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 17.0545,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.95,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 44.545,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.0279,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Pu-242"
+        },
+        {
+            "Energy (keV)": 102.8,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00134,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "Pu-242"
+        },
+        {
+            "Energy (keV)": 5242.5,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.02,
+            "I error (%)": 0.002,
+            "Type": "alpha",
+            "Origin": "Cm-246"
+        },
+        {
+            "Energy (keV)": 5343.7,
+            "Energy error (keV)": 0.9,
+            "I (%)": 20.81,
+            "I error (%)": 0.22,
+            "Type": "alpha",
+            "Origin": "Cm-246"
+        },
+        {
+            "Energy (keV)": 5387.5,
+            "Energy error (keV)": 0.9,
+            "I (%)": 79.17,
+            "I error (%)": 0.22,
+            "Type": "alpha",
+            "Origin": "Cm-246"
+        }
+    ]
+}

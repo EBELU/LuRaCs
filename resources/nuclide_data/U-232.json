@@ -1,0 +1,257 @@
+{
+    "citation_ref": "NPL - 2008",
+    "Nuclide": "U-232",
+    "Element": "Uranium",
+    "Z": "92",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Th-228",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pa-232",
+            99.997
+        ],
+        [
+            "Pu-236",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        2228000000.0,
+        35000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        808000000000.0,
+        13000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 15.311,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.0,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Th"
+        },
+        {
+            "Energy (keV)": 57.752,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.2,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 89.954,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00524,
+            "I error (%)": 0.00011,
+            "Type": "x-ray",
+            "Origin": "Th"
+        },
+        {
+            "Energy (keV)": 93.351,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00847,
+            "I error (%)": 0.00016,
+            "Type": "x-ray",
+            "Origin": "Th"
+        },
+        {
+            "Energy (keV)": 105.554,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00301,
+            "I error (%)": 7e-05,
+            "Type": "x-ray",
+            "Origin": "Th"
+        },
+        {
+            "Energy (keV)": 108.9687,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.001016,
+            "I error (%)": 2.9e-05,
+            "Type": "x-ray",
+            "Origin": "Th"
+        },
+        {
+            "Energy (keV)": 129.065,
+            "Energy error (keV)": 0.003,
+            "I (%)": 0.0686,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 140.999,
+            "Energy error (keV)": 0.02,
+            "I (%)": 3.1e-06,
+            "I error (%)": 1.3e-06,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 191.351,
+            "Energy error (keV)": 0.011,
+            "I (%)": 3.1e-05,
+            "I error (%)": 3e-06,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 209.252,
+            "Energy error (keV)": 0.006,
+            "I (%)": 1.1e-05,
+            "I error (%)": 3e-06,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 270.245,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.00317,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 328.004,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.00283,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 332.371,
+            "Energy error (keV)": 0.006,
+            "I (%)": 4.9e-05,
+            "I error (%)": 3e-06,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 338.32,
+            "Energy error (keV)": 0.005,
+            "I (%)": 3.7e-05,
+            "I error (%)": 1.8e-06,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 478.41,
+            "Energy error (keV)": 0.05,
+            "I (%)": 1.4e-06,
+            "I error (%)": 6e-07,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 503.819,
+            "Energy error (keV)": 0.023,
+            "I (%)": 1.45e-05,
+            "I error (%)": 9e-07,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 546.454,
+            "Energy error (keV)": 0.021,
+            "I (%)": 1e-06,
+            "I error (%)": 6e-07,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 774.05,
+            "Energy error (keV)": 0.09,
+            "I (%)": 4.7e-06,
+            "I error (%)": 8e-07,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 816.62,
+            "Energy error (keV)": 0.07,
+            "I (%)": 8e-07,
+            "I error (%)": 3e-07,
+            "Type": "g",
+            "Origin": "Th-228"
+        },
+        {
+            "Energy (keV)": 4460.86,
+            "Energy error (keV)": 0.09,
+            "I (%)": 3.3e-06,
+            "I error (%)": 9e-07,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 4502.77,
+            "Energy error (keV)": 0.09,
+            "I (%)": 2.14e-05,
+            "I error (%)": 1.6e-06,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 4810.01,
+            "Energy error (keV)": 0.09,
+            "I (%)": 5.4e-05,
+            "I error (%)": 4e-06,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 4931.0,
+            "Energy error (keV)": 0.09,
+            "I (%)": 4.8e-05,
+            "I error (%)": 4e-06,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 4948.59,
+            "Energy error (keV)": 0.09,
+            "I (%)": 5.1e-05,
+            "I error (%)": 6e-06,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 4997.9,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.00622,
+            "I error (%)": 9e-05,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 5136.64,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.325,
+            "I error (%)": 0.006,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 5263.48,
+            "Energy error (keV)": 0.09,
+            "I (%)": 30.6,
+            "I error (%)": 0.6,
+            "Type": "alpha",
+            "Origin": "U-232"
+        },
+        {
+            "Energy (keV)": 5320.24,
+            "Energy error (keV)": 0.09,
+            "I (%)": 69.1,
+            "I error (%)": 0.6,
+            "Type": "alpha",
+            "Origin": "U-232"
+        }
+    ]
+}

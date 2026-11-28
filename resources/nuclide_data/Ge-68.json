@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, PTB - 2011",
+    "Nuclide": "Ge-68",
+    "Element": "Germanium",
+    "Z": "32",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ga-68",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        23410000.0,
+        22000.0
+    ],
+    "Specific activity (Bq/g)": [
+        262220000000000.0,
+        250000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.131,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.49,
+            "I error (%)": 0.024,
+            "Type": "x-ray",
+            "Origin": "Ga"
+        },
+        {
+            "Energy (keV)": 9.22495,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.25,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Ga"
+        },
+        {
+            "Energy (keV)": 9.25184,
+            "Energy error (keV)": -1.0,
+            "I (%)": 25.74,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Ga"
+        },
+        {
+            "Energy (keV)": 10.291,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.65,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Ga"
+        },
+        {
+            "Energy (keV)": 10.3664,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.034,
+            "I error (%)": 0.009,
+            "Type": "x-ray",
+            "Origin": "Ga"
+        }
+    ]
+}

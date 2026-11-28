@@ -1,0 +1,157 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2009",
+    "Nuclide": "Po-209",
+    "Element": "Polonium",
+    "Z": "84",
+    "Daughters": [
+        [
+            "(EC)",
+            "Bi-209",
+            0.454
+        ],
+        [
+            "(alpha)",
+            "Pb-205",
+            99.546
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3630000000.0,
+        410000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        550000000000.0,
+        60000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.20145,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0631,
+            "I error (%)": 0.0013,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 12.56455,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1411,
+            "I error (%)": 0.0024,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0478,
+            "I error (%)": 0.0011,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.8157,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0927,
+            "I error (%)": 0.0016,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0804,
+            "I error (%)": 0.0018,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 77.1088,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1551,
+            "I error (%)": 0.0025,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0275,
+            "I error (%)": 0.0008,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.347,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0531,
+            "I error (%)": 0.0012,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0083,
+            "I error (%)": 0.00026,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 90.0757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0163,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 260.5,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.254,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Pb-205"
+        },
+        {
+            "Energy (keV)": 262.8,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.085,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Pb-205"
+        },
+        {
+            "Energy (keV)": 896.28,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.445,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Bi-209"
+        },
+        {
+            "Energy (keV)": 4622.0,
+            "Energy error (keV)": 5.0,
+            "I (%)": 0.548,
+            "I error (%)": 0.007,
+            "Type": "alpha",
+            "Origin": "Po-209"
+        },
+        {
+            "Energy (keV)": 4883.0,
+            "Energy error (keV)": 2.0,
+            "I (%)": 79.2,
+            "I error (%)": 3.2,
+            "Type": "alpha",
+            "Origin": "Po-209"
+        },
+        {
+            "Energy (keV)": 4885.0,
+            "Energy error (keV)": 2.0,
+            "I (%)": 19.8,
+            "I error (%)": 3.2,
+            "Type": "alpha",
+            "Origin": "Po-209"
+        }
+    ]
+}

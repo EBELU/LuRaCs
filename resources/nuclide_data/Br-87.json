@@ -1,0 +1,2912 @@
+{
+    "citation_ref": "NDS 62 - 1999",
+    "Nuclide": "Br-87",
+    "Element": "Bromine",
+    "Z": "35",
+    "Daughters": [
+        [
+            "(B-)",
+            "Kr-87",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        55.65,
+        0.13
+    ],
+    "Specific activity (Bq/g)": [
+        8.622e+19,
+        2e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 93.54,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.13,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 121.42,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.036,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 175.59,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.052,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 190.3,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.078,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 230.33,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.54,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 263.96,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.2,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 346.06,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.08,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 380.14,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.15,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 389.14,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.031,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 421.74,
+            "Energy error (keV)": 0.1,
+            "I (%)": 3.2,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 447.61,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 454.4,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.031,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 461.52,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.43,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 493.39,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.1,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 529.6,
+            "Energy error (keV)": 0.15,
+            "I (%)": 1.3,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 532.03,
+            "Energy error (keV)": 0.07,
+            "I (%)": 5.4,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 555.72,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.047,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 583.6,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.09,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 600.44,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.09,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 610.46,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.6,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 611.5,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.24,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 614.2,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.05,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 617.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 636.39,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.16,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 651.96,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.1,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 681.22,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.38,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 685.9,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.04,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 692.5,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.031,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 698.59,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.14,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 714.09,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.19,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 719.46,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.06,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 724.57,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.082,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 737.96,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.47,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 798.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.082,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 824.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 831.26,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.3,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 834.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.17,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 853.6,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.05,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 853.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.05,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 860.0,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.02,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 874.3,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.39,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 878.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.028,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 889.9,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.06,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 893.42,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.4,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 896.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.13,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 907.86,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.07,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 920.98,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.52,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 940.8,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.15,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 944.12,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.4,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 952.66,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.74,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 955.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.36,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 963.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.074,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 987.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.048,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 990.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.013,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 998.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.042,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1009.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.048,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1017.7,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1021.26,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.3,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1037.6,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.29,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1041.77,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.076,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1043.3,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.12,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1044.3,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.06,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1060.69,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.089,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1064.75,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.075,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1078.88,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1095.16,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.093,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1099.88,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.099,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1113.05,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.044,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1120.19,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.072,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1126.78,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.085,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1139.7,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.044,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1146.2,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.16,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1146.3,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.15,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1186.27,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.13,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1198.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.06,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1212.6,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1220.7,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.038,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1225.58,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.091,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1255.1,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.11,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1276.4,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.045,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1285.66,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.22,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1291.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.11,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1298.6,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.058,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1311.21,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.16,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1330.43,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.14,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1338.03,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.74,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1344.6,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.21,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1349.19,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.45,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1355.1,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.1,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1356.0,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.07,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1360.59,
+            "Energy error (keV)": 0.2,
+            "I (%)": 3.4,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1366.4,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.062,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1376.08,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1389.77,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.11,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1415.43,
+            "Energy error (keV)": 0.15,
+            "I (%)": 1.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1419.71,
+            "Energy error (keV)": 0.07,
+            "I (%)": 22.0,
+            "I error (%)": 1.5,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1436.2,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.021,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1443.21,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.14,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1449.24,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.1,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1464.95,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.16,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1471.68,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.44,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1476.04,
+            "Energy error (keV)": 0.06,
+            "I (%)": 7.9,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1488.39,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.015,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1493.38,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.34,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1496.8,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.061,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1551.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.061,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1554.58,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.11,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1561.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0053,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1577.6,
+            "Energy error (keV)": 0.07,
+            "I (%)": 6.0,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1602.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.094,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1607.32,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.4,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1640.24,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.18,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1655.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.059,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1659.58,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.21,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1685.58,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1744.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.069,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1759.32,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.12,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1768.07,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.56,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1781.2,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.13,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1796.2,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.14,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1798.31,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.6,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1831.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.2,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1836.8,
+            "Energy error (keV)": 0.17,
+            "I (%)": 1.4,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1840.1,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.38,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1847.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1868.7,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.13,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1881.29,
+            "Energy error (keV)": 0.12,
+            "I (%)": 1.9,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1882.2,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.6,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1899.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.05,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1906.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.076,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1934.67,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.22,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1947.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.084,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1953.6,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.064,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1958.23,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.16,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 1965.58,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.22,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2006.0,
+            "Energy error (keV)": 7.0,
+            "I (%)": 5.3,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2022.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.11,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2035.42,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.077,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2066.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.15,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2071.6,
+            "Energy error (keV)": 0.09,
+            "I (%)": 2.3,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2080.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.086,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2092.84,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.058,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2107.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.13,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2110.23,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2119.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.19,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2122.62,
+            "Energy error (keV)": 0.09,
+            "I (%)": 1.2,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2125.85,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.19,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2138.7,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2143.4,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.25,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2169.3,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.55,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2175.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.088,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2192.46,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.31,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2254.23,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2258.44,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.15,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2299.93,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.31,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2318.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.051,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2339.9,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.12,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2345.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.37,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2369.39,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.56,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2372.38,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.0,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2398.01,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.45,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2411.74,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.13,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2417.76,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.18,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2434.3,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.12,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2446.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2451.88,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.67,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2454.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.3,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2462.82,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.29,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2469.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.059,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2498.58,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.57,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2509.63,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.17,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2519.1,
+            "Energy error (keV)": 0.4,
+            "I (%)": 1.3,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2523.97,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.31,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2536.2,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.07,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2547.12,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.38,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2570.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2575.37,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.58,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2590.03,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.13,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2596.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.099,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2603.2,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.41,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2607.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.081,
+            "I error (%)": 0.015,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2622.77,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.053,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2638.7,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.43,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2639.0,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.12,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2641.67,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.59,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2662.79,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.34,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2688.79,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.033,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2693.94,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.41,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2704.88,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.7,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2709.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.13,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2715.19,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2744.7,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.013,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2754.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.24,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2811.3,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.16,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2820.97,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2828.79,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.2,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2836.0,
+            "Energy error (keV)": 7.0,
+            "I (%)": 1.4,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2853.35,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.089,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2862.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.065,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2869.2,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.24,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2889.8,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2901.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.086,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2907.46,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.4,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2914.6,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.088,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2922.6,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2925.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.033,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2931.64,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.14,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2943.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.077,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2967.05,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.06,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2970.8,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.09,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 2997.21,
+            "Energy error (keV)": 0.07,
+            "I (%)": 2.3,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3003.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.12,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3017.39,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.27,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3026.77,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.3,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3039.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.047,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3048.04,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3066.85,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.13,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3080.72,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.17,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3090.8,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.09,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3091.6,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.23,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3112.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3132.64,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.25,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3142.85,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.16,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3166.81,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.31,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3175.74,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.3,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3225.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.11,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3235.5,
+            "Energy error (keV)": 0.34,
+            "I (%)": 0.13,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3248.45,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.4,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3256.92,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.32,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3275.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.034,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3281.23,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.33,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3294.1,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.04,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3305.9,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.049,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3314.6,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.11,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3317.8,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.058,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3343.7,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.028,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3361.8,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.11,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3364.8,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.068,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3381.0,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.13,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3383.3,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.15,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3395.1,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.063,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3435.07,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.23,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3444.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3458.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.074,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3461.06,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.28,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3498.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.26,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3536.8,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.077,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3541.79,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.44,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3559.5,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.016,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3598.92,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.11,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3611.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3645.97,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.082,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3657.2,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.1,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3683.2,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.057,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3689.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.18,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3693.2,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.067,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3738.2,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.074,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3781.5,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.1,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3794.46,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.74,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3804.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.17,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3809.32,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.76,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3829.0,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.038,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3860.9,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.26,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3874.0,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.085,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3909.7,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.13,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3917.06,
+            "Energy error (keV)": 0.1,
+            "I (%)": 2.0,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3930.2,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.11,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 3970.0,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.059,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4012.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0064,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4027.1,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.092,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4050.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.1,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4055.1,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.011,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4092.8,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.1,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4109.86,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.1,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4136.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.26,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4180.54,
+            "Energy error (keV)": 0.1,
+            "I (%)": 4.0,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4192.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.077,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4204.0,
+            "Energy error (keV)": 1.5,
+            "I (%)": 0.23,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4219.1,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.1,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4223.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.076,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4231.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.13,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4241.66,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.05,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4258.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.027,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4265.0,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.11,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4297.18,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.53,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4311.9,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.064,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4326.83,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.27,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4523.96,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.29,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4533.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.068,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4539.3,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.069,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4548.16,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.12,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4564.1,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.029,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4572.36,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.88,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4581.9,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.11,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4596.4,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.22,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4620.77,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.44,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4644.58,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.82,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4663.4,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.42,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4669.9,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.28,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4710.23,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.39,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4728.1,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.051,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4734.44,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.24,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4752.57,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.32,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4770.43,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.26,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4784.32,
+            "Energy error (keV)": 0.15,
+            "I (%)": 1.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4807.8,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.15,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4824.8,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.14,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4829.8,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.0038,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4836.15,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.22,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4871.9,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.45,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4889.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.082,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4917.6,
+            "Energy error (keV)": 1.1,
+            "I (%)": 0.13,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4925.6,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.18,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4961.54,
+            "Energy error (keV)": 0.15,
+            "I (%)": 2.0,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 4975.9,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.07,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5003.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.054,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5021.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.16,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5033.7,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.046,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5044.5,
+            "Energy error (keV)": 3.0,
+            "I (%)": 0.44,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5049.4,
+            "Energy error (keV)": 2.2,
+            "I (%)": 0.016,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5059.53,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.28,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5076.08,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5088.7,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.088,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5103.39,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.43,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5120.23,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.53,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5135.92,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.16,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5154.9,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.04,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5166.6,
+            "Energy error (keV)": 1.6,
+            "I (%)": 0.016,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5183.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.18,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5195.02,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.53,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5200.84,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.55,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5214.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.21,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5245.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.18,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5281.5,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.011,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5318.4,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.024,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5340.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.14,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5362.5,
+            "Energy error (keV)": 1.2,
+            "I (%)": 0.024,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5369.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.14,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5382.9,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.15,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5395.3,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.024,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5406.16,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.21,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5419.7,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.047,
+            "I error (%)": 0.015,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5424.0,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.029,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5439.7,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.01,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5454.7,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.19,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5473.56,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.38,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5546.5,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.033,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5561.7,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.022,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5588.6,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.015,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5594.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.061,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5606.2,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.049,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5635.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.04,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5648.6,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.006,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5659.7,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.027,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5672.1,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.039,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5685.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.11,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5698.6,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.018,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5714.7,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.011,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5720.0,
+            "Energy error (keV)": 3.0,
+            "I (%)": 0.017,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5793.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.068,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Kr-87"
+        },
+        {
+            "Energy (keV)": 5821.0,
+            "Energy error (keV)": 5.0,
+            "I (%)": 0.009,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-87"
+        }
+    ]
+}

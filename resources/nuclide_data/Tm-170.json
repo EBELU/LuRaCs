@@ -1,0 +1,125 @@
+{
+    "citation_ref": "KRI - 2000",
+    "Nuclide": "Tm-170",
+    "Element": "Thullium",
+    "Z": "69",
+    "Daughters": [
+        [
+            "(EC)",
+            "Er-170",
+            0.147
+        ],
+        [
+            "(B-)",
+            "Yb-170",
+            99.9
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        11040000.0,
+        50000.0
+    ],
+    "Specific activity (Bq/g)": [
+        222400000000000.0,
+        1000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 7.79,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0306,
+            "I error (%)": 0.0019,
+            "Type": "x-ray",
+            "Origin": "Er"
+        },
+        {
+            "Energy (keV)": 8.345,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.22,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 48.2212,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.332,
+            "I error (%)": 0.016,
+            "Type": "x-ray",
+            "Origin": "Er"
+        },
+        {
+            "Energy (keV)": 49.1276,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.059,
+            "I error (%)": 0.0024,
+            "Type": "x-ray",
+            "Origin": "Er"
+        },
+        {
+            "Energy (keV)": 51.3546,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.95,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 52.3895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.67,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 55.8154,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0191,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "Er"
+        },
+        {
+            "Energy (keV)": 57.3037,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.005,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Er"
+        },
+        {
+            "Energy (keV)": 59.434,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.55,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 61.1433,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.144,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 78.59,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0034,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Er-170"
+        },
+        {
+            "Energy (keV)": 84.25474,
+            "Energy error (keV)": 8e-05,
+            "I (%)": 2.48,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Yb-170"
+        }
+    ]
+}

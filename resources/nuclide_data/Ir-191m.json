@@ -1,0 +1,96 @@
+{
+    "citation_ref": "NDS 195, 368 - 2023",
+    "Nuclide": "Ir-191m",
+    "Element": "Iridium",
+    "Z": "77",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Ir-191",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        4.899,
+        0.023
+    ],
+    "Specific activity (Bq/g)": [
+        4.461e+20,
+        2.1e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 10.4823,
+            "Energy error (keV)": -1.0,
+            "I (%)": 43.1,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        },
+        {
+            "Energy (keV)": 41.842,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.005921,
+            "I error (%)": 9e-06,
+            "Type": "g",
+            "Origin": "Ir-191"
+        },
+        {
+            "Energy (keV)": 47.0019,
+            "Energy error (keV)": 0.0038,
+            "I (%)": 0.0025,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Ir-191"
+        },
+        {
+            "Energy (keV)": 63.2873,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.94,
+            "I error (%)": 0.25,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        },
+        {
+            "Energy (keV)": 64.8963,
+            "Energy error (keV)": -1.0,
+            "I (%)": 27.4,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        },
+        {
+            "Energy (keV)": 73.5977,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.18,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        },
+        {
+            "Energy (keV)": 75.8017,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.6,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        },
+        {
+            "Energy (keV)": 82.4241,
+            "Energy error (keV)": 0.0023,
+            "I (%)": 0.031,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ir-191"
+        },
+        {
+            "Energy (keV)": 129.426,
+            "Energy error (keV)": 0.003,
+            "I (%)": 26.66,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Ir-191"
+        }
+    ]
+}

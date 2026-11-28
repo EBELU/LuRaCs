@@ -1,0 +1,120 @@
+{
+    "citation_ref": "NDS 150, 1 - 2018",
+    "Nuclide": "W-188",
+    "Element": "Tungsten",
+    "Z": "74",
+    "Daughters": [
+        [
+            "(B-)",
+            "Re-188",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        6029000.0,
+        10000.0
+    ],
+    "Specific activity (Bq/g)": [
+        368300000000000.0,
+        600000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.84315,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.148,
+            "I error (%)": 0.009,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 59.7186,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.057,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 61.141,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.099,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 63.6048,
+            "Energy error (keV)": 0.0013,
+            "I (%)": 0.112,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 69.3527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0329,
+            "I error (%)": 0.0021,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 71.3993,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0091,
+            "I error (%)": 0.0006,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 85.316,
+            "Energy error (keV)": 0.0018,
+            "I (%)": 0.0025,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 105.83,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0013,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 141.7587,
+            "Energy error (keV)": 0.0019,
+            "I (%)": 0.0067,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 207.8477,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.0099,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 227.0747,
+            "Energy error (keV)": 0.0018,
+            "I (%)": 0.235,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Re-188"
+        },
+        {
+            "Energy (keV)": 290.6794,
+            "Energy error (keV)": 0.0012,
+            "I (%)": 0.416,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Re-188"
+        }
+    ]
+}

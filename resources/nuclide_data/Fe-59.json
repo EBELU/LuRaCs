@@ -1,0 +1,120 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, KRI - 2014",
+    "Nuclide": "Fe-59",
+    "Element": "Iron",
+    "Z": "26",
+    "Daughters": [
+        [
+            "(B-)",
+            "Co-59",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3844300.0,
+        1000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1840390000000000.0,
+        500000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.77335,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000532,
+            "I error (%)": 1.3e-05,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00596,
+            "I error (%)": 0.00011,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01166,
+            "I error (%)": 0.00021,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00242,
+            "I error (%)": 5e-05,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 142.651,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.978,
+            "I error (%)": 0.028,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 192.349,
+            "Energy error (keV)": 0.005,
+            "I (%)": 2.91,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 335.0,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.26,
+            "I error (%)": 0.011,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 382.46,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.0215,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00115,
+            "I error (%)": 5e-05,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 1099.245,
+            "Energy error (keV)": 0.003,
+            "I (%)": 56.51,
+            "I error (%)": 0.31,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 1291.59,
+            "Energy error (keV)": 0.006,
+            "I (%)": 43.23,
+            "I error (%)": 0.33,
+            "Type": "g",
+            "Origin": "Co-59"
+        },
+        {
+            "Energy (keV)": 1481.7,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.059,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Co-59"
+        }
+    ]
+}

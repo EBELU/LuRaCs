@@ -1,0 +1,28 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2022",
+    "Nuclide": "Rb-87",
+    "Element": "Rubidium",
+    "Z": "37",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sr-87",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Kr-87",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1.5668e+18,
+        1300000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        3062.3,
+        2.5
+    ],
+    "Emissions": []
+}

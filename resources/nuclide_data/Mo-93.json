@@ -1,0 +1,77 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2000",
+    "Nuclide": "Mo-93",
+    "Element": "Molybdenum",
+    "Z": "42",
+    "Daughters": [
+        [
+            "(EC)",
+            "Nb-93",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Mo-93m",
+            99.88
+        ]
+    ],
+    "Half-life (s)": [
+        126000000000.0,
+        25000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        36000000000.0,
+        7000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.28,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.6,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.5213,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.0,
+            "I error (%)": 4.0,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.6152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 40.0,
+            "I error (%)": 6.0,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.6697,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.4,
+            "I error (%)": 1.6,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.56,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 30.77,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0005,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Nb-93"
+        }
+    ]
+}

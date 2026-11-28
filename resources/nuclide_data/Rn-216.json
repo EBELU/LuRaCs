@@ -1,0 +1,37 @@
+{
+    "citation_ref": "NDS 168, 117 - 2020",
+    "Nuclide": "Rn-216",
+    "Element": "Radon",
+    "Z": "86",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Po-212",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ra-220",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        4.5e-05,
+        5e-06
+    ],
+    "Specific activity (Bq/g)": [
+        4.29e+25,
+        4.8e+24
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 8050.0,
+            "Energy error (keV)": 10.0,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "Rn-216"
+        }
+    ]
+}

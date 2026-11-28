@@ -1,0 +1,77 @@
+{
+    "citation_ref": "KRI - 2012",
+    "Nuclide": "Ce-141",
+    "Element": "Cerium",
+    "Z": "58",
+    "Daughters": [
+        [
+            "(B-)",
+            "Pr-141",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "La-141",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        2808300.0,
+        1000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1054190000000000.0,
+        360000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 5.5375,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.52,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Pr"
+        },
+        {
+            "Energy (keV)": 35.5506,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.8,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Pr"
+        },
+        {
+            "Energy (keV)": 36.0267,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.76,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Pr"
+        },
+        {
+            "Energy (keV)": 40.8173,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.67,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Pr"
+        },
+        {
+            "Energy (keV)": 41.873,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.682,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Pr"
+        },
+        {
+            "Energy (keV)": 145.4433,
+            "Energy error (keV)": 0.0014,
+            "I (%)": 48.29,
+            "I error (%)": 0.19,
+            "Type": "g",
+            "Origin": "Pr-141"
+        }
+    ]
+}

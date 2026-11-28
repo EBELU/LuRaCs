@@ -1,0 +1,81 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2025",
+    "Nuclide": "Tc-99",
+    "Element": "Technetium",
+    "Z": "43",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ru-99",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Tc-99m",
+            100.0
+        ],
+        [
+            "Mo-99",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        6674000000000.0,
+        38000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        631700000.0,
+        3600000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.71815,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.9e-05,
+            "I error (%)": 6e-06,
+            "Type": "x-ray",
+            "Origin": "Ru"
+        },
+        {
+            "Energy (keV)": 19.1506,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00016,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Ru"
+        },
+        {
+            "Energy (keV)": 19.2794,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00029,
+            "I error (%)": 8e-05,
+            "Type": "x-ray",
+            "Origin": "Ru"
+        },
+        {
+            "Energy (keV)": 21.7078,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.9e-05,
+            "I error (%)": 2.1e-05,
+            "Type": "x-ray",
+            "Origin": "Ru"
+        },
+        {
+            "Energy (keV)": 22.089,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.3e-05,
+            "I error (%)": 4e-06,
+            "Type": "x-ray",
+            "Origin": "Ru"
+        },
+        {
+            "Energy (keV)": 89.52,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.00058,
+            "I error (%)": 0.00015,
+            "Type": "g",
+            "Origin": "Ru-99"
+        }
+    ]
+}

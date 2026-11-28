@@ -1,0 +1,120 @@
+{
+    "citation_ref": "IAEA - 2009",
+    "Nuclide": "Am-244",
+    "Element": "Americium",
+    "Z": "95",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cm-244",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        36360.0,
+        360.0
+    ],
+    "Specific activity (Bq/g)": [
+        4.705e+16,
+        470000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 18.08,
+            "Energy error (keV)": -1.0,
+            "I (%)": 100.0,
+            "I error (%)": 10.0,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 42.965,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.096,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 99.383,
+            "Energy error (keV)": 0.004,
+            "I (%)": 5.0,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 104.59,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.2,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 109.271,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.4,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 123.277,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.29,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 127.4037,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.45,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 153.863,
+            "Energy error (keV)": 0.002,
+            "I (%)": 19.0,
+            "I error (%)": 4.0,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 205.575,
+            "Energy error (keV)": 0.004,
+            "I (%)": 0.35,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 538.402,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.66,
+            "I error (%)": 0.19,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 743.977,
+            "Energy error (keV)": 0.005,
+            "I (%)": 66.0,
+            "I error (%)": 8.0,
+            "Type": "g",
+            "Origin": "Cm-244"
+        },
+        {
+            "Energy (keV)": 897.84,
+            "Energy error (keV)": 0.007,
+            "I (%)": 28.0,
+            "I error (%)": 8.0,
+            "Type": "g",
+            "Origin": "Cm-244"
+        }
+    ]
+}

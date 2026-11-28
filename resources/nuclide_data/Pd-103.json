@@ -1,0 +1,136 @@
+{
+    "citation_ref": "Surrey Univ., UK & ANU, Australia - 2024",
+    "Nuclide": "Pd-103",
+    "Element": "Palladium",
+    "Z": "46",
+    "Daughters": [
+        [
+            "(EC)",
+            "Rh-103",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1468800.0,
+        4300.0
+    ],
+    "Specific activity (Bq/g)": [
+        2759000000000000.0,
+        8000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 20.073,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.36,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 20.215,
+            "Energy error (keV)": -1.0,
+            "I (%)": 42.39,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 22.699,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.606,
+            "I error (%)": 0.017,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 22.725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.021,
+            "I error (%)": 0.033,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 23.171,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.104,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 39.753,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0694,
+            "I error (%)": 0.0019,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 53.283,
+            "Energy error (keV)": 0.006,
+            "I (%)": 6.2e-06,
+            "I error (%)": 4e-07,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 62.41,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.00122,
+            "I error (%)": 4e-05,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 241.875,
+            "Energy error (keV)": 0.01,
+            "I (%)": 8.5e-07,
+            "I error (%)": 8e-08,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 294.962,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.00334,
+            "I error (%)": 0.00011,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 317.72,
+            "Energy error (keV)": 0.05,
+            "I (%)": 1.74e-05,
+            "I error (%)": 1.7e-06,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 357.38,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0267,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 443.809,
+            "Energy error (keV)": 0.01,
+            "I (%)": 1.87e-05,
+            "I error (%)": 1.2e-06,
+            "Type": "g",
+            "Origin": "Rh-103"
+        },
+        {
+            "Energy (keV)": 497.083,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.00475,
+            "I error (%)": 0.00016,
+            "Type": "g",
+            "Origin": "Rh-103"
+        }
+    ]
+}

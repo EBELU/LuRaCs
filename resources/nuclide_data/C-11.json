@@ -1,0 +1,32 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2011",
+    "Nuclide": "C-11",
+    "Element": "Carbon",
+    "Z": "6",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "B-11",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1221.7,
+        1.4
+    ],
+    "Specific activity (Bq/g)": [
+        3.1062e+19,
+        3.5e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 199.5,
+            "I error (%)": 0.026,
+            "Type": "g",
+            "Origin": "B-11"
+        }
+    ]
+}

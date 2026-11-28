@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 125, 201 - 2024",
+    "Nuclide": "Kr-83m",
+    "Element": "Krypton",
+    "Z": "36",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Kr-83",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        6590.0,
+        70.0
+    ],
+    "Specific activity (Bq/g)": [
+        7.63e+17,
+        8000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.6492,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.94,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 9.4057,
+            "Energy error (keV)": 0.0006,
+            "I (%)": 5.5,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Kr-83"
+        },
+        {
+            "Energy (keV)": 12.599,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.7,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 12.65,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.0,
+            "I error (%)": 1.1,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.62,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.3215,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.265,
+            "I error (%)": 0.028,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 32.1518,
+            "Energy error (keV)": 0.0009,
+            "I (%)": 0.062,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Kr-83"
+        }
+    ]
+}

@@ -1,0 +1,80 @@
+{
+    "citation_ref": "ENSDF - 2020",
+    "Nuclide": "Co-61",
+    "Element": "Cobalt",
+    "Z": "27",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ni-61",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5936.0,
+        18.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.1527e+18,
+        3500000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.8764,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1307,
+            "I error (%)": 0.0027,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.46097,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.301,
+            "I error (%)": 0.025,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.47824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.54,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 8.2967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.529,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 67.412,
+            "Energy error (keV)": 0.01,
+            "I (%)": 84.7,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 850.1,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.79,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 917.5,
+            "Energy error (keV)": 0.7,
+            "I (%)": 3.6,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Ni-61"
+        }
+    ]
+}

@@ -1,0 +1,88 @@
+{
+    "citation_ref": "KRI - 2014",
+    "Nuclide": "Au-198",
+    "Element": "Gold",
+    "Z": "79",
+    "Daughters": [
+        [
+            "(B-)",
+            "Hg-198",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        232788.0,
+        26.0
+    ],
+    "Specific activity (Bq/g)": [
+        9056300000000000.0,
+        1000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.4949,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.203,
+            "I error (%)": 0.022,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.807,
+            "I error (%)": 0.015,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.369,
+            "I error (%)": 0.024,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.465,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.136,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 411.80205,
+            "Energy error (keV)": 0.00017,
+            "I (%)": 95.62,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Hg-198"
+        },
+        {
+            "Energy (keV)": 675.8836,
+            "Energy error (keV)": 0.0007,
+            "I (%)": 0.804,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Hg-198"
+        },
+        {
+            "Energy (keV)": 1087.6842,
+            "Energy error (keV)": 0.0007,
+            "I (%)": 0.1591,
+            "I error (%)": 0.0021,
+            "Type": "g",
+            "Origin": "Hg-198"
+        }
+    ]
+}

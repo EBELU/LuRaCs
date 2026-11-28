@@ -1,0 +1,109 @@
+{
+    "citation_ref": "CIEMAT - 2008",
+    "Nuclide": "Xe-135m",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Xe-135",
+            99.996
+        ],
+        [
+            "(B-)",
+            "Cs-135",
+            0.004
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        918.0,
+        1.8
+    ],
+    "Specific activity (Bq/g)": [
+        3.368e+18,
+        7000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.467,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.637,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.9,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.22,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.09,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.494,
+            "I error (%)": 0.014,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 526.57,
+            "Energy error (keV)": 0.005,
+            "I (%)": 80.84,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Xe-135"
+        },
+        {
+            "Energy (keV)": 786.89,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0018,
+            "Type": "g",
+            "Origin": "Cs-135"
+        },
+        {
+            "Energy (keV)": 1133.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00024,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cs-135"
+        },
+        {
+            "Energy (keV)": 1192.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.2e-05,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cs-135"
+        },
+        {
+            "Energy (keV)": 1358.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00016,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cs-135"
+        }
+    ]
+}

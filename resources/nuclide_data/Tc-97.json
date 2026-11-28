@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Tc-97",
+    "Element": "Technetium",
+    "Z": "43",
+    "Daughters": [
+        [
+            "(EC)",
+            "Mo-97",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ru-97",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        13300000000000.0,
+        500000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        324000000.0,
+        12000000.0
+    ],
+    "Emissions": []
+}

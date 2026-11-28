@@ -1,0 +1,221 @@
+{
+    "citation_ref": "IFIN-HH - 2020",
+    "Nuclide": "Mn-52m",
+    "Element": "Manganese",
+    "Z": "25",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Cr-52",
+            98.295
+        ],
+        [
+            "(I.T.)",
+            "Mn-52",
+            1.705
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1266.0,
+        12.0
+    ],
+    "Specific activity (Bq/g)": [
+        6.34e+18,
+        6e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.59889,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0007,
+            "I error (%)": 0.00014,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 0.6635,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000344,
+            "I error (%)": 1.5e-05,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 5.40557,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1212,
+            "I error (%)": 0.0026,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 5.41479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.238,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 5.88772,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00557,
+            "I error (%)": 0.00019,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 5.89881,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0109,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 5.9669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0484,
+            "I error (%)": 0.0011,
+            "Type": "x-ray",
+            "Origin": "Cr"
+        },
+        {
+            "Energy (keV)": 6.513,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00224,
+            "I error (%)": 8e-05,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 377.749,
+            "Energy error (keV)": 0.005,
+            "I (%)": 1.639,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Mn-52"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 193.42,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 704.6,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.029,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 935.52,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.02,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1332.62,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.029,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1434.06,
+            "Energy error (keV)": 0.01,
+            "I (%)": 98.268,
+            "I error (%)": 0.042,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1530.67,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0462,
+            "I error (%)": 0.0021,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 1727.53,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.216,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 2038.0,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0079,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 2337.4,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0069,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 2965.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.00039,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3161.8,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0216,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3381.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0025,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3771.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00177,
+            "I error (%)": 0.00039,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 3951.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.00069,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Cr-52"
+        },
+        {
+            "Energy (keV)": 4815.4,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00246,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Cr-52"
+        }
+    ]
+}

@@ -1,0 +1,141 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2005",
+    "Nuclide": "Y-90m",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Y-90",
+            99.9981
+        ],
+        [
+            "(B-)",
+            "Zr-90",
+            0.0019
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        11480.0,
+        220.0
+    ],
+    "Specific activity (Bq/g)": [
+        4.04e+17,
+        8000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.01735,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.343,
+            "I error (%)": 0.008,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 2.1488,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.15e-08,
+            "I error (%)": 1.9e-09,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 14.8829,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.02,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.9585,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.88,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 15.6906,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.81e-07,
+            "I error (%)": 1.9e-08,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.7749,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.5e-07,
+            "I error (%)": 4e-08,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 16.7813,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.973,
+            "I error (%)": 0.027,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 17.0259,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.134,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 17.7387,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.8e-08,
+            "I error (%)": 9e-09,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.9846,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.29e-08,
+            "I error (%)": 1.4e-09,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 202.53,
+            "Energy error (keV)": 0.03,
+            "I (%)": 97.1,
+            "I error (%)": 1.4,
+            "Type": "g",
+            "Origin": "Y-90"
+        },
+        {
+            "Energy (keV)": 479.51,
+            "Energy error (keV)": 0.07,
+            "I (%)": 90.97,
+            "I error (%)": 0.24,
+            "Type": "g",
+            "Origin": "Y-90"
+        },
+        {
+            "Energy (keV)": 682.04,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.322,
+            "I error (%)": 0.022,
+            "Type": "g",
+            "Origin": "Y-90"
+        },
+        {
+            "Energy (keV)": 2318.958,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Zr-90"
+        }
+    ]
+}

@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 121, 143 - 2014",
+    "Nuclide": "Xe-129m",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Xe-129",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        767200.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        4218000000000000.0,
+        9000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.4669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.6,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 35.3,
+            "I error (%)": 0.9,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 65.3,
+            "I error (%)": 1.6,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.9,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.47,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 39.5774,
+            "Energy error (keV)": 0.0019,
+            "I (%)": 7.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Xe-129"
+        },
+        {
+            "Energy (keV)": 196.563,
+            "Energy error (keV)": 0.03,
+            "I (%)": 4.59,
+            "I error (%)": 0.14,
+            "Type": "g",
+            "Origin": "Xe-129"
+        }
+    ]
+}

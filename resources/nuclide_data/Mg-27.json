@@ -1,0 +1,72 @@
+{
+    "citation_ref": "NP A633 - 1999",
+    "Nuclide": "Mg-27",
+    "Element": "Magnesium",
+    "Z": "12",
+    "Daughters": [
+        [
+            "(B-)",
+            "Al-27",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        567.5,
+        0.7
+    ],
+    "Specific activity (Bq/g)": [
+        2.7243e+19,
+        3.5e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.48629,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.034,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Al"
+        },
+        {
+            "Energy (keV)": 1.48672,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.068,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Al"
+        },
+        {
+            "Energy (keV)": 1.5576,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00062,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Al"
+        },
+        {
+            "Energy (keV)": 170.686,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Al-27"
+        },
+        {
+            "Energy (keV)": 843.76,
+            "Energy error (keV)": 0.03,
+            "I (%)": 71.8,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Al-27"
+        },
+        {
+            "Energy (keV)": 1014.44,
+            "Energy error (keV)": 0.03,
+            "I (%)": 28.0,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Al-27"
+        }
+    ]
+}

@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1999",
+    "Nuclide": "Ne-23",
+    "Element": "Neon",
+    "Z": "10",
+    "Daughters": [
+        [
+            "(B-)",
+            "Na-23",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        37.24,
+        0.12
+    ],
+    "Specific activity (Bq/g)": [
+        4.873e+20,
+        1.6e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 439.9,
+            "Energy error (keV)": 0.1,
+            "I (%)": 33.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Na-23"
+        },
+        {
+            "Energy (keV)": 1636.05,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.99,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Na-23"
+        },
+        {
+            "Energy (keV)": 2076.01,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.1,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Na-23"
+        },
+        {
+            "Energy (keV)": 2542.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.027,
+            "I error (%)": 0.0022,
+            "Type": "g",
+            "Origin": "Na-23"
+        },
+        {
+            "Energy (keV)": 2982.06,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0378,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Na-23"
+        }
+    ]
+}

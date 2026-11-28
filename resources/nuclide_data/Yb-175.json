@@ -1,0 +1,112 @@
+{
+    "citation_ref": "NDS 102, 719 - 2004",
+    "Nuclide": "Yb-175",
+    "Element": "Ytterbium",
+    "Z": "70",
+    "Daughters": [
+        [
+            "(B-)",
+            "Lu-175",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        361580.0,
+        90.0
+    ],
+    "Specific activity (Bq/g)": [
+        6596700000000000.0,
+        1600000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 8.6332,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.14,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Lu"
+        },
+        {
+            "Energy (keV)": 52.9656,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.15,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Lu"
+        },
+        {
+            "Energy (keV)": 54.0704,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.78,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Lu"
+        },
+        {
+            "Energy (keV)": 61.355,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.24,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Lu"
+        },
+        {
+            "Energy (keV)": 63.1233,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.328,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Lu"
+        },
+        {
+            "Energy (keV)": 113.806,
+            "Energy error (keV)": 0.004,
+            "I (%)": 3.87,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Lu-175"
+        },
+        {
+            "Energy (keV)": 137.659,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.235,
+            "I error (%)": 0.016,
+            "Type": "g",
+            "Origin": "Lu-175"
+        },
+        {
+            "Energy (keV)": 144.863,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.672,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Lu-175"
+        },
+        {
+            "Energy (keV)": 251.465,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.172,
+            "I error (%)": 0.025,
+            "Type": "g",
+            "Origin": "Lu-175"
+        },
+        {
+            "Energy (keV)": 282.522,
+            "Energy error (keV)": 0.008,
+            "I (%)": 6.13,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Lu-175"
+        },
+        {
+            "Energy (keV)": 396.328,
+            "Energy error (keV)": 0.007,
+            "I (%)": 13.15,
+            "I error (%)": 0.25,
+            "Type": "g",
+            "Origin": "Lu-175"
+        }
+    ]
+}

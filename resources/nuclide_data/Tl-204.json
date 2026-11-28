@@ -1,0 +1,101 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2003",
+    "Nuclide": "Tl-204",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(EC)",
+            "Hg-204",
+            2.92
+        ],
+        [
+            "(B-)",
+            "Pb-204",
+            97.08
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        119540000.0,
+        470000.0
+    ],
+    "Specific activity (Bq/g)": [
+        17120000000000.0,
+        70000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.784,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.787,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.474,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.812,
+            "I error (%)": 0.034,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0044,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0061,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.273,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.081,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0027,
+            "I error (%)": 0.0002,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00073,
+            "I error (%)": 2e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        }
+    ]
+}

@@ -1,0 +1,28 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "Pd-107",
+    "Element": "Palladium",
+    "Z": "46",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ag-107",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pd-107m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        188400000000000.0,
+        2200000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        20710000.0,
+        240000.0
+    ],
+    "Emissions": []
+}

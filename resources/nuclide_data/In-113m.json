@@ -1,0 +1,72 @@
+{
+    "citation_ref": "INEEL, CEA/LNE-LNHB - 1998",
+    "Nuclide": "In-113m",
+    "Element": "Indium",
+    "Z": "49",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "In-113",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5968.0,
+        14.0
+    ],
+    "Specific activity (Bq/g)": [
+        6.189e+17,
+        1400000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.565,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.2,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 24.0023,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.9,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 24.21,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.9,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 27.3364,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.6,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 27.9093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.7,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 391.698,
+            "Energy error (keV)": 0.003,
+            "I (%)": 64.97,
+            "I error (%)": 0.17,
+            "Type": "g",
+            "Origin": "In-113"
+        }
+    ]
+}

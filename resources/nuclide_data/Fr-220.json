@@ -1,0 +1,33 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Fr-220",
+    "Element": "Francium",
+    "Z": "87",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ra-220",
+            0.35
+        ],
+        [
+            "(alpha)",
+            "At-216",
+            99.65
+        ]
+    ],
+    "Parents": [
+        [
+            "Ac-224",
+            9.1
+        ]
+    ],
+    "Half-life (s)": [
+        27.4,
+        0.3
+    ],
+    "Specific activity (Bq/g)": [
+        6.92e+19,
+        8e+17
+    ],
+    "Emissions": []
+}

@@ -1,0 +1,157 @@
+{
+    "citation_ref": "NDS 62 & 76 - 1999",
+    "Nuclide": "Pt-197m",
+    "Element": "Platinum",
+    "Z": "78",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Pt-197",
+            96.7
+        ],
+        [
+            "(B-)",
+            "Au-197",
+            3.3
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5725.0,
+        11.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.701e+17,
+        700000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.422,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.13,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 11.6,
+            "Energy error (keV)": -1.0,
+            "I (%)": 48.0,
+            "I error (%)": 6.0,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 65.123,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.6,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 66.833,
+            "Energy error (keV)": -1.0,
+            "I (%)": 23.3,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 66.9904,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.24,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 68.8046,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.4,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 75.784,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.9,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 77.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0111,
+            "I error (%)": 0.0022,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 78.0643,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.26,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 78.1445,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.137,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 80.3757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.039,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 130.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.105,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 202.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.034,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 279.01,
+            "Energy error (keV)": 0.05,
+            "I (%)": 2.4,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 346.5,
+            "Energy error (keV)": 0.2,
+            "I (%)": 11.1,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Pt-197"
+        },
+        {
+            "Energy (keV)": 409.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "Au-197"
+        }
+    ]
+}

@@ -1,0 +1,32 @@
+{
+    "citation_ref": "NDS 46 & 70 - 1999",
+    "Nuclide": "Nb-97m",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Nb-97",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        58.7,
+        1.8
+    ],
+    "Specific activity (Bq/g)": [
+        7.33e+19,
+        2.2e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 743.4,
+            "Energy error (keV)": -1.0,
+            "I (%)": 97.9,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Nb-97"
+        }
+    ]
+}

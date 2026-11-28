@@ -1,0 +1,93 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Co-58",
+    "Element": "Cobalt",
+    "Z": "27",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Fe-58",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Co-58m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        6121400.0,
+        2600.0
+    ],
+    "Specific activity (Bq/g)": [
+        1175700000000000.0,
+        500000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.7312,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.609,
+            "I error (%)": 0.018,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 6.39091,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.98,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 6.40391,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.63,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 7.0832,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.23,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 29.88,
+            "I error (%)": 0.32,
+            "Type": "g",
+            "Origin": "Fe-58"
+        },
+        {
+            "Energy (keV)": 810.7602,
+            "Energy error (keV)": 0.002,
+            "I (%)": 99.44,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Fe-58"
+        },
+        {
+            "Energy (keV)": 863.958,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.7,
+            "I error (%)": 0.022,
+            "Type": "g",
+            "Origin": "Fe-58"
+        },
+        {
+            "Energy (keV)": 1674.705,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.528,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Fe-58"
+        }
+    ]
+}

@@ -1,0 +1,104 @@
+{
+    "citation_ref": "INEEL - 2004",
+    "Nuclide": "Sn-113",
+    "Element": "Tin",
+    "Z": "50",
+    "Daughters": [
+        [
+            "(EC)",
+            "In-113",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        9943800.0,
+        2600.0
+    ],
+    "Specific activity (Bq/g)": [
+        371490000000000.0,
+        100000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.53,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.48,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 24.0023,
+            "Energy error (keV)": -1.0,
+            "I (%)": 27.69,
+            "I error (%)": 0.21,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 24.21,
+            "Energy error (keV)": -1.0,
+            "I (%)": 51.9,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 27.3364,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.58,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 27.9093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.77,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 255.134,
+            "Energy error (keV)": 0.01,
+            "I (%)": 2.11,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "In-113"
+        },
+        {
+            "Energy (keV)": 382.9,
+            "Energy error (keV)": 0.08,
+            "I (%)": 6e-05,
+            "I error (%)": 3e-06,
+            "Type": "g",
+            "Origin": "In-113"
+        },
+        {
+            "Energy (keV)": 391.698,
+            "Energy error (keV)": 0.003,
+            "I (%)": 64.97,
+            "I error (%)": 0.17,
+            "Type": "g",
+            "Origin": "In-113"
+        },
+        {
+            "Energy (keV)": 638.03,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.00097,
+            "I error (%)": 4e-05,
+            "Type": "g",
+            "Origin": "In-113"
+        },
+        {
+            "Energy (keV)": 646.83,
+            "Energy error (keV)": 0.01,
+            "I (%)": 4e-06,
+            "I error (%)": 2e-06,
+            "Type": "g",
+            "Origin": "In-113"
+        }
+    ]
+}

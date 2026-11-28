@@ -1,0 +1,157 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Lu-176m",
+    "Element": "Lutetium",
+    "Z": "71",
+    "Daughters": [
+        [
+            "(EC)",
+            "Yb-176",
+            0.095
+        ],
+        [
+            "(B-)",
+            "Hf-176",
+            99.905
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        13086.0,
+        43.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.812e+17,
+        600000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.11,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.0,
+            "I error (%)": 2.0,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 54.612,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.9,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 55.7909,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.0,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 63.292,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.7,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 65.1427,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.43,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 82.1,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.007,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Yb-176"
+        },
+        {
+            "Energy (keV)": 88.36,
+            "Energy error (keV)": 0.02,
+            "I (%)": 8.8,
+            "I error (%)": 0.15,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 201.83,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.00026,
+            "I error (%)": 4e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 936.25,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00022,
+            "I error (%)": 2e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 957.4,
+            "Energy error (keV)": 0.2,
+            "I (%)": 4e-05,
+            "I error (%)": 1e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1061.42,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.00075,
+            "I error (%)": 5e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1138.25,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.00023,
+            "I error (%)": 2e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1159.26,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.00137,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1204.7,
+            "Energy error (keV)": 0.18,
+            "I (%)": 9e-05,
+            "I error (%)": 1e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1226.61,
+            "Energy error (keV)": 0.16,
+            "I (%)": 0.00013,
+            "I error (%)": 1e-05,
+            "Type": "g",
+            "Origin": "Hf-176"
+        },
+        {
+            "Energy (keV)": 1247.62,
+            "Energy error (keV)": 0.09,
+            "I (%)": 2e-05,
+            "I error (%)": 5e-06,
+            "Type": "g",
+            "Origin": "Hf-176"
+        }
+    ]
+}

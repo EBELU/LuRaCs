@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 2",
+    "citation_ref": "Surrey Univ. - 2010",
     "Nuclide": "Po-212",
     "Element": "Polonium",
     "Z": "84",
@@ -14,6 +14,10 @@
         [
             "Bi-212",
             64.07
+        ],
+        [
+            "Rn-216",
+            100.0
         ]
     ],
     "Half-life (s)": [
@@ -29,8 +33,8 @@
             "Energy (keV)": 8785.17,
             "Energy error (keV)": 0.11,
             "I (%)": 100.0,
-            "I error (%)": -1,
-            "Type": "x-ray",
+            "I error (%)": -1.0,
+            "Type": "alpha",
             "Origin": "Po-212"
         }
     ]

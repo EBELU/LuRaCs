@@ -1,0 +1,80 @@
+{
+    "citation_ref": "LBNL - 2004",
+    "Nuclide": "Ti-44",
+    "Element": "Titanium",
+    "Z": "22",
+    "Daughters": [
+        [
+            "(EC)",
+            "Sc-44",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1893000000.0,
+        35000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        5010000000000.0,
+        90000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.408,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.45,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Sc"
+        },
+        {
+            "Energy (keV)": 4.0862,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.76,
+            "I error (%)": 0.18,
+            "Type": "x-ray",
+            "Origin": "Sc"
+        },
+        {
+            "Energy (keV)": 4.0906,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.4,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Sc"
+        },
+        {
+            "Energy (keV)": 4.4735,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.26,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Sc"
+        },
+        {
+            "Energy (keV)": 67.8679,
+            "Energy error (keV)": 0.0014,
+            "I (%)": 93.0,
+            "I error (%)": 1.5,
+            "Type": "g",
+            "Origin": "Sc-44"
+        },
+        {
+            "Energy (keV)": 78.36,
+            "Energy error (keV)": 0.03,
+            "I (%)": 96.4,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "Sc-44"
+        },
+        {
+            "Energy (keV)": 146.22,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.092,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Sc-44"
+        }
+    ]
+}

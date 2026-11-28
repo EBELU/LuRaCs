@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 4",
+    "citation_ref": "CEA/LNE-LNHB - 2007",
     "Nuclide": "Po-218",
     "Element": "Polonium",
     "Z": "84",
@@ -31,11 +31,27 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 836.0,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.0011,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Pb-214"
+        },
+        {
+            "Energy (keV)": 5181.0,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.0011,
+            "I error (%)": 0.0011,
+            "Type": "alpha",
+            "Origin": "Po-218"
+        },
+        {
             "Energy (keV)": 6002.35,
             "Energy error (keV)": 0.09,
             "I (%)": 99.9769,
             "I error (%)": 0.0032,
-            "Type": "x-ray",
+            "Type": "alpha",
             "Origin": "Po-218"
         }
     ]

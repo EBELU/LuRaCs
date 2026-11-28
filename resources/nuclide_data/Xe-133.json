@@ -1,0 +1,121 @@
+{
+    "citation_ref": "CIEMAT - 2007",
+    "Nuclide": "Xe-133",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cs-133",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Xe-133m",
+            100.0
+        ],
+        [
+            "I-133",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        453090.0,
+        320.0
+    ],
+    "Specific activity (Bq/g)": [
+        6926900000000000.0,
+        4900000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.674,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.79,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Cs"
+        },
+        {
+            "Energy (keV)": 30.6254,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.54,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Cs"
+        },
+        {
+            "Energy (keV)": 30.9731,
+            "Energy error (keV)": -1.0,
+            "I (%)": 25.0,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Cs"
+        },
+        {
+            "Energy (keV)": 35.053,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.31,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Cs"
+        },
+        {
+            "Energy (keV)": 35.9003,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.78,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Cs"
+        },
+        {
+            "Energy (keV)": 79.6142,
+            "Energy error (keV)": 0.0012,
+            "I (%)": 0.28,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Cs-133"
+        },
+        {
+            "Energy (keV)": 80.9979,
+            "Energy error (keV)": 0.0011,
+            "I (%)": 37.0,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Cs-133"
+        },
+        {
+            "Energy (keV)": 160.612,
+            "Energy error (keV)": 0.0016,
+            "I (%)": 0.068,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Cs-133"
+        },
+        {
+            "Energy (keV)": 223.2368,
+            "Energy error (keV)": 0.0013,
+            "I (%)": 0.00017,
+            "I error (%)": 6e-05,
+            "Type": "g",
+            "Origin": "Cs-133"
+        },
+        {
+            "Energy (keV)": 302.8508,
+            "Energy error (keV)": 0.0005,
+            "I (%)": 0.0058,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Cs-133"
+        },
+        {
+            "Energy (keV)": 383.8485,
+            "Energy error (keV)": 0.0012,
+            "I (%)": 0.0028,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Cs-133"
+        }
+    ]
+}

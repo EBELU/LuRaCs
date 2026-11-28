@@ -1,0 +1,61 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Sc-47",
+    "Element": "Scandium",
+    "Z": "21",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ti-47",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ca-47",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        289310.0,
+        80.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.0698e+16,
+        8000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.50491,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0256,
+            "I error (%)": 0.0009,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.5109,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0505,
+            "I error (%)": 0.0016,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.9471,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0101,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 159.373,
+            "Energy error (keV)": 0.012,
+            "I (%)": 68.1,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Ti-47"
+        }
+    ]
+}

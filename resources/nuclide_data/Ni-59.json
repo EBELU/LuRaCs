@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CIEMAT - 2010",
+    "Nuclide": "Ni-59",
+    "Element": "Nickel",
+    "Z": "28",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Co-59",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2400000000000.0,
+        160000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        2950000000.0,
+        190000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.8022,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.98,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.24,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.02,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.15,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.2e-05,
+            "I error (%)": 2.4e-05,
+            "Type": "g",
+            "Origin": "Co-59"
+        }
+    ]
+}

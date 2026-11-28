@@ -1,0 +1,104 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2012",
+    "Nuclide": "Au-195",
+    "Element": "Gold",
+    "Z": "79",
+    "Daughters": [
+        [
+            "(EC)",
+            "Pt-195",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        15960000.0,
+        120000.0
+    ],
+    "Specific activity (Bq/g)": [
+        134100000000000.0,
+        1000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 10.815,
+            "Energy error (keV)": -1.0,
+            "I (%)": 53.1,
+            "I error (%)": 2.4,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 30.895,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.8,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Pt-195"
+        },
+        {
+            "Energy (keV)": 65.123,
+            "Energy error (keV)": -1.0,
+            "I (%)": 27.4,
+            "I error (%)": 1.7,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 66.833,
+            "Energy error (keV)": -1.0,
+            "I (%)": 46.9,
+            "I error (%)": 2.9,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 75.784,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.8,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 78.0643,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.51,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 98.882,
+            "Energy error (keV)": 0.004,
+            "I (%)": 11.21,
+            "I error (%)": 0.15,
+            "Type": "g",
+            "Origin": "Pt-195"
+        },
+        {
+            "Energy (keV)": 129.777,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.854,
+            "I error (%)": 0.029,
+            "Type": "g",
+            "Origin": "Pt-195"
+        },
+        {
+            "Energy (keV)": 199.526,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.0093,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Pt-195"
+        },
+        {
+            "Energy (keV)": 211.398,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0121,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Pt-195"
+        }
+    ]
+}

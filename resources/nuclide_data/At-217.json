@@ -1,0 +1,154 @@
+{
+    "citation_ref": "CNDC - 2009",
+    "Nuclide": "At-217",
+    "Element": "Astatine",
+    "Z": "85",
+    "Daughters": [
+        [
+            "(B-)",
+            "Rn-217",
+            0.0067
+        ],
+        [
+            "(alpha)",
+            "Bi-213",
+            99.9933
+        ]
+    ],
+    "Parents": [
+        [
+            "Fr-221",
+            99.9952
+        ]
+    ],
+    "Half-life (s)": [
+        0.0323,
+        0.0004
+    ],
+    "Specific activity (Bq/g)": [
+        5.96e+22,
+        7e+20
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.5645,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00497,
+            "I error (%)": 0.00023,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 74.8157,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00351,
+            "I error (%)": 0.0002,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 77.1088,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0059,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 87.347,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00201,
+            "I error (%)": 0.00011,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 90.0757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00062,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 257.88,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0287,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Bi-213"
+        },
+        {
+            "Energy (keV)": 335.33,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0062,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Bi-213"
+        },
+        {
+            "Energy (keV)": 455.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.002,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Bi-213"
+        },
+        {
+            "Energy (keV)": 593.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0115,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Bi-213"
+        },
+        {
+            "Energy (keV)": 758.9,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0049,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Bi-213"
+        },
+        {
+            "Energy (keV)": 6037.0,
+            "Energy error (keV)": 3.0,
+            "I (%)": 0.002,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "At-217"
+        },
+        {
+            "Energy (keV)": 6322.0,
+            "Energy error (keV)": 1.6,
+            "I (%)": 0.0049,
+            "I error (%)": 0.0004,
+            "Type": "alpha",
+            "Origin": "At-217"
+        },
+        {
+            "Energy (keV)": 6484.7,
+            "Energy error (keV)": 1.6,
+            "I (%)": 0.0167,
+            "I error (%)": 0.0008,
+            "Type": "alpha",
+            "Origin": "At-217"
+        },
+        {
+            "Energy (keV)": 6813.8,
+            "Energy error (keV)": 1.6,
+            "I (%)": 0.0384,
+            "I error (%)": 0.0015,
+            "Type": "alpha",
+            "Origin": "At-217"
+        },
+        {
+            "Energy (keV)": 7066.9,
+            "Energy error (keV)": 1.6,
+            "I (%)": 99.932,
+            "I error (%)": 0.003,
+            "Type": "alpha",
+            "Origin": "At-217"
+        }
+    ]
+}

@@ -1,0 +1,32 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "N-13",
+    "Element": "Nitrogen",
+    "Z": "7",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "C-13",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        597.53,
+        0.22
+    ],
+    "Specific activity (Bq/g)": [
+        5.3737e+19,
+        2e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 199.606,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "C-13"
+        }
+    ]
+}

@@ -1,0 +1,120 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2007",
+    "Nuclide": "Cf-252",
+    "Element": "Californium",
+    "Z": "98",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Cm-248",
+            96.914
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        83530000.0,
+        80000.0
+    ],
+    "Specific activity (Bq/g)": [
+        19830000000000.0,
+        19000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 17.9765,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.07,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 43.399,
+            "Energy error (keV)": 0.025,
+            "I (%)": 0.0152,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Cm-248"
+        },
+        {
+            "Energy (keV)": 100.2,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0119,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Cm-248"
+        },
+        {
+            "Energy (keV)": 104.59,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.57e-05,
+            "I error (%)": 7e-07,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 109.271,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.02e-05,
+            "I error (%)": 1.1e-06,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 123.277,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.51e-05,
+            "I error (%)": 5e-07,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 127.4037,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.3e-06,
+            "I error (%)": 1.9e-07,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 154.5,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.00051,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Cm-248"
+        },
+        {
+            "Energy (keV)": 5826.3,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0019,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "Cf-252"
+        },
+        {
+            "Energy (keV)": 5976.6,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.23,
+            "I error (%)": 0.04,
+            "Type": "alpha",
+            "Origin": "Cf-252"
+        },
+        {
+            "Energy (keV)": 6075.64,
+            "Energy error (keV)": 0.11,
+            "I (%)": 15.1,
+            "I error (%)": 0.3,
+            "Type": "alpha",
+            "Origin": "Cf-252"
+        },
+        {
+            "Energy (keV)": 6118.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 81.7,
+            "I error (%)": 0.3,
+            "Type": "alpha",
+            "Origin": "Cf-252"
+        }
+    ]
+}

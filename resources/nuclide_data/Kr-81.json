@@ -1,0 +1,36 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Kr-81",
+    "Element": "Krypton",
+    "Z": "36",
+    "Daughters": [
+        [
+            "(EC)",
+            "Br-81",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Rb-81",
+            100.0
+        ],
+        [
+            "Rb-81m",
+            3.8
+        ],
+        [
+            "Kr-81m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        6700000000000.0,
+        700000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        770000000.0,
+        80000000.0
+    ],
+    "Emissions": []
+}

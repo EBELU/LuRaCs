@@ -1,0 +1,56 @@
+{
+    "citation_ref": "KRI - 2012",
+    "Nuclide": "Ar-37",
+    "Element": "Argon",
+    "Z": "18",
+    "Daughters": [
+        [
+            "(EC)",
+            "Cl-37",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3024900.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        3729700000000000.0,
+        2100000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.2257,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.2,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Cl"
+        },
+        {
+            "Energy (keV)": 2.6208,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.76,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Cl"
+        },
+        {
+            "Energy (keV)": 2.62241,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.46,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Cl"
+        },
+        {
+            "Energy (keV)": 2.8156,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.71,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Cl"
+        }
+    ]
+}

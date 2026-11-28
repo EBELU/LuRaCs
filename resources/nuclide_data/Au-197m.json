@@ -1,0 +1,104 @@
+{
+    "citation_ref": "NDS 104, 283 - 2002",
+    "Nuclide": "Au-197m",
+    "Element": "Gold",
+    "Z": "79",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Au-197",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        7.73,
+        0.06
+    ],
+    "Specific activity (Bq/g)": [
+        2.741e+20,
+        2.1e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.14985,
+            "Energy error (keV)": -1.0,
+            "I (%)": 32.7,
+            "I error (%)": 1.3,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 66.9904,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.87,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 68.8046,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.7,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 77.351,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.3,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 78.0163,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.94,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 80.3757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.14,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 130.15,
+            "Energy error (keV)": 0.09,
+            "I (%)": 3.12,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 201.65,
+            "Energy error (keV)": 0.05,
+            "I (%)": 1.13,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 279.0,
+            "Energy error (keV)": 0.05,
+            "I (%)": 70.9,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 409.15,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.106,
+            "I error (%)": 0.043,
+            "Type": "g",
+            "Origin": "Au-197"
+        }
+    ]
+}

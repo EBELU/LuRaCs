@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 4",
+    "citation_ref": "CEA/LNE-LNHB - 2007",
     "Nuclide": "Po-214",
     "Element": "Polonium",
     "Z": "84",
@@ -30,11 +30,83 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 12.205,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.47e-05,
+            "I error (%)": 1.3e-06,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.46e-05,
+            "I error (%)": 1.5e-06,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.14e-05,
+            "I error (%)": 2.5e-06,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.41e-05,
+            "I error (%)": 9e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.27e-06,
+            "I error (%)": 2.7e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 298.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 5.2e-05,
+            "I error (%)": 1.8e-05,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 799.7,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0104,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 6610.1,
+            "Energy error (keV)": 1.0,
+            "I (%)": 5.8e-05,
+            "I error (%)": 2e-06,
+            "Type": "alpha",
+            "Origin": "Po-214"
+        },
+        {
+            "Energy (keV)": 6902.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0105,
+            "I error (%)": 0.0007,
+            "Type": "alpha",
+            "Origin": "Po-214"
+        },
+        {
             "Energy (keV)": 7686.82,
             "Energy error (keV)": 0.06,
             "I (%)": 99.9895,
             "I error (%)": 0.0007,
-            "Type": "x-ray",
+            "Type": "alpha",
             "Origin": "Po-214"
         }
     ]

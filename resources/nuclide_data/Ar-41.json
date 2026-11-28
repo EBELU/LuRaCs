@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2010",
+    "Nuclide": "Ar-41",
+    "Element": "Argon",
+    "Z": "18",
+    "Daughters": [
+        [
+            "(B-)",
+            "K-41",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        6576.5,
+        2.2
+    ],
+    "Specific activity (Bq/g)": [
+        1.5481e+18,
+        500000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.3111,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00027,
+            "I error (%)": 9e-06,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 3.3138,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000533,
+            "I error (%)": 1.7e-05,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 3.5962,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.8e-05,
+            "I error (%)": 4e-06,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 1293.64,
+            "Energy error (keV)": 0.04,
+            "I (%)": 99.157,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "K-41"
+        },
+        {
+            "Energy (keV)": 1677.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0515,
+            "I error (%)": 0.0049,
+            "Type": "g",
+            "Origin": "K-41"
+        }
+    ]
+}

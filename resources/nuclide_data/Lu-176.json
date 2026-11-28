@@ -1,5 +1,5 @@
 {
-    "citation_ref": "Chemlin",
+    "citation_ref": "CEA/LNE-LNHB - 1998",
     "Nuclide": "Lu-176",
     "Element": "Lutetium",
     "Z": "71",
@@ -10,46 +10,85 @@
             100.0
         ]
     ],
-    "Parents": [
-    ],
+    "Parents": [],
     "Half-life (s)": [
-        1.1857536e+18,
-        0.0
+        1.196e+18,
+        9000000000000000.0
     ],
     "Specific activity (Bq/g)": [
-        2000.8322733061,
-        0.0
+        1983.0,
+        16.0
     ],
     "Emissions": [
         {
-            "Energy (keV)": 88.34,
-            "Energy error (keV)": 0.03,
+            "Energy (keV)": 9.11,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.0,
+            "I error (%)": 4.0,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 54.612,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.4,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 55.7909,
+            "Energy error (keV)": -1.0,
+            "I (%)": 16.4,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 63.292,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.5,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 65.1427,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.4,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 88.36,
+            "Energy error (keV)": 0.02,
             "I (%)": 14.5,
-            "I error (%)": 0.6,
+            "I error (%)": 0.2,
             "Type": "g",
             "Origin": "Hf-176"
         },
         {
             "Energy (keV)": 201.83,
-            "Energy error (keV)": 0.03,
+            "Energy error (keV)": 0.08,
             "I (%)": 78.0,
-            "I error (%)": 0.25,
+            "I error (%)": 0.4,
             "Type": "g",
             "Origin": "Hf-176"
         },
         {
-            "Energy (keV)": 306.78,
-            "Energy error (keV)": 0.04,
-            "I (%)": 93.6,
-            "I error (%)": -1,
+            "Energy (keV)": 306.82,
+            "Energy error (keV)": 0.08,
+            "I (%)": 93.0,
+            "I error (%)": 0.3,
             "Type": "g",
             "Origin": "Hf-176"
         },
         {
-            "Energy (keV)": 400.99,
-            "Energy error (keV)": 0.04,
-            "I (%)": 0.37,
-            "I error (%)": 0.04,
+            "Energy (keV)": 401.0,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.4,
+            "I error (%)": 0.1,
             "Type": "g",
             "Origin": "Hf-176"
         }

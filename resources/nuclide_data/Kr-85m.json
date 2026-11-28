@@ -1,0 +1,157 @@
+{
+    "citation_ref": "NDS 30 & 62 - 2008",
+    "Nuclide": "Kr-85m",
+    "Element": "Krypton",
+    "Z": "36",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Kr-85",
+            21.4
+        ],
+        [
+            "(B-)",
+            "Rb-85",
+            78.6
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        16128.0,
+        29.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.045e+17,
+        500000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.645,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 12.599,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.16,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 12.65,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.25,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 13.3359,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.645,
+            "I error (%)": 0.024,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3955,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.24,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 14.152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.536,
+            "I error (%)": 0.022,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.3215,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.054,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.9994,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.268,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 15.1953,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.029,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 129.81,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.3,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 151.195,
+            "Energy error (keV)": 0.006,
+            "I (%)": 75.0,
+            "I error (%)": 4.0,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 281.01,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0004,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 304.87,
+            "Energy error (keV)": 0.02,
+            "I (%)": 14.0,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Kr-85"
+        },
+        {
+            "Energy (keV)": 451.0,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.011,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 580.6,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0004,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 731.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.007,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Rb-85"
+        }
+    ]
+}

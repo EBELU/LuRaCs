@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Os-186",
+    "Element": "Osmium",
+    "Z": "76",
+    "Daughters": [
+        [
+            "(alpha)",
+            "W-182",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Re-186",
+            92.47
+        ]
+    ],
+    "Half-life (s)": [
+        6.3e+22,
+        3.5e+22
+    ],
+    "Specific activity (Bq/g)": [
+        0.036,
+        0.02
+    ],
+    "Emissions": []
+}

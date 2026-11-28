@@ -1,0 +1,23 @@
+{
+    "citation_ref": "KRI, CEA/LNE-LNHB - 2012",
+    "Nuclide": "S-35",
+    "Element": "Sulfur",
+    "Z": "16",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cl-35",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        7538000.0,
+        13000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1582100000000000.0,
+        2700000000000.0
+    ],
+    "Emissions": []
+}

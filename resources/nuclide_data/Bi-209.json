@@ -1,0 +1,32 @@
+{
+    "citation_ref": "ENSDF - 2004",
+    "Nuclide": "Bi-209",
+    "Element": "Bismuth",
+    "Z": "83",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Tl-205",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Po-209",
+            0.454
+        ],
+        [
+            "Pb-209",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        6e+26,
+        6e+25
+    ],
+    "Specific activity (Bq/g)": [
+        3.33e-06,
+        3.5e-07
+    ],
+    "Emissions": []
+}

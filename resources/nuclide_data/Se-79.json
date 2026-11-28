@@ -1,0 +1,23 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "Se-79",
+    "Element": "Selenium",
+    "Z": "34",
+    "Daughters": [
+        [
+            "(B-)",
+            "Br-79",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        10540000000000.0,
+        250000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        501000000.0,
+        12000000.0
+    ],
+    "Emissions": []
+}

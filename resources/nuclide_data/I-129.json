@@ -1,0 +1,81 @@
+{
+    "citation_ref": "KRI - 2003",
+    "Nuclide": "I-129",
+    "Element": "Iodine",
+    "Z": "53",
+    "Daughters": [
+        [
+            "(B-)",
+            "Xe-129",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Te-129",
+            100.0
+        ],
+        [
+            "Te-129m",
+            36.0
+        ]
+    ],
+    "Half-life (s)": [
+        508000000000000.0,
+        22000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        6370000.0,
+        280000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.5,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.9,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.1,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 37.2,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.3,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.3,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 39.578,
+            "Energy error (keV)": 0.004,
+            "I (%)": 7.42,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Xe-129"
+        }
+    ]
+}

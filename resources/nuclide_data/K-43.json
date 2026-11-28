@@ -1,0 +1,104 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "K-43",
+    "Element": "Potassium",
+    "Z": "19",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ca-43",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        79920.0,
+        360.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.215e+17,
+        500000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 220.608,
+            "Energy error (keV)": 0.018,
+            "I (%)": 4.1,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 372.763,
+            "Energy error (keV)": 0.015,
+            "I (%)": 87.3,
+            "I error (%)": 0.7,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 396.87,
+            "Energy error (keV)": 0.02,
+            "I (%)": 11.5,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 404.3,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.11,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 593.4,
+            "Energy error (keV)": 0.08,
+            "I (%)": 11.1,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 617.494,
+            "Energy error (keV)": 0.025,
+            "I (%)": 80.5,
+            "I error (%)": 1.5,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 801.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.147,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 990.25,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.33,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 1021.79,
+            "Energy error (keV)": 0.18,
+            "I (%)": 1.88,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Ca-43"
+        },
+        {
+            "Energy (keV)": 1394.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Ca-43"
+        }
+    ]
+}

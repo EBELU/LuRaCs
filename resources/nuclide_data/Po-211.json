@@ -1,0 +1,125 @@
+{
+    "citation_ref": "IFIN-HH - 2009",
+    "Nuclide": "Po-211",
+    "Element": "Polonium",
+    "Z": "84",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Pb-207",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "At-211",
+            58.22
+        ],
+        [
+            "Po-211m",
+            0.016
+        ],
+        [
+            "Bi-211",
+            0.276
+        ]
+    ],
+    "Half-life (s)": [
+        0.516,
+        0.003
+    ],
+    "Specific activity (Bq/g)": [
+        3.834e+21,
+        2.2e+19
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.20145,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0074,
+            "I error (%)": 0.00016,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00535,
+            "I error (%)": 0.00014,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.009,
+            "I error (%)": 0.00024,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00308,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00093,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 328.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0032,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 569.65,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.534,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 897.8,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.507,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 6568.4,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.523,
+            "I error (%)": 0.009,
+            "Type": "alpha",
+            "Origin": "Po-211"
+        },
+        {
+            "Energy (keV)": 6891.2,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.541,
+            "I error (%)": 0.017,
+            "Type": "alpha",
+            "Origin": "Po-211"
+        },
+        {
+            "Energy (keV)": 7450.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 98.936,
+            "I error (%)": 0.019,
+            "Type": "alpha",
+            "Origin": "Po-211"
+        }
+    ]
+}

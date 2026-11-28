@@ -1,0 +1,88 @@
+{
+    "citation_ref": "NDS 108, 2173 - 2006",
+    "Nuclide": "I-137",
+    "Element": "Iodine",
+    "Z": "53",
+    "Daughters": [
+        [
+            "(B-)",
+            "Xe-137",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        24.5,
+        0.2
+    ],
+    "Specific activity (Bq/g)": [
+        1.244e+20,
+        1e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4199.0,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.006,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4298.2,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.011,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4379.63,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.036,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4420.6,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.005,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4489.3,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4609.22,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0093,
+            "I error (%)": 0.0012,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4750.2,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.0042,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Xe-137"
+        },
+        {
+            "Energy (keV)": 4880.41,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.014,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Xe-137"
+        }
+    ]
+}

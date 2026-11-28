@@ -1,0 +1,23 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2012",
+    "Nuclide": "Ca-45",
+    "Element": "Calcium",
+    "Z": "20",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sc-45",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        14052000.0,
+        10000.0
+    ],
+    "Specific activity (Bq/g)": [
+        660120000000000.0,
+        450000000000.0
+    ],
+    "Emissions": []
+}

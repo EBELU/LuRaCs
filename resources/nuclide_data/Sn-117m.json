@@ -1,0 +1,88 @@
+{
+    "citation_ref": "ENSDF - 2009",
+    "Nuclide": "Sn-117m",
+    "Element": "Tin",
+    "Z": "50",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Sn-117",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1209600.0,
+        4300.0
+    ],
+    "Specific activity (Bq/g)": [
+        2950000000000000.0,
+        11000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.70865,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.34,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 25.0443,
+            "Energy error (keV)": -1.0,
+            "I (%)": 19.0,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 25.2716,
+            "Energy error (keV)": -1.0,
+            "I (%)": 35.5,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 28.5479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.05,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 29.1316,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.98,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 156.018,
+            "Energy error (keV)": 0.042,
+            "I (%)": 2.113,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Sn-117"
+        },
+        {
+            "Energy (keV)": 158.562,
+            "Energy error (keV)": 0.012,
+            "I (%)": 86.4,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Sn-117"
+        },
+        {
+            "Energy (keV)": 314.58,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.000423,
+            "I error (%)": 1e-05,
+            "Type": "g",
+            "Origin": "Sn-117"
+        }
+    ]
+}

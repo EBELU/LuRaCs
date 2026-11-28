@@ -1,0 +1,136 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, KRI - 2011",
+    "Nuclide": "Ga-67",
+    "Element": "Gallium",
+    "Z": "31",
+    "Daughters": [
+        [
+            "(EC)",
+            "Zn-67",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        281776.0,
+        43.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.21104e+16,
+        3400000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.03485,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.75,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.61587,
+            "Energy error (keV)": -1.0,
+            "I (%)": 17.0,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.63896,
+            "Energy error (keV)": -1.0,
+            "I (%)": 33.0,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 9.611,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.08,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 91.263,
+            "Energy error (keV)": 0.015,
+            "I (%)": 3.09,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 93.307,
+            "Energy error (keV)": 0.012,
+            "I (%)": 38.1,
+            "I error (%)": 0.7,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 184.577,
+            "Energy error (keV)": 0.017,
+            "I (%)": 20.96,
+            "I error (%)": 0.44,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 208.939,
+            "Energy error (keV)": 0.015,
+            "I (%)": 2.37,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 300.232,
+            "Energy error (keV)": 0.021,
+            "I (%)": 16.6,
+            "I error (%)": 0.37,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 393.528,
+            "Energy error (keV)": 0.02,
+            "I (%)": 4.59,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 494.143,
+            "Energy error (keV)": 0.028,
+            "I (%)": 0.0666,
+            "I error (%)": 0.0029,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 703.11,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0113,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 794.4,
+            "Energy error (keV)": 0.041,
+            "I (%)": 0.0528,
+            "I error (%)": 0.0017,
+            "Type": "g",
+            "Origin": "Zn-67"
+        },
+        {
+            "Energy (keV)": 887.676,
+            "Energy error (keV)": 0.033,
+            "I (%)": 0.1492,
+            "I error (%)": 0.0038,
+            "Type": "g",
+            "Origin": "Zn-67"
+        }
+    ]
+}

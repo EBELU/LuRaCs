@@ -1,0 +1,41 @@
+{
+    "citation_ref": "CNDC - 2008",
+    "Nuclide": "Rn-217",
+    "Element": "Radon",
+    "Z": "86",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Po-213",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "At-217",
+            0.0067
+        ],
+        [
+            "Ra-221",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        0.00054,
+        5e-05
+    ],
+    "Specific activity (Bq/g)": [
+        3.56e+24,
+        3.3e+23
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 7742.0,
+            "Energy error (keV)": 3.0,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "Rn-217"
+        }
+    ]
+}

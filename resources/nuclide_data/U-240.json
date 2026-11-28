@@ -1,0 +1,189 @@
+{
+    "citation_ref": "NDS 59 - 1999",
+    "Nuclide": "U-240",
+    "Element": "Uranium",
+    "Z": "92",
+    "Daughters": [
+        [
+            "(B-)",
+            "Np-240",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pu-244",
+            99.88
+        ]
+    ],
+    "Half-life (s)": [
+        50760.0,
+        360.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.426e+16,
+        240000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 16.681,
+            "Energy error (keV)": -1.0,
+            "I (%)": 32.0,
+            "I error (%)": 6.0,
+            "Type": "x-ray",
+            "Origin": "Np"
+        },
+        {
+            "Energy (keV)": 44.1,
+            "Energy error (keV)": 0.7,
+            "I (%)": 1.05,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 49.1,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.007,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 50.3,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.005,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 66.5,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.154,
+            "I error (%)": 0.015,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 78.1,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.004,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 82.6,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.014,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 97.069,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.32,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Np"
+        },
+        {
+            "Energy (keV)": 101.059,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.82,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Np"
+        },
+        {
+            "Energy (keV)": 114.1497,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.48,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Np"
+        },
+        {
+            "Energy (keV)": 117.9227,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.16,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Np"
+        },
+        {
+            "Energy (keV)": 128.3,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.087,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 145.4,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.081,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 169.2,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.115,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 189.7,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.24,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 212.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0015,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 255.6,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.004,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 280.1,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.016,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 294.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Np-240"
+        },
+        {
+            "Energy (keV)": 299.8,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.013,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Np-240"
+        }
+    ]
+}

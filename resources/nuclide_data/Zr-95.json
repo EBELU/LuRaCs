@@ -1,0 +1,80 @@
+{
+    "citation_ref": "INEEL - 1998",
+    "Nuclide": "Zr-95",
+    "Element": "Zirconium",
+    "Z": "40",
+    "Daughters": [
+        [
+            "(B-)",
+            "Nb-95",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5532400.0,
+        500.0
+    ],
+    "Specific activity (Bq/g)": [
+        794220000000000.0,
+        70000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 16.5213,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.167,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.6152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.319,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.6697,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.082,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0124,
+            "I error (%)": 0.0009,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 235.69,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.27,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Nb-95"
+        },
+        {
+            "Energy (keV)": 724.193,
+            "Energy error (keV)": 0.003,
+            "I (%)": 44.27,
+            "I error (%)": 0.22,
+            "Type": "g",
+            "Origin": "Nb-95"
+        },
+        {
+            "Energy (keV)": 756.729,
+            "Energy error (keV)": 0.012,
+            "I (%)": 54.38,
+            "I error (%)": 0.22,
+            "Type": "g",
+            "Origin": "Nb-95"
+        }
+    ]
+}

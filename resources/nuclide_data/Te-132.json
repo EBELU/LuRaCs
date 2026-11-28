@@ -1,0 +1,105 @@
+{
+    "citation_ref": "IAEA - 2009",
+    "Nuclide": "Te-132",
+    "Element": "Tellurium",
+    "Z": "52",
+    "Daughters": [
+        [
+            "(B-)",
+            "I-132",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Sb-132",
+            100.0
+        ],
+        [
+            "Sb-132m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        279100.0,
+        1100.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.1331e+16,
+        46000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.275,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.9,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 28.3175,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.6,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 28.6123,
+            "Energy error (keV)": -1.0,
+            "I (%)": 38.2,
+            "I error (%)": 0.9,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 32.3596,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.0,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 33.1093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.49,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 49.72,
+            "Energy error (keV)": 0.01,
+            "I (%)": 15.1,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "I-132"
+        },
+        {
+            "Energy (keV)": 111.81,
+            "Energy error (keV)": 0.08,
+            "I (%)": 1.85,
+            "I error (%)": 0.18,
+            "Type": "g",
+            "Origin": "I-132"
+        },
+        {
+            "Energy (keV)": 116.34,
+            "Energy error (keV)": 0.13,
+            "I (%)": 1.97,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "I-132"
+        },
+        {
+            "Energy (keV)": 228.327,
+            "Energy error (keV)": 0.003,
+            "I (%)": 88.12,
+            "I error (%)": 0.13,
+            "Type": "g",
+            "Origin": "I-132"
+        }
+    ]
+}

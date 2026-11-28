@@ -1,0 +1,72 @@
+{
+    "citation_ref": "KRI - 2013",
+    "Nuclide": "Nb-93m",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Nb-93",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        508700000.0,
+        4700000.0
+    ],
+    "Specific activity (Bq/g)": [
+        8820000000000.0,
+        80000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.285,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.88,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.5213,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.32,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 16.6152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.34,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.67,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.64,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 18.967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.246,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Nb"
+        },
+        {
+            "Energy (keV)": 30.77,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.000591,
+            "I error (%)": 9e-06,
+            "Type": "g",
+            "Origin": "Nb-93"
+        }
+    ]
+}

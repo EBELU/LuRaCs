@@ -1,0 +1,89 @@
+{
+    "citation_ref": "ANL - 2006",
+    "Nuclide": "Tl-206",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(B-)",
+            "Pb-206",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Hg-206",
+            100.0
+        ],
+        [
+            "Bi-210",
+            0.00014
+        ]
+    ],
+    "Half-life (s)": [
+        252.1,
+        0.7
+    ],
+    "Specific activity (Bq/g)": [
+        8.037e+18,
+        2.1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.2035,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.035,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.026,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.044,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.015,
+            "I error (%)": 0.0017,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0045,
+            "I error (%)": 0.0006,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 363.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.00014,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "Pb-206"
+        },
+        {
+            "Energy (keV)": 803.06,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.005,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pb-206"
+        }
+    ]
+}

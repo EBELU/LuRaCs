@@ -1,0 +1,45 @@
+{
+    "citation_ref": "PTB - 2002",
+    "Nuclide": "Sr-89",
+    "Element": "Strontium",
+    "Z": "38",
+    "Daughters": [
+        [
+            "(B-)",
+            "Y-89",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Rb-89",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        4369200.0,
+        2600.0
+    ],
+    "Specific activity (Bq/g)": [
+        1073400000000000.0,
+        600000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 14.9585,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.086,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 909.0,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00956,
+            "I error (%)": 6e-05,
+            "Type": "g",
+            "Origin": "Y-89"
+        }
+    ]
+}

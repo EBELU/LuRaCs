@@ -1,0 +1,376 @@
+{
+    "citation_ref": "IAEA - 2009",
+    "Nuclide": "Pd-109",
+    "Element": "Palladium",
+    "Z": "46",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ag-109",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        48890.0,
+        430.0
+    ],
+    "Specific activity (Bq/g)": [
+        7.83e+16,
+        700000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.192,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.92,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 21.9906,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.92,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 22.16317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.7,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 25.0002,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.18,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 25.4843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.9,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 44.7,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00121,
+            "I error (%)": 0.00015,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 88.0336,
+            "Energy error (keV)": 0.001,
+            "I (%)": 3.66,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 103.8,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0007,
+            "I error (%)": 0.00011,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 114.2,
+            "Energy error (keV)": 0.9,
+            "I (%)": 6.3e-05,
+            "I error (%)": 2.1e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 134.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00111,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 145.1,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00083,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 286.7,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.000176,
+            "I error (%)": 1.6e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 309.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.00413,
+            "I error (%)": 0.00023,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 311.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0314,
+            "I error (%)": 0.0021,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 327.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.000131,
+            "I error (%)": 1.5e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 390.5,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00093,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 395.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 6.8e-05,
+            "I error (%)": 1.3e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 400.7,
+            "Energy error (keV)": 0.6,
+            "I (%)": 6.3e-05,
+            "I error (%)": 2.3e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 413.0,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0068,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 415.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0109,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 423.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00093,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 447.6,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.00086,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 454.3,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0005,
+            "I error (%)": 4e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 496.9,
+            "Energy error (keV)": 1.0,
+            "I (%)": 7.3e-05,
+            "I error (%)": 1.4e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 500.6,
+            "Energy error (keV)": 0.6,
+            "I (%)": 4.5e-05,
+            "I error (%)": 1.1e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 551.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.00065,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 558.1,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00249,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 565.1,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.000108,
+            "I error (%)": 1.4e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 602.6,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0086,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 609.8,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.00018,
+            "I error (%)": 6e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 636.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0101,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 647.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0252,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 701.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00347,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 707.0,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00171,
+            "I error (%)": 0.00012,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 724.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00025,
+            "I error (%)": 3e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 736.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00181,
+            "I error (%)": 0.00013,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 778.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.00148,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 781.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0123,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 787.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 2.16e-05,
+            "I error (%)": 1.8e-06,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 823.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.000181,
+            "I error (%)": 1.8e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 862.8,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.000148,
+            "I error (%)": 2e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 869.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 5.3e-05,
+            "I error (%)": 1.6e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 965.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 6.8e-05,
+            "I error (%)": 1.1e-05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        },
+        {
+            "Energy (keV)": 1010.5,
+            "Energy error (keV)": 0.2,
+            "I (%)": 3e-05,
+            "I error (%)": 6e-06,
+            "Type": "g",
+            "Origin": "Ag-109"
+        }
+    ]
+}

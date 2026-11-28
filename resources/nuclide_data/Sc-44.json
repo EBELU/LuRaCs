@@ -1,0 +1,109 @@
+{
+    "citation_ref": "LBNL - 2001",
+    "Nuclide": "Sc-44",
+    "Element": "Scandium",
+    "Z": "21",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Ca-44",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ti-44",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        14290.0,
+        140.0
+    ],
+    "Specific activity (Bq/g)": [
+        6.64e+17,
+        7000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.381,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.019,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Ca"
+        },
+        {
+            "Energy (keV)": 3.68813,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.255,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "Ca"
+        },
+        {
+            "Energy (keV)": 3.69172,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.504,
+            "I error (%)": 0.013,
+            "Type": "x-ray",
+            "Origin": "Ca"
+        },
+        {
+            "Energy (keV)": 4.0227,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.098,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Ca"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 188.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Ca-44"
+        },
+        {
+            "Energy (keV)": 1157.02,
+            "Energy error (keV)": 0.015,
+            "I (%)": 99.875,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ca-44"
+        },
+        {
+            "Energy (keV)": 1499.46,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.908,
+            "I error (%)": 0.015,
+            "Type": "g",
+            "Origin": "Ca-44"
+        },
+        {
+            "Energy (keV)": 2144.33,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Ca-44"
+        },
+        {
+            "Energy (keV)": 2656.48,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.112,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ca-44"
+        },
+        {
+            "Energy (keV)": 3301.35,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0017,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Ca-44"
+        }
+    ]
+}

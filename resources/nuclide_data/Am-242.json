@@ -1,0 +1,98 @@
+{
+    "citation_ref": "IAEA, CEA/LNE-LNHB - 2025",
+    "Nuclide": "Am-242",
+    "Element": "Americium",
+    "Z": "95",
+    "Daughters": [
+        [
+            "(EC)",
+            "Pu-242",
+            17.1
+        ],
+        [
+            "(B-)",
+            "Cm-242",
+            82.9
+        ]
+    ],
+    "Parents": [
+        [
+            "Am-242m",
+            99.54
+        ]
+    ],
+    "Half-life (s)": [
+        57640.0,
+        70.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.9927e+16,
+        37000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 17.1385,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.72,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 18.08,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.08,
+            "I error (%)": 0.24,
+            "Type": "x-ray",
+            "Origin": "Cm"
+        },
+        {
+            "Energy (keV)": 42.13,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.03954,
+            "I error (%)": 5e-05,
+            "Type": "g",
+            "Origin": "Cm-242"
+        },
+        {
+            "Energy (keV)": 44.54,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.01418,
+            "I error (%)": 5e-05,
+            "Type": "g",
+            "Origin": "Pu-242"
+        },
+        {
+            "Energy (keV)": 99.525,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.58,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 103.734,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.67,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 117.13,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.08,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 121.0173,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.722,
+            "I error (%)": 0.017,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        }
+    ]
+}

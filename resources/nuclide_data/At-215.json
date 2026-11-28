@@ -1,0 +1,93 @@
+{
+    "citation_ref": "KRI - 2010",
+    "Nuclide": "At-215",
+    "Element": "Astatine",
+    "Z": "85",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Bi-211",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Po-215",
+            0.00023
+        ]
+    ],
+    "Half-life (s)": [
+        0.0001,
+        2e-05
+    ],
+    "Specific activity (Bq/g)": [
+        1.94e+25,
+        3.9e+24
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.56455,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0017,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 74.8157,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0012,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 77.1088,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.002,
+            "I error (%)": 0.0009,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 87.347,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00069,
+            "I error (%)": 0.00028,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 90.0757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00021,
+            "I error (%)": 9e-05,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
+            "Energy (keV)": 404.853,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.045,
+            "I error (%)": 0.018,
+            "Type": "g",
+            "Origin": "Bi-211"
+        },
+        {
+            "Energy (keV)": 7628.0,
+            "Energy error (keV)": 4.0,
+            "I (%)": 0.05,
+            "I error (%)": 0.02,
+            "Type": "alpha",
+            "Origin": "At-215"
+        },
+        {
+            "Energy (keV)": 8026.0,
+            "Energy error (keV)": 4.0,
+            "I (%)": 99.95,
+            "I error (%)": 0.02,
+            "Type": "alpha",
+            "Origin": "At-215"
+        }
+    ]
+}

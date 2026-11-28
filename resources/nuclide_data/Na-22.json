@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 5",
+    "citation_ref": "CIEMAT - 2009",
     "Nuclide": "Na-22",
     "Element": "Sodium",
     "Z": "11",
@@ -10,6 +10,7 @@
             100.0
         ]
     ],
+    "Parents": [],
     "Half-life (s)": [
         82140000.0,
         25000.0
@@ -20,11 +21,27 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 0.8486,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0453,
+            "I error (%)": 0.0025,
+            "Type": "x-ray",
+            "Origin": "Ne"
+        },
+        {
+            "Energy (keV)": 0.8486,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.09,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Ne"
+        },
+        {
             "Energy (keV)": 511.0,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 180.7,
             "I error (%)": 0.2,
-            "Type": "x-ray",
+            "Type": "g",
             "Origin": "Ne-22"
         },
         {

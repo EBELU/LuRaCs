@@ -1,0 +1,112 @@
+{
+    "citation_ref": "Surrey Univ. - 2014",
+    "Nuclide": "Zr-89",
+    "Element": "Zirconium",
+    "Z": "40",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Y-89",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        282310.0,
+        470.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.6613e+16,
+        28000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.0165,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.36,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.8829,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.08,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.9585,
+            "Energy error (keV)": -1.0,
+            "I (%)": 27.01,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 16.7813,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.78,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 17.0259,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.94,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 45.6,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Y-89"
+        },
+        {
+            "Energy (keV)": 908.97,
+            "Energy error (keV)": 0.03,
+            "I (%)": 99.03,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Y-89"
+        },
+        {
+            "Energy (keV)": 1620.81,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.074,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Y-89"
+        },
+        {
+            "Energy (keV)": 1657.56,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.106,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Y-89"
+        },
+        {
+            "Energy (keV)": 1713.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.745,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Y-89"
+        },
+        {
+            "Energy (keV)": 1744.72,
+            "Energy error (keV)": 0.18,
+            "I (%)": 0.123,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Y-89"
+        }
+    ]
+}

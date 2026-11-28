@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "La-143",
+    "Element": "Lanthanum",
+    "Z": "57",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ce-143",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ba-143",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        852.0,
+        6.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.426e+18,
+        2.4e+16
+    ],
+    "Emissions": []
+}

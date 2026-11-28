@@ -1,0 +1,125 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2016",
+    "Nuclide": "La-138",
+    "Element": "Lanthanum",
+    "Z": "57",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ba-138",
+            65.2
+        ],
+        [
+            "(B-)",
+            "Ce-138",
+            34.8
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3.27e+18,
+        6e+16
+    ],
+    "Specific activity (Bq/g)": [
+        925.0,
+        18.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.8824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.03,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 5.314,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01301,
+            "I error (%)": 0.00029,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 31.8174,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.63,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 32.1939,
+            "Energy error (keV)": -1.0,
+            "I (%)": 19.58,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 34.2793,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0261,
+            "I error (%)": 0.0006,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 34.72,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0478,
+            "I error (%)": 0.0011,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 36.4457,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.76,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 37.3317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.45,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 39.3258,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0144,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 40.331,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00365,
+            "I error (%)": 0.00012,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 788.742,
+            "Energy error (keV)": 0.008,
+            "I (%)": 34.7,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Ce-138"
+        },
+        {
+            "Energy (keV)": 1435.795,
+            "Energy error (keV)": 0.01,
+            "I (%)": 65.1,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Ba-138"
+        }
+    ]
+}

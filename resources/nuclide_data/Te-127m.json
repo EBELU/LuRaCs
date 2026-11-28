@@ -1,0 +1,157 @@
+{
+    "citation_ref": "Surrey Univ. & Manipal Univ. - 2012",
+    "Nuclide": "Te-127m",
+    "Element": "Tellurium",
+    "Z": "52",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Te-127",
+            97.27
+        ],
+        [
+            "(B-)",
+            "I-127",
+            2.73
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        9170000.0,
+        60000.0
+    ],
+    "Specific activity (Bq/g)": [
+        358500000000000.0,
+        2400000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.082,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.0,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 4.2725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.177,
+            "I error (%)": 0.009,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.3,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 19.3,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 28.3175,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.459,
+            "I error (%)": 0.012,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 28.6123,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.852,
+            "I error (%)": 0.021,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 31.1036,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.51,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.5523,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.2,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 32.4059,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.245,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 33.1093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0555,
+            "I error (%)": 0.0019,
+            "Type": "x-ray",
+            "Origin": "I"
+        },
+        {
+            "Energy (keV)": 57.608,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.578,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "I-127"
+        },
+        {
+            "Energy (keV)": 88.23,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0854,
+            "I error (%)": 0.0016,
+            "Type": "g",
+            "Origin": "Te-127"
+        },
+        {
+            "Energy (keV)": 593.31,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0024,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "I-127"
+        },
+        {
+            "Energy (keV)": 628.69,
+            "Energy error (keV)": 0.16,
+            "I (%)": 9e-05,
+            "I error (%)": 2e-05,
+            "Type": "g",
+            "Origin": "I-127"
+        },
+        {
+            "Energy (keV)": 650.92,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0003,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "I-127"
+        },
+        {
+            "Energy (keV)": 658.89,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.014,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "I-127"
+        }
+    ]
+}

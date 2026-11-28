@@ -1,0 +1,57 @@
+{
+    "citation_ref": "CNDC - 2007",
+    "Nuclide": "Po-213",
+    "Element": "Polonium",
+    "Z": "84",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Pb-209",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Bi-213",
+            97.91
+        ],
+        [
+            "Rn-217",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        3.7e-06,
+        5e-08
+    ],
+    "Specific activity (Bq/g)": [
+        5.3e+26,
+        7e+24
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 778.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0048,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Pb-209"
+        },
+        {
+            "Energy (keV)": 7614.0,
+            "Energy error (keV)": 10.0,
+            "I (%)": 0.005,
+            "I error (%)": 0.0005,
+            "Type": "alpha",
+            "Origin": "Po-213"
+        },
+        {
+            "Energy (keV)": 8375.9,
+            "Energy error (keV)": 2.5,
+            "I (%)": 99.995,
+            "I error (%)": 0.0005,
+            "Type": "alpha",
+            "Origin": "Po-213"
+        }
+    ]
+}

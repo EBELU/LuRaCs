@@ -1,0 +1,72 @@
+{
+    "citation_ref": "NDS 109, 517 - 2008",
+    "Nuclide": "Ba-135m",
+    "Element": "Barium",
+    "Z": "56",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Ba-135",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        103300.0,
+        700.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.993e+16,
+        210000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.8824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.04,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 31.8174,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.5,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 32.1939,
+            "Energy error (keV)": -1.0,
+            "I (%)": 28.6,
+            "I error (%)": 0.9,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 36.4457,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.4,
+            "I error (%)": 0.27,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 37.3317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.12,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 268.218,
+            "Energy error (keV)": 0.02,
+            "I (%)": 16.0,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Ba-135"
+        }
+    ]
+}

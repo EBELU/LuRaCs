@@ -1,0 +1,88 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2023",
+    "Nuclide": "Ba-137m",
+    "Element": "Barium",
+    "Z": "56",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Ba-137",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        153.27,
+        0.08
+    ],
+    "Specific activity (Bq/g)": [
+        1.9879e+19,
+        1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.8824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.972,
+            "I error (%)": 0.017,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 31.8174,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.1,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 32.1939,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.87,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 36.4457,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.139,
+            "I error (%)": 0.022,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 37.3317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.287,
+            "I error (%)": 0.008,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 283.46,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.91e-05,
+            "I error (%)": 2e-06,
+            "Type": "g",
+            "Origin": "Ba-137"
+        },
+        {
+            "Energy (keV)": 378.2,
+            "Energy error (keV)": 0.07,
+            "I (%)": 1.06e-05,
+            "I error (%)": 9e-07,
+            "Type": "g",
+            "Origin": "Ba-137"
+        },
+        {
+            "Energy (keV)": 661.6553,
+            "Energy error (keV)": 0.003,
+            "I (%)": 89.9,
+            "I error (%)": 0.13,
+            "Type": "g",
+            "Origin": "Ba-137"
+        }
+    ]
+}

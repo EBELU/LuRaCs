@@ -1,0 +1,40 @@
+{
+    "citation_ref": "NDS 109, 2033 - 2008",
+    "Nuclide": "Yb-169m",
+    "Element": "Ytterbium",
+    "Z": "70",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Yb-169",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        46.0,
+        2.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.37e+19,
+        2.3e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 8.3452,
+            "Energy error (keV)": -1.0,
+            "I (%)": 17.6,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Yb"
+        },
+        {
+            "Energy (keV)": 24.1999,
+            "Energy error (keV)": 0.0016,
+            "I (%)": 0.000388,
+            "I error (%)": 5e-06,
+            "Type": "g",
+            "Origin": "Yb-169"
+        }
+    ]
+}

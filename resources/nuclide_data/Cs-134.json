@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 7",
+    "citation_ref": "CEA/LNE-LNHB - 2012",
     "Nuclide": "Cs-134",
     "Element": "Cesium",
     "Z": "55",
@@ -30,6 +30,62 @@
         32000000000.0
     ],
     "Emissions": [
+        {
+            "Energy (keV)": 4.8824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1058,
+            "I error (%)": 0.0017,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 31.8174,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.2378,
+            "I error (%)": 0.0026,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 32.1939,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.438,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 36.4457,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1289,
+            "I error (%)": 0.0019,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 37.3317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0325,
+            "I error (%)": 0.0008,
+            "Type": "x-ray",
+            "Origin": "Ba"
+        },
+        {
+            "Energy (keV)": 242.76,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0241,
+            "I error (%)": 0.0031,
+            "Type": "g",
+            "Origin": "Ba-134"
+        },
+        {
+            "Energy (keV)": 326.585,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.0171,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Ba-134"
+        },
         {
             "Energy (keV)": 475.365,
             "Energy error (keV)": 0.002,
@@ -75,6 +131,22 @@
             "Energy error (keV)": 0.006,
             "I (%)": 8.694,
             "I error (%)": 0.016,
+            "Type": "g",
+            "Origin": "Ba-134"
+        },
+        {
+            "Energy (keV)": 847.0,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0003,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Xe-134"
+        },
+        {
+            "Energy (keV)": 1038.605,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.9909,
+            "I error (%)": 0.0033,
             "Type": "g",
             "Origin": "Ba-134"
         },

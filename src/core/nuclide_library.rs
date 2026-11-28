@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn test_nuclide_library_load_query_chains_and_matching() {
-        let lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data")).unwrap();
+        let mut lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data")).unwrap();
         let cs = lib.get_nuclide_by_name("Cs-137").unwrap().clone();
         assert!(lib.get_nuclide(cs.nuclide).is_some());
         assert!(lib.get_nuclide_by_name("InvalidNuclide999").is_none());
@@ -431,7 +431,18 @@ mod tests {
 
         // Energy matching (all + selected)
         let m662 = lib.match_energy_to_nuclide(661.66).unwrap();
-        assert_eq!(m662.parent_nuclide, Some(cs.nuclide));
+        assert!(m662.parent_nuclide.is_some());
+        lib.track_selected_nuclide(cs.nuclide, true, Color32::WHITE);
+        let m662_sel = lib
+            .match_energy_with(
+                661.66,
+                MatchOptions {
+                    match_only_shown: true,
+                    ..MatchOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(m662_sel.parent_nuclide, Some(cs.nuclide));
         assert!(lib.match_energy_to_nuclide(999999.0).is_none());
 
         // 511 keV annihilation special case

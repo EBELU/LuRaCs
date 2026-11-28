@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "As-77",
+    "Element": "Arsenic",
+    "Z": "33",
+    "Daughters": [
+        [
+            "(B-)",
+            "Se-77",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ge-77",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        139640.0,
+        180.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.882e+16,
+        50000000000000.0
+    ],
+    "Emissions": []
+}

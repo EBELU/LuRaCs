@@ -1,0 +1,88 @@
+{
+    "citation_ref": "IFIN-HH - 2014",
+    "Nuclide": "Fe-52",
+    "Element": "Iron",
+    "Z": "26",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Mn-52",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        29783.0,
+        29.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.6953e+17,
+        260000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.6635,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.213,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 5.88772,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.7,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 5.89881,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.3,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 6.513,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.49,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Mn"
+        },
+        {
+            "Energy (keV)": 168.689,
+            "Energy error (keV)": 0.008,
+            "I (%)": 99.1,
+            "I error (%)": 1.5,
+            "Type": "g",
+            "Origin": "Mn-52"
+        },
+        {
+            "Energy (keV)": 377.749,
+            "Energy error (keV)": 0.005,
+            "I (%)": 1.64,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Mn-52"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 112.2,
+            "I error (%)": 1.4,
+            "Type": "g",
+            "Origin": "Mn-52"
+        },
+        {
+            "Energy (keV)": 1039.939,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.095,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Mn-52"
+        }
+    ]
+}

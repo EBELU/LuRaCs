@@ -1,0 +1,32 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "O-15",
+    "Element": "Oxygen",
+    "Z": "8",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "N-15",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        122.268,
+        0.048
+    ],
+    "Specific activity (Bq/g)": [
+        2.276e+20,
+        9e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 199.8002,
+            "I error (%)": 0.0034,
+            "Type": "g",
+            "Origin": "N-15"
+        }
+    ]
+}

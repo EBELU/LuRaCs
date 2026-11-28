@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2014",
+    "Nuclide": "Sr-82",
+    "Element": "Strontium",
+    "Z": "38",
+    "Daughters": [
+        [
+            "(EC)",
+            "Rb-82",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2190000.0,
+        1500.0
+    ],
+    "Specific activity (Bq/g)": [
+        2324500000000000.0,
+        1600000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.7675,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.52,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3359,
+            "Energy error (keV)": -1.0,
+            "I (%)": 16.79,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3955,
+            "Energy error (keV)": -1.0,
+            "I (%)": 32.32,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 14.9994,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.87,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 15.1953,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.91,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        }
+    ]
+}

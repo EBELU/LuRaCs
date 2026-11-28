@@ -1,0 +1,88 @@
+{
+    "citation_ref": "NDS 111, 1093 - 2009",
+    "Nuclide": "Cu-66",
+    "Element": "Copper",
+    "Z": "29",
+    "Daughters": [
+        [
+            "(B-)",
+            "Zn-66",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        307.2,
+        0.8
+    ],
+    "Specific activity (Bq/g)": [
+        2.059e+19,
+        6e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.03485,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.41e-05,
+            "I error (%)": 7e-07,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.61587,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000334,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.63896,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00065,
+            "I error (%)": 1.4e-05,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 9.611,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000139,
+            "I error (%)": 3e-06,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 833.5318,
+            "Energy error (keV)": 0.0032,
+            "I (%)": 0.2197,
+            "I error (%)": 0.0043,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1039.2192,
+            "Energy error (keV)": 0.0021,
+            "I (%)": 9.23,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1333.1108,
+            "Energy error (keV)": 0.0045,
+            "I (%)": 0.00369,
+            "I error (%)": 0.00028,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1872.737,
+            "Energy error (keV)": 0.0024,
+            "I (%)": 0.000462,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Zn-66"
+        }
+    ]
+}

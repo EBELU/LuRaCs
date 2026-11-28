@@ -1,0 +1,72 @@
+{
+    "citation_ref": "Surrey Univ., UK & ANU, Australia - 2024",
+    "Nuclide": "Rh-103m",
+    "Element": "Rhodium",
+    "Z": "45",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Rh-103",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3366.9,
+        1.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.20367e+18,
+        340000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 20.073,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.33,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 20.215,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.41,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 22.699,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.375,
+            "I error (%)": 0.017,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 22.725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.73,
+            "I error (%)": 0.033,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 23.171,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.219,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Rh"
+        },
+        {
+            "Energy (keV)": 39.753,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0694,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Rh-103"
+        }
+    ]
+}

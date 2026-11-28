@@ -1,0 +1,23 @@
+{
+    "citation_ref": "KRI - 2006",
+    "Nuclide": "H-3",
+    "Element": "Tritium",
+    "Z": "1",
+    "Daughters": [
+        [
+            "(B-)",
+            "He-3",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        388500000.0,
+        800000.0
+    ],
+    "Specific activity (Bq/g)": [
+        358100000000000.0,
+        700000000000.0
+    ],
+    "Emissions": []
+}

@@ -1,0 +1,104 @@
+{
+    "citation_ref": "NDS 104, 497 - 2005",
+    "Nuclide": "Xe-132m",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Xe-132",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        0.00839,
+        0.00011
+    ],
+    "Specific activity (Bq/g)": [
+        3.769e+23,
+        4.9e+21
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.4669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.38,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.5,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.2,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.95,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.7,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 173.6,
+            "Energy error (keV)": 0.25,
+            "I (%)": 96.0,
+            "I error (%)": 7.0,
+            "Type": "g",
+            "Origin": "Xe-132"
+        },
+        {
+            "Energy (keV)": 538.1,
+            "Energy error (keV)": 0.29,
+            "I (%)": 98.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Xe-132"
+        },
+        {
+            "Energy (keV)": 600.11,
+            "Energy error (keV)": 0.21,
+            "I (%)": 97.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Xe-132"
+        },
+        {
+            "Energy (keV)": 667.75,
+            "Energy error (keV)": 0.07,
+            "I (%)": 98.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Xe-132"
+        },
+        {
+            "Energy (keV)": 772.6,
+            "Energy error (keV)": 0.15,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Xe-132"
+        }
+    ]
+}

@@ -1,0 +1,120 @@
+{
+    "citation_ref": "NP A564 - 1999",
+    "Nuclide": "N-16",
+    "Element": "Nitrogen",
+    "Z": "7",
+    "Daughters": [
+        [
+            "(B-)",
+            "O-16",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        7.13,
+        0.02
+    ],
+    "Specific activity (Bq/g)": [
+        3.659e+21,
+        1e+19
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 787.2,
+            "Energy error (keV)": 0.6,
+            "I (%)": 2e-06,
+            "I error (%)": 2e-06,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 867.7,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00021,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 986.93,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.0034,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 1067.5,
+            "Energy error (keV)": 1.0,
+            "I (%)": 1.5e-05,
+            "I error (%)": 1.5e-05,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 1755.0,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.121,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 1954.7,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.038,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 2741.5,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.824,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 2822.2,
+            "Energy error (keV)": 1.2,
+            "I (%)": 0.13,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 6128.63,
+            "Energy error (keV)": 0.04,
+            "I (%)": 67.0,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 6915.5,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.038,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 7115.15,
+            "Energy error (keV)": 0.14,
+            "I (%)": 4.9,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "O-16"
+        },
+        {
+            "Energy (keV)": 8869.3,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.076,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "O-16"
+        }
+    ]
+}

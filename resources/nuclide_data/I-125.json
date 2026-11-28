@@ -1,0 +1,77 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2010",
+    "Nuclide": "I-125",
+    "Element": "Iodine",
+    "Z": "53",
+    "Daughters": [
+        [
+            "(EC)",
+            "Te-125",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Xe-125",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        5131100.0,
+        2400.0
+    ],
+    "Specific activity (Bq/g)": [
+        650810000000000.0,
+        310000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.0788,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.7,
+            "I error (%)": 0.28,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 39.3,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 73.2,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.0589,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.9,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.7623,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.54,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 35.4922,
+            "Energy error (keV)": 0.0005,
+            "I (%)": 6.63,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Te-125"
+        }
+    ]
+}

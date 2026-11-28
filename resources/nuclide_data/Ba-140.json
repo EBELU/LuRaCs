@@ -1,0 +1,173 @@
+{
+    "citation_ref": "KRI - 2015",
+    "Nuclide": "Ba-140",
+    "Element": "Barium",
+    "Z": "56",
+    "Daughters": [
+        [
+            "(B-)",
+            "La-140",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Cs-140",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1101860.0,
+        430.0
+    ],
+    "Specific activity (Bq/g)": [
+        2706000000000000.0,
+        1100000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 5.0949,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.7,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "La"
+        },
+        {
+            "Energy (keV)": 13.88,
+            "Energy error (keV)": 0.018,
+            "I (%)": 1.16,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 29.9641,
+            "Energy error (keV)": 0.0006,
+            "I (%)": 14.4,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 33.0344,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.562,
+            "I error (%)": 0.019,
+            "Type": "x-ray",
+            "Origin": "La"
+        },
+        {
+            "Energy (keV)": 33.4421,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.03,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "La"
+        },
+        {
+            "Energy (keV)": 38.173,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.307,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "La"
+        },
+        {
+            "Energy (keV)": 39.1561,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.078,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "La"
+        },
+        {
+            "Energy (keV)": 63.179,
+            "Energy error (keV)": 0.0007,
+            "I (%)": 3e-05,
+            "I error (%)": 1.5e-05,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 99.4801,
+            "Energy error (keV)": 0.002,
+            "I (%)": 2e-05,
+            "I error (%)": 1.2e-05,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 113.48,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0172,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 118.815,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.061,
+            "I error (%)": 0.0021,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 132.695,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.202,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 162.6591,
+            "Energy error (keV)": 0.0019,
+            "I (%)": 6.49,
+            "I error (%)": 0.27,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 304.971,
+            "Energy error (keV)": 0.03,
+            "I (%)": 4.33,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 423.786,
+            "Energy error (keV)": 0.035,
+            "I (%)": 3.13,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 437.666,
+            "Energy error (keV)": 0.03,
+            "I (%)": 1.94,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 537.261,
+            "Energy error (keV)": 0.025,
+            "I (%)": 24.6,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "La-140"
+        },
+        {
+            "Energy (keV)": 551.141,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.0049,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "La-140"
+        }
+    ]
+}

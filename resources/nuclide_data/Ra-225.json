@@ -1,0 +1,45 @@
+{
+    "citation_ref": "CNDC - 2008",
+    "Nuclide": "Ra-225",
+    "Element": "Radium",
+    "Z": "88",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ac-225",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Th-229",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1280000.0,
+        16000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1449000000000000.0,
+        19000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 14.89645,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.6,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Ac"
+        },
+        {
+            "Energy (keV)": 40.09,
+            "Energy error (keV)": 0.05,
+            "I (%)": 30.0,
+            "I error (%)": 0.7,
+            "Type": "g",
+            "Origin": "Ac-225"
+        }
+    ]
+}

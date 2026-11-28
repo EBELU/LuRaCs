@@ -1,0 +1,202 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2006",
+    "Nuclide": "Ag-108",
+    "Element": "Silver",
+    "Z": "47",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Pd-108",
+            2.47
+        ],
+        [
+            "(B-)",
+            "Cd-108",
+            97.53
+        ]
+    ],
+    "Parents": [
+        [
+            "Ag-108m",
+            9.1
+        ]
+    ],
+    "Half-life (s)": [
+        142.9,
+        0.7
+    ],
+    "Specific activity (Bq/g)": [
+        2.704e+19,
+        1.2e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 21.0203,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.44,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.1774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.84,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 22.9843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00127,
+            "I error (%)": 6e-05,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 23.1738,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00239,
+            "I error (%)": 0.00011,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 23.8745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.23,
+            "I error (%)": 0.016,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 24.3217,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0391,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 26.1538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00067,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 26.673,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000121,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Cd"
+        },
+        {
+            "Energy (keV)": 383.13,
+            "Energy error (keV)": 0.16,
+            "I (%)": 0.00083,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 388.36,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0017,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 433.938,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.46,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 497.13,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.00152,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.565,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 618.86,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.245,
+            "I error (%)": 0.039,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 632.98,
+            "Energy error (keV)": 0.05,
+            "I (%)": 1.62,
+            "I error (%)": 0.26,
+            "Type": "g",
+            "Origin": "Cd-108"
+        },
+        {
+            "Energy (keV)": 880.26,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00298,
+            "I error (%)": 0.00048,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 931.07,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.00048,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 1007.22,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0126,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 1106.01,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0013,
+            "I error (%)": 0.00022,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 1441.15,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.00269,
+            "I error (%)": 0.00044,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 1539.94,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.00094,
+            "I error (%)": 0.00016,
+            "Type": "g",
+            "Origin": "Pd-108"
+        }
+    ]
+}

@@ -1,0 +1,181 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "I-128",
+    "Element": "Iodine",
+    "Z": "53",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Te-128",
+            6.9
+        ],
+        [
+            "(B-)",
+            "Xe-128",
+            93.1
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1499.4,
+        1.2
+    ],
+    "Specific activity (Bq/g)": [
+        2.1749e+18,
+        1700000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.1325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.46,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 4.58,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.019,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.45,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.7,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.045,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.084,
+            "I error (%)": 0.008,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 31.0589,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.78,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.7623,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.16,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.025,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.005,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 442.901,
+            "Energy error (keV)": 0.004,
+            "I (%)": 15.8,
+            "I error (%)": 1.8,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.007,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Te-128"
+        },
+        {
+            "Energy (keV)": 526.557,
+            "Energy error (keV)": 0.009,
+            "I (%)": 1.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 613.493,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.29,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 743.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.145,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Te-128"
+        },
+        {
+            "Energy (keV)": 907.84,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.00013,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 969.458,
+            "Energy error (keV)": 0.004,
+            "I (%)": 0.38,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 1140.079,
+            "Energy error (keV)": 0.003,
+            "I (%)": 0.01,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Xe-128"
+        },
+        {
+            "Energy (keV)": 1434.4,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0006,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Xe-128"
+        }
+    ]
+}

@@ -1,0 +1,248 @@
+{
+    "citation_ref": "Tsing Hua Univ. - 2002",
+    "Nuclide": "Ni-57",
+    "Element": "Nickel",
+    "Z": "28",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Co-57",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        129300.0,
+        2000.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.67e+16,
+        900000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.56,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.84,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.42,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.37,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 127.164,
+            "Energy error (keV)": 0.003,
+            "I (%)": 16.0,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 161.86,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0202,
+            "I error (%)": 0.0024,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 304.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.002,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 379.94,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.072,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 86.8,
+            "I error (%)": 1.2,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 541.9,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 673.44,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0483,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 696.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0009,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 755.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0054,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 906.98,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.075,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1046.68,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.132,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1223.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.076,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1279.99,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0096,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1350.52,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.002,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1377.62,
+            "Energy error (keV)": 0.04,
+            "I (%)": 81.2,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1603.28,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0039,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1730.45,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.055,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1757.55,
+            "Energy error (keV)": 0.03,
+            "I (%)": 6.1,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1897.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0252,
+            "I error (%)": 0.0025,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 1919.62,
+            "Energy error (keV)": 0.14,
+            "I (%)": 12.5,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 2133.04,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.033,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 2730.76,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.02,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 2804.08,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.102,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Co-57"
+        },
+        {
+            "Energy (keV)": 3177.27,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.015,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Co-57"
+        }
+    ]
+}

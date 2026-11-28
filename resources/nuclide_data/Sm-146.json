@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Sm-146",
+    "Element": "Samarium",
+    "Z": "62",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Nd-142",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pm-146",
+            34.0
+        ]
+    ],
+    "Half-life (s)": [
+        3250000000000000.0,
+        160000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        880000.0,
+        43000.0
+    ],
+    "Emissions": []
+}

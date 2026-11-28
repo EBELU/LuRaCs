@@ -1,0 +1,23 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Be-10",
+    "Element": "Beryllium",
+    "Z": "4",
+    "Daughters": [
+        [
+            "(B-)",
+            "B-10",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        43960000000000.0,
+        280000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        950000000.0,
+        6000000.0
+    ],
+    "Emissions": []
+}

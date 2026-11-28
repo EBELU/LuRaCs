@@ -1,0 +1,93 @@
+{
+    "citation_ref": "ANL - 2011",
+    "Nuclide": "Tl-207",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(B-)",
+            "Pb-207",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Bi-211",
+            99.724
+        ]
+    ],
+    "Half-life (s)": [
+        286.4,
+        0.7
+    ],
+    "Specific activity (Bq/g)": [
+        7.04e+18,
+        1.8e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.20145,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00201,
+            "I error (%)": 6e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00154,
+            "I error (%)": 6e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00258,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00088,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000266,
+            "I error (%)": 1.2e-05,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 328.1,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.00142,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 569.698,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.00185,
+            "I error (%)": 0.00019,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 897.77,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.263,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Pb-207"
+        }
+    ]
+}

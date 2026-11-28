@@ -1,0 +1,23 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "P-33",
+    "Element": "Phosphorus",
+    "Z": "15",
+    "Daughters": [
+        [
+            "(B-)",
+            "S-33",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2192800.0,
+        4300.0
+    ],
+    "Specific activity (Bq/g)": [
+        5768000000000000.0,
+        11000000000000.0
+    ],
+    "Emissions": []
+}

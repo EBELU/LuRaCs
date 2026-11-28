@@ -1,0 +1,328 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Cu-61",
+    "Element": "Copper",
+    "Z": "29",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Ni-61",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        12120.0,
+        120.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.65e+17,
+        6000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.8764,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.437,
+            "I error (%)": 0.014,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.46097,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.33,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.47824,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.4,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 8.2967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.76,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 67.412,
+            "Energy error (keV)": 0.003,
+            "I (%)": 4.0,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 117.5,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 215.55,
+            "Energy error (keV)": 0.18,
+            "I (%)": 0.013,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 282.956,
+            "Energy error (keV)": 0.002,
+            "I (%)": 12.0,
+            "I error (%)": 1.7,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 373.05,
+            "Energy error (keV)": 0.005,
+            "I (%)": 2.09,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 123.0,
+            "I error (%)": 5.0,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 529.169,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.38,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 544.8,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.006,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 588.605,
+            "Energy error (keV)": 0.009,
+            "I (%)": 1.15,
+            "I error (%)": 0.16,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 625.605,
+            "Energy error (keV)": 0.024,
+            "I (%)": 0.044,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 656.008,
+            "Energy error (keV)": 0.004,
+            "I (%)": 10.4,
+            "I error (%)": 1.5,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 701.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0108,
+            "I error (%)": 0.0028,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 816.692,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.32,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 820.89,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.0216,
+            "I error (%)": 0.0039,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 841.211,
+            "Energy error (keV)": 0.017,
+            "I (%)": 0.224,
+            "I error (%)": 0.034,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 902.294,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.084,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 908.631,
+            "Energy error (keV)": 0.017,
+            "I (%)": 1.12,
+            "I error (%)": 0.16,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 947.4,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.006,
+            "I error (%)": 0.0019,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1014.8,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0103,
+            "I error (%)": 0.0039,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1032.162,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.053,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1064.896,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.052,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1073.465,
+            "Energy error (keV)": 0.025,
+            "I (%)": 0.042,
+            "I error (%)": 0.011,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1089.11,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0006,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1099.56,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.257,
+            "I error (%)": 0.039,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1117.822,
+            "Energy error (keV)": 0.043,
+            "I (%)": 0.039,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1132.35,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.092,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1185.234,
+            "Energy error (keV)": 0.015,
+            "I (%)": 3.6,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1446.492,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.046,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1542.204,
+            "Energy error (keV)": 0.023,
+            "I (%)": 0.029,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1609.625,
+            "Energy error (keV)": 0.048,
+            "I (%)": 0.0236,
+            "I error (%)": 0.0043,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1662.0,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.051,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1729.473,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.065,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 1997.7,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.0037,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "Ni-61"
+        },
+        {
+            "Energy (keV)": 2124.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.04,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Ni-61"
+        }
+    ]
+}

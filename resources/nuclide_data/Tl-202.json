@@ -1,0 +1,96 @@
+{
+    "citation_ref": "NDS 196, 342 - 2023",
+    "Nuclide": "Tl-202",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Hg-202",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1077460.0,
+        480.0
+    ],
+    "Specific activity (Bq/g)": [
+        1917900000000000.0,
+        800000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.4949,
+            "Energy error (keV)": -1.0,
+            "I (%)": 29.2,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.8,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 38.7,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 13.14,
+            "I error (%)": 0.28,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.85,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 439.511,
+            "Energy error (keV)": 0.008,
+            "I (%)": 91.5,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Hg-202"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6e-05,
+            "I error (%)": 2.4e-05,
+            "Type": "g",
+            "Origin": "Hg-202"
+        },
+        {
+            "Energy (keV)": 520.41,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.582,
+            "I error (%)": 0.033,
+            "Type": "g",
+            "Origin": "Hg-202"
+        },
+        {
+            "Energy (keV)": 959.92,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.068,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Hg-202"
+        }
+    ]
+}

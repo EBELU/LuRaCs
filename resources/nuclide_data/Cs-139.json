@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Cs-139",
+    "Element": "Cesium",
+    "Z": "55",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ba-139",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Xe-139",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        556.2,
+        3.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.399e+18,
+        2.9e+16
+    ],
+    "Emissions": []
+}

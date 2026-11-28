@@ -1,0 +1,80 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Ca-47",
+    "Element": "Calcium",
+    "Z": "20",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sc-47",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        391910.0,
+        170.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.2662e+16,
+        10000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 41.06,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0064,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 489.23,
+            "Energy error (keV)": 0.1,
+            "I (%)": 6.9,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 530.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.095,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 767.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.195,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 807.85,
+            "Energy error (keV)": 0.1,
+            "I (%)": 6.8,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 1297.09,
+            "Energy error (keV)": 0.1,
+            "I (%)": 75.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Sc-47"
+        },
+        {
+            "Energy (keV)": 1878.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.029,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Sc-47"
+        }
+    ]
+}

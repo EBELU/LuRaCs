@@ -1,0 +1,102 @@
+{
+    "citation_ref": "IFIN-HH - 2009",
+    "Nuclide": "Bi-211",
+    "Element": "Bismuth",
+    "Z": "83",
+    "Daughters": [
+        [
+            "(B-)",
+            "Po-211",
+            0.276
+        ],
+        [
+            "(alpha)",
+            "Tl-207",
+            99.724
+        ]
+    ],
+    "Parents": [
+        [
+            "Pb-211",
+            100.0
+        ],
+        [
+            "At-215",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        129.0,
+        1.2
+    ],
+    "Specific activity (Bq/g)": [
+        1.534e+19,
+        1.4e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.84465,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.929,
+            "I error (%)": 0.019,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 70.8325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.726,
+            "I error (%)": 0.016,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 72.8725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.225,
+            "I error (%)": 0.027,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 82.6033,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.417,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 85.1387,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.124,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 351.03,
+            "Energy error (keV)": 0.04,
+            "I (%)": 13.0,
+            "I error (%)": 0.19,
+            "Type": "g",
+            "Origin": "Tl-207"
+        },
+        {
+            "Energy (keV)": 6278.5,
+            "Energy error (keV)": 0.9,
+            "I (%)": 16.16,
+            "I error (%)": 0.23,
+            "Type": "alpha",
+            "Origin": "Bi-211"
+        },
+        {
+            "Energy (keV)": 6622.4,
+            "Energy error (keV)": 0.6,
+            "I (%)": 83.56,
+            "I error (%)": 0.23,
+            "Type": "alpha",
+            "Origin": "Bi-211"
+        }
+    ]
+}

@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 25",
+    "citation_ref": "CEA/LNE-LNHB - 2025",
     "Nuclide": "Lu-177",
     "Element": "Lutetium",
     "Z": "71",
@@ -26,8 +26,16 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 8.9268,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.12,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
             "Energy (keV)": 54.612,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 1.555,
             "I error (%)": 0.027,
             "Type": "x-ray",
@@ -35,11 +43,35 @@
         },
         {
             "Energy (keV)": 55.7909,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 2.72,
             "I error (%)": 0.05,
             "Type": "x-ray",
             "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 63.292,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.898,
+            "I error (%)": 0.021,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 65.1427,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.24,
+            "I error (%)": 0.007,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 71.6425,
+            "Energy error (keV)": 0.0006,
+            "I (%)": 0.1716,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Hf-177"
         },
         {
             "Energy (keV)": 112.95005,
@@ -50,10 +82,34 @@
             "Origin": "Hf-177"
         },
         {
+            "Energy (keV)": 136.7245,
+            "Energy error (keV)": 0.0005,
+            "I (%)": 0.04731,
+            "I error (%)": 0.00044,
+            "Type": "g",
+            "Origin": "Hf-177"
+        },
+        {
             "Energy (keV)": 208.3661,
             "Energy error (keV)": 0.0002,
             "I (%)": 10.425,
             "I error (%)": 0.035,
+            "Type": "g",
+            "Origin": "Hf-177"
+        },
+        {
+            "Energy (keV)": 249.6742,
+            "Energy error (keV)": 0.0006,
+            "I (%)": 0.2007,
+            "I error (%)": 0.0012,
+            "Type": "g",
+            "Origin": "Hf-177"
+        },
+        {
+            "Energy (keV)": 321.3159,
+            "Energy error (keV)": 0.0006,
+            "I (%)": 0.2096,
+            "I error (%)": 0.0014,
             "Type": "g",
             "Origin": "Hf-177"
         }

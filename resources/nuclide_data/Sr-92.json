@@ -1,0 +1,104 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2008",
+    "Nuclide": "Sr-92",
+    "Element": "Strontium",
+    "Z": "38",
+    "Daughters": [
+        [
+            "(B-)",
+            "Y-92",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        9540.0,
+        220.0
+    ],
+    "Specific activity (Bq/g)": [
+        4.76e+17,
+        1.1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 241.52,
+            "Energy error (keV)": 0.03,
+            "I (%)": 3.0,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 352.5,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.05,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 430.56,
+            "Energy error (keV)": 0.05,
+            "I (%)": 3.3,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 463.4,
+            "Energy error (keV)": 2.0,
+            "I (%)": 0.04,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 491.3,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.27,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 650.8,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.35,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 892.2,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.08,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 953.32,
+            "Energy error (keV)": 0.09,
+            "I (%)": 3.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 1142.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 2.8,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Y-92"
+        },
+        {
+            "Energy (keV)": 1384.94,
+            "Energy error (keV)": 0.06,
+            "I (%)": 90.0,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Y-92"
+        }
+    ]
+}

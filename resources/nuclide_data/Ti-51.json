@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 144, 1 - 2016",
+    "Nuclide": "Ti-51",
+    "Element": "Titanium",
+    "Z": "22",
+    "Daughters": [
+        [
+            "(B-)",
+            "V-51",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        345.6,
+        0.6
+    ],
+    "Specific activity (Bq/g)": [
+        2.3683e+19,
+        4.1e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.53715,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.5e-05,
+            "I error (%)": 1.1e-05,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 4.9447,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0118,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 4.95224,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0232,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 5.4452,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00468,
+            "I error (%)": 0.0002,
+            "Type": "x-ray",
+            "Origin": "V"
+        },
+        {
+            "Energy (keV)": 320.0835,
+            "Energy error (keV)": 0.0004,
+            "I (%)": 93.1,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "V-51"
+        },
+        {
+            "Energy (keV)": 608.359,
+            "Energy error (keV)": 0.04,
+            "I (%)": 1.18,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "V-51"
+        },
+        {
+            "Energy (keV)": 928.18,
+            "Energy error (keV)": 0.04,
+            "I (%)": 6.9,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "V-51"
+        }
+    ]
+}

@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Sc-49",
+    "Element": "Scandium",
+    "Z": "21",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ti-49",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ca-49",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        3431.0,
+        8.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.483e+18,
+        6000000000000000.0
+    ],
+    "Emissions": []
+}

@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NP A633 - 1999",
+    "Nuclide": "S-37",
+    "Element": "Sulfur",
+    "Z": "16",
+    "Daughters": [
+        [
+            "(B-)",
+            "Cl-37",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        303.0,
+        1.2
+    ],
+    "Specific activity (Bq/g)": [
+        3.723e+19,
+        1.5e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 906.4,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.054,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 1169.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.034,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 3086.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.062,
+            "I error (%)": 0.021,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 3103.3,
+            "Energy error (keV)": 0.2,
+            "I (%)": 94.0,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 3741.0,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.26,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 4010.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.027,
+            "I error (%)": 0.011,
+            "Type": "g",
+            "Origin": "Cl-37"
+        },
+        {
+            "Energy (keV)": 4396.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0038,
+            "I error (%)": 0.0019,
+            "Type": "g",
+            "Origin": "Cl-37"
+        }
+    ]
+}

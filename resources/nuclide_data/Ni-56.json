@@ -1,0 +1,112 @@
+{
+    "citation_ref": "NDS 112, 1513 - 2009",
+    "Nuclide": "Ni-56",
+    "Element": "Nickel",
+    "Z": "28",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Co-56",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        524900.0,
+        900.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.4201e+16,
+        23000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.8022,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.943,
+            "I error (%)": 0.021,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.44,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.42,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.23,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 158.38,
+            "Energy error (keV)": 0.03,
+            "I (%)": 98.8,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 269.5,
+            "Energy error (keV)": 0.07,
+            "I (%)": 36.5,
+            "I error (%)": 0.8,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 480.45,
+            "Energy error (keV)": 0.06,
+            "I (%)": 36.5,
+            "I error (%)": 0.8,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00025616,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 749.94,
+            "Energy error (keV)": 0.06,
+            "I (%)": 49.5,
+            "I error (%)": 1.2,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 811.85,
+            "Energy error (keV)": 0.05,
+            "I (%)": 86.0,
+            "I error (%)": 0.9,
+            "Type": "g",
+            "Origin": "Co-56"
+        },
+        {
+            "Energy (keV)": 1561.79,
+            "Energy error (keV)": 0.06,
+            "I (%)": 14.0,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Co-56"
+        }
+    ]
+}

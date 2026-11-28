@@ -1,0 +1,165 @@
+{
+    "citation_ref": "KRI - 2003",
+    "Nuclide": "Eu-155",
+    "Element": "Europium",
+    "Z": "63",
+    "Daughters": [
+        [
+            "(B-)",
+            "Gd-155",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Sm-155",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        149990000.0,
+        440000.0
+    ],
+    "Specific activity (Bq/g)": [
+        17950000000000.0,
+        50000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 6.73255,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.5,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Gd"
+        },
+        {
+            "Energy (keV)": 10.4183,
+            "Energy error (keV)": 0.0013,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 18.763,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.048,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 21.035,
+            "Energy error (keV)": 0.004,
+            "I (%)": 0.00046,
+            "I error (%)": 3e-05,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 26.531,
+            "Energy error (keV)": 0.021,
+            "I (%)": 0.316,
+            "I error (%)": 0.022,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 31.444,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.0071,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 42.3093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.7,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Gd"
+        },
+        {
+            "Energy (keV)": 42.9967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.05,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Gd"
+        },
+        {
+            "Energy (keV)": 45.299,
+            "Energy error (keV)": 0.001,
+            "I (%)": 1.31,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 48.7687,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.84,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Gd"
+        },
+        {
+            "Energy (keV)": 50.093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.977,
+            "I error (%)": 0.026,
+            "Type": "x-ray",
+            "Origin": "Gd"
+        },
+        {
+            "Energy (keV)": 57.989,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.067,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 60.0086,
+            "Energy error (keV)": 0.001,
+            "I (%)": 1.22,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 86.0591,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.154,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 86.5479,
+            "Energy error (keV)": 0.001,
+            "I (%)": 30.7,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 105.3083,
+            "Energy error (keV)": 0.001,
+            "I (%)": 21.1,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Gd-155"
+        },
+        {
+            "Energy (keV)": 146.071,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.051,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Gd-155"
+        }
+    ]
+}

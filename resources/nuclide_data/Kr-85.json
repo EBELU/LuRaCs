@@ -1,0 +1,85 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2003",
+    "Nuclide": "Kr-85",
+    "Element": "Krypton",
+    "Z": "36",
+    "Daughters": [
+        [
+            "(B-)",
+            "Rb-85",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Kr-85m",
+            21.4
+        ]
+    ],
+    "Half-life (s)": [
+        339300000.0,
+        700000.0
+    ],
+    "Specific activity (Bq/g)": [
+        14474000000000.0,
+        31000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 13.3359,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00054,
+            "I error (%)": 1.4e-05,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3955,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00104,
+            "I error (%)": 2.5e-05,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 14.9994,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000253,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 15.1953,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.94e-05,
+            "I error (%)": 1.3e-06,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 151.18,
+            "Energy error (keV)": 0.03,
+            "I (%)": 2.2e-06,
+            "I error (%)": 1.3e-06,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 362.81,
+            "Energy error (keV)": 0.04,
+            "I (%)": 2.18e-06,
+            "I error (%)": 4.4e-07,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 513.997,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.435,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Rb-85"
+        }
+    ]
+}

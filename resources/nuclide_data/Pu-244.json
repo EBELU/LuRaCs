@@ -1,0 +1,49 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, NDS 49 & 109 - 1999",
+    "Nuclide": "Pu-244",
+    "Element": "Plutonium",
+    "Z": "94",
+    "Daughters": [
+        [
+            "(alpha)",
+            "U-240",
+            99.88
+        ]
+    ],
+    "Parents": [
+        [
+            "Am-244m",
+            0.036
+        ],
+        [
+            "Cm-248",
+            91.61
+        ]
+    ],
+    "Half-life (s)": [
+        2559000000000000.0,
+        19000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        668500.0,
+        4900.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4546.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 19.4,
+            "I error (%)": 0.8,
+            "Type": "alpha",
+            "Origin": "Pu-244"
+        },
+        {
+            "Energy (keV)": 4589.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 80.5,
+            "I error (%)": 0.8,
+            "Type": "alpha",
+            "Origin": "Pu-244"
+        }
+    ]
+}

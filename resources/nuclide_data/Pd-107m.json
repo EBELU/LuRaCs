@@ -1,0 +1,72 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2026",
+    "Nuclide": "Pd-107m",
+    "Element": "Palladium",
+    "Z": "46",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Pd-107",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        21.4,
+        0.5
+    ],
+    "Specific activity (Bq/g)": [
+        1.823e+20,
+        4.3e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.0295,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.577,
+            "I error (%)": 0.029,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.0203,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.5,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.1774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.4,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 23.8745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.85,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 24.3217,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.485,
+            "I error (%)": 0.018,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 214.83,
+            "Energy error (keV)": 0.3,
+            "I (%)": 68.82,
+            "I error (%)": 0.33,
+            "Type": "g",
+            "Origin": "Pd-107"
+        }
+    ]
+}

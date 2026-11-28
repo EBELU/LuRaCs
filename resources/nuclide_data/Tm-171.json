@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Tm-171",
+    "Element": "Thullium",
+    "Z": "69",
+    "Daughters": [
+        [
+            "(B-)",
+            "Yb-171",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Er-171",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        60590000.0,
+        320000.0
+    ],
+    "Specific activity (Bq/g)": [
+        40290000000000.0,
+        210000000000.0
+    ],
+    "Emissions": []
+}

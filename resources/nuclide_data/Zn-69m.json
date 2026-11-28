@@ -1,0 +1,77 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1999",
+    "Nuclide": "Zn-69m",
+    "Element": "Zinc",
+    "Z": "30",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Zn-69",
+            99.967
+        ],
+        [
+            "(B-)",
+            "Ga-69",
+            0.033
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        49540.0,
+        70.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.2213e+17,
+        180000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.9955,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.032,
+            "I error (%)": 0.013,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.61587,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.645,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.63896,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.26,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 9.611,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.269,
+            "I error (%)": 0.009,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 438.634,
+            "Energy error (keV)": 0.018,
+            "I (%)": 94.77,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Zn-69"
+        },
+        {
+            "Energy (keV)": 573.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.033,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ga-69"
+        }
+    ]
+}

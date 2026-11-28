@@ -1,0 +1,45 @@
+{
+    "citation_ref": "NDS 154, 1 - 2018",
+    "Nuclide": "Nd-144",
+    "Element": "Neodymium",
+    "Z": "60",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Ce-140",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pr-144",
+            100.0
+        ],
+        [
+            "Pr-144m",
+            0.06
+        ],
+        [
+            "Sm-148",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        7.2e+22,
+        5e+21
+    ],
+    "Specific activity (Bq/g)": [
+        0.0401,
+        0.0028
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1830.0,
+            "Energy error (keV)": 15.0,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "Nd-144"
+        }
+    ]
+}

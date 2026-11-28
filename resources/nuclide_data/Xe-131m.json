@@ -1,0 +1,72 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Xe-131m",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Xe-131",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1033500.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        3083000000000000.0,
+        5000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.47,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.12,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.5,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 28.7,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.31,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.96,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 163.93,
+            "Energy error (keV)": 0.008,
+            "I (%)": 1.942,
+            "I error (%)": 0.026,
+            "Type": "g",
+            "Origin": "Xe-131"
+        }
+    ]
+}

@@ -1,0 +1,23 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2022",
+    "Nuclide": "He-6",
+    "Element": "Helium",
+    "Z": "2",
+    "Daughters": [
+        [
+            "(B-)",
+            "Li-6",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        0.80711,
+        0.00015
+    ],
+    "Specific activity (Bq/g)": [
+        8.6197e+22,
+        1.6e+19
+    ],
+    "Emissions": []
+}

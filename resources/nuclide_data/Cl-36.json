@@ -1,0 +1,85 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, KRI - 2012",
+    "Nuclide": "Cl-36",
+    "Element": "Chlorine",
+    "Z": "17",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "S-36",
+            1.9
+        ],
+        [
+            "(B-)",
+            "Ar-36",
+            98.1
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        9530000000000.0,
+        130000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1217000000.0,
+        16000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.3066,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.044,
+            "I error (%)": 0.003,
+            "Type": "x-ray",
+            "Origin": "S"
+        },
+        {
+            "Energy (keV)": 2.3078,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.086,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "S"
+        },
+        {
+            "Energy (keV)": 2.457,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.008,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "S"
+        },
+        {
+            "Energy (keV)": 2.9553,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0062,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 2.9577,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0123,
+            "I error (%)": 0.0019,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 3.1905,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.002,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0031,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "S-36"
+        }
+    ]
+}

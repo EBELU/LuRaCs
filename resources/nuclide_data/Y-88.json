@@ -1,0 +1,133 @@
+{
+    "citation_ref": "KRI - 2015",
+    "Nuclide": "Y-88",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Sr-88",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Zr-88",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        9212800.0,
+        4300.0
+    ],
+    "Specific activity (Bq/g)": [
+        514870000000000.0,
+        240000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.8902,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.76,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Sr"
+        },
+        {
+            "Energy (keV)": 14.098,
+            "Energy error (keV)": -1.0,
+            "I (%)": 17.55,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Sr"
+        },
+        {
+            "Energy (keV)": 14.1652,
+            "Energy error (keV)": -1.0,
+            "I (%)": 33.71,
+            "I error (%)": 0.26,
+            "Type": "x-ray",
+            "Origin": "Sr"
+        },
+        {
+            "Energy (keV)": 15.8767,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.32,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Sr"
+        },
+        {
+            "Energy (keV)": 16.0943,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.08,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Sr"
+        },
+        {
+            "Energy (keV)": 484.352,
+            "Energy error (keV)": 0.023,
+            "I (%)": 0.0009,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.46,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 850.643,
+            "Energy error (keV)": 0.021,
+            "I (%)": 0.048,
+            "I error (%)": 0.018,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 898.042,
+            "Energy error (keV)": 0.011,
+            "I (%)": 93.7,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 1382.387,
+            "Energy error (keV)": 0.023,
+            "I (%)": 0.016,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 1836.07,
+            "Energy error (keV)": 0.008,
+            "I (%)": 99.346,
+            "I error (%)": 0.025,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 2734.092,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.608,
+            "I error (%)": 0.025,
+            "Type": "g",
+            "Origin": "Sr-88"
+        },
+        {
+            "Energy (keV)": 3218.426,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.0071,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Sr-88"
+        }
+    ]
+}

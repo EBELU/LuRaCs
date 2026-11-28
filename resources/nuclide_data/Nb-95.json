@@ -1,0 +1,97 @@
+{
+    "citation_ref": "CNDC - 2026",
+    "Nuclide": "Nb-95",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(B-)",
+            "Mo-95",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Nb-95m",
+            96.6
+        ],
+        [
+            "Zr-95",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        3023040.0,
+        410.0
+    ],
+    "Specific activity (Bq/g)": [
+        1453480000000000.0,
+        200000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.42445,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00565,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 17.3745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0282,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 17.47954,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0538,
+            "I error (%)": 0.0009,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 19.6576,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01412,
+            "I error (%)": 0.00026,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 19.9817,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00217,
+            "I error (%)": 8e-05,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 204.1161,
+            "Energy error (keV)": 0.0017,
+            "I (%)": 0.028,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Mo-95"
+        },
+        {
+            "Energy (keV)": 561.688,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.015,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Mo-95"
+        },
+        {
+            "Energy (keV)": 765.803,
+            "Energy error (keV)": 0.006,
+            "I (%)": 99.7964,
+            "I error (%)": 0.00011,
+            "Type": "g",
+            "Origin": "Mo-95"
+        }
+    ]
+}

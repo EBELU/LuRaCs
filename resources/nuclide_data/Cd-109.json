@@ -1,0 +1,72 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, PTB - 2014",
+    "Nuclide": "Cd-109",
+    "Element": "Cadmium",
+    "Z": "48",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ag-109",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        39908000.0,
+        35000.0
+    ],
+    "Specific activity (Bq/g)": [
+        95960000000000.0,
+        80000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.191,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.37,
+            "I error (%)": 0.27,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 21.9906,
+            "Energy error (keV)": -1.0,
+            "I (%)": 29.21,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 22.16317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 55.1,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 25.0002,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.25,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 25.4843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.65,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 88.0336,
+            "Energy error (keV)": 0.001,
+            "I (%)": 3.66,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Ag-109"
+        }
+    ]
+}

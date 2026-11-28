@@ -1,0 +1,32 @@
+{
+    "citation_ref": "ANL - 2011",
+    "Nuclide": "Pb-209",
+    "Element": "Lead",
+    "Z": "82",
+    "Daughters": [
+        [
+            "(B-)",
+            "Bi-209",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Tl-209",
+            100.0
+        ],
+        [
+            "Po-213",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        11800.0,
+        50.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.693e+17,
+        800000000000000.0
+    ],
+    "Emissions": []
+}

@@ -1,0 +1,88 @@
+{
+    "citation_ref": "NDS 112, 495 - 2010",
+    "Nuclide": "Te-125m",
+    "Element": "Tellurium",
+    "Z": "52",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Te-125",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        4959000.0,
+        13000.0
+    ],
+    "Specific activity (Bq/g)": [
+        673300000000000.0,
+        1800000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.0788,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.8,
+            "I error (%)": 0.29,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 34.2,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 63.6,
+            "I error (%)": 0.9,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.0589,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.2,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.7623,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.95,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 35.4925,
+            "Energy error (keV)": 0.0005,
+            "I (%)": 7.3,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Te-125"
+        },
+        {
+            "Energy (keV)": 109.282,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.28,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Te-125"
+        },
+        {
+            "Energy (keV)": 144.775,
+            "Energy error (keV)": 0.008,
+            "I (%)": 3.9e-07,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Te-125"
+        }
+    ]
+}

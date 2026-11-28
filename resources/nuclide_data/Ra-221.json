@@ -1,0 +1,28 @@
+{
+    "citation_ref": "ENSDF - 2008",
+    "Nuclide": "Ra-221",
+    "Element": "Radium",
+    "Z": "88",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Rn-217",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Fr-221",
+            0.0048
+        ]
+    ],
+    "Half-life (s)": [
+        28.0,
+        2.0
+    ],
+    "Specific activity (Bq/g)": [
+        6.75e+19,
+        4.8e+18
+    ],
+    "Emissions": []
+}

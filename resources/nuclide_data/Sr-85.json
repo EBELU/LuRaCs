@@ -1,0 +1,120 @@
+{
+    "citation_ref": "PTB - 1998",
+    "Nuclide": "Sr-85",
+    "Element": "Strontium",
+    "Z": "38",
+    "Daughters": [
+        [
+            "(EC)",
+            "Rb-85",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        5603000.0,
+        600.0
+    ],
+    "Specific activity (Bq/g)": [
+        876460000000000.0,
+        90000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.765,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.3,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3359,
+            "Energy error (keV)": -1.0,
+            "I (%)": 17.16,
+            "I error (%)": 0.17,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 13.3955,
+            "Energy error (keV)": -1.0,
+            "I (%)": 33.04,
+            "I error (%)": 0.29,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 14.9994,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.04,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 15.1953,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.93,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Rb"
+        },
+        {
+            "Energy (keV)": 129.826,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0005,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 151.16,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0012,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 354.97,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0005,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 362.847,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 514.0048,
+            "Energy error (keV)": 0.0022,
+            "I (%)": 98.5,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 717.81,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.00032,
+            "I error (%)": 3e-05,
+            "Type": "g",
+            "Origin": "Rb-85"
+        },
+        {
+            "Energy (keV)": 868.98,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0121,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Rb-85"
+        }
+    ]
+}

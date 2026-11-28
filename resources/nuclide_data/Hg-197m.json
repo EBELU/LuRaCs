@@ -1,0 +1,157 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Hg-197m",
+    "Element": "Mercury",
+    "Z": "80",
+    "Daughters": [
+        [
+            "(EC)",
+            "Au-197",
+            7.0
+        ],
+        [
+            "(I.T.)",
+            "Hg-197",
+            93.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        85700.0,
+        700.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.473e+16,
+        210000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.784,
+            "Energy error (keV)": -1.0,
+            "I (%)": 46.0,
+            "I error (%)": 8.0,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 66.9904,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.88,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 68.8046,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.2,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.7,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 16.5,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 77.352,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.019,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 78.1332,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.1,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.7,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 80.3757,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.3,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Au"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.58,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 130.42,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.23,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 133.97,
+            "Energy error (keV)": 0.04,
+            "I (%)": 34.1,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Hg-197"
+        },
+        {
+            "Energy (keV)": 164.97,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.27,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Hg-197"
+        },
+        {
+            "Energy (keV)": 201.65,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.078,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 279.01,
+            "Energy error (keV)": 0.05,
+            "I (%)": 4.9,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Au-197"
+        },
+        {
+            "Energy (keV)": 409.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.007,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Au-197"
+        }
+    ]
+}

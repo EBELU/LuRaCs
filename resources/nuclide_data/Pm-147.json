@@ -1,0 +1,93 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2011",
+    "Nuclide": "Pm-147",
+    "Element": "Promethium",
+    "Z": "61",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sm-147",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Nd-147",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        82786000.0,
+        13000.0
+    ],
+    "Specific activity (Bq/g)": [
+        34300000000000.0,
+        5000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 6.239,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000369,
+            "I error (%)": 8e-06,
+            "Type": "x-ray",
+            "Origin": "Sm"
+        },
+        {
+            "Energy (keV)": 39.5229,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.000583,
+            "I error (%)": 1.6e-05,
+            "Type": "x-ray",
+            "Origin": "Sm"
+        },
+        {
+            "Energy (keV)": 40.1186,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.001055,
+            "I error (%)": 2.9e-05,
+            "Type": "x-ray",
+            "Origin": "Sm"
+        },
+        {
+            "Energy (keV)": 45.4777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00033,
+            "I error (%)": 1e-05,
+            "Type": "x-ray",
+            "Origin": "Sm"
+        },
+        {
+            "Energy (keV)": 46.6977,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.51e-05,
+            "I error (%)": 3e-06,
+            "Type": "x-ray",
+            "Origin": "Sm"
+        },
+        {
+            "Energy (keV)": 76.073,
+            "Energy error (keV)": 0.01,
+            "I (%)": 1.1e-08,
+            "I error (%)": 2e-09,
+            "Type": "g",
+            "Origin": "Sm-147"
+        },
+        {
+            "Energy (keV)": 121.223,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.00272,
+            "I error (%)": 6e-05,
+            "Type": "g",
+            "Origin": "Sm-147"
+        },
+        {
+            "Energy (keV)": 197.298,
+            "Energy error (keV)": 0.011,
+            "I (%)": 3.3e-07,
+            "I error (%)": 5e-08,
+            "Type": "g",
+            "Origin": "Sm-147"
+        }
+    ]
+}

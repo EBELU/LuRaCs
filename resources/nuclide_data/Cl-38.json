@@ -1,0 +1,40 @@
+{
+    "citation_ref": "NP A633 - 1999",
+    "Nuclide": "Cl-38",
+    "Element": "Chlorine",
+    "Z": "17",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ar-38",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2234.4,
+        3.0
+    ],
+    "Specific activity (Bq/g)": [
+        4.916e+18,
+        7000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1643.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 31.9,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Ar-38"
+        },
+        {
+            "Energy (keV)": 2167.6,
+            "Energy error (keV)": 0.9,
+            "I (%)": 42.4,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "Ar-38"
+        }
+    ]
+}

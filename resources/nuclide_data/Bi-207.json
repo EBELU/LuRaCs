@@ -1,0 +1,125 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2009",
+    "Nuclide": "Bi-207",
+    "Element": "Bismuth",
+    "Z": "83",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Pb-207",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "At-211",
+            41.78
+        ]
+    ],
+    "Half-life (s)": [
+        1038000000.0,
+        44000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1940000000000.0,
+        80000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 12.51,
+            "Energy error (keV)": -1.0,
+            "I (%)": 32.9,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.75,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 36.6,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.49,
+            "I error (%)": 0.25,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.77,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 328.11,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0044,
+            "I error (%)": 0.0035,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.024,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 569.698,
+            "Energy error (keV)": 0.002,
+            "I (%)": 97.76,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 897.8,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.1284,
+            "I error (%)": 0.0047,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 1063.656,
+            "Energy error (keV)": 0.003,
+            "I (%)": 74.58,
+            "I error (%)": 0.22,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 1442.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.1315,
+            "I error (%)": 0.0022,
+            "Type": "g",
+            "Origin": "Pb-207"
+        },
+        {
+            "Energy (keV)": 1770.228,
+            "Energy error (keV)": 0.009,
+            "I (%)": 6.871,
+            "I error (%)": 0.026,
+            "Type": "g",
+            "Origin": "Pb-207"
+        }
+    ]
+}

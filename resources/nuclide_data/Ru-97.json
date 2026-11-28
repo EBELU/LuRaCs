@@ -1,0 +1,200 @@
+{
+    "citation_ref": "NDS 111 - 2014",
+    "Nuclide": "Ru-97",
+    "Element": "Ruthenium",
+    "Z": "44",
+    "Daughters": [
+        [
+            "(EC)",
+            "Tc-97",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        245000.0,
+        20000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.76e+16,
+        1400000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.568,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.11,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Tc"
+        },
+        {
+            "Energy (keV)": 18.251,
+            "Energy error (keV)": -1.0,
+            "I (%)": 19.8,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Tc"
+        },
+        {
+            "Energy (keV)": 18.3672,
+            "Energy error (keV)": -1.0,
+            "I (%)": 37.6,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Tc"
+        },
+        {
+            "Energy (keV)": 20.669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.96,
+            "I error (%)": 0.18,
+            "Type": "x-ray",
+            "Origin": "Tc"
+        },
+        {
+            "Energy (keV)": 21.0235,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.34,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Tc"
+        },
+        {
+            "Energy (keV)": 108.8,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.108,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 114.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0017,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 185.0,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0046,
+            "I error (%)": 0.0021,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 215.7,
+            "Energy error (keV)": 0.04,
+            "I (%)": 86.17,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 324.49,
+            "Energy error (keV)": 0.04,
+            "I (%)": 10.24,
+            "I error (%)": 0.39,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 460.56,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.118,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 483.76,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0022,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 531.06,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0026,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 560.34,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.032,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 569.29,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.889,
+            "I error (%)": 0.039,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 639.72,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0088,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 645.23,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.065,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 670.21,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0085,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 753.99,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.086,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 785.05,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.082,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 850.1,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0012,
+            "Type": "g",
+            "Origin": "Tc-97"
+        },
+        {
+            "Energy (keV)": 855.4,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0493,
+            "I error (%)": 0.0039,
+            "Type": "g",
+            "Origin": "Tc-97"
+        }
+    ]
+}

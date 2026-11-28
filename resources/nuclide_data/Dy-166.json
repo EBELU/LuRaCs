@@ -1,0 +1,120 @@
+{
+    "citation_ref": "NDS 109, 1103 - 2008",
+    "Nuclide": "Dy-166",
+    "Element": "Dysprosium",
+    "Z": "66",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ho-166",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        293760.0,
+        360.0
+    ],
+    "Specific activity (Bq/g)": [
+        8560000000000000.0,
+        10000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 7.51435,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.3,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Ho"
+        },
+        {
+            "Energy (keV)": 28.2304,
+            "Energy error (keV)": 0.0021,
+            "I (%)": 1.13,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 46.7002,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.1,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Ho"
+        },
+        {
+            "Energy (keV)": 47.5473,
+            "Energy error (keV)": -1.0,
+            "I (%)": 25.2,
+            "I error (%)": 1.4,
+            "Type": "x-ray",
+            "Origin": "Ho"
+        },
+        {
+            "Energy (keV)": 53.9453,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.1,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Ho"
+        },
+        {
+            "Energy (keV)": 54.2391,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.81,
+            "I error (%)": 0.13,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 55.458,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.11,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Ho"
+        },
+        {
+            "Energy (keV)": 82.4695,
+            "Energy error (keV)": 0.0019,
+            "I (%)": 13.8,
+            "I error (%)": 0.7,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 290.66,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.014,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 343.517,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.055,
+            "I error (%)": 0.014,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 371.747,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.52,
+            "I error (%)": 0.11,
+            "Type": "g",
+            "Origin": "Ho-166"
+        },
+        {
+            "Energy (keV)": 425.986,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.58,
+            "I error (%)": 0.13,
+            "Type": "g",
+            "Origin": "Ho-166"
+        }
+    ]
+}

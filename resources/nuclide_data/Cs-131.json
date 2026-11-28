@@ -1,0 +1,93 @@
+{
+    "citation_ref": "Surrey Univ. & Manipal Univ. - 2021",
+    "Nuclide": "Cs-131",
+    "Element": "Cesium",
+    "Z": "55",
+    "Daughters": [
+        [
+            "(EC)",
+            "Xe-131",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Ba-131",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        836400.0,
+        1400.0
+    ],
+    "Specific activity (Bq/g)": [
+        3810000000000000.0,
+        6000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 30.631,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.4,
+            "I error (%)": 2.1,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 30.978,
+            "Energy error (keV)": -1.0,
+            "I (%)": 39.6,
+            "I error (%)": 4.0,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.925,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.7,
+            "I error (%)": 0.37,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.993,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.2,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 35.252,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0354,
+            "I error (%)": 0.0035,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 35.266,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.052,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 35.828,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.31,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 35.98,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.229,
+            "I error (%)": 0.023,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        }
+    ]
+}

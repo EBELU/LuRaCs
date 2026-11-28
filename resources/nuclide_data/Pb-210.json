@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 4",
+    "citation_ref": "CEA/LNE-LNHB - 2007",
     "Nuclide": "Pb-210",
     "Element": "Lead",
     "Z": "82",
@@ -35,12 +35,28 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 12.56455,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.0,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Bi"
+        },
+        {
             "Energy (keV)": 46.539,
             "Energy error (keV)": 0.001,
             "I (%)": 4.252,
             "I error (%)": 0.04,
             "Type": "g",
             "Origin": "Bi-210"
+        },
+        {
+            "Energy (keV)": 3720.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 1.9e-06,
+            "I error (%)": 4e-07,
+            "Type": "alpha",
+            "Origin": "Pb-210"
         }
     ]
 }

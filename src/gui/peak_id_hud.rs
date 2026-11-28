@@ -467,22 +467,28 @@ mod tests {
 
     #[test]
     fn test_detect_and_match_peaks_finds_cs137_and_k40() {
-        let x: Vec<f64> = (0..1024).map(|i| i as f64 * 2.0).collect();
+        // Offset grid so 661.655 keV (Cs-137) and 1460.82 keV (K-40) sit on bin centres.
+        let x: Vec<f64> = (0..1024).map(|i| (i as f64).mul_add(2.0, -0.345)).collect();
         let mut y = vec![10.0_f64; 1024];
         for (i, &e) in x.iter().enumerate() {
-            let cs = 1500.0 * (-0.5 * ((e - 661.7) / 8.0).powi(2)).exp();
+            let cs = 1500.0 * (-0.5 * ((e - 661.655) / 8.0).powi(2)).exp();
             let k = 800.0 * (-0.5 * ((e - 1460.8) / 10.0).powi(2)).exp();
             y[i] += cs + k;
         }
 
-        let lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data"))
+        let full_lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data"))
             .expect("nuclide_data should load");
+        let mut lib = NuclideLibrary::empty();
+        lib.add_nuclide(full_lib.get_nuclide_by_name("Cs-137").unwrap().clone())
+            .unwrap();
+        lib.add_nuclide(full_lib.get_nuclide_by_name("K-40").unwrap().clone())
+            .unwrap();
         let badges = detect_and_match_peaks("test", &x, &y, 10.0, &lib, 12.0);
         assert!(badges.len() >= 2, "expected at least 2 peaks, got {}", badges.len());
 
         let cs_badge = badges
             .iter()
-            .find(|b| (b.energy_kev - 661.7).abs() < 6.0)
+            .find(|b| (b.energy_kev - 661.655).abs() < 6.0)
             .expect("Cs-137 peak should be detected");
         assert!(
             cs_badge.matches.iter().any(|m| m.nuclide_name == "Cs137"),

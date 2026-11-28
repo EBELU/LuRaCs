@@ -1,0 +1,104 @@
+{
+    "citation_ref": "NDS 161, 1 - 2019",
+    "Nuclide": "Rh-105",
+    "Element": "Rhodium",
+    "Z": "45",
+    "Daughters": [
+        [
+            "(B-)",
+            "Pd-105",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        127230.0,
+        70.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.1247e+16,
+        17000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.0295,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.046,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.0203,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.14,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.1774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.27,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 23.8745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.073,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 24.3217,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.012,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 38.711,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.0228,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Pd-105"
+        },
+        {
+            "Energy (keV)": 280.522,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.153,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Pd-105"
+        },
+        {
+            "Energy (keV)": 306.311,
+            "Energy error (keV)": 0.01,
+            "I (%)": 4.66,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Pd-105"
+        },
+        {
+            "Energy (keV)": 319.232,
+            "Energy error (keV)": 0.01,
+            "I (%)": 16.9,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Pd-105"
+        },
+        {
+            "Energy (keV)": 442.417,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0355,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Pd-105"
+        }
+    ]
+}

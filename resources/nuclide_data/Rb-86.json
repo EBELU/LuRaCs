@@ -1,0 +1,37 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1996",
+    "Nuclide": "Rb-86",
+    "Element": "Rubidium",
+    "Z": "37",
+    "Daughters": [
+        [
+            "(EC)",
+            "Kr-86",
+            0.0052
+        ],
+        [
+            "(B-)",
+            "Sr-86",
+            99.995
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1610500.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        3013800000000000.0,
+        3200000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1076.78,
+            "Energy error (keV)": 0.05,
+            "I (%)": 8.71,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Sr-86"
+        }
+    ]
+}

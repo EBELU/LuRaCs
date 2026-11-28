@@ -1,0 +1,93 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2004",
+    "Nuclide": "Co-60m",
+    "Element": "Cobalt",
+    "Z": "27",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Co-60",
+            99.75
+        ],
+        [
+            "(B-)",
+            "Ni-60",
+            0.25
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        628.2,
+        2.4
+    ],
+    "Specific activity (Bq/g)": [
+        1.1075e+19,
+        4.2e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.772,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.57,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.2,
+            "I error (%)": 2.0,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.1,
+            "I error (%)": 1.9,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.7,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 58.6,
+            "Energy error (keV)": 0.02,
+            "I (%)": 2.1,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Co-60"
+        },
+        {
+            "Energy (keV)": 826.28,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.008,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Ni-60"
+        },
+        {
+            "Energy (keV)": 1332.492,
+            "Energy error (keV)": 0.004,
+            "I (%)": 0.25,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Ni-60"
+        },
+        {
+            "Energy (keV)": 2158.57,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.001,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Ni-60"
+        }
+    ]
+}

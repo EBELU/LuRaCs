@@ -1,0 +1,245 @@
+{
+    "citation_ref": "NDS 108, 1093 - 2006",
+    "Nuclide": "Au-196",
+    "Element": "Gold",
+    "Z": "79",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Pt-196",
+            93.0
+        ],
+        [
+            "(B-)",
+            "Hg-196",
+            7.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        532820.0,
+        50.0
+    ],
+    "Specific activity (Bq/g)": [
+        3997050000000000.0,
+        390000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 10.815,
+            "Energy error (keV)": -1.0,
+            "I (%)": 26.7,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 11.4949,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0755,
+            "I error (%)": 0.0022,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 65.123,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.0,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 66.833,
+            "Energy error (keV)": -1.0,
+            "I (%)": 37.7,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0511,
+            "I error (%)": 0.0025,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.087,
+            "I error (%)": 0.005,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 75.784,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.7,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 78.0643,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.62,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Pt"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0294,
+            "I error (%)": 0.0015,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0086,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 326.44,
+            "Energy error (keV)": 0.31,
+            "I (%)": 0.05,
+            "I error (%)": 0.011,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 333.03,
+            "Energy error (keV)": 0.09,
+            "I (%)": 22.9,
+            "I error (%)": 0.9,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 355.73,
+            "Energy error (keV)": 0.05,
+            "I (%)": 87.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 393.4,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.0101,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 426.1,
+            "Energy error (keV)": 0.2,
+            "I (%)": 6.6,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Hg-196"
+        },
+        {
+            "Energy (keV)": 432.1,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.0067,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.001514,
+            "I error (%)": 4.6e-05,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 521.27,
+            "Energy error (keV)": 0.21,
+            "I (%)": 0.389,
+            "I error (%)": 0.015,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 570.3,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.0069,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 659.47,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0037,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 672.7,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0027,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 688.76,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0061,
+            "I error (%)": 0.0017,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 758.5,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.0443,
+            "I error (%)": 0.0022,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 1005.8,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0027,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 1091.6,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.149,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 1361.5,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.00043,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "Pt-196"
+        },
+        {
+            "Energy (keV)": 1447.3,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.00078,
+            "I error (%)": 0.00018,
+            "Type": "g",
+            "Origin": "Pt-196"
+        }
+    ]
+}

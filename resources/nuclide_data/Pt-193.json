@@ -1,0 +1,37 @@
+{
+    "citation_ref": "NDS 143, 1 - 2017",
+    "Nuclide": "Pt-193",
+    "Element": "Platinum",
+    "Z": "78",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ir-193",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pt-193m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        1580000000.0,
+        190000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1370000000000.0,
+        160000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 10.4823,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.1,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Ir"
+        }
+    ]
+}

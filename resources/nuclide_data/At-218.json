@@ -1,0 +1,58 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2007",
+    "Nuclide": "At-218",
+    "Element": "Astatine",
+    "Z": "85",
+    "Daughters": [
+        [
+            "(B-)",
+            "Rn-218",
+            0.1
+        ],
+        [
+            "(alpha)",
+            "Bi-214",
+            99.9
+        ]
+    ],
+    "Parents": [
+        [
+            "Po-218",
+            0.022
+        ]
+    ],
+    "Half-life (s)": [
+        1.4,
+        0.2
+    ],
+    "Specific activity (Bq/g)": [
+        1.37e+21,
+        2e+20
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 6653.0,
+            "Energy error (keV)": 5.0,
+            "I (%)": 6.4,
+            "I error (%)": 0.1,
+            "Type": "alpha",
+            "Origin": "At-218"
+        },
+        {
+            "Energy (keV)": 6694.0,
+            "Energy error (keV)": 3.0,
+            "I (%)": 90.0,
+            "I error (%)": 0.1,
+            "Type": "alpha",
+            "Origin": "At-218"
+        },
+        {
+            "Energy (keV)": 6756.0,
+            "Energy error (keV)": 5.0,
+            "I (%)": 3.6,
+            "I error (%)": 0.1,
+            "Type": "alpha",
+            "Origin": "At-218"
+        }
+    ]
+}

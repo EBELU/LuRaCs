@@ -1,0 +1,80 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1999",
+    "Nuclide": "Nb-92",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(EC)",
+            "Zr-92",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        1100000000000000.0,
+        90000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        4110000.0,
+        350000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.15,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.8,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.691,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.28,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.7752,
+            "Energy error (keV)": -1.0,
+            "I (%)": 35.14,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.7127,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.9,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.982,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.3,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 561.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 99.7,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 934.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 99.9,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Zr-92"
+        }
+    ]
+}

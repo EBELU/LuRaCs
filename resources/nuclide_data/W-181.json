@@ -1,0 +1,88 @@
+{
+    "citation_ref": "NDS 106, 367 - 2005",
+    "Nuclide": "W-181",
+    "Element": "Tungsten",
+    "Z": "74",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ta-181",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        10472000.0,
+        17000.0
+    ],
+    "Specific activity (Bq/g)": [
+        220230000000000.0,
+        360000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 6.237,
+            "Energy error (keV)": 0.02,
+            "I (%)": 1.03,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Ta-181"
+        },
+        {
+            "Energy (keV)": 9.2343,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.2,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 56.278,
+            "Energy error (keV)": -1.0,
+            "I (%)": 19.4,
+            "I error (%)": 1.1,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 57.533,
+            "Energy error (keV)": -1.0,
+            "I (%)": 33.7,
+            "I error (%)": 2.0,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 65.2759,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.2,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 67.1733,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.01,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 136.262,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.0311,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Ta-181"
+        },
+        {
+            "Energy (keV)": 152.317,
+            "Energy error (keV)": 0.031,
+            "I (%)": 0.083,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Ta-181"
+        }
+    ]
+}

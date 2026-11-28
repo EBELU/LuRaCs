@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS (part. eval.)",
+    "Nuclide": "Sb-129",
+    "Element": "Antimony",
+    "Z": "51",
+    "Daughters": [
+        [
+            "(B-)",
+            "Te-129",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Sn-129m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        15720.0,
+        90.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.059e+17,
+        1200000000000000.0
+    ],
+    "Emissions": []
+}

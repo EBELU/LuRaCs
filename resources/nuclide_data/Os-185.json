@@ -1,0 +1,168 @@
+{
+    "citation_ref": "NDS 58 & 74 - 1999",
+    "Nuclide": "Os-185",
+    "Element": "Osmium",
+    "Z": "76",
+    "Daughters": [
+        [
+            "(EC)",
+            "Re-185",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        8087000.0,
+        43000.0
+    ],
+    "Specific activity (Bq/g)": [
+        279000000000000.0,
+        1500000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 25.0,
+            "I error (%)": 3.0,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 59.7186,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.1,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 61.141,
+            "Energy error (keV)": -1.0,
+            "I (%)": 34.8,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 69.3527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.6,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 71.313,
+            "Energy error (keV)": 0.002,
+            "I (%)": 0.27,
+            "I error (%)": 0.11,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 71.3993,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.2,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 121.2,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.023,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 125.358,
+            "Energy error (keV)": 0.001,
+            "I (%)": 0.342,
+            "I error (%)": 0.018,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 162.852,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.57,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 234.157,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.413,
+            "I error (%)": 0.019,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 592.074,
+            "Energy error (keV)": 0.004,
+            "I (%)": 1.32,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 646.116,
+            "Energy error (keV)": 0.009,
+            "I (%)": 78.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 717.424,
+            "Energy error (keV)": 0.012,
+            "I (%)": 3.94,
+            "I error (%)": 0.16,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 749.46,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0032,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 768.93,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 874.813,
+            "Energy error (keV)": 0.013,
+            "I (%)": 6.29,
+            "I error (%)": 0.25,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 880.523,
+            "Energy error (keV)": 0.013,
+            "I (%)": 5.17,
+            "I error (%)": 0.21,
+            "Type": "g",
+            "Origin": "Re-185"
+        },
+        {
+            "Energy (keV)": 931.057,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0484,
+            "I error (%)": 0.0025,
+            "Type": "g",
+            "Origin": "Re-185"
+        }
+    ]
+}

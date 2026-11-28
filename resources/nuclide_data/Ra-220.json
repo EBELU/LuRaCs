@@ -1,0 +1,93 @@
+{
+    "citation_ref": "NDS 108, 1057 - 2007",
+    "Nuclide": "Ra-220",
+    "Element": "Radium",
+    "Z": "88",
+    "Daughters": [
+        [
+            "(alpha)",
+            "Rn-216",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Fr-220",
+            0.35
+        ]
+    ],
+    "Half-life (s)": [
+        0.018,
+        0.002
+    ],
+    "Specific activity (Bq/g)": [
+        1.05e+23,
+        1.2e+22
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 13.6975,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0144,
+            "I error (%)": 0.0028,
+            "Type": "x-ray",
+            "Origin": "Rn"
+        },
+        {
+            "Energy (keV)": 81.07,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.008,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Rn"
+        },
+        {
+            "Energy (keV)": 83.78,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.013,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Rn"
+        },
+        {
+            "Energy (keV)": 94.8547,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0045,
+            "I error (%)": 0.0018,
+            "Type": "x-ray",
+            "Origin": "Rn"
+        },
+        {
+            "Energy (keV)": 97.8967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0006,
+            "Type": "x-ray",
+            "Origin": "Rn"
+        },
+        {
+            "Energy (keV)": 461.4,
+            "Energy error (keV)": 0.2,
+            "I (%)": 1.0,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Rn-216"
+        },
+        {
+            "Energy (keV)": 7001.0,
+            "Energy error (keV)": 6.0,
+            "I (%)": 1.0,
+            "I error (%)": 0.4,
+            "Type": "alpha",
+            "Origin": "Ra-220"
+        },
+        {
+            "Energy (keV)": 7453.0,
+            "Energy error (keV)": 7.0,
+            "I (%)": 99.0,
+            "I error (%)": 0.4,
+            "Type": "alpha",
+            "Origin": "Ra-220"
+        }
+    ]
+}

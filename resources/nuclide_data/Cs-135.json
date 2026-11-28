@@ -1,0 +1,32 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Cs-135",
+    "Element": "Cesium",
+    "Z": "55",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ba-135",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Xe-135",
+            100.0
+        ],
+        [
+            "Xe-135m",
+            0.004
+        ]
+    ],
+    "Half-life (s)": [
+        73000000000000.0,
+        9000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        43000000.0,
+        6000000.0
+    ],
+    "Emissions": []
+}

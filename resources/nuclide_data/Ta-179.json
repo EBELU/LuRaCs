@@ -1,0 +1,64 @@
+{
+    "citation_ref": "NDS 110, 265 - 2008",
+    "Nuclide": "Ta-179",
+    "Element": "Tantalum",
+    "Z": "73",
+    "Daughters": [
+        [
+            "(EC)",
+            "Hf-179",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        57400000.0,
+        900000.0
+    ],
+    "Specific activity (Bq/g)": [
+        40600000000000.0,
+        700000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 8.9268,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.6,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 54.612,
+            "Energy error (keV)": -1.0,
+            "I (%)": 12.81,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 55.7909,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.41,
+            "I error (%)": 0.21,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 63.292,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.39,
+            "I error (%)": 0.14,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 65.1427,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.97,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        }
+    ]
+}

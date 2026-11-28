@@ -1,0 +1,125 @@
+{
+    "citation_ref": "KRI - 2006",
+    "Nuclide": "Np-236m",
+    "Element": "Neptunium",
+    "Z": "93",
+    "Daughters": [
+        [
+            "(EC)",
+            "U-236",
+            53.0
+        ],
+        [
+            "(B-)",
+            "Pu-236",
+            47.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        81000.0,
+        1400.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.184e+16,
+        390000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 16.166,
+            "Energy error (keV)": -1.0,
+            "I (%)": 21.3,
+            "I error (%)": 1.8,
+            "Type": "x-ray",
+            "Origin": "U"
+        },
+        {
+            "Energy (keV)": 17.054,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.2,
+            "I error (%)": 1.6,
+            "Type": "x-ray",
+            "Origin": "Pu"
+        },
+        {
+            "Energy (keV)": 44.63,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.015,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Pu-236"
+        },
+        {
+            "Energy (keV)": 45.242,
+            "Energy error (keV)": 0.003,
+            "I (%)": 0.016,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "U-236"
+        },
+        {
+            "Energy (keV)": 94.666,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.9,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "U"
+        },
+        {
+            "Energy (keV)": 98.44,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.8,
+            "I error (%)": 1.5,
+            "Type": "x-ray",
+            "Origin": "U"
+        },
+        {
+            "Energy (keV)": 104.234,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.00119,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "U-236"
+        },
+        {
+            "Energy (keV)": 111.2277,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.7,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "U"
+        },
+        {
+            "Energy (keV)": 114.932,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.95,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "U"
+        },
+        {
+            "Energy (keV)": 538.11,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0125,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "U-236"
+        },
+        {
+            "Energy (keV)": 642.35,
+            "Energy error (keV)": 0.09,
+            "I (%)": 1.08,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "U-236"
+        },
+        {
+            "Energy (keV)": 687.6,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.292,
+            "I error (%)": 0.021,
+            "Type": "g",
+            "Origin": "U-236"
+        }
+    ]
+}

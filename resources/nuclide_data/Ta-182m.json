@@ -1,0 +1,112 @@
+{
+    "citation_ref": "NDS 130, 21 - 2015",
+    "Nuclide": "Ta-182m",
+    "Element": "Tantalum",
+    "Z": "73",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Ta-182",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        950.0,
+        6.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.413e+18,
+        1.5e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.2343,
+            "Energy error (keV)": -1.0,
+            "I (%)": 59.0,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 16.273,
+            "Energy error (keV)": 0.004,
+            "I (%)": 0.00226,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Ta-182"
+        },
+        {
+            "Energy (keV)": 56.278,
+            "Energy error (keV)": -1.0,
+            "I (%)": 26.9,
+            "I error (%)": 1.0,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 57.533,
+            "Energy error (keV)": -1.0,
+            "I (%)": 46.9,
+            "I error (%)": 1.8,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 65.2759,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.5,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 67.1733,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.19,
+            "I error (%)": 0.19,
+            "Type": "x-ray",
+            "Origin": "Ta"
+        },
+        {
+            "Energy (keV)": 146.777,
+            "Energy error (keV)": 0.016,
+            "I (%)": 36.5,
+            "I error (%)": 2.4,
+            "Type": "g",
+            "Origin": "Ta-182"
+        },
+        {
+            "Energy (keV)": 171.587,
+            "Energy error (keV)": 0.025,
+            "I (%)": 48.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Ta-182"
+        },
+        {
+            "Energy (keV)": 184.95,
+            "Energy error (keV)": 0.032,
+            "I (%)": 24.0,
+            "I error (%)": 1.8,
+            "Type": "g",
+            "Origin": "Ta-182"
+        },
+        {
+            "Energy (keV)": 318.364,
+            "Energy error (keV)": 0.02,
+            "I (%)": 6.7,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Ta-182"
+        },
+        {
+            "Energy (keV)": 356.537,
+            "Energy error (keV)": 0.029,
+            "I (%)": 0.288,
+            "I error (%)": 0.049,
+            "Type": "g",
+            "Origin": "Ta-182"
+        }
+    ]
+}

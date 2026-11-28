@@ -1,0 +1,42 @@
+{
+    "citation_ref": "Surrey Univ. - 2010",
+    "Nuclide": "At-219",
+    "Element": "Astatine",
+    "Z": "85",
+    "Daughters": [
+        [
+            "(B-)",
+            "Rn-219",
+            3.0
+        ],
+        [
+            "(alpha)",
+            "Bi-215",
+            97.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Fr-223",
+            0.02
+        ]
+    ],
+    "Half-life (s)": [
+        56.0,
+        4.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.4e+19,
+        2.4e+18
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 6208.0,
+            "Energy error (keV)": 15.0,
+            "I (%)": 97.0,
+            "I error (%)": -1.0,
+            "Type": "alpha",
+            "Origin": "At-219"
+        }
+    ]
+}

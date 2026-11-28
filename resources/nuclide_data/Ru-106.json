@@ -1,0 +1,23 @@
+{
+    "citation_ref": "NPL - 2013",
+    "Nuclide": "Ru-106",
+    "Element": "Ruthenium",
+    "Z": "44",
+    "Daughters": [
+        [
+            "(B-)",
+            "Rh-106",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        32100000.0,
+        180000.0
+    ],
+    "Specific activity (Bq/g)": [
+        122700000000000.0,
+        700000000000.0
+    ],
+    "Emissions": []
+}

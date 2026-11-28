@@ -1,0 +1,133 @@
+{
+    "citation_ref": "Surrey Univ. & Manipal Univ. - 2017",
+    "Nuclide": "Pr-142",
+    "Element": "Praseodymium",
+    "Z": "59",
+    "Daughters": [
+        [
+            "(EC)",
+            "Ce-142",
+            0.0164
+        ],
+        [
+            "(B-)",
+            "Nd-142",
+            99.9836
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        68900.0,
+        140.0
+    ],
+    "Specific activity (Bq/g)": [
+        4.266e+16,
+        90000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 5.3155,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00179,
+            "I error (%)": 9e-05,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 5.767,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00042,
+            "I error (%)": 3e-05,
+            "Type": "x-ray",
+            "Origin": "Nd"
+        },
+        {
+            "Energy (keV)": 34.2793,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 34.72,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0064,
+            "I error (%)": 0.0006,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 36.8478,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00076,
+            "I error (%)": 9e-05,
+            "Type": "x-ray",
+            "Origin": "Nd"
+        },
+        {
+            "Energy (keV)": 37.3614,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00139,
+            "I error (%)": 0.00015,
+            "Type": "x-ray",
+            "Origin": "Nd"
+        },
+        {
+            "Energy (keV)": 39.3258,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00192,
+            "I error (%)": 0.00016,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 40.331,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00049,
+            "I error (%)": 4e-05,
+            "Type": "x-ray",
+            "Origin": "Ce"
+        },
+        {
+            "Energy (keV)": 42.3396,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00043,
+            "I error (%)": 5e-05,
+            "Type": "x-ray",
+            "Origin": "Nd"
+        },
+        {
+            "Energy (keV)": 43.4447,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00011,
+            "I error (%)": 1.2e-05,
+            "Type": "x-ray",
+            "Origin": "Nd"
+        },
+        {
+            "Energy (keV)": 508.159,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.024,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Nd-142"
+        },
+        {
+            "Energy (keV)": 641.28,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.0022,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Ce-142"
+        },
+        {
+            "Energy (keV)": 1575.771,
+            "Energy error (keV)": 0.01,
+            "I (%)": 3.7,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Nd-142"
+        }
+    ]
+}

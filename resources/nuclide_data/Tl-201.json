@@ -1,0 +1,141 @@
+{
+    "citation_ref": "PTB - 2004",
+    "Nuclide": "Tl-201",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(EC)",
+            "Hg-201",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Pb-201",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        262840.0,
+        150.0
+    ],
+    "Specific activity (Bq/g)": [
+        7901200000000000.0,
+        4400000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.565,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.00081,
+            "I error (%)": 0.00047,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 5.869,
+            "Energy error (keV)": 0.026,
+            "I (%)": 0.5,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 11.785,
+            "Energy error (keV)": -1.0,
+            "I (%)": 42.7,
+            "I error (%)": 1.8,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 26.269,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.0082,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 30.573,
+            "Energy error (keV)": 0.017,
+            "I (%)": 0.258,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 32.138,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.263,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 68.895,
+            "Energy error (keV)": -1.0,
+            "I (%)": 27.3,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 70.82,
+            "Energy error (keV)": -1.0,
+            "I (%)": 46.4,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 80.2797,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.7,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 82.7463,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.61,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Hg"
+        },
+        {
+            "Energy (keV)": 135.312,
+            "Energy error (keV)": 0.034,
+            "I (%)": 2.604,
+            "I error (%)": 0.022,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 141.18,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.008,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 165.885,
+            "Energy error (keV)": 0.031,
+            "I (%)": 0.147,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Hg-201"
+        },
+        {
+            "Energy (keV)": 167.45,
+            "Energy error (keV)": 0.03,
+            "I (%)": 10.0,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Hg-201"
+        }
+    ]
+}

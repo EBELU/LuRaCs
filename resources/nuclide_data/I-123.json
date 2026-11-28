@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 1",
+    "citation_ref": "CEA/LNE-LNHB - 2003",
     "Nuclide": "I-123",
     "Element": "Iodine",
     "Z": "53",
@@ -26,36 +26,44 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 4.078,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.0,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
             "Energy (keV)": 27.202,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 24.69,
             "I error (%)": 0.2,
             "Type": "x-ray",
-            "Origin": "Te-123"
+            "Origin": "Te"
         },
         {
             "Energy (keV)": 27.4726,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 45.98,
             "I error (%)": 0.29,
             "Type": "x-ray",
-            "Origin": "Te-123"
+            "Origin": "Te"
         },
         {
             "Energy (keV)": 31.1044,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 13.16,
             "I error (%)": 0.17,
             "Type": "x-ray",
-            "Origin": "Te-123"
+            "Origin": "Te"
         },
         {
             "Energy (keV)": 31.7623,
-            "Energy error (keV)": -1,
+            "Energy error (keV)": -1.0,
             "I (%)": 2.86,
             "I error (%)": 0.08,
             "Type": "x-ray",
-            "Origin": "Te-123"
+            "Origin": "Te"
         },
         {
             "Energy (keV)": 158.97,
@@ -66,10 +74,314 @@
             "Origin": "Te-123"
         },
         {
+            "Energy (keV)": 174.2,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.00083,
+            "I error (%)": 0.00025,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 182.61,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.018,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 192.17,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0199,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 197.22,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00033,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 198.23,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 206.79,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0033,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 207.8,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00112,
+            "I error (%)": 0.00032,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 247.96,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0698,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 257.51,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.0016,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 278.36,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.0023,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 281.03,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0789,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 295.17,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.001582,
+            "I error (%)": 4e-06,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 329.38,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.0026,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 330.7,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.01164,
+            "I error (%)": 0.00033,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 343.73,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.0044,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 346.35,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.1257,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 405.02,
+            "Energy error (keV)": 0.13,
+            "I (%)": 0.00298,
+            "I error (%)": 0.00023,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 437.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0007,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 440.02,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.4229,
+            "I error (%)": 0.0043,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 454.76,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.00412,
+            "I error (%)": 0.00022,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 505.33,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.266,
+            "I error (%)": 0.042,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
             "Energy (keV)": 528.96,
             "Energy error (keV)": 0.05,
             "I (%)": 1.28,
             "I error (%)": 0.12,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 538.54,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.3788,
+            "I error (%)": 0.0043,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 556.05,
+            "Energy error (keV)": 0.13,
+            "I (%)": 0.0029,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 562.79,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.00115,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 578.26,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00126,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 599.69,
+            "Energy error (keV)": 0.16,
+            "I (%)": 0.00266,
+            "I error (%)": 0.00017,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 610.05,
+            "Energy error (keV)": 0.23,
+            "I (%)": 0.0011,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 624.57,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0798,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 628.26,
+            "Energy error (keV)": 0.22,
+            "I (%)": 0.00164,
+            "I error (%)": 0.00014,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 687.95,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0269,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 735.78,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0616,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 783.59,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.0591,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 837.1,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.000582,
+            "I error (%)": 8e-06,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 877.52,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.00083,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 894.8,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.00101,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 909.12,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.00141,
+            "I error (%)": 8e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 1036.63,
+            "Energy error (keV)": 0.17,
+            "I (%)": 0.00097,
+            "I error (%)": 7e-05,
+            "Type": "g",
+            "Origin": "Te-123"
+        },
+        {
+            "Energy (keV)": 1068.12,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.00142,
+            "I error (%)": 7e-05,
             "Type": "g",
             "Origin": "Te-123"
         }

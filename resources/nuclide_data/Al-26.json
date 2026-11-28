@@ -1,0 +1,80 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2022",
+    "Nuclide": "Al-26",
+    "Element": "Aluminium",
+    "Z": "13",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Mg-26",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        22600000000000.0,
+        800000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        710000000.0,
+        24000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.25361,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.158,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 1.25361,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.315,
+            "I error (%)": 0.011,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 1.3022,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.008,
+            "I error (%)": 0.0019,
+            "Type": "x-ray",
+            "Origin": "Mg"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 164.02,
+            "I error (%)": 0.36,
+            "Type": "g",
+            "Origin": "Mg-26"
+        },
+        {
+            "Energy (keV)": 1129.67,
+            "Energy error (keV)": 0.1,
+            "I (%)": 2.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Mg-26"
+        },
+        {
+            "Energy (keV)": 1808.65,
+            "Energy error (keV)": 0.07,
+            "I (%)": 99.76,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Mg-26"
+        },
+        {
+            "Energy (keV)": 2938.0,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.24,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Mg-26"
+        }
+    ]
+}

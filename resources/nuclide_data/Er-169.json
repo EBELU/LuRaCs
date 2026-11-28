@@ -1,0 +1,48 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, ANU - 2015",
+    "Nuclide": "Er-169",
+    "Element": "Erbium",
+    "Z": "68",
+    "Daughters": [
+        [
+            "(B-)",
+            "Tm-169",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        810400.0,
+        1700.0
+    ],
+    "Specific activity (Bq/g)": [
+        3048000000000000.0,
+        6000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 8.4102,
+            "Energy error (keV)": 0.0001,
+            "I (%)": 0.174,
+            "I error (%)": 0.021,
+            "Type": "g",
+            "Origin": "Tm-169"
+        },
+        {
+            "Energy (keV)": 109.7793,
+            "Energy error (keV)": 0.00014,
+            "I (%)": 0.0045,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Tm-169"
+        },
+        {
+            "Energy (keV)": 118.1895,
+            "Energy error (keV)": 0.0001,
+            "I (%)": 0.0005,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Tm-169"
+        }
+    ]
+}

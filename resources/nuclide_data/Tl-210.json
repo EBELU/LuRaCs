@@ -1,0 +1,253 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2008",
+    "Nuclide": "Tl-210",
+    "Element": "Thallium",
+    "Z": "81",
+    "Daughters": [
+        [
+            "(B-)",
+            "Pb-210",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Bi-214",
+            0.021
+        ]
+    ],
+    "Half-life (s)": [
+        78.0,
+        1.8
+    ],
+    "Specific activity (Bq/g)": [
+        2.55e+19,
+        6e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 72.805,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.0,
+            "I error (%)": 4.0,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.0,
+            "I error (%)": 6.0,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 83.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 1.98,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.8,
+            "I error (%)": 1.9,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.1,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 97.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 4.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 296.0,
+            "Energy error (keV)": 3.0,
+            "I (%)": 79.0,
+            "I error (%)": 10.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 356.0,
+            "Energy error (keV)": 10.0,
+            "I (%)": 4.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 382.0,
+            "Energy error (keV)": 10.0,
+            "I (%)": 3.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 480.0,
+            "Energy error (keV)": 36.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 670.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 799.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 98.969,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 860.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 6.9,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 910.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 3.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1070.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 11.9,
+            "I error (%)": 4.9,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1110.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 6.9,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1210.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 16.8,
+            "I error (%)": 4.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1310.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 20.8,
+            "I error (%)": 4.9,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1410.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 4.9,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1490.0,
+            "Energy error (keV)": 20.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1540.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1590.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 1650.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 2.0,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 2010.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 6.9,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 2090.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 4.9,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 2280.0,
+            "Energy error (keV)": 12.0,
+            "I (%)": 3.0,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 2360.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 7.9,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        },
+        {
+            "Energy (keV)": 2430.0,
+            "Energy error (keV)": 30.0,
+            "I (%)": 8.9,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Pb-210"
+        }
+    ]
+}

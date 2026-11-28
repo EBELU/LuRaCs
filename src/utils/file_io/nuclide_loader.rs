@@ -91,8 +91,19 @@ pub type NuclideLoadResult<T> = std::result::Result<T, NuclideLoadError>;
 fn lookup_element(symbol_or_name: &str) -> Option<Element> {
     let name = symbol_or_name.trim();
     let base = name.split_once(" (").map(|(b, _)| b.trim()).unwrap_or(name);
-    Element::iter()
-        .find(|e| e.symbol().eq_ignore_ascii_case(base) || e.name().eq_ignore_ascii_case(base))
+    let normalized = match base {
+        b if b.eq_ignore_ascii_case("Aluminium") => "Aluminum",
+        b if b.eq_ignore_ascii_case("Caesium") => "Cesium",
+        b if b.eq_ignore_ascii_case("Sulphur") => "Sulfur",
+        b if b.eq_ignore_ascii_case("Thullium") => "Thulium",
+        b if b.eq_ignore_ascii_case("Tritium") || b.eq_ignore_ascii_case("Deuterium") => {
+            "Hydrogen"
+        }
+        other => other,
+    };
+    Element::iter().find(|e| {
+        e.symbol().eq_ignore_ascii_case(normalized) || e.name().eq_ignore_ascii_case(normalized)
+    })
 }
 
 // ---------------------------------------------------------------------------

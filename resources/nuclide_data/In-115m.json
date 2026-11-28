@@ -1,0 +1,125 @@
+{
+    "citation_ref": "NDS 113, 2391 - 2012",
+    "Nuclide": "In-115m",
+    "Element": "Indium",
+    "Z": "49",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "In-115",
+            95.0
+        ],
+        [
+            "(B-)",
+            "Sn-115",
+            5.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        16150.0,
+        14.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.2476e+17,
+        200000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.531,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.09,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 3.70865,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.54e-05,
+            "I error (%)": 2.3e-06,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 24.0023,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.55,
+            "I error (%)": 0.15,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 24.21,
+            "Energy error (keV)": -1.0,
+            "I (%)": 17.91,
+            "I error (%)": 0.27,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 25.0443,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8e-05,
+            "I error (%)": 1.2e-05,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 25.2716,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00015,
+            "I error (%)": 2.3e-05,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 27.3364,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.03,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 27.9094,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.95,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "In"
+        },
+        {
+            "Energy (keV)": 28.5479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.2e-05,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 29.1316,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.4e-06,
+            "I error (%)": 1.3e-06,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 336.244,
+            "Energy error (keV)": 0.017,
+            "I (%)": 45.9,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "In-115"
+        },
+        {
+            "Energy (keV)": 497.334,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.047,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Sn-115"
+        }
+    ]
+}

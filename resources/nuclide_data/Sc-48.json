@@ -1,0 +1,88 @@
+{
+    "citation_ref": "NDS 179, 1 - 2021",
+    "Nuclide": "Sc-48",
+    "Element": "Scandium",
+    "Z": "21",
+    "Daughters": [
+        [
+            "(B-)",
+            "Ti-48",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        157360.0,
+        320.0
+    ],
+    "Specific activity (Bq/g)": [
+        5.527e+16,
+        110000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.50491,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00388,
+            "I error (%)": 0.00011,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.5109,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00764,
+            "I error (%)": 0.00021,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 4.9471,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00153,
+            "I error (%)": 5e-05,
+            "Type": "x-ray",
+            "Origin": "Ti"
+        },
+        {
+            "Energy (keV)": 175.36,
+            "Energy error (keV)": 0.13,
+            "I (%)": 7.47,
+            "I error (%)": 0.18,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 983.5203,
+            "Energy error (keV)": 0.004,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1037.53,
+            "Energy error (keV)": 0.13,
+            "I (%)": 97.5,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1212.884,
+            "Energy error (keV)": 0.014,
+            "I (%)": 2.38,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Ti-48"
+        },
+        {
+            "Energy (keV)": 1312.098,
+            "Energy error (keV)": 0.008,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Ti-48"
+        }
+    ]
+}

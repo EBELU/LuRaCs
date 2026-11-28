@@ -1,0 +1,23 @@
+{
+    "citation_ref": "KRI, CEA/LNE-LNHB - 2012",
+    "Nuclide": "C-14",
+    "Element": "Carbon",
+    "Z": "6",
+    "Daughters": [
+        [
+            "(B-)",
+            "N-14",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        179900000000.0,
+        900000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        165800000000.0,
+        900000000.0
+    ],
+    "Emissions": []
+}

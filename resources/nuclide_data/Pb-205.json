@@ -1,0 +1,37 @@
+{
+    "citation_ref": "NDS 166, 1 - 2020",
+    "Nuclide": "Pb-205",
+    "Element": "Lead",
+    "Z": "82",
+    "Daughters": [
+        [
+            "(EC)",
+            "Tl-205",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Po-209",
+            99.546
+        ]
+    ],
+    "Half-life (s)": [
+        536000000000000.0,
+        28000000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        3800000.0,
+        200000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.84465,
+            "Energy error (keV)": -1.0,
+            "I (%)": 20.1,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        }
+    ]
+}

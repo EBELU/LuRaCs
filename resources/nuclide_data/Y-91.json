@@ -1,0 +1,81 @@
+{
+    "citation_ref": "NDS 114, 1293 - 2013",
+    "Nuclide": "Y-91",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(B-)",
+            "Zr-91",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Y-91m",
+            100.0
+        ],
+        [
+            "Sr-91",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        5055000.0,
+        5000.0
+    ],
+    "Specific activity (Bq/g)": [
+        907400000000000.0,
+        900000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.1488,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.7e-06,
+            "I error (%)": 4e-07,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.691,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.2e-05,
+            "I error (%)": 4e-06,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.7752,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.1e-05,
+            "I error (%)": 7e-06,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.7127,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.05e-05,
+            "I error (%)": 1.7e-06,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.982,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.53e-06,
+            "I error (%)": 2.5e-07,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 1204.8,
+            "Energy error (keV)": 0.13,
+            "I (%)": 0.26,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Zr-91"
+        }
+    ]
+}

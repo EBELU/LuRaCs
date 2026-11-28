@@ -1,0 +1,64 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Co-58m",
+    "Element": "Cobalt",
+    "Z": "27",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Co-58",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        32040.0,
+        360.0
+    ],
+    "Specific activity (Bq/g)": [
+        2.246e+17,
+        2500000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.772,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.5,
+            "I error (%)": 0.08,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.91538,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.7,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 6.9304,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.2,
+            "I error (%)": 1.6,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 7.6777,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.1,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Co"
+        },
+        {
+            "Energy (keV)": 24.88,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.035,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Co-58"
+        }
+    ]
+}

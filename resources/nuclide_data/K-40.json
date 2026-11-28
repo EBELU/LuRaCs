@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 25",
+    "citation_ref": "CEA/LNE-LNHB - 2025",
     "Nuclide": "K-40",
     "Element": "Potassium",
     "Z": "19",
@@ -15,6 +15,7 @@
             89.56
         ]
     ],
+    "Parents": [],
     "Half-life (s)": [
         3.952e+16,
         90000000000000.0
@@ -24,6 +25,46 @@
         600.0
     ],
     "Emissions": [
+        {
+            "Energy (keV)": 0.26545,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0034,
+            "I error (%)": 0.0007,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 2.95566,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.286,
+            "I error (%)": 0.008,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 2.95774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.567,
+            "I error (%)": 0.014,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 3.1905,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.092,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Ar"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00359,
+            "I error (%)": 0.00025,
+            "Type": "g",
+            "Origin": "Ar-40"
+        },
         {
             "Energy (keV)": 1460.822,
             "Energy error (keV)": 0.006,

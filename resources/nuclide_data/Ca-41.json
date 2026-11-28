@@ -1,0 +1,56 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2012",
+    "Nuclide": "Ca-41",
+    "Element": "Calcium",
+    "Z": "20",
+    "Daughters": [
+        [
+            "(EC)",
+            "K-41",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        3160000000000.0,
+        50000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        3220000000.0,
+        50000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.3111,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.27,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 3.3111,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.82,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 3.3138,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.56,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "K"
+        },
+        {
+            "Energy (keV)": 3.5962,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.4,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "K"
+        }
+    ]
+}

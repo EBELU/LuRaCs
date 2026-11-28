@@ -1,0 +1,301 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1995",
+    "Nuclide": "Ta-178",
+    "Element": "Tantalum",
+    "Z": "73",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Hf-178",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "W-178",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        557.4,
+        2.4
+    ],
+    "Specific activity (Bq/g)": [
+        4.207e+18,
+        1.8e+16
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.11,
+            "Energy error (keV)": -1.0,
+            "I (%)": 24.0,
+            "I error (%)": 6.0,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 54.612,
+            "Energy error (keV)": -1.0,
+            "I (%)": 23.9,
+            "I error (%)": 2.1,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 55.7909,
+            "Energy error (keV)": -1.0,
+            "I (%)": 41.7,
+            "I error (%)": 3.8,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 63.292,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.0,
+            "I error (%)": 1.4,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 65.1427,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.5,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Hf"
+        },
+        {
+            "Energy (keV)": 93.13,
+            "Energy error (keV)": 0.08,
+            "I (%)": 6.4,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 151.28,
+            "Energy error (keV)": 0.14,
+            "I (%)": 0.006,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 203.73,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.007,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 204.09,
+            "Energy error (keV)": 0.18,
+            "I (%)": 0.004,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 213.39,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.1,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 256.54,
+            "Energy error (keV)": 0.16,
+            "I (%)": 0.003,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 269.41,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.021,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.2,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 970.02,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.055,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1081.52,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.017,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1106.11,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.52,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1174.63,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.016,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1183.4,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.17,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1189.5,
+            "Energy error (keV)": 0.11,
+            "I (%)": 0.027,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1216.79,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.006,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1254.72,
+            "Energy error (keV)": 0.13,
+            "I (%)": 0.035,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1269.23,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.028,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1276.56,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.04,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1309.9,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.041,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1340.84,
+            "Energy error (keV)": 0.09,
+            "I (%)": 1.0,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1350.55,
+            "Energy error (keV)": 0.09,
+            "I (%)": 1.2,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1402.87,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.48,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1420.52,
+            "Energy error (keV)": 0.11,
+            "I (%)": 0.004,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1468.13,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.011,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1473.32,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.003,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1496.05,
+            "Energy error (keV)": 0.11,
+            "I (%)": 0.27,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1513.63,
+            "Energy error (keV)": 0.12,
+            "I (%)": 0.0043,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1561.3,
+            "Energy error (keV)": 0.13,
+            "I (%)": 0.01,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Hf-178"
+        },
+        {
+            "Energy (keV)": 1678.82,
+            "Energy error (keV)": 0.18,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Hf-178"
+        }
+    ]
+}

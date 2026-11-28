@@ -1,0 +1,101 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2013",
+    "Nuclide": "Rb-84",
+    "Element": "Rubidium",
+    "Z": "37",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Kr-84",
+            96.2
+        ],
+        [
+            "(B-)",
+            "Sr-84",
+            3.8
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        2836000.0,
+        6000.0
+    ],
+    "Specific activity (Bq/g)": [
+        1752400000000000.0,
+        3700000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.645,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.0,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 12.599,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.4,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 12.65,
+            "Energy error (keV)": -1.0,
+            "I (%)": 22.1,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.152,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.26,
+            "I error (%)": 0.13,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 14.3215,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.53,
+            "I error (%)": 0.02,
+            "Type": "x-ray",
+            "Origin": "Kr"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 51.4,
+            "I error (%)": 2.0,
+            "Type": "g",
+            "Origin": "Kr-84"
+        },
+        {
+            "Energy (keV)": 881.61,
+            "Energy error (keV)": 0.003,
+            "I (%)": 69.0,
+            "I error (%)": 2.2,
+            "Type": "g",
+            "Origin": "Kr-84"
+        },
+        {
+            "Energy (keV)": 1016.162,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.349,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Kr-84"
+        },
+        {
+            "Energy (keV)": 1897.761,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.74,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Kr-84"
+        }
+    ]
+}

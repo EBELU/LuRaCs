@@ -1,0 +1,28 @@
+{
+    "citation_ref": "NDS 90 - 2013",
+    "Nuclide": "Sn-121",
+    "Element": "Tin",
+    "Z": "50",
+    "Daughters": [
+        [
+            "(B-)",
+            "Sb-121",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Sn-121m",
+            77.6
+        ]
+    ],
+    "Half-life (s)": [
+        97310.0,
+        140.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.545e+16,
+        50000000000000.0
+    ],
+    "Emissions": []
+}

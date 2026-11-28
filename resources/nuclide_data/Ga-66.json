@@ -1,0 +1,1224 @@
+{
+    "citation_ref": "LBNL - 2003",
+    "Nuclide": "Ga-66",
+    "Element": "Gallium",
+    "Z": "31",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Zn-66",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        34160.0,
+        250.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.851e+17,
+        1400000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.9595,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.597,
+            "I error (%)": 0.019,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.61587,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.8,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 8.63896,
+            "Energy error (keV)": -1.0,
+            "I (%)": 11.3,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 9.611,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.42,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Zn"
+        },
+        {
+            "Energy (keV)": 171.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.0104,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 283.87,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 290.8105,
+            "Energy error (keV)": 0.0011,
+            "I (%)": 0.049,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 347.77,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0018,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 375.398,
+            "Energy error (keV)": 0.017,
+            "I (%)": 0.0021,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 410.178,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.065,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 412.916,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.0034,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 442.873,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.01554,
+            "I error (%)": 0.00016,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 448.73,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.107,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 459.683,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.088,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 494.336,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.0056,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 499.59,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0048,
+            "I error (%)": 0.0012,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 112.0,
+            "I error (%)": 8.0,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 551.284,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.007,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 554.28,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0045,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 557.13,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0061,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 562.241,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0066,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 578.54,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.059,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 600.788,
+            "Energy error (keV)": 0.021,
+            "I (%)": 0.0135,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 653.568,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.0013,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 658.57,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0075,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 670.251,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.0041,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 680.56,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0015,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 686.08,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.252,
+            "I error (%)": 0.022,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 705.031,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0038,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 708.36,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0087,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 718.97,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0099,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 723.17,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0034,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 749.68,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 763.64,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0089,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 796.21,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0029,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 800.13,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.001,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 833.5324,
+            "Energy error (keV)": 0.0021,
+            "I (%)": 5.9,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 853.038,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.076,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 856.527,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.111,
+            "I error (%)": 0.011,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 857.093,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.015,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 862.926,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.0152,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 867.93,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0043,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 873.392,
+            "Energy error (keV)": 0.021,
+            "I (%)": 0.017,
+            "I error (%)": 0.0018,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 885.0,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 907.39,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.0218,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 914.388,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.027,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 929.68,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0046,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 953.93,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.001,
+            "I error (%)": 0.00013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 954.12,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0045,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 963.892,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0144,
+            "I error (%)": 0.0016,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 980.934,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.048,
+            "I error (%)": 0.019,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1008.588,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.059,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1010.957,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.027,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1015.081,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.012,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1039.22,
+            "Energy error (keV)": 0.003,
+            "I (%)": 37.0,
+            "I error (%)": 3.0,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1060.051,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.0155,
+            "I error (%)": 0.0017,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1065.305,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.0023,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1066.45,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.0024,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1082.75,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0133,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1106.53,
+            "Energy error (keV)": 0.24,
+            "I (%)": 0.0012,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1129.923,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.0136,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1135.47,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0047,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1147.896,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.078,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1190.287,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.128,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1195.32,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0009,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1232.264,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.5,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1232.48,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.056,
+            "I error (%)": 0.019,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1248.779,
+            "Energy error (keV)": 0.022,
+            "I (%)": 0.001,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1274.5,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.007,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1298.95,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0038,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1305.807,
+            "Energy error (keV)": 0.021,
+            "I (%)": 0.004,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1333.112,
+            "Energy error (keV)": 0.005,
+            "I (%)": 1.17,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1356.104,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.36,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1356.32,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.122,
+            "I error (%)": 0.021,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1357.25,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.16,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1409.35,
+            "Energy error (keV)": 0.24,
+            "I (%)": 0.0016,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1418.754,
+            "Energy error (keV)": 0.005,
+            "I (%)": 0.61,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1425.25,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.006,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1433.63,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0018,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1458.662,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.096,
+            "I error (%)": 0.023,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1468.97,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1508.158,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.55,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1515.162,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0062,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1523.279,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0055,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1534.6,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0057,
+            "I error (%)": 0.0016,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1554.62,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0183,
+            "I error (%)": 0.0018,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1559.627,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.0219,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1577.308,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.004,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1634.46,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0035,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1703.59,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0054,
+            "I error (%)": 0.0019,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1713.602,
+            "Energy error (keV)": 0.012,
+            "I (%)": 0.0243,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1740.904,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.029,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1787.44,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0089,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1797.94,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1868.105,
+            "Energy error (keV)": 0.02,
+            "I (%)": 0.0027,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1872.74,
+            "Energy error (keV)": 0.006,
+            "I (%)": 0.0229,
+            "I error (%)": 0.0024,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1898.823,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.39,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1918.329,
+            "Energy error (keV)": 0.005,
+            "I (%)": 1.99,
+            "I error (%)": 0.16,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 1927.96,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0022,
+            "I error (%)": 0.0008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2009.628,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.0031,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2026.016,
+            "Energy error (keV)": 0.025,
+            "I (%)": 0.0026,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2065.778,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.031,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2085.86,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0021,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2088.985,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.011,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2173.319,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.084,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2189.616,
+            "Energy error (keV)": 0.006,
+            "I (%)": 5.3,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2213.181,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.131,
+            "I error (%)": 0.012,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2265.84,
+            "Energy error (keV)": 0.24,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2292.171,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.017,
+            "I error (%)": 0.0018,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2341.673,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.0032,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2393.129,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.23,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2422.525,
+            "Energy error (keV)": 0.007,
+            "I (%)": 1.88,
+            "I error (%)": 0.15,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2433.807,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.0074,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2467.97,
+            "Energy error (keV)": 0.07,
+            "I (%)": 0.0084,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2492.42,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.0222,
+            "I error (%)": 0.0023,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2537.09,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0051,
+            "I error (%)": 0.0012,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2588.553,
+            "Energy error (keV)": 0.013,
+            "I (%)": 0.0263,
+            "I error (%)": 0.0026,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2631.44,
+            "Energy error (keV)": 0.09,
+            "I (%)": 0.0029,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2698.92,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0037,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2713.73,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0062,
+            "I error (%)": 0.0019,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2751.835,
+            "Energy error (keV)": 0.005,
+            "I (%)": 22.7,
+            "I error (%)": 1.8,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2780.095,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.123,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2785.7,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.003,
+            "I error (%)": 0.0006,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2802.8,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0015,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2843.13,
+            "Energy error (keV)": 0.016,
+            "I (%)": 0.0017,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2933.358,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.213,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2977.08,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.023,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 2993.21,
+            "Energy error (keV)": 0.03,
+            "I (%)": 0.031,
+            "I error (%)": 0.004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3046.684,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.057,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3085.4,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.002,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3212.499,
+            "Energy error (keV)": 0.019,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3228.8,
+            "Energy error (keV)": 0.006,
+            "I (%)": 1.51,
+            "I error (%)": 0.12,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3256.021,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.094,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3331.351,
+            "Energy error (keV)": 0.014,
+            "I (%)": 0.0023,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3380.85,
+            "Energy error (keV)": 0.006,
+            "I (%)": 1.46,
+            "I error (%)": 0.12,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3422.04,
+            "Energy error (keV)": 0.008,
+            "I (%)": 0.86,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3432.309,
+            "Energy error (keV)": 0.007,
+            "I (%)": 0.288,
+            "I error (%)": 0.024,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3724.8,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.0024,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3738.1,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0138,
+            "I error (%)": 0.0013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3766.85,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.149,
+            "I error (%)": 0.013,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3791.004,
+            "Energy error (keV)": 0.008,
+            "I (%)": 1.09,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3806.3,
+            "Energy error (keV)": 1.0,
+            "I (%)": 0.0024,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3810.59,
+            "Energy error (keV)": 0.05,
+            "I (%)": 0.0092,
+            "I error (%)": 0.0011,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 3827.5,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.0069,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 4085.853,
+            "Energy error (keV)": 0.009,
+            "I (%)": 1.27,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 4295.187,
+            "Energy error (keV)": 0.01,
+            "I (%)": 3.8,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 4461.202,
+            "Energy error (keV)": 0.009,
+            "I (%)": 0.84,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 4806.007,
+            "Energy error (keV)": 0.009,
+            "I (%)": 1.86,
+            "I error (%)": 0.15,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 4865.87,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.0028,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Zn-66"
+        },
+        {
+            "Energy (keV)": 5005.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.00124,
+            "I error (%)": 0.00018,
+            "Type": "g",
+            "Origin": "Zn-66"
+        }
+    ]
+}

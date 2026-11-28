@@ -1,0 +1,77 @@
+{
+    "citation_ref": "CEA/LNE-LNHB, INEEL - 2011",
+    "Nuclide": "Cu-64",
+    "Element": "Copper",
+    "Z": "29",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Ni-64",
+            61.52
+        ],
+        [
+            "(B-)",
+            "Zn-64",
+            38.48
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        45721.0,
+        7.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.42652e+17,
+        22000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.8764,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.493,
+            "I error (%)": 0.01,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.46093,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.9,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 7.47819,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.56,
+            "I error (%)": 0.11,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 8.2967,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.99,
+            "I error (%)": 0.03,
+            "Type": "x-ray",
+            "Origin": "Ni"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 35.04,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Ni-64"
+        },
+        {
+            "Energy (keV)": 1345.77,
+            "Energy error (keV)": 0.06,
+            "I (%)": 0.4748,
+            "I error (%)": 0.0034,
+            "Type": "g",
+            "Origin": "Ni-64"
+        }
+    ]
+}

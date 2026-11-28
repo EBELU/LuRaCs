@@ -1,0 +1,205 @@
+{
+    "citation_ref": "NDS 64 & 90 - 1999",
+    "Nuclide": "Te-121m",
+    "Element": "Tellurium",
+    "Z": "52",
+    "Daughters": [
+        [
+            "(EC)",
+            "Sb-121",
+            11.4
+        ],
+        [
+            "(I.T.)",
+            "Te-121",
+            88.6
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        13300000.0,
+        600000.0
+    ],
+    "Specific activity (Bq/g)": [
+        259000000000000.0,
+        12000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.894,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.68,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 4.1325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.9,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 26.1111,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.6,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 26.3594,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.6,
+            "I error (%)": 0.8,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 27.202,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.8,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 27.4726,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.3,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 29.7884,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.47,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 30.4466,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.51,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Sb"
+        },
+        {
+            "Energy (keV)": 31.0589,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.3,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 31.7623,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.15,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Te"
+        },
+        {
+            "Energy (keV)": 37.138,
+            "Energy error (keV)": 0.01,
+            "I (%)": 0.94,
+            "I error (%)": 0.14,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 81.788,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.0478,
+            "I error (%)": 0.0015,
+            "Type": "g",
+            "Origin": "Te-121"
+        },
+        {
+            "Energy (keV)": 103.85,
+            "Energy error (keV)": 0.08,
+            "I (%)": 0.0009,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 212.19,
+            "Energy error (keV)": 0.03,
+            "I (%)": 81.4,
+            "I error (%)": 1.1,
+            "Type": "g",
+            "Origin": "Te-121"
+        },
+        {
+            "Energy (keV)": 909.847,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.07,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 946.989,
+            "Energy error (keV)": 0.018,
+            "I (%)": 0.0082,
+            "I error (%)": 0.0009,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 998.291,
+            "Energy error (keV)": 0.011,
+            "I (%)": 0.08,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 1024.0,
+            "Energy error (keV)": 0.25,
+            "I (%)": 8e-05,
+            "I error (%)": 4e-05,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 1035.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.00056,
+            "I error (%)": 0.00025,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 1102.15,
+            "Energy error (keV)": 0.018,
+            "I (%)": 2.5,
+            "I error (%)": 0.3,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 1107.6,
+            "Energy error (keV)": 0.18,
+            "I (%)": 0.0004,
+            "I error (%)": 0.00016,
+            "Type": "g",
+            "Origin": "Sb-121"
+        },
+        {
+            "Energy (keV)": 1144.65,
+            "Energy error (keV)": 0.04,
+            "I (%)": 0.00108,
+            "I error (%)": 0.00012,
+            "Type": "g",
+            "Origin": "Sb-121"
+        }
+    ]
+}

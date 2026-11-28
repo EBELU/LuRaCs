@@ -1,0 +1,37 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2004",
+    "Nuclide": "Na-24m",
+    "Element": "Sodium",
+    "Z": "11",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Na-24",
+            99.5
+        ],
+        [
+            "(B-)",
+            "Mg-24",
+            0.5
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        0.0202,
+        0.0002
+    ],
+    "Specific activity (Bq/g)": [
+        8.61e+23,
+        9e+21
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 472.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 99.5,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Na-24"
+        }
+    ]
+}

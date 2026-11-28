@@ -1,0 +1,77 @@
+{
+    "citation_ref": "NDS 106, 619 - 2005",
+    "Nuclide": "W-185",
+    "Element": "Tungsten",
+    "Z": "74",
+    "Daughters": [
+        [
+            "(B-)",
+            "Re-185",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "W-185m",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        6489000.0,
+        26000.0
+    ],
+    "Specific activity (Bq/g)": [
+        347700000000000.0,
+        1400000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 9.84315,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0124,
+            "I error (%)": 0.0004,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 59.7186,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0116,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 61.141,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0201,
+            "I error (%)": 0.0009,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 69.3527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00667,
+            "I error (%)": 0.0003,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 71.3993,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00185,
+            "I error (%)": 9e-05,
+            "Type": "x-ray",
+            "Origin": "Re"
+        },
+        {
+            "Energy (keV)": 125.3587,
+            "Energy error (keV)": 0.0009,
+            "I (%)": 0.0192,
+            "I error (%)": 0.0007,
+            "Type": "g",
+            "Origin": "Re-185"
+        }
+    ]
+}

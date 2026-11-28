@@ -1,0 +1,133 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2005",
+    "Nuclide": "Ag-108m",
+    "Element": "Silver",
+    "Z": "47",
+    "Daughters": [
+        [
+            "(EC)",
+            "Pd-108",
+            90.9
+        ],
+        [
+            "(I.T.)",
+            "Ag-108",
+            9.1
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        13820000000.0,
+        280000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        280000000000.0,
+        6000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 21.0203,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.38,
+            "I error (%)": 0.18,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.1774,
+            "Energy error (keV)": -1.0,
+            "I (%)": 34.72,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 21.9906,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.49,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 22.16317,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.93,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 23.8745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 9.53,
+            "I error (%)": 0.12,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 24.3217,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.62,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Pd"
+        },
+        {
+            "Energy (keV)": 25.0002,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.256,
+            "I error (%)": 0.019,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 25.4843,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.045,
+            "I error (%)": 0.004,
+            "Type": "x-ray",
+            "Origin": "Ag"
+        },
+        {
+            "Energy (keV)": 30.309,
+            "Energy error (keV)": 0.008,
+            "I (%)": 2.15e-05,
+            "I error (%)": 1.8e-06,
+            "Type": "g",
+            "Origin": "Ag-108"
+        },
+        {
+            "Energy (keV)": 79.131,
+            "Energy error (keV)": 0.003,
+            "I (%)": 6.9,
+            "I error (%)": 0.5,
+            "Type": "g",
+            "Origin": "Ag-108"
+        },
+        {
+            "Energy (keV)": 433.938,
+            "Energy error (keV)": 0.005,
+            "I (%)": 90.1,
+            "I error (%)": 0.6,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 614.276,
+            "Energy error (keV)": 0.004,
+            "I (%)": 90.5,
+            "I error (%)": 1.6,
+            "Type": "g",
+            "Origin": "Pd-108"
+        },
+        {
+            "Energy (keV)": 722.907,
+            "Energy error (keV)": 0.01,
+            "I (%)": 90.8,
+            "I error (%)": 1.6,
+            "Type": "g",
+            "Origin": "Pd-108"
+        }
+    ]
+}

@@ -1,0 +1,248 @@
+{
+    "citation_ref": "CNDC, KRI - 2024",
+    "Nuclide": "Co-55",
+    "Element": "Cobalt",
+    "Z": "27",
+    "Daughters": [
+        [
+            "(B+, EC)",
+            "Fe-55",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        63140.0,
+        140.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.2019e+17,
+        270000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.7312,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.174,
+            "I error (%)": 0.006,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 6.39091,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.28,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 6.40391,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.46,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 7.0832,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.922,
+            "I error (%)": 0.022,
+            "Type": "x-ray",
+            "Origin": "Fe"
+        },
+        {
+            "Energy (keV)": 91.9,
+            "Energy error (keV)": 0.2,
+            "I (%)": 2.0,
+            "I error (%)": 0.9,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 385.4,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.544,
+            "I error (%)": 0.036,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 411.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 1.114,
+            "I error (%)": 0.037,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 477.2,
+            "Energy error (keV)": 0.2,
+            "I (%)": 19.88,
+            "I error (%)": 0.45,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 511.0,
+            "Energy error (keV)": -1.0,
+            "I (%)": 151.1,
+            "I error (%)": 2.9,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 520.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.84,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 803.7,
+            "Energy error (keV)": 0.2,
+            "I (%)": 1.97,
+            "I error (%)": 0.07,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 827.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.24,
+            "I error (%)": 0.05,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 931.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 74.74,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 984.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.52,
+            "I error (%)": 0.09,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1212.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.268,
+            "I error (%)": 0.028,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1316.6,
+            "Energy error (keV)": 0.3,
+            "I (%)": 7.03,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1370.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 2.94,
+            "I error (%)": 0.16,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1408.5,
+            "Energy error (keV)": 0.3,
+            "I (%)": 16.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1556.0,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.048,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1622.3,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.044,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1792.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.083,
+            "I error (%)": 0.008,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 1940.6,
+            "Energy error (keV)": 0.4,
+            "I (%)": 0.016,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 2144.2,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.095,
+            "I error (%)": 0.007,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 2177.6,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.27,
+            "I error (%)": 0.017,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 2578.7,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.0441,
+            "I error (%)": 0.0045,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 2872.4,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.118,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 2938.9,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.056,
+            "I error (%)": 0.005,
+            "Type": "g",
+            "Origin": "Fe-55"
+        },
+        {
+            "Energy (keV)": 3108.3,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.0058,
+            "I error (%)": 0.0016,
+            "Type": "g",
+            "Origin": "Fe-55"
+        }
+    ]
+}

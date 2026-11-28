@@ -1,5 +1,5 @@
 {
-    "citation_ref": "LNHB Volume 2",
+    "citation_ref": "Surrey Univ. - 2010",
     "Nuclide": "Po-216",
     "Element": "Polonium",
     "Z": "84",
@@ -26,11 +26,67 @@
     ],
     "Emissions": [
         {
+            "Energy (keV)": 12.2,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.9e-06,
+            "I error (%)": 6e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 72.8049,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.3e-06,
+            "I error (%)": 7e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 74.97,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.2e-06,
+            "I error (%)": 1.2e-06,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 84.9527,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.4e-06,
+            "I error (%)": 4e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 87.5763,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.4e-07,
+            "I error (%)": 1.2e-07,
+            "Type": "x-ray",
+            "Origin": "Pb"
+        },
+        {
+            "Energy (keV)": 804.9,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Pb-212"
+        },
+        {
+            "Energy (keV)": 5988.4,
+            "Energy error (keV)": 0.7,
+            "I (%)": 0.0019,
+            "I error (%)": 0.0003,
+            "Type": "alpha",
+            "Origin": "Po-216"
+        },
+        {
             "Energy (keV)": 6778.4,
             "Energy error (keV)": 0.5,
             "I (%)": 99.9981,
             "I error (%)": 0.0003,
-            "Type": "x-ray",
+            "Type": "alpha",
             "Origin": "Po-216"
         }
     ]

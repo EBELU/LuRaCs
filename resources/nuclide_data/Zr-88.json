@@ -1,0 +1,72 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Zr-88",
+    "Element": "Zirconium",
+    "Z": "40",
+    "Daughters": [
+        [
+            "(EC)",
+            "Y-88",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        7171000.0,
+        35000.0
+    ],
+    "Specific activity (Bq/g)": [
+        661500000000000.0,
+        3200000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.01,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.4,
+            "I error (%)": 0.2,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.8829,
+            "Energy error (keV)": -1.0,
+            "I (%)": 18.2,
+            "I error (%)": 0.6,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 14.9585,
+            "Energy error (keV)": -1.0,
+            "I (%)": 34.9,
+            "I error (%)": 1.2,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 16.7813,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.7,
+            "I error (%)": 0.3,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 17.0259,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.2,
+            "I error (%)": 0.05,
+            "Type": "x-ray",
+            "Origin": "Y"
+        },
+        {
+            "Energy (keV)": 392.9,
+            "Energy error (keV)": 0.1,
+            "I (%)": 97.3,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Y-88"
+        }
+    ]
+}

@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 110, 2945 - 2008",
+    "Nuclide": "Sn-119m",
+    "Element": "Tin",
+    "Z": "50",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Sn-119",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        25320000.0,
+        60000.0
+    ],
+    "Specific activity (Bq/g)": [
+        138520000000000.0,
+        330000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 3.70865,
+            "Energy error (keV)": -1.0,
+            "I (%)": 10.97,
+            "I error (%)": 0.22,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 23.871,
+            "Energy error (keV)": 0.008,
+            "I (%)": 16.5,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Sn-119"
+        },
+        {
+            "Energy (keV)": 25.0443,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.94,
+            "I error (%)": 0.18,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 25.2716,
+            "Energy error (keV)": -1.0,
+            "I (%)": 14.9,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 28.5479,
+            "Energy error (keV)": -1.0,
+            "I (%)": 4.2,
+            "I error (%)": 0.1,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 29.1316,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.83,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Sn"
+        },
+        {
+            "Energy (keV)": 65.66,
+            "Energy error (keV)": 0.015,
+            "I (%)": 0.02,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Sn-119"
+        }
+    ]
+}

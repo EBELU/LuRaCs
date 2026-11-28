@@ -1,0 +1,80 @@
+{
+    "citation_ref": "NDS 107, 2423 - 2006",
+    "Nuclide": "Nb-94",
+    "Element": "Niobium",
+    "Z": "41",
+    "Daughters": [
+        [
+            "(B-)",
+            "Mo-94",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        640000000000.0,
+        50000000000.0
+    ],
+    "Specific activity (Bq/g)": [
+        6900000000.0,
+        500000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.42445,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.01124,
+            "I error (%)": 0.00019,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 17.3745,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.056,
+            "I error (%)": 0.0008,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 17.47954,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.1067,
+            "I error (%)": 0.0013,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 19.6576,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.028,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 19.9817,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.00431,
+            "I error (%)": 0.00016,
+            "Type": "x-ray",
+            "Origin": "Mo"
+        },
+        {
+            "Energy (keV)": 702.659,
+            "Energy error (keV)": 0.043,
+            "I (%)": 99.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Mo-94"
+        },
+        {
+            "Energy (keV)": 871.094,
+            "Energy error (keV)": 0.016,
+            "I (%)": 99.8,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Mo-94"
+        }
+    ]
+}

@@ -1,0 +1,72 @@
+{
+    "citation_ref": "IAEA - 2004",
+    "Nuclide": "Hg-203",
+    "Element": "Mercury",
+    "Z": "80",
+    "Daughters": [
+        [
+            "(B-)",
+            "Tl-203",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        4025700.0,
+        1000.0
+    ],
+    "Specific activity (Bq/g)": [
+        510780000000000.0,
+        130000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 11.8455,
+            "Energy error (keV)": -1.0,
+            "I (%)": 5.43,
+            "I error (%)": 0.09,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 70.8325,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.75,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 72.8725,
+            "Energy error (keV)": -1.0,
+            "I (%)": 6.33,
+            "I error (%)": 0.06,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 82.6033,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.15,
+            "I error (%)": 0.04,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 85.1387,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.639,
+            "I error (%)": 0.016,
+            "Type": "x-ray",
+            "Origin": "Tl"
+        },
+        {
+            "Energy (keV)": 279.1952,
+            "Energy error (keV)": 0.001,
+            "I (%)": 81.48,
+            "I error (%)": 0.08,
+            "Type": "g",
+            "Origin": "Tl-203"
+        }
+    ]
+}

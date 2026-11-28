@@ -1,0 +1,69 @@
+{
+    "citation_ref": "NDS 114, 1189 - 2013",
+    "Nuclide": "Al-28",
+    "Element": "Aluminium",
+    "Z": "13",
+    "Daughters": [
+        [
+            "(B-)",
+            "Si-28",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Mg-28",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        134.7,
+        0.12
+    ],
+    "Specific activity (Bq/g)": [
+        1.1068e+20,
+        1e+17
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 0.1245,
+            "Energy error (keV)": -1.0,
+            "I (%)": 3.4e-08,
+            "I error (%)": 8e-09,
+            "Type": "x-ray",
+            "Origin": "Si"
+        },
+        {
+            "Energy (keV)": 1.73939,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.41e-05,
+            "I error (%)": 5e-07,
+            "Type": "x-ray",
+            "Origin": "Si"
+        },
+        {
+            "Energy (keV)": 1.74,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.79e-05,
+            "I error (%)": 9e-07,
+            "Type": "x-ray",
+            "Origin": "Si"
+        },
+        {
+            "Energy (keV)": 1.836,
+            "Energy error (keV)": -1.0,
+            "I (%)": 1.22e-06,
+            "I error (%)": 1.3e-07,
+            "Type": "x-ray",
+            "Origin": "Si"
+        },
+        {
+            "Energy (keV)": 1778.927,
+            "Energy error (keV)": 0.015,
+            "I (%)": 100.0,
+            "I error (%)": -1.0,
+            "Type": "g",
+            "Origin": "Si-28"
+        }
+    ]
+}

@@ -1,0 +1,120 @@
+{
+    "citation_ref": "NP A633 - 1999",
+    "Nuclide": "Mg-28",
+    "Element": "Magnesium",
+    "Z": "12",
+    "Daughters": [
+        [
+            "(B-)",
+            "Al-28",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        75280.0,
+        110.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.9804e+17,
+        280000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 1.48629,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.34,
+            "I error (%)": 0.23,
+            "Type": "x-ray",
+            "Origin": "Al"
+        },
+        {
+            "Energy (keV)": 1.48672,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.7,
+            "I error (%)": 0.5,
+            "Type": "x-ray",
+            "Origin": "Al"
+        },
+        {
+            "Energy (keV)": 30.64,
+            "Energy error (keV)": 0.02,
+            "I (%)": 66.0,
+            "I error (%)": 4.0,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 400.69,
+            "Energy error (keV)": 0.02,
+            "I (%)": 36.6,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 607.1,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.01,
+            "I error (%)": 0.01,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 941.45,
+            "Energy error (keV)": 0.03,
+            "I (%)": 38.3,
+            "I error (%)": 1.0,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 982.9,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.02,
+            "I error (%)": 0.009,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 1013.5,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.007,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 1342.25,
+            "Energy error (keV)": 0.03,
+            "I (%)": 52.6,
+            "I error (%)": 1.6,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 1372.89,
+            "Energy error (keV)": 0.06,
+            "I (%)": 4.7,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 1589.36,
+            "Energy error (keV)": 0.03,
+            "I (%)": 4.2,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Al-28"
+        },
+        {
+            "Energy (keV)": 1620.0,
+            "Energy error (keV)": 0.15,
+            "I (%)": 0.3,
+            "I error (%)": 0.1,
+            "Type": "g",
+            "Origin": "Al-28"
+        }
+    ]
+}

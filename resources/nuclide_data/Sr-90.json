@@ -1,0 +1,32 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 2005",
+    "Nuclide": "Sr-90",
+    "Element": "Strontium",
+    "Z": "38",
+    "Daughters": [
+        [
+            "(B-)",
+            "Y-90",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Rb-90",
+            100.0
+        ],
+        [
+            "Rb-90m",
+            97.5
+        ]
+    ],
+    "Half-life (s)": [
+        908800000.0,
+        2200000.0
+    ],
+    "Specific activity (Bq/g)": [
+        5103000000000.0,
+        12000000000.0
+    ],
+    "Emissions": []
+}

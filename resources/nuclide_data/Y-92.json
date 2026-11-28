@@ -1,0 +1,229 @@
+{
+    "citation_ref": "CEA/LNE-LNHB - 1998",
+    "Nuclide": "Y-92",
+    "Element": "Yttrium",
+    "Z": "39",
+    "Daughters": [
+        [
+            "(B-)",
+            "Zr-92",
+            100.0
+        ]
+    ],
+    "Parents": [
+        [
+            "Sr-92",
+            100.0
+        ]
+    ],
+    "Half-life (s)": [
+        12740.0,
+        70.0
+    ],
+    "Specific activity (Bq/g)": [
+        3.56e+17,
+        2000000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 2.15,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0003,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.691,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.007,
+            "I error (%)": 0.001,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 15.7752,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.014,
+            "I error (%)": 0.002,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.7127,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0036,
+            "I error (%)": 0.0005,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 17.982,
+            "Energy error (keV)": -1.0,
+            "I (%)": 0.0005,
+            "I error (%)": 0.0001,
+            "Type": "x-ray",
+            "Origin": "Zr"
+        },
+        {
+            "Energy (keV)": 448.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 2.28,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 492.6,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.49,
+            "I error (%)": 0.04,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 561.1,
+            "Energy error (keV)": 0.1,
+            "I (%)": 2.39,
+            "I error (%)": 0.2,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 844.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 1.25,
+            "I error (%)": 0.12,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 912.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.63,
+            "I error (%)": 0.06,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 934.5,
+            "Energy error (keV)": 0.1,
+            "I (%)": 13.9,
+            "I error (%)": 1.3,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 972.3,
+            "Energy error (keV)": 0.2,
+            "I (%)": 0.068,
+            "I error (%)": 0.006,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 1132.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.24,
+            "I error (%)": 0.02,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 1405.4,
+            "Energy error (keV)": 0.1,
+            "I (%)": 4.8,
+            "I error (%)": 0.4,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 1847.3,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.36,
+            "I error (%)": 0.03,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 1885.1,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.028,
+            "I error (%)": 0.003,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 1988.6,
+            "Energy error (keV)": 1.2,
+            "I (%)": 0.006,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2067.0,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0014,
+            "I error (%)": 0.0014,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2105.6,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.019,
+            "I error (%)": 0.002,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2339.9,
+            "Energy error (keV)": 0.1,
+            "I (%)": 0.014,
+            "I error (%)": 0.001,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2437.0,
+            "Energy error (keV)": 0.8,
+            "I (%)": 0.003,
+            "I error (%)": 0.0003,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2473.4,
+            "Energy error (keV)": 0.5,
+            "I (%)": 0.0051,
+            "I error (%)": 0.0005,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 2819.8,
+            "Energy error (keV)": 0.3,
+            "I (%)": 0.0042,
+            "I error (%)": 0.0004,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 3263.9,
+            "Energy error (keV)": 0.9,
+            "I (%)": 0.0011,
+            "I error (%)": 0.0001,
+            "Type": "g",
+            "Origin": "Zr-92"
+        },
+        {
+            "Energy (keV)": 3371.2,
+            "Energy error (keV)": 0.6,
+            "I (%)": 0.003,
+            "I error (%)": 0.0002,
+            "Type": "g",
+            "Origin": "Zr-92"
+        }
+    ]
+}

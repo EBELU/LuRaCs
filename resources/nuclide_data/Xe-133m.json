@@ -1,0 +1,72 @@
+{
+    "citation_ref": "CTBTO - 2017",
+    "Nuclide": "Xe-133m",
+    "Element": "Xenon",
+    "Z": "54",
+    "Daughters": [
+        [
+            "(I.T.)",
+            "Xe-133",
+            100.0
+        ]
+    ],
+    "Parents": [],
+    "Half-life (s)": [
+        189900.0,
+        1100.0
+    ],
+    "Specific activity (Bq/g)": [
+        1.653e+16,
+        100000000000000.0
+    ],
+    "Emissions": [
+        {
+            "Energy (keV)": 4.4669,
+            "Energy error (keV)": -1.0,
+            "I (%)": 7.55,
+            "I error (%)": 0.16,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.459,
+            "Energy error (keV)": -1.0,
+            "I (%)": 15.9,
+            "I error (%)": 0.4,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 29.779,
+            "Energy error (keV)": -1.0,
+            "I (%)": 29.4,
+            "I error (%)": 0.7,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 33.6893,
+            "Energy error (keV)": -1.0,
+            "I (%)": 8.54,
+            "I error (%)": 0.21,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 34.4877,
+            "Energy error (keV)": -1.0,
+            "I (%)": 2.01,
+            "I error (%)": 0.07,
+            "Type": "x-ray",
+            "Origin": "Xe"
+        },
+        {
+            "Energy (keV)": 233.219,
+            "Energy error (keV)": 0.015,
+            "I (%)": 10.12,
+            "I error (%)": 0.14,
+            "Type": "g",
+            "Origin": "Xe-133"
+        }
+    ]
+}
