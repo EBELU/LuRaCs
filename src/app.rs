@@ -59,6 +59,12 @@ use crate::theme_manager::{ThemeManager, ThemeManagerEvent};
 // Tab enums
 // ===========================================================================
 
+#[derive(Debug, Clone)]
+pub struct ToastMessage {
+    pub text: String,
+    pub expires_at: std::time::Instant,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopTab {
     Spectrum,
@@ -143,6 +149,7 @@ pub struct LuRaCsApp {
     pub view_realtime_avg_line: bool,
     pub view_spectrogram_rois_compact: bool,
     pub spectrogram_data: HashMap<String, std::sync::Arc<WrappedSpectrogramData>>,
+    pub toasts: Vec<ToastMessage>,
 }
 
 impl LuRaCsApp {
@@ -276,6 +283,7 @@ impl LuRaCsApp {
             view_realtime_avg_line: false,
             view_spectrogram_rois_compact: false,
             spectrogram_data: HashMap::new(),
+            toasts: Vec::new(),
         }
     }
 
@@ -356,6 +364,7 @@ impl LuRaCsApp {
             view_realtime_avg_line: false,
             view_spectrogram_rois_compact: false,
             spectrogram_data: HashMap::new(),
+            toasts: Vec::new(),
         }
     }
 
@@ -1030,6 +1039,46 @@ impl LuRaCsApp {
 
         // --- Modals for the main viewport ---
         render_modals_for(self, egui::ViewportId::ROOT, ui);
+
+        // --- Transient status toasts ---
+        self.render_toasts(ui);
+    }
+
+    /// Push a transient status toast (auto-expires after 3.5 seconds).
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toasts.push(ToastMessage {
+            text: msg.into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
+        });
+        if self.toasts.len() > 3 {
+            let excess = self.toasts.len() - 3;
+            self.toasts.drain(..excess);
+        }
+    }
+
+    fn render_toasts(&mut self, ui: &egui::Ui) {
+        let now = std::time::Instant::now();
+        self.toasts.retain(|t| t.expires_at > now);
+        if self.toasts.is_empty() {
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+
+        egui::Area::new(ui.make_persistent_id("status_toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                ui.vertical(|ui| {
+                    for toast in &self.toasts {
+                        egui::Frame::popup(ui.style())
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.label(&toast.text);
+                            });
+                    }
+                });
+            });
     }
 }
 

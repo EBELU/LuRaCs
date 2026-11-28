@@ -321,12 +321,16 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
                         .set_last_opened_dir(parent.to_path_buf());
                 }
                 let appdata = app.settings.read().unwrap().paths.appdata.clone();
-                if let Err(e) = app
+                match app
                     .io_manager
                     .exporter
                     .do_export_library(&appdata, &zip_path)
                 {
-                    tracing::error!("Library export failed: {e}");
+                    Ok(()) => app.toast(format!("Exported library to {}", zip_path.display())),
+                    Err(e) => {
+                        tracing::error!("Library export failed: {e}");
+                        app.toast(format!("Library export failed: {e}"));
+                    }
                 }
             });
         }
@@ -335,12 +339,16 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
             app.file_dialogs.pick_file(ui.ctx(), dlg, |app, path| {
                 let Some(zip_path) = path else { return };
                 let appdata = app.settings.read().unwrap().paths.appdata.clone();
-                if let Err(e) = app
+                match app
                     .io_manager
                     .importer
                     .do_import_library(&zip_path, &appdata)
                 {
-                    tracing::error!("Library import failed: {e}");
+                    Ok(()) => app.toast("Imported data library"),
+                    Err(e) => {
+                        tracing::error!("Library import failed: {e}");
+                        app.toast(format!("Library import failed: {e}"));
+                    }
                 }
             });
         }
@@ -525,10 +533,15 @@ pub fn import_files_from_paths(app: &mut LuRaCsApp, paths: &[std::path::PathBuf]
         .io_manager
         .importer
         .import_paths(paths, ImportFilter::All, &spec_lib);
+    let total = outcomes.len();
     dispatch_import_outcomes(app, outcomes);
+    if total > 0 && app.toasts.is_empty() {
+        app.toast(format!("Imported {total} item(s)"));
+    }
 }
 
 fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
+    let mut imported_count = 0usize;
     for outcome in outcomes {
         match outcome {
             ImportOutcome::Spectrum(bundle) => {
@@ -540,6 +553,9 @@ fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
                     },
                 ) {
                     tracing::error!("Spectrum import failed: {e}");
+                    app.toast(format!("Spectrum import failed: {e}"));
+                } else {
+                    imported_count += 1;
                 }
             }
             ImportOutcome::Spectrogram(name) => {
