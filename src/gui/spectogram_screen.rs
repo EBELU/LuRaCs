@@ -288,7 +288,6 @@ impl SpectrogramScreen {
                 }
                 if ui.checkbox(&mut self.lut_auto, "Auto").changed() && self.lut_auto {
                     self.lut_state.auto_level();
-                    self.lut_state.auto_range();
                     self.lut_dirty = true;
                 }
             });
