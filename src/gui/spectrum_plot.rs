@@ -233,32 +233,98 @@ pub fn render(
     let roi_curves = collect_roi_curves(state, spectrum_manager, theme_def);
     let markers = collect_markers(state, spectrum_manager);
 
+    let y_bottom = if state.log {
+        state.y_range.0.max(1e-6)
+    } else {
+        0.0
+    };
     let Some(plot) = state.plot.as_mut() else {
-        if state.cursor_enabled {
-            update_cursor(state, spectrum_manager, settings);
-        } else {
-            state.cursor_info.clear();
-            state.cursor_nuclide = None;
-            state.cursor_emission_lines.clear();
-        }
+        refresh_cursor_state(state, spectrum_manager, settings);
         return;
     };
 
-    // --- Axis labels ---
+    configure_and_rebuild_plot(
+        plot,
+        state.cps,
+        state.log,
+        state.reset_pending,
+        y_bottom,
+        bg_curves,
+        primary_curves,
+        roi_curves,
+        markers,
+    );
+
+    let response = plot.show(ui);
+    let transform = &response.transform;
+    let use_chi2 = settings.optimizer.use_chi2_weight;
+
+    let roi_events = draw_rois(
+        ui,
+        &response.response,
+        transform.area,
+        &mut spectrum_manager.roi_manager,
+        state.owned_spectrum.as_deref(),
+        &mut state.roi_view,
+        |x| transform.data_to_pixel(x, 0.0).x,
+        |px| {
+            transform
+                .pixel_to_data(egui::pos2(px, transform.area.center().y))
+                .0
+        },
+        true,
+    );
+    handle_roi_events(roi_events, state, spectrum_manager, use_chi2);
+
+    let hover_data_x = response
+        .response
+        .hover_pos()
+        .filter(|p| transform.area.contains(*p))
+        .map(|p| transform.pixel_to_data(p).0)
+        .filter(|x| x.is_finite());
+
+    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2, hover_data_x);
+    handle_double_click_peak_snap(&response.response, transform, state, spectrum_manager, use_chi2);
+    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, use_chi2);
+
+    sync_bounds_and_cursor(&response, state, spectrum_manager, settings);
+}
+
+fn refresh_cursor_state(
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    settings: &Settings,
+) {
+    if state.cursor_enabled {
+        update_cursor(state, spectrum_manager, settings);
+    } else {
+        state.cursor_info.clear();
+        state.cursor_nuclide = None;
+        state.cursor_emission_lines.clear();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn configure_and_rebuild_plot(
+    plot: &mut Plot1D,
+    cps: bool,
+    log: bool,
+    reset_pending: bool,
+    y_bottom: f64,
+    bg_curves: Vec<CurveData>,
+    primary_curves: Vec<CurveData>,
+    roi_curves: Vec<RoiCurveGroup>,
+    markers: Vec<MarkerData>,
+) {
     plot.set_graph_x_label("Energy [keV]");
-    plot.set_graph_y_label(if state.cps { "CPS" } else { "Counts" }, YAxis::Left);
-
-    // --- Log mode ---
-    plot.set_y_log(state.log);
-
+    plot.set_graph_y_label(if cps { "CPS" } else { "Counts" }, YAxis::Left);
+    plot.set_y_log(log);
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    plot.set_y_min_pos(Some(if state.log { 1e-6 } else { 0.0 }));
-    if !state.log {
+    plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
+    if !log {
         plot.set_y_max_pos(Some(1e16));
     }
-
-    // --- One-shot auto-fit if we've requested a reset ---
-    plot.set_auto_reset_zoom(state.reset_pending);
+    plot.set_auto_reset_zoom(reset_pending);
 
     let spectrum_max_y = primary_curves
         .iter()
@@ -267,15 +333,8 @@ pub fn render(
         .filter(|y| y.is_finite())
         .reduce(f64::max)
         .filter(|&y| y > 0.0);
-    let y_bottom = if state.log {
-        state.y_range.0.max(1e-6)
-    } else {
-        0.0
-    };
 
-    // --- Rebuild every frame ---
     plot.clear();
-
     for curve in bg_curves {
         add_solid_curve(plot, curve, CurveInterpolation::StepPost);
     }
@@ -288,8 +347,6 @@ pub fn render(
             add_dashed_curve(plot, lin);
         }
     }
-
-    // --- Markers: nuclide lines, feature lines, cursor ---
     for m in markers {
         if let (Some(frac), Some(max_y)) = (m.line_height, spectrum_max_y) {
             let y_top = (max_y * f64::from(frac)).max(y_bottom);
@@ -309,29 +366,33 @@ pub fn render(
             plot.add_marker_data(&marker);
         }
     }
+}
 
-    // --- Show ---
-    let response = plot.show(ui);
-
-    // --- ROI overlay & interaction ---
-    let transform = &response.transform;
-    let roi_events = draw_rois(
-        ui,
-        &response.response,
-        transform.area,
-        &mut spectrum_manager.roi_manager,
-        state.owned_spectrum.as_deref(),
-        &mut state.roi_view,
-        |x| transform.data_to_pixel(x, 0.0).x,
-        |px| {
-            transform
-                .pixel_to_data(egui::pos2(px, transform.area.center().y))
-                .0
-        },
+fn create_and_select_roi(
+    state: &SpectrumPlotState,
+    spectrum_manager: &mut SpectrumManager,
+    lo: f64,
+    hi: f64,
+    use_chi2: bool,
+) {
+    let mut nr = crate::core::NewRoi::new(lo, hi);
+    nr.owner_spectrum = state.owned_spectrum.clone();
+    let tag = spectrum_manager.roi_manager.add_roi(nr);
+    spectrum_manager.roi_manager.select_roi(&tag);
+    spectrum_manager.roi_manager.on_roi_change(
+        &mut spectrum_manager.spectrum_registry,
+        &tag,
+        use_chi2,
         true,
     );
+}
 
-    let use_chi2 = settings.optimizer.use_chi2_weight;
+fn handle_roi_events(
+    roi_events: Vec<RoiEvent>,
+    state: &SpectrumPlotState,
+    spectrum_manager: &mut SpectrumManager,
+    use_chi2: bool,
+) {
     for event in roi_events {
         match event {
             RoiEvent::SettingsUpdated(tag) => {
@@ -343,16 +404,7 @@ pub fn render(
                 );
             }
             RoiEvent::CreateRequested { lo, hi } => {
-                let mut nr = crate::core::NewRoi::new(lo, hi);
-                nr.owner_spectrum = state.owned_spectrum.clone();
-                let tag = spectrum_manager.roi_manager.add_roi(nr);
-                spectrum_manager.roi_manager.select_roi(&tag);
-                spectrum_manager.roi_manager.on_roi_change(
-                    &mut spectrum_manager.spectrum_registry,
-                    &tag,
-                    use_chi2,
-                    true,
-                );
+                create_and_select_roi(state, spectrum_manager, lo, hi, use_chi2);
             }
             RoiEvent::DeleteRequested(tag) => {
                 spectrum_manager.roi_manager.remove_roi(
@@ -365,42 +417,39 @@ pub fn render(
             RoiEvent::Selected(_) | RoiEvent::Deselected => {}
         }
     }
+}
 
-    let hover_data_x = response
-        .response
-        .hover_pos()
-        .filter(|p| transform.area.contains(*p))
-        .map(|p| transform.pixel_to_data(p).0)
-        .filter(|x| x.is_finite());
-
-    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2, hover_data_x);
-
-    // Double-click on the plot snaps a new fitted ROI to the nearest local peak
-    if response.response.double_clicked()
-        && let Some(pos) = response.response.interact_pointer_pos()
-        && transform.area.contains(pos)
-    {
-        let click_x = transform.pixel_to_data(pos).0;
-        if click_x.is_finite()
-            && let Some(bounds) = primary_spectrum_for_view(state, spectrum_manager)
-                .and_then(|spec| snap_peak_bounds(spec, click_x))
-        {
-            let mut nr = crate::core::NewRoi::new(bounds.0, bounds.1);
-            nr.owner_spectrum = state.owned_spectrum.clone();
-            let tag = spectrum_manager.roi_manager.add_roi(nr);
-            spectrum_manager.roi_manager.select_roi(&tag);
-            spectrum_manager.roi_manager.on_roi_change(
-                &mut spectrum_manager.spectrum_registry,
-                &tag,
-                use_chi2,
-                true,
-            );
-        }
+fn handle_double_click_peak_snap(
+    response: &egui::Response,
+    transform: &rsplot::Transform,
+    state: &SpectrumPlotState,
+    spectrum_manager: &mut SpectrumManager,
+    use_chi2: bool,
+) {
+    if !response.double_clicked() {
+        return;
     }
+    let Some(pos) = response.interact_pointer_pos() else {
+        return;
+    };
+    if !transform.area.contains(pos) {
+        return;
+    }
+    let click_x = transform.pixel_to_data(pos).0;
+    if click_x.is_finite()
+        && let Some((lo, hi)) = primary_spectrum_for_view(state, spectrum_manager)
+            .and_then(|spec| snap_peak_bounds(spec, click_x))
+    {
+        create_and_select_roi(state, spectrum_manager, lo, hi, use_chi2);
+    }
+}
 
-    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, use_chi2);
-
-    // --- Read back bounds ---
+fn sync_bounds_and_cursor(
+    response: &rsplot::PlotResponse,
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    settings: &Settings,
+) {
     let (xmin, xmax) = (response.transform.x.min, response.transform.x.max);
     let (ymin, ymax) = (response.transform.y.min, response.transform.y.max);
     state.x_range = (xmin, xmax);
@@ -413,11 +462,7 @@ pub fn render(
         state.reset_pending = false;
     }
 
-    // --- Y-axis lock: re-fit y to the visible x-window each frame ---
-    // Runs after `show()` so `state.x_range` reflects this frame's viewport.
-    // Writing `plot.limits` directly matches the existing gesture-write
-    // pattern (see rsplot's `commit()`), so the change is picked up on the
-    // next frame's `show()` with a 1-frame lag invisible at 60 fps.
+    // Re-fit y to the visible x-window each frame when y-axis lock is enabled.
     if state.y_axis_locked
         && let Some((lo, hi)) = visible_y_range(state, spectrum_manager)
         && let Some(plot_widget) = &mut state.plot
@@ -427,22 +472,16 @@ pub fn render(
         plot.limits = (x0, x1, lo, hi);
     }
 
-    // --- Cursor ---
-    if state.cursor_enabled {
-        if let Some(pointer) = response.response.hover_pos()
-            && response.transform.area.contains(pointer)
-        {
-            let (x, _y) = response.transform.pixel_to_data(pointer);
-            if x.is_finite() {
-                state.cursor_x = x.clamp(xmin, xmax);
-            }
+    if state.cursor_enabled
+        && let Some(pointer) = response.response.hover_pos()
+        && response.transform.area.contains(pointer)
+    {
+        let (x, _y) = response.transform.pixel_to_data(pointer);
+        if x.is_finite() {
+            state.cursor_x = x.clamp(xmin, xmax);
         }
-        update_cursor(state, spectrum_manager, settings);
-    } else {
-        state.cursor_info.clear();
-        state.cursor_nuclide = None;
-        state.cursor_emission_lines.clear();
     }
+    refresh_cursor_state(state, spectrum_manager, settings);
 }
 
 // ===========================================================================

@@ -341,10 +341,25 @@ impl IsotopicsTab {
         settings: &Settings,
         ui: &mut egui::Ui,
     ) {
-        // Ensure the nuclide/decay-chain row list is cached and filtered.
         self.ensure_rows(spectrum_manager);
+        self.resolve_default_search_spectrum(spectrum_manager);
 
-        // Resolve default spectrum for peak search.
+        ui.horizontal_top(|ui| {
+            let spacing = ui.spacing().item_spacing.x + ui.spacing().item_spacing.x + 16.0;
+            let total_w = (ui.available_width() - spacing).max(100.0);
+            let total_h = ui.available_height();
+
+            self.render_nuclide_list_pane(spectrum_manager, total_w * 0.30, total_h, ui);
+            ui.separator();
+            self.render_info_pane(spectrum_manager, total_w * 0.45, total_h, ui);
+            ui.separator();
+            self.render_peak_search_pane(spectrum_manager, settings, total_w * 0.25, total_h, ui);
+        });
+
+        self.render_debug_window(ui);
+    }
+
+    fn resolve_default_search_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
         if let Some(name) = &self.search_spectrum
             && spectrum_manager.get_spectrum(name).is_none()
         {
@@ -353,147 +368,162 @@ impl IsotopicsTab {
         if self.search_spectrum.is_none() {
             self.search_spectrum = spectrum_manager.spectrum_registry.keys().next().cloned();
         }
+    }
 
-        ui.horizontal_top(|ui| {
-            let spacing = ui.spacing().item_spacing.x + ui.spacing().item_spacing.x + 16.0;
-            let total_w = (ui.available_width() - spacing).max(100.0);
-            let total_h = ui.available_height();
+    fn render_nuclide_list_pane(
+        &mut self,
+        spectrum_manager: &mut SpectrumManager,
+        width: f32,
+        height: f32,
+        ui: &mut egui::Ui,
+    ) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                let filter_response = ui.add_sized(
+                    [ui.available_width(), ROW_HEIGHT],
+                    egui::TextEdit::singleline(&mut self.filter).hint_text("Search nuclide..."),
+                );
+                if filter_response.changed() || self.filter != self.last_filter {
+                    self.update_filter();
+                }
 
-            // --- Left: search + list (30 %) ---
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w * 0.30, total_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    let filter_response = ui.add_sized(
-                        [ui.available_width(), ROW_HEIGHT],
-                        egui::TextEdit::singleline(&mut self.filter).hint_text("Search nuclide..."),
-                    );
-                    if filter_response.changed() || self.filter != self.last_filter {
-                        self.update_filter();
-                    }
+                egui::ScrollArea::vertical()
+                    .id_salt("isotopics_nuclide_list")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
+                        for idx in row_range {
+                            let row_idx = self.filtered_rows[idx];
+                            let row = self.all_rows[row_idx].clone();
+                            self.render_row(&row, spectrum_manager, ui);
+                        }
+                    });
+            },
+        );
+    }
 
-                    egui::ScrollArea::vertical()
-                        .id_salt("isotopics_nuclide_list")
-                        .auto_shrink([false, false])
-                        .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
-                            for idx in row_range {
-                                let row_idx = self.filtered_rows[idx];
-                                let row = self.all_rows[row_idx].clone();
-                                self.render_row(&row, spectrum_manager, ui);
-                            }
-                        });
-                },
-            );
-
-            ui.separator();
-
-            // --- Middle: info pane (45 %) ---
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w * 0.45, total_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    if self.cached_info_id != self.selected_info {
-                        self.cached_info_id = self.selected_info;
-                        self.cached_info_text = match self.selected_info {
-                            Some(id) => spectrum_manager
+    fn render_info_pane(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        width: f32,
+        height: f32,
+        ui: &mut egui::Ui,
+    ) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                if self.cached_info_id != self.selected_info {
+                    self.cached_info_id = self.selected_info;
+                    self.cached_info_text = self.selected_info.map_or_else(
+                        || "Click a nuclide to see its details.".into(),
+                        |id| {
+                            spectrum_manager
                                 .nuclide_library
                                 .get_nuclide(id)
-                                .map(format_nuclide_info)
-                                .unwrap_or_else(|| "No nuclide selected.".into()),
-                            None => "Click a nuclide to see its details.".into(),
-                        };
-                    }
-
-                    egui::ScrollArea::vertical()
-                        .id_salt("isotopics_info_pane")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let mut view = self.cached_info_text.as_str();
-                            ui.add(
-                                egui::TextEdit::multiline(&mut view)
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(30)
-                                    .font(egui::TextStyle::Monospace)
-                                    .interactive(false),
-                            );
-                        });
-                },
-            );
-
-            ui.separator();
-
-            // --- Right: peak search controls (25 %) ---
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w * 0.25, total_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    if ui.button("Auto Set Emissions").clicked() {
-                        self.auto_set_emissions_requested = true;
-                    }
-
-                    ui.add_space(4.0);
-                    if ui.button("Search peaks").clicked() {
-                        self.run_peak_search(spectrum_manager, settings);
-                    }
-
-                    ui.add_space(4.0);
-                    ui.label("Spectrum");
-                    let names: Vec<(String, String)> = spectrum_manager
-                        .spectrum_registry
-                        .iter()
-                        .map(|(k, v)| (v.name.clone(), k.clone()))
-                        .collect();
-                    let selected_name = self
-                        .search_spectrum
-                        .as_ref()
-                        .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
-                        .unwrap_or_else(|| "(none)".into());
-                    egui::ComboBox::from_id_salt("isotopics_search_spectrum")
-                        .selected_text(selected_name)
-                        .width(200.0)
-                        .show_ui(ui, |ui| {
-                            for (name, key) in &names {
-                                let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
-                                if ui.selectable_label(is_sel, name).clicked() {
-                                    self.search_spectrum = Some(key.clone());
-                                }
-                            }
-                        });
-
-                    ui.add_space(4.0);
-                    ui.label("Channels in Search Window");
-                    ui.add(
-                        egui::DragValue::new(&mut self.search_window_length)
-                            .range(3..=1001)
-                            .speed(1),
+                                .map_or_else(|| "No nuclide selected.".into(), format_nuclide_info)
+                        },
                     );
+                }
 
-                    ui.add_space(4.0);
-                    if ui.button("View Derivatives").clicked() {
-                        self.debug_open = true;
-                    }
-                },
-            );
-        });
-
-        // Debug window (independent of tab lifetime: closing it drops the flag).
-        if self.debug_open {
-            let viewport_id = egui::ViewportId::from_hash_of("spectrum_derivatives_debug");
-            let builder = egui::ViewportBuilder::default()
-                .with_title("Spectrum Derivatives")
-                .with_inner_size([900.0, 700.0])
-                .with_resizable(false);
-
-            ui.ctx()
-                .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                    if ui.input(|i| i.viewport().close_requested()) {
-                        self.debug_open = false;
-                    }
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        self.debug.render(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("isotopics_info_pane")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let mut view = self.cached_info_text.as_str();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut view)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(30)
+                                .font(egui::TextStyle::Monospace)
+                                .interactive(false),
+                        );
                     });
-                });
+            },
+        );
+    }
+
+    fn render_peak_search_pane(
+        &mut self,
+        spectrum_manager: &mut SpectrumManager,
+        settings: &Settings,
+        width: f32,
+        height: f32,
+        ui: &mut egui::Ui,
+    ) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                if ui.button("Auto Set Emissions").clicked() {
+                    self.auto_set_emissions_requested = true;
+                }
+
+                ui.add_space(4.0);
+                if ui.button("Search peaks").clicked() {
+                    self.run_peak_search(spectrum_manager, settings);
+                }
+
+                ui.add_space(4.0);
+                ui.label("Spectrum");
+                let names: Vec<(String, String)> = spectrum_manager
+                    .spectrum_registry
+                    .iter()
+                    .map(|(k, v)| (v.name.clone(), k.clone()))
+                    .collect();
+                let selected_name = self
+                    .search_spectrum
+                    .as_ref()
+                    .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
+                    .unwrap_or_else(|| "(none)".into());
+                egui::ComboBox::from_id_salt("isotopics_search_spectrum")
+                    .selected_text(selected_name)
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for (name, key) in &names {
+                            let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
+                            if ui.selectable_label(is_sel, name).clicked() {
+                                self.search_spectrum = Some(key.clone());
+                            }
+                        }
+                    });
+
+                ui.add_space(4.0);
+                ui.label("Channels in Search Window");
+                ui.add(
+                    egui::DragValue::new(&mut self.search_window_length)
+                        .range(3..=1001)
+                        .speed(1),
+                );
+
+                ui.add_space(4.0);
+                if ui.button("View Derivatives").clicked() {
+                    self.debug_open = true;
+                }
+            },
+        );
+    }
+
+    fn render_debug_window(&mut self, ui: &egui::Ui) {
+        if !self.debug_open {
+            return;
         }
+        let viewport_id = egui::ViewportId::from_hash_of("spectrum_derivatives_debug");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Spectrum Derivatives")
+            .with_inner_size([900.0, 700.0])
+            .with_resizable(false);
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    self.debug_open = false;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.debug.render(ui);
+                });
+            });
     }
 
     fn ensure_rows(&mut self, spectrum_manager: &SpectrumManager) {

@@ -40,6 +40,22 @@ impl SpectrumRoisTab {
         modal_stack: &mut Vec<Modal>,
         use_chi2_weight: bool,
     ) {
+        let _ = use_chi2_weight;
+        self.render_toolbar(ui, spectrum_manager, modal_stack);
+        ui.separator();
+        self.render_roi_table(ui, spectrum_manager);
+
+        if self.info_open {
+            self.render_info_dialog(ui, spectrum_manager);
+        }
+    }
+
+    fn render_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &mut SpectrumManager,
+        modal_stack: &mut Vec<Modal>,
+    ) {
         ui.horizontal(|ui| {
             if ui.checkbox(&mut self.cps, "CPS").changed() {
                 spectrum_manager.roi_manager.set_cps(self.cps);
@@ -64,12 +80,10 @@ impl SpectrumRoisTab {
                     self.info_selected_tag = first.clone();
                 }
             }
-            let _ = use_chi2_weight;
         });
+    }
 
-        ui.separator();
-
-        // Collect (roi_tag, spectrum_name) pairs sorted deterministically.
+    fn render_roi_table(&self, ui: &mut egui::Ui, spectrum_manager: &SpectrumManager) {
         let mut spec_names: Vec<String> =
             spectrum_manager.spectrum_registry.keys().cloned().collect();
         spec_names.sort();
@@ -86,155 +100,59 @@ impl SpectrumRoisTab {
             ui.centered_and_justified(|ui| {
                 ui.label("No ROIs.");
             });
-        } else {
-            egui::ScrollArea::both()
-                .id_salt("spectrum_rois_scroll")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Grid::new("spectrum_rois_grid")
-                        .num_columns(13)
-                        .spacing([10.0, 4.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for h in [
-                                "ROI",
-                                "Spectrum",
-                                "Lower",
-                                "Upper",
-                                "Peak Center",
-                                "FWHM",
-                                "Peak Area",
-                                "ROI Counts",
-                                "N Counts",
-                                "B Counts",
-                                "Nuclide",
-                                "Photo Peak",
-                                "Peak Difference",
-                            ] {
-                                ui.strong(h);
-                            }
-                            ui.end_row();
+            return;
+        }
 
-                            for tag in &roi_tags {
-                                let Some(base_roi) = spectrum_manager.roi_manager.get_roi(tag)
+        egui::ScrollArea::both()
+            .id_salt("spectrum_rois_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Grid::new("spectrum_rois_grid")
+                    .num_columns(13)
+                    .spacing([10.0, 4.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in [
+                            "ROI",
+                            "Spectrum",
+                            "Lower",
+                            "Upper",
+                            "Peak Center",
+                            "FWHM",
+                            "Peak Area",
+                            "ROI Counts",
+                            "N Counts",
+                            "B Counts",
+                            "Nuclide",
+                            "Photo Peak",
+                            "Peak Difference",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+
+                        for tag in &roi_tags {
+                            let Some(base_roi) = spectrum_manager.roi_manager.get_roi(tag) else {
+                                continue;
+                            };
+                            for spec_name in &spec_names {
+                                if let Some(owner) = &base_roi.owner_spectrum
+                                    && owner != spec_name
+                                {
+                                    continue;
+                                }
+                                let Some(spec) = spectrum_manager.spectrum_registry.get(spec_name)
                                 else {
                                     continue;
                                 };
-                                for spec_name in &spec_names {
-                                    if let Some(owner) = &base_roi.owner_spectrum
-                                        && owner != spec_name
-                                    {
-                                        continue;
-                                    }
-                                    let Some(spec) =
-                                        spectrum_manager.spectrum_registry.get(spec_name)
-                                    else {
-                                        continue;
-                                    };
-                                    let Some(roi) = spec.rois.get(tag) else {
-                                        continue;
-                                    };
-
-                                    if !spec.show_in_plot {
-                                        ui.label(&roi.alias);
-                                        ui.label(spec_name);
-                                        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-                                        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-                                        ui.label("Spectrum Hidden");
-                                        for _ in 0..8 {
-                                            ui.label("None");
-                                        }
-                                        ui.end_row();
-                                        continue;
-                                    }
-
-                                    let roi_counts = format_count(
-                                        roi.get_count_data(CountField::RoiCounts, self.cps),
-                                        self.cps,
-                                    );
-
-                                    if let Some(fit) = &roi.fit {
-                                        let peak_area = format_val_err(
-                                            roi.get_count_data(CountField::PeakArea, self.cps),
-                                            roi.get_count_data(CountField::PeakAreaErr, self.cps),
-                                            self.cps,
-                                        );
-                                        let n_str = format_val_err(
-                                            roi.get_count_data(CountField::N, self.cps),
-                                            roi.get_count_data(CountField::NErr, self.cps),
-                                            self.cps,
-                                        );
-                                        let b_str = format_val_err(
-                                            roi.get_count_data(CountField::B, self.cps),
-                                            roi.get_count_data(CountField::BErr, self.cps),
-                                            self.cps,
-                                        );
-
-                                        let (nuc_name, photo_peak, diff_str) =
-                                            roi.emission.as_ref().map_or_else(
-                                                || ("None".into(), "None".into(), "None".into()),
-                                                |em| {
-                                                    let n = em.parent_nuclide.as_ref().map_or_else(
-                                                        || "Annihilation".into(),
-                                                        |id| id.to_name(),
-                                                    );
-                                                    if let Some(ekev) = &em.energy_kev {
-                                                        let e = ekev.value.mean();
-                                                        (
-                                                            n,
-                                                            format!("{e:.2} keV"),
-                                                            format!("{:.3} keV", fit.mu() - e),
-                                                        )
-                                                    } else {
-                                                        (n, "None".into(), "None".into())
-                                                    }
-                                                },
-                                            );
-
-                                        ui.label(&roi.alias);
-                                        ui.label(spec_name);
-                                        ui.label(format!("{:.0} keV", fit.lower));
-                                        ui.label(format!("{:.0} keV", fit.upper));
-                                        ui.label(format!(
-                                            "{:.2} ± {:.2} keV",
-                                            fit.mu(),
-                                            fit.mu_err()
-                                        ));
-                                        ui.label(format!(
-                                            "{:.2} ± {:.2} keV",
-                                            fit.fwhm(),
-                                            fit.fwhm_err()
-                                        ));
-                                        ui.label(peak_area);
-                                        ui.label(roi_counts);
-                                        ui.label(n_str);
-                                        ui.label(b_str);
-                                        ui.label(nuc_name);
-                                        ui.label(photo_peak);
-                                        ui.label(diff_str);
-                                    } else {
-                                        ui.label(&roi.alias);
-                                        ui.label(spec_name);
-                                        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-                                        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-                                        ui.label("No Fit");
-                                        ui.label("None");
-                                        ui.label("None");
-                                        ui.label(roi_counts);
-                                        for _ in 0..5 {
-                                            ui.label("None");
-                                        }
-                                    }
-                                    ui.end_row();
-                                }
+                                let Some(roi) = spec.rois.get(tag) else {
+                                    continue;
+                                };
+                                render_roi_row(ui, spec_name, spec.show_in_plot, roi, self.cps);
                             }
-                        });
-                });
-        }
-
-        if self.info_open {
-            self.render_info_dialog(ui, spectrum_manager);
-        }
+                        }
+                    });
+            });
     }
 
     fn render_info_dialog(&mut self, ui: &egui::Ui, spectrum_manager: &SpectrumManager) {
@@ -355,6 +273,94 @@ fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String
     } else {
         sections.join("\n\n")
     }
+}
+
+fn render_roi_row(
+    ui: &mut egui::Ui,
+    spec_name: &str,
+    show_in_plot: bool,
+    roi: &crate::containers::Roi,
+    cps: bool,
+) {
+    if !show_in_plot {
+        ui.label(&roi.alias);
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", roi.roi_bound.0));
+        ui.label(format!("{:.0} keV", roi.roi_bound.1));
+        ui.label("Spectrum Hidden");
+        for _ in 0..8 {
+            ui.label("None");
+        }
+        ui.end_row();
+        return;
+    }
+
+    let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
+
+    if let Some(fit) = &roi.fit {
+        let peak_area = format_val_err(
+            roi.get_count_data(CountField::PeakArea, cps),
+            roi.get_count_data(CountField::PeakAreaErr, cps),
+            cps,
+        );
+        let n_str = format_val_err(
+            roi.get_count_data(CountField::N, cps),
+            roi.get_count_data(CountField::NErr, cps),
+            cps,
+        );
+        let b_str = format_val_err(
+            roi.get_count_data(CountField::B, cps),
+            roi.get_count_data(CountField::BErr, cps),
+            cps,
+        );
+
+        let (nuc_name, photo_peak, diff_str) = roi.emission.as_ref().map_or_else(
+            || ("None".into(), "None".into(), "None".into()),
+            |em| {
+                let n = em
+                    .parent_nuclide
+                    .as_ref()
+                    .map_or_else(|| "Annihilation".into(), |id| id.to_name());
+                if let Some(ekev) = &em.energy_kev {
+                    let e = ekev.value.mean();
+                    (
+                        n,
+                        format!("{e:.2} keV"),
+                        format!("{:.3} keV", fit.mu() - e),
+                    )
+                } else {
+                    (n, "None".into(), "None".into())
+                }
+            },
+        );
+
+        ui.label(&roi.alias);
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", fit.lower));
+        ui.label(format!("{:.0} keV", fit.upper));
+        ui.label(format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()));
+        ui.label(format!("{:.2} ± {:.2} keV", fit.fwhm(), fit.fwhm_err()));
+        ui.label(peak_area);
+        ui.label(roi_counts);
+        ui.label(n_str);
+        ui.label(b_str);
+        ui.label(nuc_name);
+        ui.label(photo_peak);
+        ui.label(diff_str);
+    } else {
+        ui.label(&roi.alias);
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", roi.roi_bound.0));
+        ui.label(format!("{:.0} keV", roi.roi_bound.1));
+        ui.label("No Fit");
+        ui.label("None");
+        ui.label("None");
+        ui.label(roi_counts);
+        for _ in 0..5 {
+            ui.label("None");
+        }
+    }
+    ui.end_row();
 }
 
 fn format_count(val: Option<f64>, cps: bool) -> String {

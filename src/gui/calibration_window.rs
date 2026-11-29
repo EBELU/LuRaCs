@@ -278,88 +278,11 @@ impl CalibrationWindow {
                     close_requested = true;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Spectrum:");
-                        let prev = self.selected_spectrum.clone();
-                        egui::ComboBox::from_id_salt("cal_spec_combo")
-                            .selected_text(&self.selected_spectrum)
-                            .show_ui(ui, |ui| {
-                                for s in &spectra {
-                                    ui.selectable_value(&mut self.selected_spectrum, s.clone(), s);
-                                }
-                            });
-                        if self.selected_spectrum != prev {
-                            self.populate_table(spectrum_manager);
-                        }
-                        if ui.button("Add New Point").clicked() {
-                            self.rows.push(CalibrationRow {
-                                checked: true,
-                                roi_name: "None".into(),
-                                nuclide: "None".into(),
-                                measured: 0.0,
-                                reference: 0.0,
-                            });
-                        }
-                    });
-
+                    self.render_spectrum_bar(ui, spectrum_manager, &spectra);
                     ui.separator();
-
-                    egui::ScrollArea::vertical()
-                        .id_salt("cal_roi_scroll")
-                        .max_height(150.0)
-                        .show(ui, |ui| {
-                            egui::Grid::new("cal_roi_grid")
-                                .striped(true)
-                                .num_columns(6)
-                                .spacing([12.0, 4.0])
-                                .show(ui, |ui| {
-                                    for h in [
-                                        "",
-                                        "ROI",
-                                        "Nuclide",
-                                        "Measured",
-                                        "Reference",
-                                        "Difference",
-                                    ] {
-                                        ui.strong(h);
-                                    }
-                                    ui.end_row();
-                                    for row in &mut self.rows {
-                                        ui.checkbox(&mut row.checked, "");
-                                        ui.label(&row.roi_name);
-                                        ui.label(&row.nuclide);
-                                        ui.add(
-                                            egui::DragValue::new(&mut row.measured)
-                                                .speed(0.5)
-                                                .max_decimals(2),
-                                        );
-                                        ui.add(
-                                            egui::DragValue::new(&mut row.reference)
-                                                .speed(0.5)
-                                                .max_decimals(2),
-                                        );
-                                        ui.label(format!("{:.2}", row.reference - row.measured));
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-
+                    self.render_points_table(ui);
                     ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Degree:");
-                        ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
-                        for i in 0..4 {
-                            ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                                ui.label(format!("a{i} ="));
-                                ui.add(
-                                    egui::DragValue::new(&mut self.poly_coeffs_asc[i])
-                                        .speed(0.01)
-                                        .max_decimals(6),
-                                );
-                            });
-                        }
-                    });
+                    self.render_coeff_controls(ui);
 
                     ui.horizontal(|ui| {
                         ui.label(format!("Instrument: {instr_name}"));
@@ -395,22 +318,7 @@ impl CalibrationWindow {
             });
 
         if do_get_instr {
-            if let Some(coeffs) = spectrum_manager
-                .spectrum_registry
-                .get(&self.selected_spectrum)
-                .and_then(|b| {
-                    b.instrument
-                        .as_ref()
-                        .and_then(|i| i.calibration_coefficients.clone())
-                })
-                && !coeffs.is_empty()
-            {
-                self.poly_degree = (coeffs.len() - 1).min(3);
-                self.set_coeffs_from_high_first(&coeffs);
-                self.status_msg = "Loaded calibration from instrument.".into();
-            } else {
-                self.status_msg = "No instrument calibration found.".into();
-            }
+            self.load_instrument_calibration(spectrum_manager);
         }
         if do_calc {
             self.calculate(spectrum_manager);
@@ -422,6 +330,115 @@ impl CalibrationWindow {
             self.assign_to_instrument(spectrum_manager, io_manager);
         }
         self.open = !close_requested;
+    }
+
+    fn render_spectrum_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        spectra: &[String],
+    ) {
+        ui.horizontal(|ui| {
+            ui.label("Spectrum:");
+            let prev = self.selected_spectrum.clone();
+            egui::ComboBox::from_id_salt("cal_spec_combo")
+                .selected_text(&self.selected_spectrum)
+                .show_ui(ui, |ui| {
+                    for s in spectra {
+                        ui.selectable_value(&mut self.selected_spectrum, s.clone(), s);
+                    }
+                });
+            if self.selected_spectrum != prev {
+                self.populate_table(spectrum_manager);
+            }
+            if ui.button("Add New Point").clicked() {
+                self.rows.push(CalibrationRow {
+                    checked: true,
+                    roi_name: "None".into(),
+                    nuclide: "None".into(),
+                    measured: 0.0,
+                    reference: 0.0,
+                });
+            }
+        });
+    }
+
+    fn render_points_table(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("cal_roi_scroll")
+            .max_height(150.0)
+            .show(ui, |ui| {
+                egui::Grid::new("cal_roi_grid")
+                    .striped(true)
+                    .num_columns(6)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        for h in [
+                            "",
+                            "ROI",
+                            "Nuclide",
+                            "Measured",
+                            "Reference",
+                            "Difference",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+                        for row in &mut self.rows {
+                            ui.checkbox(&mut row.checked, "");
+                            ui.label(&row.roi_name);
+                            ui.label(&row.nuclide);
+                            ui.add(
+                                egui::DragValue::new(&mut row.measured)
+                                    .speed(0.5)
+                                    .max_decimals(2),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut row.reference)
+                                    .speed(0.5)
+                                    .max_decimals(2),
+                            );
+                            ui.label(format!("{:.2}", row.reference - row.measured));
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+
+    fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Degree:");
+            ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
+            for i in 0..4 {
+                ui.add_enabled_ui(i <= self.poly_degree, |ui| {
+                    ui.label(format!("a{i} ="));
+                    ui.add(
+                        egui::DragValue::new(&mut self.poly_coeffs_asc[i])
+                            .speed(0.01)
+                            .max_decimals(6),
+                    );
+                });
+            }
+        });
+    }
+
+    fn load_instrument_calibration(&mut self, spectrum_manager: &SpectrumManager) {
+        if let Some(coeffs) = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+            .and_then(|b| {
+                b.instrument
+                    .as_ref()
+                    .and_then(|i| i.calibration_coefficients.clone())
+            })
+            && !coeffs.is_empty()
+        {
+            self.poly_degree = (coeffs.len() - 1).min(3);
+            self.set_coeffs_from_high_first(&coeffs);
+            self.status_msg = "Loaded calibration from instrument.".into();
+        } else {
+            self.status_msg = "No instrument calibration found.".into();
+        }
     }
 }
 

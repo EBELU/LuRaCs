@@ -382,48 +382,7 @@ impl ResolutionWindow {
                     close_requested = true;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.label("Peaks:");
-                    egui::ScrollArea::vertical()
-                        .id_salt("res_peaks_scroll")
-                        .max_height(150.0)
-                        .show(ui, |ui| {
-                            egui::Grid::new("res_peaks_grid")
-                                .striped(true)
-                                .num_columns(7)
-                                .spacing([12.0, 4.0])
-                                .show(ui, |ui| {
-                                    for h in [
-                                        "",
-                                        "ROI",
-                                        "Spectrum",
-                                        "Nuclide",
-                                        "Energy",
-                                        "FWHM",
-                                        "Resolution",
-                                    ] {
-                                        ui.strong(h);
-                                    }
-                                    ui.end_row();
-                                    for row in &peaks {
-                                        let mut checked = self.selected_peaks.contains(&row.tag);
-                                        if ui.checkbox(&mut checked, "").changed() {
-                                            if checked {
-                                                self.selected_peaks.insert(row.tag.clone());
-                                            } else {
-                                                self.selected_peaks.remove(&row.tag);
-                                            }
-                                        }
-                                        ui.label(&row.roi_alias);
-                                        ui.label(&row.spectrum);
-                                        ui.label(&row.nuclide);
-                                        ui.label(format!("{:.2} keV", row.energy_kev));
-                                        ui.label(format!("{:.2} keV", row.fwhm_kev));
-                                        ui.label(format!("{:.2}%", row.resolution * 100.0));
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-
+                    self.render_peaks_table(ui, &peaks);
                     ui.separator();
 
                     ui.horizontal(|ui| {
@@ -444,24 +403,7 @@ impl ResolutionWindow {
                         }
                     });
 
-                    ui.horizontal(|ui| {
-                        ui.label("Plot option:");
-                        let prev_mode = self.plot_mode;
-                        ui.radio_value(
-                            &mut self.plot_mode,
-                            ResolutionPlotMode::FwhmVsE,
-                            "FWHM / E",
-                        );
-                        ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
-                        ui.radio_value(
-                            &mut self.plot_mode,
-                            ResolutionPlotMode::ResVsInvSqrtE,
-                            "R / (1 / √(E))",
-                        );
-                        if self.plot_mode != prev_mode {
-                            self.rebuild_plot();
-                        }
-                    });
+                    self.render_plot_mode_bar(ui);
 
                     if !self.result_text.is_empty() {
                         ui.horizontal(|ui| {
@@ -503,6 +445,71 @@ impl ResolutionWindow {
             self.assign_to_instruments(io_manager, true);
         }
         self.open = !close_requested;
+    }
+
+    fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[ResolutionPeakRow]) {
+        ui.label("Peaks:");
+        egui::ScrollArea::vertical()
+            .id_salt("res_peaks_scroll")
+            .max_height(150.0)
+            .show(ui, |ui| {
+                egui::Grid::new("res_peaks_grid")
+                    .striped(true)
+                    .num_columns(7)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        for h in [
+                            "",
+                            "ROI",
+                            "Spectrum",
+                            "Nuclide",
+                            "Energy",
+                            "FWHM",
+                            "Resolution",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+                        for row in peaks {
+                            let mut checked = self.selected_peaks.contains(&row.tag);
+                            if ui.checkbox(&mut checked, "").changed() {
+                                if checked {
+                                    self.selected_peaks.insert(row.tag.clone());
+                                } else {
+                                    self.selected_peaks.remove(&row.tag);
+                                }
+                            }
+                            ui.label(&row.roi_alias);
+                            ui.label(&row.spectrum);
+                            ui.label(&row.nuclide);
+                            ui.label(format!("{:.2} keV", row.energy_kev));
+                            ui.label(format!("{:.2} keV", row.fwhm_kev));
+                            ui.label(format!("{:.2}%", row.resolution * 100.0));
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+
+    fn render_plot_mode_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Plot option:");
+            let prev_mode = self.plot_mode;
+            ui.radio_value(
+                &mut self.plot_mode,
+                ResolutionPlotMode::FwhmVsE,
+                "FWHM / E",
+            );
+            ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
+            ui.radio_value(
+                &mut self.plot_mode,
+                ResolutionPlotMode::ResVsInvSqrtE,
+                "R / (1 / √(E))",
+            );
+            if self.plot_mode != prev_mode {
+                self.rebuild_plot();
+            }
+        });
     }
 }
 

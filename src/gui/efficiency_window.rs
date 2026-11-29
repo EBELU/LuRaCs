@@ -842,6 +842,21 @@ impl EfficiencyWindow {
             self.selected_instrument = first.clone();
         }
 
+        self.poll_json_dialogs();
+        self.render_peaks_table(ui, &peaks);
+        ui.separator();
+        self.render_sources_toolbar(ui);
+        self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
+        self.render_instrument_and_actions(ui, &instruments, &peaks, io_manager);
+
+        ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            }
+        });
+    }
+
+    fn poll_json_dialogs(&mut self) {
         if let Some(Some(path)) = self.import_slot.take_ready() {
             match std::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
@@ -868,11 +883,9 @@ impl EfficiencyWindow {
                 Err(e) => self.status_msg = format!("Save failed: {e}"),
             }
         }
+    }
 
-        let mut do_calc = false;
-        let mut do_assign_one = false;
-        let mut do_assign_model = false;
-
+    fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[PeakRow]) {
         ui.label("Peaks:");
         egui::ScrollArea::vertical()
             .id_salt("eff_peaks_scroll")
@@ -889,7 +902,7 @@ impl EfficiencyWindow {
                             ui.strong(h);
                         }
                         ui.end_row();
-                        for row in &peaks {
+                        for row in peaks {
                             let mut checked = self.selected_peaks.contains(&row.tag);
                             if ui.checkbox(&mut checked, "").changed() {
                                 if checked {
@@ -909,9 +922,9 @@ impl EfficiencyWindow {
                         }
                     });
             });
+    }
 
-        ui.separator();
-
+    fn render_sources_toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui.button("Add Source").clicked() {
                 self.sync_draft_to_selected();
@@ -944,7 +957,15 @@ impl EfficiencyWindow {
                 self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
             }
         });
+    }
 
+    fn render_sources_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        nuclides: &[String],
+        spectra: &[String],
+    ) {
         ui.columns(2, |cols| {
             cols[0].group(|ui| {
                 ui.label("Sources:");
@@ -966,113 +987,124 @@ impl EfficiencyWindow {
 
             cols[1].group(|ui| {
                 if let Some(d) = &mut self.draft {
-                    egui::Grid::new("eff_source_form")
-                        .num_columns(2)
-                        .spacing([8.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.label("Nuclide:");
-                            let prev_nuc = d.nuclide.clone();
-                            egui::ComboBox::from_id_salt("eff_src_nuc")
-                                .selected_text(&d.nuclide)
-                                .show_ui(ui, |ui| {
-                                    for n in &nuclides {
-                                        ui.selectable_value(&mut d.nuclide, n.clone(), n);
-                                    }
-                                });
-                            if d.nuclide != prev_nuc
-                                && let Some(nuc) = spectrum_manager
-                                    .nuclide_library
-                                    .get_nuclide_by_name(&d.nuclide)
-                            {
-                                let hl = nuc.half_life_s.value.mean();
-                                if hl.is_finite() && hl > 0.0 {
-                                    let (v, u) = format_duration_unit(hl);
-                                    d.half_life_val = v;
-                                    d.half_life_unit = u;
-                                }
-                            }
-                            ui.end_row();
-
-                            ui.label("Spectrum:");
-                            egui::ComboBox::from_id_salt("eff_src_spec")
-                                .selected_text(&d.spectrum)
-                                .show_ui(ui, |ui| {
-                                    for s in &spectra {
-                                        ui.selectable_value(&mut d.spectrum, s.clone(), s);
-                                    }
-                                });
-                            ui.end_row();
-
-                            ui.label("Half-life:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut d.half_life_val).speed(0.1));
-                                egui::ComboBox::from_id_salt("eff_hl_u")
-                                    .width(55.0)
-                                    .selected_text(d.half_life_unit.label())
-                                    .show_ui(ui, |ui| {
-                                        for u in TimeUnit::ALL {
-                                            ui.selectable_value(
-                                                &mut d.half_life_unit,
-                                                u,
-                                                u.label(),
-                                            );
-                                        }
-                                    });
-                            });
-                            ui.end_row();
-
-                            ui.label("Ref Activity:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut d.activity_val).speed(1.0));
-                                ui.label("±");
-                                ui.add(egui::DragValue::new(&mut d.activity_uncert).speed(0.5));
-                                egui::ComboBox::from_id_salt("eff_act_u")
-                                    .width(55.0)
-                                    .selected_text(d.activity_unit.label())
-                                    .show_ui(ui, |ui| {
-                                        for u in ActivityUnit::ALL {
-                                            ui.selectable_value(&mut d.activity_unit, u, u.label());
-                                        }
-                                    });
-                            });
-                            ui.end_row();
-
-                            ui.label("Distance [cm]:");
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut d.distance_cm)
-                                        .range(0.01..=1e5)
-                                        .speed(0.1),
-                                );
-                                ui.label("±");
-                                ui.add(
-                                    egui::DragValue::new(&mut d.distance_uncert_cm)
-                                        .range(0.0..=1e4)
-                                        .speed(0.05),
-                                );
-                            });
-                            ui.end_row();
-
-                            ui.label("Options:");
-                            ui.horizontal(|ui| {
-                                ui.checkbox(
-                                    &mut d.measurement_decay_compensate,
-                                    "Decay Compensate",
-                                );
-                                ui.checkbox(&mut d.manual_solid_angle, "Manual Ω");
-                            });
-                            ui.end_row();
-                        });
+                    Self::render_source_form(ui, d, spectrum_manager, nuclides, spectra);
                 }
             });
         });
+    }
 
+    fn render_source_form(
+        ui: &mut egui::Ui,
+        d: &mut SourceUiDraft,
+        spectrum_manager: &SpectrumManager,
+        nuclides: &[String],
+        spectra: &[String],
+    ) {
+        egui::Grid::new("eff_source_form")
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("Nuclide:");
+                let prev_nuc = d.nuclide.clone();
+                egui::ComboBox::from_id_salt("eff_src_nuc")
+                    .selected_text(&d.nuclide)
+                    .show_ui(ui, |ui| {
+                        for n in nuclides {
+                            ui.selectable_value(&mut d.nuclide, n.clone(), n);
+                        }
+                    });
+                if d.nuclide != prev_nuc
+                    && let Some(nuc) = spectrum_manager
+                        .nuclide_library
+                        .get_nuclide_by_name(&d.nuclide)
+                {
+                    let hl = nuc.half_life_s.value.mean();
+                    if hl.is_finite() && hl > 0.0 {
+                        let (v, u) = format_duration_unit(hl);
+                        d.half_life_val = v;
+                        d.half_life_unit = u;
+                    }
+                }
+                ui.end_row();
+
+                ui.label("Spectrum:");
+                egui::ComboBox::from_id_salt("eff_src_spec")
+                    .selected_text(&d.spectrum)
+                    .show_ui(ui, |ui| {
+                        for s in spectra {
+                            ui.selectable_value(&mut d.spectrum, s.clone(), s);
+                        }
+                    });
+                ui.end_row();
+
+                ui.label("Half-life:");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut d.half_life_val).speed(0.1));
+                    egui::ComboBox::from_id_salt("eff_hl_u")
+                        .width(55.0)
+                        .selected_text(d.half_life_unit.label())
+                        .show_ui(ui, |ui| {
+                            for u in TimeUnit::ALL {
+                                ui.selectable_value(&mut d.half_life_unit, u, u.label());
+                            }
+                        });
+                });
+                ui.end_row();
+
+                ui.label("Ref Activity:");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut d.activity_val).speed(1.0));
+                    ui.label("±");
+                    ui.add(egui::DragValue::new(&mut d.activity_uncert).speed(0.5));
+                    egui::ComboBox::from_id_salt("eff_act_u")
+                        .width(55.0)
+                        .selected_text(d.activity_unit.label())
+                        .show_ui(ui, |ui| {
+                            for u in ActivityUnit::ALL {
+                                ui.selectable_value(&mut d.activity_unit, u, u.label());
+                            }
+                        });
+                });
+                ui.end_row();
+
+                ui.label("Distance [cm]:");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut d.distance_cm)
+                            .range(0.01..=1e5)
+                            .speed(0.1),
+                    );
+                    ui.label("±");
+                    ui.add(
+                        egui::DragValue::new(&mut d.distance_uncert_cm)
+                            .range(0.0..=1e4)
+                            .speed(0.05),
+                    );
+                });
+                ui.end_row();
+
+                ui.label("Options:");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.measurement_decay_compensate, "Decay Compensate");
+                    ui.checkbox(&mut d.manual_solid_angle, "Manual Ω");
+                });
+                ui.end_row();
+            });
+    }
+
+    fn render_instrument_and_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        instruments: &[String],
+        peaks: &[PeakRow],
+        io_manager: &mut IoManager,
+    ) {
         ui.horizontal(|ui| {
             ui.label("Instrument:");
             egui::ComboBox::from_id_salt("eff_instr_combo")
                 .selected_text(&self.selected_instrument)
                 .show_ui(ui, |ui| {
-                    for k in &instruments {
+                    for k in instruments {
                         ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
                     }
                 });
@@ -1090,6 +1122,10 @@ impl EfficiencyWindow {
             );
         });
 
+        let mut do_calc = false;
+        let mut do_assign_one = false;
+        let mut do_assign_model = false;
+
         ui.horizontal(|ui| {
             if ui.button("Calculate").clicked() {
                 do_calc = true;
@@ -1106,14 +1142,8 @@ impl EfficiencyWindow {
             }
         });
 
-        ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
-            if let Some(plot) = &mut self.plot {
-                plot.show(ui);
-            }
-        });
-
         if do_calc {
-            self.calculate(&peaks);
+            self.calculate(peaks);
         }
         if do_assign_one {
             self.assign_to_instruments(io_manager, false);
