@@ -149,10 +149,12 @@ impl MapTrack {
             .unwrap_or("")
             .to_ascii_lowercase();
 
-        if ext == "geojson" || content.trim_start().starts_with('{') {
+        if ext == "geojson" {
             Self::parse_geojson(&content)
-        } else {
+        } else if matches!(ext.as_str(), "rctrk" | "csv" | "tsv") {
             Self::parse_rctrk(&content)
+        } else {
+            Err(format!("Unsupported file format: {ext}"))
         }
     }
 
@@ -202,29 +204,151 @@ impl MapTrack {
     }
 
     fn parse_rctrk(content: &str) -> Result<Self, String> {
+        #[derive(Clone, Copy)]
+        struct RctrkLayout {
+            ts: usize,
+            time: Option<usize>,
+            lat: usize,
+            lon: usize,
+            dr: usize,
+            cps: Option<usize>,
+            min_cols: usize,
+        }
+
+        fn layout_from_header(cols: &[&str]) -> Option<RctrkLayout> {
+            let mut ts = None;
+            let mut time = None;
+            let mut lat = None;
+            let mut lon = None;
+            let mut dr = None;
+            let mut cps = None;
+            for (idx, col) in cols.iter().enumerate() {
+                match col.to_ascii_lowercase().as_str() {
+                    "timestamp" => ts = Some(idx),
+                    "time" => time = Some(idx),
+                    "latitude" | "lat" => lat = Some(idx),
+                    "longitude" | "lon" => lon = Some(idx),
+                    "doserate" | "dose_rate" => dr = Some(idx),
+                    "countrate" | "count_rate" | "cps" => cps = Some(idx),
+                    _ => {}
+                }
+            }
+            let (lat, lon) = (lat?, lon?);
+            let min_cols = [Some(lat), Some(lon), dr, cps]
+                .into_iter()
+                .flatten()
+                .max()
+                .map_or(0, |m| m + 1);
+            Some(RctrkLayout {
+                ts: ts.unwrap_or(0),
+                time,
+                lat,
+                lon,
+                dr: dr.unwrap_or(lat + 2),
+                cps,
+                min_cols,
+            })
+        }
+
+        fn parse_rctrk_timestamp(ts_col: Option<&str>, time_col: Option<&str>) -> f64 {
+            const FILETIME_UNIX_DIFF_SECS: f64 = 11_644_473_600.0;
+            if let Some(ts) = ts_col
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+            {
+                return if ts > 1e16 {
+                    (ts / 10_000_000.0) - FILETIME_UNIX_DIFF_SECS
+                } else {
+                    ts
+                };
+            }
+            if let Some(dt) = time_col
+                .and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok())
+            {
+                return dt.and_utc().timestamp() as f64;
+            }
+            0.0
+        }
+
         let mut track = Self::default();
+        let mut header_layout: Option<RctrkLayout> = None;
+
         for line in content.lines() {
             let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("Timestamp") {
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("Track:") {
                 continue;
             }
             let sep = if trimmed.contains('\t') { '\t' } else { ',' };
             let cols: Vec<&str> = trimmed.split(sep).map(str::trim).collect();
-            if cols.len() < 4 {
+
+            if header_layout.is_none()
+                && let Some(layout) = layout_from_header(&cols)
+            {
+                header_layout = Some(layout);
                 continue;
             }
-            let ts = cols[0].parse::<f64>().unwrap_or(0.0);
-            let Ok(lat) = cols[1].parse::<f64>() else {
+            if trimmed.starts_with("Timestamp") {
+                continue;
+            }
+
+            let layout = header_layout.unwrap_or_else(|| {
+                if cols.len() >= 7
+                    && cols[1].parse::<f64>().is_err()
+                    && cols[2].parse::<f64>().is_ok()
+                    && cols[3].parse::<f64>().is_ok()
+                {
+                    // Radiacode 8-column TSV: Timestamp, Time, Latitude, Longitude, Accuracy, DoseRate, CountRate, [Comment]
+                    RctrkLayout {
+                        ts: 0,
+                        time: Some(1),
+                        lat: 2,
+                        lon: 3,
+                        dr: 5,
+                        cps: Some(6),
+                        min_cols: 7,
+                    }
+                } else {
+                    // Legacy 4/5-column format: Timestamp, Lat, Lon, DoseRate, [CPS]
+                    RctrkLayout {
+                        ts: 0,
+                        time: None,
+                        lat: 1,
+                        lon: 2,
+                        dr: 3,
+                        cps: Some(4),
+                        min_cols: 4,
+                    }
+                }
+            });
+
+            if cols.len() < layout.min_cols {
+                continue;
+            }
+            let Ok(lat) = cols[layout.lat].parse::<f64>() else {
                 continue;
             };
-            let Ok(lon) = cols[2].parse::<f64>() else {
+            let Ok(lon) = cols[layout.lon].parse::<f64>() else {
                 continue;
             };
-            let dr = cols[3].parse::<f64>().unwrap_or(f64::NAN);
-            let cps = cols
-                .get(4)
+            if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
+                continue;
+            }
+            let dr = cols
+                .get(layout.dr)
                 .and_then(|s| s.parse::<f64>().ok())
                 .unwrap_or(f64::NAN);
+            let cps = layout
+                .cps
+                .and_then(|i| cols.get(i))
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(f64::NAN);
+            if dr < 0.0 || cps < 0.0 {
+                continue;
+            }
+            let ts = parse_rctrk_timestamp(
+                cols.get(layout.ts).copied(),
+                layout.time.and_then(|i| cols.get(i)).copied(),
+            );
 
             track.timestamps.push(ts);
             track.longitudes.push(Some(lon));
@@ -898,7 +1022,7 @@ impl MapScreen {
         if action_import_track {
             let last_dir = app.settings.read_settings().paths.last_opened_dir.clone();
             let dialog = rfd::FileDialog::new()
-                .add_filter("Track Files", &["geojson", "rctrk"])
+                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
                 .set_directory(crate::core::initial_dialog_dir(&last_dir));
             app.file_dialogs.pick_file(ui.ctx(), dialog, |app, path| {
                 let Some(path) = path else { return };
@@ -1071,6 +1195,22 @@ mod tests {
         assert_eq!(parsed_rc.timestamps.len(), 1);
         assert!((parsed_rc.dose_rate[0] - 0.18).abs() < 1e-6);
         assert!((parsed_rc.count_rate[0] - 55.5).abs() < 1e-6);
+
+        // Radiacode 103/101 8-column TSV format with Windows FILETIME + validation
+        let rc_tsv = "\
+Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
+134093590261930000\t2025-12-04 21:57:06\t44.0014413\t-79.4869216\t3.79\t4.03\t2.17\t 
+134093590263080000\t2025-12-04 21:57:06\t0.0\t0.0\t6.37\t4.03\t2.17\t 
+134093590264080000\t2025-12-04 21:57:07\t44.0015000\t-79.4870000\t5.0\t-1.0\t2.17\t 
+134093590265080000\t2025-12-04 21:57:08\t44.0014754\t-79.4872114\t6.37\t4.03\t2.17\t 
+";
+        let parsed_tsv = MapTrack::parse_rctrk(rc_tsv).unwrap();
+        assert_eq!(parsed_tsv.timestamps.len(), 2);
+        assert_eq!(parsed_tsv.latitudes[0], Some(44.0014413));
+        assert_eq!(parsed_tsv.longitudes[0], Some(-79.4869216));
+        assert!((parsed_tsv.dose_rate[0] - 4.03).abs() < 1e-6);
+        assert!((parsed_tsv.count_rate[0] - 2.17).abs() < 1e-6);
+        assert!((parsed_tsv.timestamps[0] - 1_764_885_426.193).abs() < 0.01);
     }
 
     #[test]
