@@ -1380,13 +1380,15 @@ fn handle_plot_shortcuts(
         ui.input(|i| {
             let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
             let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+            let copy_event = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            let paste_event = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
             (
                 i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
                 i.key_pressed(egui::Key::Escape),
                 no_mods && i.key_pressed(egui::Key::R),
                 no_mods && i.key_pressed(egui::Key::L),
-                cmd && i.key_pressed(egui::Key::C),
-                cmd && i.key_pressed(egui::Key::V),
+                copy_event || (cmd && i.key_pressed(egui::Key::C)),
+                paste_event || (cmd && i.key_pressed(egui::Key::V)),
             )
         });
 
@@ -1417,8 +1419,10 @@ fn handle_plot_shortcuts(
         state.log = !state.log;
         refit_y_preserving_x(state, spectrum_manager);
     }
-    if c_pressed {
-        spectrum_manager.roi_manager.copy_selection_width();
+    if c_pressed
+        && let Some(width) = spectrum_manager.roi_manager.copy_selection_width()
+    {
+        ui.ctx().copy_text(format!("roi:{width}"));
     }
     if v_pressed
         && let Some(center_x) = hover_data_x
