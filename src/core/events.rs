@@ -213,9 +213,9 @@ impl EventDispatcher {
         }
     }
 
-    /// Run a dispatch cycle: collect produced events from active background services
-    /// and manager outboxes, route them through manager inboxes, cascade triggered
-    /// events, and update state.
+    /// Run a single-frame dispatch cycle: collect pending events from background
+    /// services and manager outboxes, dispatch the current frame's batch once, and
+    /// queue any newly emitted manager events for the next frame.
     pub fn dispatch(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
@@ -233,100 +233,91 @@ impl EventDispatcher {
         }
         self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr.as_deref_mut(), settings);
 
+        if self.inbox.is_empty() {
+            return;
+        }
+
         let (use_chi2, load_calibration) = {
             let s = settings.read_settings();
             (s.optimizer.use_chi2_weight, s.importing.load_calibration)
         };
 
-        // 2. Cascade loop: dispatch events and collect freshly produced events
-        let mut iterations = 0;
-        const MAX_CASCADE_ITERATIONS: usize = 16;
+        // 2. Dispatch this frame's batch once (no in-frame cascade).
+        let current_batch: Vec<AppEvent> = self.inbox.drain(..).collect();
 
-        while !self.inbox.is_empty() && iterations < MAX_CASCADE_ITERATIONS {
-            iterations += 1;
-            let current_batch: Vec<AppEvent> = self.inbox.drain(..).collect();
-
-            for ev in &current_batch {
-                // Route file-index instrument additions to instrument libraries
-                if let AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) = ev {
-                    match which {
-                        IndexKind::UniqueInstrument => {
-                            if let Some(p) = io_mgr
-                                .file_index
-                                .unique_instrument
-                                .get(path)
-                                .and_then(|f| f.as_xml())
-                            {
-                                let key = path.to_string_lossy().into_owned();
-                                drop(
-                                    spectrum_mgr
-                                        .unique_instrument_library
-                                        .set_instrument_from_parser(&key, p),
-                                );
-                            }
+        for ev in &current_batch {
+            // Route file-index instrument additions to instrument libraries
+            if let AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) = ev {
+                match which {
+                    IndexKind::UniqueInstrument => {
+                        if let Some(p) = io_mgr
+                            .file_index
+                            .unique_instrument
+                            .get(path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                spectrum_mgr
+                                    .unique_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
                         }
-                        IndexKind::GenericInstrument => {
-                            if let Some(p) = io_mgr
-                                .file_index
-                                .generic_instrument
-                                .get(path)
-                                .and_then(|f| f.as_xml())
-                            {
-                                let key = path.to_string_lossy().into_owned();
-                                drop(
-                                    spectrum_mgr
-                                        .generic_instrument_library
-                                        .set_instrument_from_parser(&key, p),
-                                );
-                            }
+                    }
+                    IndexKind::GenericInstrument => {
+                        if let Some(p) = io_mgr
+                            .file_index
+                            .generic_instrument
+                            .get(path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                spectrum_mgr
+                                    .generic_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
                         }
-                        IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
                     }
-                }
-
-                // Spectrum manager ingests device / spectrum command events
-                spectrum_mgr.handle_event(ev, load_calibration);
-
-                // ROI manager ingests ROI commands and spectrum lifecycle events
-                spectrum_mgr.roi_manager.handle_event(
-                    ev,
-                    &mut spectrum_mgr.spectrum_registry,
-                    use_chi2,
-                );
-
-                // Theme manager ingests SetTheme commands
-                if let AppEvent::Command(AppCommand::SetTheme { name }) = ev
-                    && let Some(tm) = theme_mgr.as_deref_mut()
-                    && let Err(e) = tm.set_theme_by_name(name)
-                {
-                    tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
-                }
-
-                // Theme persistence
-                if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
-                    let mut s = settings.write_settings();
-                    if let Err(e) = s.update(
-                        Category::Theme,
-                        "name",
-                        serde_json::Value::String(name.clone()),
-                    ) {
-                        tracing::warn!("could not persist theme choice: {e}");
-                    }
+                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
                 }
             }
 
-            self.frame_events.extend(current_batch);
+            // Spectrum manager ingests device / spectrum command events
+            spectrum_mgr.handle_event(ev, load_calibration);
 
-            // Harvest cascading events from all managers
-            self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr.as_deref_mut(), settings);
-        }
-
-        if !self.inbox.is_empty() {
-            tracing::warn!(
-                remaining = self.inbox.len(),
-                "event cascade hit MAX_CASCADE_ITERATIONS ({MAX_CASCADE_ITERATIONS})"
+            // ROI manager ingests ROI commands and spectrum lifecycle events
+            spectrum_mgr.roi_manager.handle_event(
+                ev,
+                &mut spectrum_mgr.spectrum_registry,
+                use_chi2,
             );
+
+            // Theme manager ingests SetTheme commands
+            if let AppEvent::Command(AppCommand::SetTheme { name }) = ev
+                && let Some(tm) = theme_mgr.as_deref_mut()
+                && let Err(e) = tm.set_theme_by_name(name)
+            {
+                tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
+            }
+
+            // Theme persistence
+            if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
+                let mut s = settings.write_settings();
+                if let Err(e) = s.update(
+                    Category::Theme,
+                    "name",
+                    serde_json::Value::String(name.clone()),
+                ) {
+                    tracing::warn!("could not persist theme choice: {e}");
+                }
+            }
         }
+
+        self.frame_events = current_batch;
+
+        // 3. Queue any events emitted while handling this batch for the next frame.
+        self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr, settings);
     }
 }
 
@@ -511,10 +502,18 @@ mod tests {
             AppEvent::Roi(RoiManagerEvent::Created { tag }) if tag == &direct_tag
         )));
 
-        // AppCommand::SetTheme updates ThemeManager and persists via ThemeChanged cascade.
+        // AppCommand::SetTheme updates ThemeManager on frame 1 and persists ThemeChanged on frame 2.
         dispatcher.send(AppCommand::SetTheme {
             name: "catppuccin-mocha".into(),
         });
+        dispatcher.dispatch(
+            &mut spec_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            Some(&mut theme_mgr),
+            &settings,
+        );
+        assert_eq!(settings.read_settings().theme.name, "light-catppuccin");
         dispatcher.dispatch(
             &mut spec_mgr,
             &mut run_mgr,
