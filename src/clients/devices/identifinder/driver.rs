@@ -112,11 +112,13 @@ impl IdentifinderDriver {
 
     /// Execute a `/virtualPha/api/?action=<action>` command.
     pub async fn command(&self, action: &str) -> Result<serde_json::Value, DeviceError> {
-        let url = format!("{}{}", self.base_url, endpoints::API);
+        let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, endpoints::API))
+            .map_err(|err| DeviceError::Protocol(format!("Invalid API URL: {err}")))?;
+        url.query_pairs_mut().append_pair("action", action);
+
         let resp = self
             .client
-            .get(&url)
-            .query(&[("action", action)])
+            .get(url)
             .send()
             .await
             .map_err(Self::map_reqwest_err)?
