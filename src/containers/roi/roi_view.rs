@@ -170,7 +170,10 @@ pub fn draw_rois(
                         }
                         Some(_) => {} // ROI is locked (`movable == false`)
                         None => {
-                            roi_manager.clear_selection();
+                            if roi_manager.selected_roi().is_some() {
+                                roi_manager.clear_selection();
+                                events.push(RoiEvent::Deselected);
+                            }
                         }
                     }
                 }
@@ -186,7 +189,10 @@ pub fn draw_rois(
                         events.push(RoiEvent::Selected(tag.clone()));
                     }
                     None => {
-                        roi_manager.clear_selection();
+                        if roi_manager.selected_roi().is_some() {
+                            roi_manager.clear_selection();
+                            events.push(RoiEvent::Deselected);
+                        }
                     }
                 }
             }
@@ -303,10 +309,10 @@ pub fn draw_rois(
             .at_pointer()
             .show(|ui| {
                 let header = if roi.alias.is_empty() {
-                    format!("ROI: {:.1} – {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
+                    format!("ROI: {:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
                 } else {
                     format!(
-                        "ROI: {} ({:.1} – {:.1} keV)",
+                        "ROI: {} ({:.1} - {:.1} keV)",
                         roi.alias, roi.roi_bound.0, roi.roi_bound.1
                     )
                 };
@@ -709,6 +715,47 @@ mod tests {
         assert!(matches!(ev.as_slice(), [RoiEvent::Selected(t)] if t == &tag1));
         assert_eq!(mgr.selected_roi(), Some(tag1.as_str()));
         assert!(!has_rect_fill(&out.shapes, group_color));
+
+        // 4b. Primary click on empty space -> Deselected event & selection cleared
+        drop(run_draw_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(50.0, 150.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(50.0, 150.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut mgr,
+            Some("s1"),
+            &mut view,
+            true,
+        ));
+        let (ev_desel, _) = run_draw_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerButton {
+                    pos: egui::pos2(50.0, 150.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            &mut mgr,
+            Some("s1"),
+            &mut view,
+            true,
+        );
+        assert!(matches!(ev_desel.as_slice(), [RoiEvent::Deselected]));
+        assert!(mgr.selected_roi().is_none());
 
         // 5. Hovering "s2" ROI at x=350 must NOT hit when owned_spectrum = Some("s1")
         let (_, out) = run_draw_frame(

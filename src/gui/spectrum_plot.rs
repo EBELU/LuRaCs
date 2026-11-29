@@ -339,7 +339,7 @@ pub fn render(
                     use_chi2,
                 );
             }
-            RoiEvent::Selected(_) => {}
+            RoiEvent::Selected(_) | RoiEvent::Deselected => {}
         }
     }
 
