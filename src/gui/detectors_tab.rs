@@ -230,7 +230,7 @@ mod tests {
         });
 
         let rm = RunManager::new(8, PollConfig::default()).unwrap();
-        let mut tab = DetectorsTab::default();
+        let tab = DetectorsTab::default();
 
         // 1. Empty state
         let mut harness = Harness::new_ui_state(

@@ -89,8 +89,6 @@
 )]
 #![expect(clippy::float_arithmetic, reason = "Allow float ops")]
 #![expect(clippy::expect_used, reason = "Allow float ops")]
-#![allow(dead_code, reason = "too many errors")]
-#![allow(unused, reason = "too many errors")]
 
 //! LuRaCs entry point.
 //!
@@ -138,16 +136,13 @@ use clap::Parser;
 use eframe::egui;
 
 use crate::app::LuRaCsApp;
-use crate::clients::{PollConfig, WrappedSpectrumPackage};
-use crate::containers::SpectrumData;
+use crate::clients::PollConfig;
 use crate::core::{FileIndexEvent, IndexKind, IoManager, NewRoi, SaveFn, SaveInput};
-use crate::core::{ForegroundInput, SpectrumManager, SpectrumManagerError};
-use crate::core::{RunManager, RunManagerEvent};
-use crate::gui::{ColorScheme, SpectrumScreen};
+use crate::core::SpectrumManager;
+use crate::core::RunManager;
+use crate::gui::ColorScheme;
 use crate::logging::LogBuffer;
 use crate::settings::{Settings, SharedSettings, SharedSettingsExt};
-use crate::theme_manager::ThemeManager;
-use crate::utils::serde_color::vec;
 use crate::utils::{
     InstrumentRef, save_instrument_to_library, save_rois_to_library, save_spectrum_to_library,
 };
@@ -204,7 +199,7 @@ struct Cli {
 
 fn dispatch_cli_args(
     cli: &Cli,
-    shared_settings: &SharedSettings,
+    _shared_settings: &SharedSettings,
     run_manager: &mut RunManager,
     spectrum_manager: &mut SpectrumManager,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -221,7 +216,7 @@ fn dispatch_cli_args(
         run_manager.connect_bluetooth_list(names, Duration::from_secs(5))?;
     }
 
-    if let Some(usb_targets) = &cli.usb {
+    if cli.usb.is_some() {
         let devices = run_manager.scan_all_usb();
         for dev in devices {
             // Match by product name against registered wrapper types…
@@ -776,7 +771,7 @@ mod tests {
         )));
 
         // The freshly-written unique instrument is picked up on startup discovery
-        let mut spectrum_manager = build_spectrum_manager(&shared).unwrap();
+        let spectrum_manager = build_spectrum_manager(&shared).unwrap();
         let mut io_manager = build_io_manager(&shared).unwrap();
         let before = io_manager.unique_instrument_library.len();
         io_manager.file_index.run_index_all();

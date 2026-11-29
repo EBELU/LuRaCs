@@ -8,6 +8,7 @@ mod tests;
 use std::sync::Arc;
 
 pub use driver::RaysidDriver;
+#[allow(unused_imports)]
 pub use protocol::{EnergyRange, NUM_CHANNELS, RX_UUID, SERVICE_UUID, TX_UUID};
 
 use crate::clients::driver::DeviceError;

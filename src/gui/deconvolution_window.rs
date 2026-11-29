@@ -152,6 +152,7 @@ impl DeconvolutionWindow {
 
     /// Pre-fill the last-used response-matrix path from persisted settings.
     /// Call once after `Settings::load`.
+    #[allow(dead_code)]
     pub fn apply_settings(&mut self, settings: &SharedSettings) {
         let settings = settings.read_settings();
         self.mlem_response_path = settings.session.last_deconv_response_file.clone();

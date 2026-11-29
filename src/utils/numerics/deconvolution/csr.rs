@@ -1,5 +1,4 @@
 use ndarray::Array2;
-use rayon::prelude::*;
 
 pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
 

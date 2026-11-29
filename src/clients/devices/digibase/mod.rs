@@ -8,6 +8,7 @@ mod tests;
 use std::sync::Arc;
 
 pub use driver::DigiBaseDriver;
+#[allow(unused_imports)]
 pub use protocol::{
     ExtGateMode, PRODUCT_ID_RH, PRODUCT_ID_STD, RH_IN_ENDPOINT, RH_OUT_ENDPOINT,
     STD_IN_ENDPOINT, STD_OUT_ENDPOINT, StatusRegister, VENDOR_ID,

@@ -207,21 +207,21 @@ impl DbWriter {
         {
             let header = parser.get_header()?;
             let ws = workbook.add_worksheet();
-            ws.set_name("Header");
+            ws.set_name("Header")?;
             header_to_sheet(&header).write(ws)?;
         }
 
         {
             let summary = parser.get_summary()?;
             let ws = workbook.add_worksheet();
-            ws.set_name("Summary");
+            ws.set_name("Summary")?;
             summary_to_sheet(&summary).write(ws)?;
         }
 
         {
             let data = parser.get_spectrogram_by_date(None, None)?;
             let ws = workbook.add_worksheet();
-            ws.set_name("Spectrogram");
+            ws.set_name("Spectrogram")?;
             data_to_sheet(&data, include_spectrogram_data).write(ws)?;
         }
 

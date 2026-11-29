@@ -47,7 +47,7 @@ use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Marker, Plot1D, YAxis};
 
-use crate::containers::{BkgType, Roi, RoiEvent, draw_rois};
+use crate::containers::{BkgType, RoiEvent, draw_rois};
 use crate::containers::{EmissionType, RoiViewState};
 use crate::core::NewRoi;
 use crate::core::SpectrumManager;
@@ -1507,7 +1507,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use crate::ForegroundInput;
+    use crate::core::ForegroundInput;
     use crate::containers::SpectrumData;
     use crate::gui::ColorScheme;
     use crate::settings::{PathOverrides, Paths};

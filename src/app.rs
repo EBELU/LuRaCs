@@ -38,11 +38,10 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 
 use crate::core::IoManager;
-use crate::core::{EventDispatcher, ForegroundInput, SpectrumManager};
+use crate::core::{EventDispatcher, SpectrumManager};
 use crate::core::{RunManager, RunManagerEvent};
 use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
-    ConfirmModal, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
     DetectorsTab, DocumentationWindow,
     DriverLibraryDialog, EfficiencyWindow, InfoModal, IsotopicsTab, MapScreen,
     MeasureScreen, MenuFileDialog, Modal, ModalKind, NetworkDeviceKind, NetworkWindow,
@@ -52,9 +51,9 @@ use crate::gui::{
     UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
 };
 use crate::logging::LogBuffer;
-use crate::settings::{Category, SharedSettings, SharedSettingsExt};
+use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData};
-use crate::theme_manager::{ThemeManager, ThemeManagerEvent};
+use crate::theme_manager::ThemeManager;
 
 // ===========================================================================
 // Tab enums

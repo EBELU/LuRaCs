@@ -13,7 +13,7 @@ use ndarray::ArrayView1;
 use rsplot::{DEFAULT_DELTACHI, leastsq};
 
 use super::filters::savgol::{SavgolError, median, savgol_filter};
-use super::fitting::{multi_gaussian, multi_gaussian_jacobian};
+use super::fitting::multi_gaussian;
 
 pub use super::filters::savgol::SavgolError as PeakFinderError;
 pub type PeakResult<T> = std::result::Result<T, PeakFinderError>;

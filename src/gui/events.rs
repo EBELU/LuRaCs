@@ -40,6 +40,7 @@ impl GuiEventQueue {
         std::mem::take(&mut self.events)
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.events.is_empty()

@@ -240,6 +240,7 @@ fn dispatch_action(app: &mut LuRaCsApp, action: ConfirmAction) {
 // ===========================================================================
 
 /// Whether there are any modals currently queued targeting `viewport`.
+#[allow(dead_code)]
 pub fn has_modal_for(app: &LuRaCsApp, viewport: ViewportId) -> bool {
     has_modal_in_stack(&app.modal_stack, viewport)
 }

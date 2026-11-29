@@ -15,7 +15,9 @@ use thiserror::Error;
 
 pub use ble::BleLink;
 pub use mock::MockLink;
+#[allow(unused_imports)]
 pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};
+#[allow(unused_imports)]
 pub use tcp::TcpLink;
 pub use usb::UsbLink;
 

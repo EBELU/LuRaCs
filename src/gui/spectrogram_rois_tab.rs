@@ -109,6 +109,7 @@ impl SpectrogramRoisTab {
             map.remove(spec_name);
         }
     }
+    #[allow(dead_code)]
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -521,9 +522,9 @@ mod tests {
         )
         .unwrap();
         let settings = Settings::builder().paths(paths).build().unwrap();
-        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let rm = RunManager::new(8, PollConfig::default()).unwrap();
 
-        let mut tab = SpectrogramRoisTab::new(ColorScheme::default());
+        let tab = SpectrogramRoisTab::new(ColorScheme::default());
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(

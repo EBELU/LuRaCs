@@ -44,10 +44,6 @@ use crate::utils::{LibraryZipError, unzip_library, zip_library};
 use crate::utils::{SpeParseError, SpeParser};
 use crate::utils::{TkaParseError, TkaParser};
 
-use crate::utils::{
-    InstrumentRef, SaveError, save_instrument_to_library, save_rois_to_library,
-    save_spectrum_to_library,
-};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -991,6 +987,7 @@ impl IoManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_spectrum_to_library;
     use crate::containers::SpectrumData;
     use ndarray::Array1;
 

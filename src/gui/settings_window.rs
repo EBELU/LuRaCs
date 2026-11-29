@@ -215,6 +215,7 @@ impl SettingsDialog {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn new_with(settings: &Settings) -> Self {
         Self {
             open: false,

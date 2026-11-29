@@ -1,5 +1,4 @@
 use crate::containers::{Fit, nuclide::Emission};
-use ndarray::Array1;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::EnumString)]
@@ -154,6 +153,7 @@ impl Roi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ndarray::Array1;
     use std::str::FromStr;
 
     #[test]

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use chrono::{DateTime, Local, Utc};
-use eframe::egui::{self, Color32, Pos2, Rect};
+use eframe::egui::{self, Color32};
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
 use serde_json::{Value, json};
 use walkers::sources::{Attribution, TileSource};

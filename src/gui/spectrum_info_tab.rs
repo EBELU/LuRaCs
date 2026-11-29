@@ -232,7 +232,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let rm = RunManager::new(8, PollConfig::default()).unwrap();
-        let mut sm = SpectrumManager::new(
+        let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
             Path::new("resources/nuclide_data"),

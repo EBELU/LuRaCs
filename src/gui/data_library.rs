@@ -1995,7 +1995,7 @@ mod tests {
         );
         file_index.run_index_all();
 
-        let mut sm = SpectrumManager::new(
+        let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
             Path::new("resources/nuclide_data"),

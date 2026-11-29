@@ -6,6 +6,8 @@ pub mod weights;
 
 pub use gaussian::*;
 pub use gaussian_fitter::*;
+#[allow(unused_imports)]
 pub use optimizer::*;
 pub use polyfit::*;
+#[allow(unused_imports)]
 pub use weights::*;

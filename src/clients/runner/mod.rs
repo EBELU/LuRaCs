@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::clients::device_wrapper_base::{DeviceState, PollConfig};
 use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::{DeviceLink, LinkError};
+use crate::clients::link::DeviceLink;
 pub use events::{DeviceCommand, DeviceEvent};
 
 /// Public handle to an active, supervised detector task.
@@ -248,10 +248,8 @@ impl DeviceRunner {
             if let Some(remaining) = target.checked_sub(elapsed) {
                 tokio::select! {
                     _ = tokio::time::sleep(remaining) => {},
-                    cmd = self.command_rx.recv() => {
-                        if let Some(cmd) = cmd
-                            && !self.handle_command(cmd, &name).await
-                        {
+                    Some(cmd) = self.command_rx.recv() => {
+                        if !self.handle_command(cmd, &name).await {
                             return;
                         }
                     }

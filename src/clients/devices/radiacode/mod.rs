@@ -11,6 +11,7 @@ mod tests;
 use std::sync::Arc;
 
 pub use driver::RadiacodeDriver;
+#[allow(unused_imports)]
 pub use protocol::{
     BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, PRODUCT_ID, USB_IN_ENDPOINT,
     USB_INTERFACE, USB_OUT_ENDPOINT, VENDOR_ID, VirtualString,

@@ -3,6 +3,7 @@ pub mod ml_em;
 pub mod process_matrix;
 pub mod richardson_lucy;
 
+#[allow(unused_imports)]
 pub use csr::*;
 pub use ml_em::*;
 pub use process_matrix::*;

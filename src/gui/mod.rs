@@ -54,7 +54,9 @@ pub use settings_window::*;
 pub use spectogram_screen::*;
 pub use spectrogram_rois_tab::SpectrogramRoisTab;
 pub use spectrum_info_tab::SpectrumInfoTab;
+#[allow(unused_imports)]
 pub use spectrum_plot::*;
 pub use spectrum_rois_tab::SpectrumRoisTab;
+#[allow(unused_imports)]
 pub use stubs::*;
 pub use system_log_tab::SystemLogTab;

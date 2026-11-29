@@ -135,7 +135,7 @@ pub mod opt_quantity_serde {
 
 pub mod opt_vec_quantity_serde {
     use physure_core::quantity::Quantity;
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer};
 
     pub mod cm {
         use super::*;

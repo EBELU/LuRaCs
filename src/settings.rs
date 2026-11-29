@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "settings API used by tests and staged UI")]
+
 //! Application-wide settings and per-user file paths.
 //!
 //! Settings are organised into logical [`Category`] sections. Each category

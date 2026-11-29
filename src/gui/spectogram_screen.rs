@@ -43,9 +43,8 @@ use rsplot::PlotInteractionMode;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{Colormap, ImageGeometry, ItemHandle, LineStyle, Marker, Plot1D, YAxis};
 
-use crate::core::{SpectrogramManager, SpectrogramRoi};
+use crate::core::SpectrogramManager;
 use crate::settings::Settings;
-use crate::spectogram::SpectrogramState;
 use crate::spectogram::WrappedSpectrogramData;
 use crate::theme_manager::{self, ThemeDefinition};
 use crate::utils::numerics::{polyval, searchsorted_left_arr};
@@ -1116,6 +1115,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
+    use crate::spectogram::SpectrogramState;
     use crate::settings::{PathOverrides, Paths};
 
     fn make_test_settings(dir: &std::path::Path) -> Settings {

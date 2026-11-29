@@ -27,7 +27,7 @@ use eframe::egui;
 use crate::app::LuRaCsApp;
 use crate::core::ImportOptions;
 use crate::core::Instrument;
-use crate::core::{ExportOutcome, ImportFilter, ImportOutcome};
+use crate::core::{ImportFilter, ImportOutcome};
 use crate::gui::modals::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use crate::gui::plot_screen::PlotMode;
 use crate::settings::SharedSettingsExt;
@@ -586,7 +586,6 @@ pub fn import_files_from_paths(app: &mut LuRaCsApp, paths: &[std::path::PathBuf]
 }
 
 fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
-    let mut imported_count = 0usize;
     for outcome in outcomes {
         match outcome {
             ImportOutcome::Spectrum(bundle) => {
@@ -599,8 +598,6 @@ fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
                 ) {
                     tracing::error!("Spectrum import failed: {e}");
                     app.toast(format!("Spectrum import failed: {e}"));
-                } else {
-                    imported_count += 1;
                 }
             }
             ImportOutcome::Spectrogram(name) => {
@@ -789,7 +786,7 @@ mod tests {
 
         let dir = std::env::temp_dir().join("luracs_menu_bar_dispatch_test");
         drop(std::fs::remove_dir_all(&dir));
-        let mut app = make_headless_app(&dir);
+        let app = make_headless_app(&dir);
 
         let mut app_harness = Harness::builder()
             .with_accessibility_check(false)

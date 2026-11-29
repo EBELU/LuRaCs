@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "spectrogram API used by tests and staged UI")]
+
 //! Spectrogram: rolling on-disk log of spectra, spectrogram rows, and
 //! device metadata in a per-database SQLite file.
 //!

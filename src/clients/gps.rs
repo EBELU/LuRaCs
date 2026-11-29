@@ -534,7 +534,7 @@ mod tests {
         gps.close();
 
         // Default, reset_rate, find_crlf, fmt_opt(None)
-        let mut def_gps = Gps::default();
+        let def_gps = Gps::default();
         assert!(!def_gps.is_open());
         let mut st = GpsState::default();
         st.data.update_rate = 5.0;

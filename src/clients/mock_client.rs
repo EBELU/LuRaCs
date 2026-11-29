@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use ndarray::Array1;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{Rng, RngExt};
+use rand::RngExt;
 use rand_distr::weighted::WeightedIndex;
 use rand_distr::{Distribution, Normal};
 

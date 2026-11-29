@@ -32,7 +32,7 @@ pub mod vec {
     use rsplot::egui::Color32;
     use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
 
-    use super::c;
+    
 
     pub fn serialize<S: Serializer>(
         colors: &Vec<Color32>,

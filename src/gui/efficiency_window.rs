@@ -1144,7 +1144,7 @@ mod tests {
     use ndarray::Array1;
 
     use super::*;
-    use crate::ForegroundInput;
+    use crate::core::ForegroundInput;
     use crate::containers::{BkgType, Emission, FitType, Roi, SpectrumData};
     use crate::gui::ColorScheme;
 
@@ -1310,7 +1310,7 @@ mod tests {
         let mut win = EfficiencyWindow::new(None);
         let dir = std::env::temp_dir().join("luracs_eff_win_closed");
         drop(std::fs::create_dir_all(&dir));
-        let mut sm = SpectrumManager::new(
+        let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir,
             Path::new("resources/nuclide_data"),

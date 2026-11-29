@@ -5,17 +5,16 @@
 //! and the GUI share this exact same event pipeline.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
 
 use crate::clients::WrappedSpectrumPackage;
 use crate::core::instrument_library::InstrumentLibraryEvent;
-use crate::core::io_manager::{FileIndexEvent, IndexKind, IoManager};
+use crate::core::io_manager::{FileIndexEvent, IoManager};
 use crate::core::nuclide_library::NuclideLibraryEvent;
 use crate::core::roi_manager::{NewRoi, RoiManagerEvent};
 use crate::core::run_manager::{RunManager, RunManagerEvent};
 use crate::core::spectogram_manager::SpectrogramManagerEvent;
 use crate::core::spectrum_manager::{
-    ImportOptions, SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent,
+    SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent,
 };
 use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
 use crate::theme_manager::{ThemeManager, ThemeManagerEvent};
@@ -366,6 +365,7 @@ impl EventDispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IndexKind;
     use crate::clients::PollConfig;
     use crate::core::io_manager::SaveFn;
     use crate::gui::ColorScheme;

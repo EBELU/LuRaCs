@@ -10,7 +10,6 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use nusb::MaybeFuture;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 

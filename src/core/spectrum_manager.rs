@@ -25,12 +25,11 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use eframe::egui::Color32;
-use ndarray::Array1;
 use thiserror::Error;
 
 use crate::clients::WrappedSpectrumPackage;
 use crate::containers::UniqueInstrument;
-use crate::containers::{BkgType, FitType, Roi};
+use crate::containers::Roi;
 use crate::containers::{Spectrum, SpectrumData};
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
@@ -614,6 +613,7 @@ impl From<ParsedData> for SpectrumImportBundle {
 mod tests {
     use super::*;
     use crate::containers::GenericInstrument;
+    use ndarray::Array1;
 
     #[test]
     fn test_spectrum_manager_lifecycle_events_and_import() {

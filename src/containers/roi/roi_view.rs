@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 
 use crate::containers::Roi;
-use crate::containers::Spectrum;
-use crate::core::{RoiManager, RoiSettingsPatch};
+use crate::core::RoiManager;
 
 use super::roi_event::RoiEvent;
 use super::roi_view_state::{Edge, RoiEditDraft, RoiInteraction, RoiViewState};

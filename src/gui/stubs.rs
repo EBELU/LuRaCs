@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "placeholder stubs for unported views")]
+
 //! Placeholders for UI modules that have not been ported yet. Each is
 //! replaced by its own module; `App` swaps the stub for the real type
 //! without changing anything else.

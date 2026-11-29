@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "core manager API used by tests and staged UI")]
+
 mod events;
 mod instrument_library;
 mod io_manager;

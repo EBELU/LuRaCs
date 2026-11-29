@@ -8,6 +8,7 @@ pub mod protocol;
 mod tests;
 
 pub use driver::{DetectiveXDriver, HttpLink};
+#[allow(unused_imports)]
 pub use protocol::DEFAULT_PORT;
 
 use crate::clients::driver::{DeviceDriver, DeviceError};

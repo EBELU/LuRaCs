@@ -3,7 +3,7 @@ use nucleide_nuclei::NuclideId;
 use physure_core::quantity::Quantity;
 use serde::{Deserialize, Serialize};
 
-use super::physure_helper::{bq_per_g, kev, opt_quantity_serde, percent, quantity_serde, seconds};
+use super::physure_helper::{kev, opt_quantity_serde, percent, quantity_serde};
 
 // ---------------------------------------------------------------------------
 // NuclideId serde bridges
@@ -190,6 +190,7 @@ pub struct Nuclide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::containers::{bq_per_g, seconds};
 
     #[test]
     fn test_emission_and_nuclide_serde_roundtrip() {

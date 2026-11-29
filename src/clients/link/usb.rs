@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nusb::transfer::{Bulk, In, Out};
-use nusb::{Device, DeviceInfo, Interface, MaybeFuture};
+use nusb::{Device, DeviceInfo, Interface};
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 

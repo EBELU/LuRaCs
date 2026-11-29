@@ -737,8 +737,6 @@ impl RoiManager {
         // same; propagation keeps them identical).
         let first = roi_list[0];
         let fit_type = first.fit_type;
-        let bkg_type = first.bkg_type;
-        let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
 
         let mut meta_data = Map::new();
         meta_data.insert(

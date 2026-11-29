@@ -7,7 +7,6 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use thiserror::Error;
 
 use crate::containers::Spectrum;
 use crate::containers::{GroundMeasurement, MeasurementReport};

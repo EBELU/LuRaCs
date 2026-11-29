@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "logging API used by tests")]
+
 //! Tracing setup with an in-memory ring buffer that the Log tab reads.
 //!
 //! Two layers:

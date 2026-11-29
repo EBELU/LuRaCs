@@ -23,7 +23,7 @@
 //! - `device.use_gps` toggle when connecting a serial GPS: skipped since
 //!   the `DeviceDriver` trait doesn't yet have a per-device flag.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -44,8 +44,7 @@ use crate::core::{
     MappingBuffer, SpectrogramManager, SpectrogramManagerEvent, SpectrogramRoi, energy_axis_for,
 };
 use crate::spectogram::{
-    BoundedDeque, Spectrogram, SpectrogramConfig, SpectrogramError, SpectrogramEvent,
-    SpectrogramMode, WrappedSpectrogramData,
+    BoundedDeque, Spectrogram, SpectrogramError, SpectrogramEvent, WrappedSpectrogramData,
 };
 
 // ---------------------------------------------------------------------------

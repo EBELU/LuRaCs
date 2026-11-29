@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "theme API used by tests and staged UI")]
+
 //! Application theming: built-in catppuccin palettes, user themes loaded from
 //! JSON/TOML/XML (serde), and applying the active theme to `egui`.
 //!

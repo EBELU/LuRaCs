@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "palette API used by tests and staged widgets")]
+
 //! Rotating colour palette for spectra, plots, and any repeated series.
 //!
 //! Port of `luracs.utils.color_rotator.ColorRotator`. Uses egui's `Color32`

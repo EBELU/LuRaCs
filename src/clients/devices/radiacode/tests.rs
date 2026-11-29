@@ -1,12 +1,11 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use super::from_link;
 use super::protocol::{
     Command, VirtualString, decode_data_buf, decode_spectrum, encode_request, execute_transaction,
     read_virtual_string, write_virtual_string,
 };
-use super::{RadiacodeDriver, from_link};
 use crate::clients::driver::DeviceDriver;
 use crate::clients::link::MockLink;
 use crate::clients::runner::DeviceRunner;

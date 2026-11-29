@@ -12,7 +12,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{SecondsFormat, Utc};
 use ndarray::Array2;
 use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::containers::BkgType;
 use crate::containers::FitType;
 use crate::containers::{
-    Emission, EmissionOrigin, EmissionType, Fit, GenericInstrument, Roi, Spectrum, SpectrumData,
+    EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData,
     UniqueInstrument,
 };
 use crate::utils::{compress_spectrum, encode_base64};

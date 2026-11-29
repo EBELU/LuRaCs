@@ -7,7 +7,6 @@
 
 use ndarray::Array1;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -391,7 +390,7 @@ pub mod xlsx_export {
             ($name:expr) => {{
                 let ws = workbook.add_worksheet();
                 sheets_written += 1;
-                ws.set_name($name);
+                ws.set_name($name)?;
                 ws
             }};
         }
@@ -419,7 +418,7 @@ pub mod xlsx_export {
         // default sheet instead of removing it.
         if sheets_written == 0 {
             let ws = workbook.add_worksheet();
-            ws.set_name("Empty");
+            ws.set_name("Empty")?;
         }
 
         workbook.save(with_extension(path, "xlsx"))?;
@@ -433,7 +432,7 @@ pub mod xlsx_export {
     ) -> CsvXlsxResult<()> {
         let mut workbook = Workbook::new();
         let ws = workbook.add_worksheet();
-        ws.set_name("ROIs");
+        ws.set_name("ROIs")?;
         let rows: Vec<[Cell; ROI_COLS]> = rois.into_iter().map(roi_row).collect();
         write_roi_table(ws, &rows)?;
         workbook.save(with_extension(path, "xlsx"))?;

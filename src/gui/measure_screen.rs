@@ -35,6 +35,7 @@ pub enum MeasureKind {
 pub struct Measurement {
     pub detector_name: String,
     pub start_time: Option<DateTime<Utc>>,
+    #[allow(dead_code)]
     pub duration_limit: u64,
     pub measurement_time: f64,
     pub accumulated_counts: f64,

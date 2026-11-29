@@ -102,6 +102,7 @@ impl PeakFeaturesWindow {
         self.rows[4].energy_kev = second_escape;
     }
 
+    #[allow(dead_code)]
     pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
         self.apply_with(&mut |label, enabled, val, color| {
             spectrum_screen.set_feature_line(label, enabled, val, color);
@@ -120,6 +121,7 @@ impl PeakFeaturesWindow {
         }
     }
 
+    #[allow(dead_code)]
     pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
         self.clear_lines_with(&mut |label, enabled, val, color| {
             spectrum_screen.set_feature_line(label, enabled, val, color);
