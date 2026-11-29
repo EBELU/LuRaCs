@@ -9,6 +9,7 @@ pub mod tcp;
 pub mod usb;
 
 use async_trait::async_trait;
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -95,6 +96,41 @@ pub trait DeviceLink: Send + Sync {
 
     /// Close and release the underlying device resources.
     async fn close(&self) -> Result<(), LinkError>;
+}
+
+#[async_trait]
+impl<T: DeviceLink + ?Sized> DeviceLink for Arc<T> {
+    fn address_name(&self) -> &str {
+        (**self).address_name()
+    }
+
+    fn status(&self) -> LinkStatus {
+        (**self).status()
+    }
+
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        (**self).reconnect_policy()
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        (**self).send(data).await
+    }
+
+    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        (**self).recv(timeout).await
+    }
+
+    async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        (**self).transaction(request, timeout).await
+    }
+
+    async fn reconnect(&self) -> Result<(), LinkError> {
+        (**self).reconnect().await
+    }
+
+    async fn close(&self) -> Result<(), LinkError> {
+        (**self).close().await
+    }
 }
 
 #[cfg(test)]

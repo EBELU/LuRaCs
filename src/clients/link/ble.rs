@@ -190,7 +190,7 @@ pub struct BleLink {
 
 struct BleLinkInner {
     peripheral: Arc<dyn BlePeripheralHandle>,
-    notify_rx: mpsc::Receiver<Vec<u8>>,
+    notify_rx: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
     status: LinkStatus,
 }
 
@@ -243,6 +243,15 @@ impl BleLink {
             inner: Arc::new(Mutex::new(None)),
         }
     }
+    /// Connect immediately to the configured BLE peripheral.
+    pub async fn connect(&self) -> Result<(), LinkError> {
+        let new_inner = self.connect_internal().await?;
+        let mut guard = self.inner.lock().await;
+        *guard = Some(new_inner);
+        drop(guard);
+        Ok(())
+    }
+
     async fn connect_internal(&self) -> Result<BleLinkInner, LinkError> {
         let connected = self
             .backend
@@ -251,7 +260,7 @@ impl BleLink {
 
         Ok(BleLinkInner {
             peripheral: connected.peripheral,
-            notify_rx: connected.notify_rx,
+            notify_rx: Arc::new(Mutex::new(connected.notify_rx)),
             status: LinkStatus::Connected,
         })
     }
@@ -292,15 +301,17 @@ impl DeviceLink for BleLink {
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        let mut guard = self.inner.lock().await;
-        let Some(inner) = guard.as_mut() else {
-            return Err(LinkError::Disconnected(
-                "BLE peripheral not connected".into(),
-            ));
-        };
+        let notify_rx = self
+            .inner
+            .lock()
+            .await
+            .as_ref()
+            .map(|inner| Arc::clone(&inner.notify_rx))
+            .ok_or_else(|| LinkError::Disconnected("BLE peripheral not connected".into()))?;
 
-        let opt_pkt = tokio::time::timeout(timeout, inner.notify_rx.recv()).await;
-        drop(guard);
+        let mut rx_guard = notify_rx.lock().await;
+        let opt_pkt = tokio::time::timeout(timeout, rx_guard.recv()).await;
+        drop(rx_guard);
 
         let opt_pkt = opt_pkt.map_err(|_| LinkError::Timeout(timeout))?;
         opt_pkt.ok_or_else(|| LinkError::Disconnected("BLE notification stream closed".into()))

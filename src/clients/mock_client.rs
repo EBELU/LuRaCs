@@ -4,7 +4,6 @@
 //! `"mock"`, connected by `--debug`. Emits a synthetic Cs-137 spectrum
 //! (accumulating across samples), Poisson-like CPS values, and fixed status.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,9 +16,12 @@ use rand_distr::weighted::WeightedIndex;
 use rand_distr::{Distribution, Normal};
 
 use super::device_wrapper_base::{
-    ConnectionType, DeviceAddress, DeviceError, DeviceState, DeviceWrapper, SupportedSetting,
-    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage, register_device,
+    ConnectionType, DeviceAddress, SupportedSetting, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
+use super::devices::{ConnectedDriver, register_driver};
+use super::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use super::link::MockLink;
 
 // ---------------------------------------------------------------------------
 // Cs-137 template
@@ -129,8 +131,6 @@ pub struct MockDevice {
     name: String,
     connection: ConnectionType,
     channels: usize,
-    state: AtomicU8,
-    connected_timestamp: f64,
     mock: Mutex<MockState>,
 }
 
@@ -142,8 +142,6 @@ impl MockDevice {
             name: "MockClient".to_string(),
             connection,
             channels: 1024,
-            state: AtomicU8::new(DeviceState::Uninitialized as u8),
-            connected_timestamp: now_secs(),
             mock: Mutex::new(MockState::new()),
         }
     }
@@ -194,71 +192,40 @@ impl MockDevice {
 }
 
 #[async_trait]
-impl DeviceWrapper for MockDevice {
-    fn type_key(&self) -> &'static str {
-        "mock"
+impl DeviceDriver for MockDevice {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            name: self.name.clone(),
+            model: "mock".to_string(),
+            channels: self.channels,
+            connection_type: self.connection,
+            supported_settings: MOCK_SUPPORTED.to_vec(),
+        }
     }
 
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn connection(&self) -> ConnectionType {
-        self.connection
-    }
-
-    fn channels(&self) -> Option<usize> {
-        Some(self.channels)
-    }
-
-    fn state(&self) -> DeviceState {
-        DeviceState::from_u8(self.state.load(Ordering::Relaxed))
-    }
-
-    fn set_state(&self, state: DeviceState) {
-        self.state.store(state as u8, Ordering::Relaxed);
-    }
-
-    fn connected_timestamp(&self) -> f64 {
-        self.connected_timestamp
-    }
-
-    fn is_running(&self) -> bool {
-        self.mock.lock().unwrap().running
-    }
-
-    fn is_stopped(&self) -> bool {
-        self.mock.lock().unwrap().stopped
-    }
-
-    async fn get_realtime_data(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
         Ok(self.snapshot_realtime())
     }
 
-    async fn get_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         Ok(self.snapshot_status())
     }
 
-    async fn get_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         Ok(self.snapshot_spectrum())
     }
 
-    async fn start(&self) -> Result<(), DeviceError> {
+    async fn start_acquisition(&self) -> Result<(), DeviceError> {
         self.mock.lock().unwrap().running = true;
         Ok(())
     }
 
-    async fn stop(&self) -> Result<(), DeviceError> {
-        {
-            let mut state = self.mock.lock().unwrap();
-            state.running = false;
-            state.stopped = true;
-        }
+    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
+        let mut state = self.mock.lock().unwrap();
+        state.running = false;
+        state.stopped = true;
+        drop(state);
         Ok(())
-    }
-
-    fn supported_settings(&self) -> &'static [SupportedSetting] {
-        &MOCK_SUPPORTED
     }
 }
 
@@ -266,65 +233,59 @@ impl DeviceWrapper for MockDevice {
 // Registration
 // ---------------------------------------------------------------------------
 
-/// Register the mock device under `"mock"`. Call once from `main()` before
-/// any `--debug` dispatch. Idempotent — re-registration replaces the entry.
+/// Register the mock device under `"mock"`. Idempotent — re-registration replaces the entry.
 pub fn register_mock_device() {
-    register_device("mock", |addr, conn| {
-        Ok(Box::new(MockDevice::new(addr, conn)))
+    register_driver("mock", |addr, conn| {
+        Ok(ConnectedDriver {
+            driver: Box::new(MockDevice::new(addr, conn)),
+            link: Box::new(MockLink::usb_mock("MOCK")),
+        })
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::get_registry;
+    use crate::clients::devices::connect_device;
 
     #[tokio::test]
     async fn test_mock_device_lifecycle_and_telemetry() {
         register_mock_device();
-        let reg = get_registry();
-        let factory = reg.get("mock").expect("mock factory registered");
-        let dev = factory(
+        let connected = connect_device(
             DeviceAddress::Ble {
                 name: "MockClient".into(),
             },
+            "mock",
             ConnectionType::Usb,
         )
+        .await
         .unwrap();
+        let dev = connected.driver;
+        let info = dev.info();
 
-        assert_eq!(dev.type_key(), "mock");
-        assert_eq!(dev.name(), "MockClient");
-        assert_eq!(dev.connection(), ConnectionType::Usb);
-        assert_eq!(dev.channels(), Some(1024));
-        assert_eq!(dev.state(), DeviceState::Uninitialized);
-        dev.set_state(DeviceState::Connected);
-        assert_eq!(dev.state(), DeviceState::Connected);
-        assert!(dev.connected_timestamp() > 0.0);
-        assert!(!dev.is_running());
-        assert!(!dev.is_stopped());
-        assert_eq!(dev.supported_settings(), &MOCK_SUPPORTED);
+        assert_eq!(info.model, "mock");
+        assert_eq!(info.name, "MockClient");
+        assert_eq!(info.connection_type, ConnectionType::Usb);
+        assert_eq!(info.channels, 1024);
+        assert_eq!(info.supported_settings, MOCK_SUPPORTED);
 
-        dev.start().await.unwrap();
-        assert!(dev.is_running());
-        assert!(!dev.is_stopped());
+        dev.start_acquisition().await.unwrap();
 
-        let rt = dev.get_realtime_data().await.unwrap();
+        let rt = dev.read_realtime().await.unwrap();
         assert!(rt.cps.is_finite());
         assert!(rt.dr.is_finite());
 
-        let status = dev.get_status().await.unwrap();
+        let status = dev.read_status().await.unwrap();
         assert_eq!(status.battery, Some(100));
         assert!((status.temperature - 22.5).abs() < 1e-6);
 
-        let spec1 = dev.get_spectrum().await.unwrap();
+        let spec1 = dev.read_spectrum().await.unwrap();
         assert_eq!(spec1.y_axis.len(), 1024);
         assert!(spec1.calib_coeff.is_some());
         let sum1: f64 = spec1.y_axis.sum();
-        let spec2 = dev.get_spectrum().await.unwrap();
+        let spec2 = dev.read_spectrum().await.unwrap();
         assert!(spec2.y_axis.sum() >= sum1);
 
-        dev.stop().await.unwrap();
-        assert!(!dev.is_running());
-        assert!(dev.is_stopped());
+        dev.stop_acquisition().await.unwrap();
     }
 }

@@ -607,7 +607,7 @@ impl LuRaCsApp {
                         tracing::warn!(device = %device, "spectrogram start: device not connected");
                         continue;
                     };
-                    let channels = device_obj.channels().unwrap_or(1024);
+                    let channels = device_obj.channels;
 
                     // Calibration + instrument name come from the spectrum whose connection
                     // matches this device (first match wins, mirroring Python).

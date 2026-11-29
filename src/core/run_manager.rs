@@ -36,9 +36,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::clients::{
-    ConnectionType, DeviceAddress, DeviceError, DeviceEvent, DeviceHandle, DeviceState,
-    DeviceWrapper, PollConfig, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage, match_model_to_str,
+    ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
+    DeviceInfo, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage, connect_device,
 };
 use crate::clients::{Gps, GpsData, GpsError};
 use crate::core::{
@@ -194,9 +194,9 @@ pub struct RunManagerShared {
     device_event_tx: mpsc::UnboundedSender<DeviceEvent>,
     event_tx: mpsc::UnboundedSender<RunManagerEvent>,
 
-    /// Devices by name. `Arc` so callers can hold a reference.
-    devices: RwLock<HashMap<String, Arc<dyn DeviceWrapper>>>,
-    /// Poll handles (owns the JoinHandles + CancellationTokens).
+    /// Connected detector metadata by name.
+    devices: RwLock<HashMap<String, DeviceInfo>>,
+    /// Runner handles (owns the JoinHandles + command channels).
     device_handles: Mutex<HashMap<String, DeviceHandle>>,
 
     /// Rolling CPS / DR buffers per device name.
@@ -274,8 +274,13 @@ impl RunManager {
     pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
         &self.shared.handle
     }
-    pub fn get_device(&self, name: &str) -> Option<Arc<dyn DeviceWrapper>> {
+    pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
         self.shared.devices.read().unwrap().get(name).cloned()
+    }
+    pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
+        if let Some(handle) = self.shared.device_handles.lock().unwrap().get(name) {
+            drop(handle.try_send_command(cmd));
+        }
     }
     pub fn list_devices(&self) -> Vec<String> {
         self.shared
@@ -417,21 +422,21 @@ impl RunManager {
         }
     }
     pub fn reset_all_spectra(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.reset_spectrum();
+        let handles = self.shared.device_handles.lock().unwrap();
+        for handle in handles.values() {
+            drop(handle.try_send_command(DeviceCommand::ResetSpectrum));
         }
     }
     pub fn start_acquisition_all(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.start_acquisition();
+        let handles = self.shared.device_handles.lock().unwrap();
+        for handle in handles.values() {
+            drop(handle.try_send_command(DeviceCommand::StartAcquisition));
         }
     }
     pub fn stop_acquisition_all(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.stop_acquisition();
+        let handles = self.shared.device_handles.lock().unwrap();
+        for handle in handles.values() {
+            drop(handle.try_send_command(DeviceCommand::StopAcquisition));
         }
     }
     pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) -> Result<()> {
@@ -694,8 +699,15 @@ impl RunManager {
                         .send(RunManagerEvent::DeviceStateUpdated { name, state }),
                 );
             }
-            DeviceEvent::PollBehindSchedule { name, behind_secs } => {
-                tracing::warn!(device = %name, behind_secs, "poll loop behind schedule");
+            DeviceEvent::GpsUpdated { name, data } => {
+                for sp in self.spectrograms.values_mut() {
+                    if sp.device_id() == name {
+                        sp.receive_gps(&data);
+                    }
+                }
+            }
+            DeviceEvent::Reconnected { name } => {
+                tracing::info!(device = %name, "device reconnected");
             }
             DeviceEvent::PollFailed {
                 name,
@@ -708,6 +720,20 @@ impl RunManager {
                         .send(RunManagerEvent::DeviceStateUpdated {
                             name: name.clone(),
                             state,
+                        }),
+                );
+                drop(self.shared.event_tx.send(RunManagerEvent::DeviceError {
+                    name,
+                    error: reason,
+                }));
+            }
+            DeviceEvent::TaskPanicked { name, reason } => {
+                drop(
+                    self.shared
+                        .event_tx
+                        .send(RunManagerEvent::DeviceStateUpdated {
+                            name: name.clone(),
+                            state: DeviceState::Error,
                         }),
                 );
                 drop(self.shared.event_tx.send(RunManagerEvent::DeviceError {
@@ -782,75 +808,44 @@ async fn add_device_async(
     device_type: String,
     conn_type: ConnectionType,
 ) {
-    let Some(factory) = match_model_to_str(&device_type) else {
-        shared.emit(RunManagerEvent::DeviceError {
-            name: device_type.clone(),
-            error: format!("unknown device type: {device_type}"),
-        });
-        return;
-    };
-
-    let device_box = match factory(address, conn_type) {
-        Ok(d) => d,
+    let connected = match connect_device(address, &device_type, conn_type).await {
+        Ok(c) => c,
         Err(e) => {
-            shared.emit(RunManagerEvent::DeviceError {
+            shared.emit(RunManagerEvent::DeviceStateUpdated {
                 name: device_type.clone(),
+                state: DeviceState::ConnectionFailed,
+            });
+            shared.emit(RunManagerEvent::DeviceError {
+                name: device_type,
                 error: e.to_string(),
             });
             return;
         }
     };
 
-    let device: Arc<dyn DeviceWrapper> = Arc::from(device_box);
-    let name = device.name().to_string();
+    let info = connected.driver.info();
+    let name = info.name.clone();
+    let channels = info.channels;
 
     if shared.devices.read().unwrap().contains_key(&name) {
         return;
     }
 
-    device.set_state(DeviceState::Connecting);
     shared.emit(RunManagerEvent::DeviceStateUpdated {
         name: name.clone(),
         state: DeviceState::Connecting,
     });
     shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
 
-    let handle = DeviceHandle::new_arc(Arc::clone(&device));
-
-    if let Err(e) = handle
-        .start(
-            shared.device_event_tx.clone(),
-            Arc::clone(&shared.poll_config),
-        )
-        .await
-    {
-        device.set_state(DeviceState::ConnectionFailed);
-        shared.emit(RunManagerEvent::DeviceStateUpdated {
-            name: name.clone(),
-            state: DeviceState::ConnectionFailed,
-        });
-        shared.emit(RunManagerEvent::DeviceError {
-            name,
-            error: e.to_string(),
-        });
-        return;
-    }
-
-    if !device.is_running() {
-        device.set_state(DeviceState::ConnectionFailed);
-        shared.emit(RunManagerEvent::DeviceStateUpdated {
-            name: name.clone(),
-            state: DeviceState::ConnectionFailed,
-        });
-        return;
-    }
+    let handle = DeviceRunner::spawn(
+        connected.driver,
+        connected.link,
+        shared.device_event_tx.clone(),
+        Arc::clone(&shared.poll_config),
+    );
 
     // Register
-    shared
-        .devices
-        .write()
-        .unwrap()
-        .insert(name.clone(), Arc::clone(&device));
+    shared.devices.write().unwrap().insert(name.clone(), info);
     shared
         .device_handles
         .lock()
@@ -865,29 +860,22 @@ async fn add_device_async(
             .unwrap()
             .insert(name.clone(), BoundedDeque::filled_nan(shared.queue_len));
         let mut dr = shared.dr_buffers.lock().unwrap();
-
         dr.insert(name.clone(), BoundedDeque::filled_nan(shared.queue_len));
     }
 
-    device.set_state(DeviceState::Connected);
-    shared.emit(RunManagerEvent::DeviceStateUpdated {
-        name: name.clone(),
-        state: DeviceState::Connected,
-    });
     shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
     shared.emit(RunManagerEvent::CreateDeviceSpectrum {
         device_name: name.clone(),
-        channels: device.channels().unwrap_or(0),
+        channels,
         connection: name,
     });
 }
 
 async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove_spectrum: bool) {
-    let device = shared.devices.write().unwrap().remove(&name);
+    let removed = shared.devices.write().unwrap().remove(&name).is_some();
     let handle = shared.device_handles.lock().unwrap().remove(&name);
 
-    if let Some(device) = &device {
-        device.set_state(DeviceState::Stopping);
+    if removed {
         shared.emit(RunManagerEvent::DeviceStateUpdated {
             name: name.clone(),
             state: DeviceState::Stopping,
@@ -895,17 +883,10 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
     }
 
     if let Some(handle) = handle {
-        drop(handle.stop().await);
+        handle.stop().await;
     }
 
-    if let Some(device) = &device {
-        if let Err(e) = device.stop().await {
-            shared.emit(RunManagerEvent::DeviceError {
-                name: name.clone(),
-                error: e.to_string(),
-            });
-        }
-        device.set_state(DeviceState::Stopped);
+    if removed {
         shared.emit(RunManagerEvent::DeviceStateUpdated {
             name: name.clone(),
             state: DeviceState::Stopped,
@@ -922,73 +903,63 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::{DummyDevice, register_device};
+    use crate::clients::link::MockLink;
+    use crate::clients::{ConnectedDriver, DeviceDriver, register_driver};
+
+    struct TestDriver {
+        info: DeviceInfo,
+    }
+
+    impl TestDriver {
+        fn new(addr: DeviceAddress, conn: ConnectionType, model: &str) -> Self {
+            let name = match addr {
+                DeviceAddress::Other(s) | DeviceAddress::Ble { name: s } => s,
+                DeviceAddress::Network { host, .. } => host,
+                DeviceAddress::Usb { serial, .. } => serial.unwrap_or_else(|| model.to_string()),
+            };
+            Self {
+                info: DeviceInfo {
+                    name,
+                    model: model.to_string(),
+                    channels: 16,
+                    connection_type: conn,
+                    supported_settings: Vec::new(),
+                },
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DeviceDriver for TestDriver {
+        fn info(&self) -> DeviceInfo {
+            self.info.clone()
+        }
+        async fn read_realtime(&self) -> std::result::Result<WrappedRealTimePackage, DeviceError> {
+            Ok(WrappedRealTimePackage {
+                cps: 10.0,
+                dr: 0.1,
+                ..Default::default()
+            })
+        }
+        async fn read_status(&self) -> std::result::Result<WrappedStatusPackage, DeviceError> {
+            Ok(WrappedStatusPackage::default())
+        }
+        async fn read_spectrum(&self) -> std::result::Result<WrappedSpectrumPackage, DeviceError> {
+            Ok(WrappedSpectrumPackage {
+                y_axis: ndarray::Array1::zeros(self.info.channels),
+                live_time: 1.0,
+                ..Default::default()
+            })
+        }
+    }
 
     #[test]
     fn test_run_manager_devices_gps_spectrogram_and_poll() {
-        struct RunningDummy(DummyDevice);
-        #[async_trait::async_trait]
-        impl DeviceWrapper for RunningDummy {
-            fn type_key(&self) -> &'static str {
-                self.0.type_key()
-            }
-            fn name(&self) -> &str {
-                self.0.name()
-            }
-            fn connection(&self) -> ConnectionType {
-                self.0.connection()
-            }
-            fn state(&self) -> DeviceState {
-                self.0.state()
-            }
-            fn set_state(&self, s: DeviceState) {
-                self.0.set_state(s);
-            }
-            fn channels(&self) -> Option<usize> {
-                self.0.channels()
-            }
-            fn is_running(&self) -> bool {
-                true
-            }
-            fn is_stopped(&self) -> bool {
-                false
-            }
-            fn connected_timestamp(&self) -> f64 {
-                self.0.connected_timestamp()
-            }
-            async fn start(&self) -> std::result::Result<(), crate::clients::DeviceError> {
-                Ok(())
-            }
-            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> {
-                Ok(())
-            }
-            async fn get_realtime_data(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedRealTimePackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_realtime_data().await
-            }
-            async fn get_status(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedStatusPackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_status().await
-            }
-            async fn get_spectrum(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedSpectrumPackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_spectrum().await
-            }
-        }
-        register_device("RunMgrDummy", |addr, conn| {
-            Ok(Box::new(RunningDummy(DummyDevice::new(addr, conn))))
+        register_driver("RunMgrDummy", |addr, conn| {
+            Ok(ConnectedDriver {
+                driver: Box::new(TestDriver::new(addr, conn, "RunMgrDummy")),
+                link: Box::new(MockLink::usb_mock("MOCK:RunMgrDummy")),
+            })
         });
 
         let mut rm = RunManager::new(16, PollConfig::default()).unwrap();
@@ -1071,77 +1042,13 @@ mod tests {
 
     #[test]
     fn test_run_manager_error_paths_runner_events_and_gps_forwarding() {
-        struct FailStartDummy(DummyDevice);
-        #[async_trait::async_trait]
-        impl DeviceWrapper for FailStartDummy {
-            fn type_key(&self) -> &'static str {
-                self.0.type_key()
-            }
-            fn name(&self) -> &str {
-                self.0.name()
-            }
-            fn connection(&self) -> ConnectionType {
-                self.0.connection()
-            }
-            fn state(&self) -> DeviceState {
-                self.0.state()
-            }
-            fn set_state(&self, s: DeviceState) {
-                self.0.set_state(s);
-            }
-            fn channels(&self) -> Option<usize> {
-                self.0.channels()
-            }
-            fn is_running(&self) -> bool {
-                self.0.is_running()
-            }
-            fn is_stopped(&self) -> bool {
-                self.0.is_stopped()
-            }
-            fn connected_timestamp(&self) -> f64 {
-                self.0.connected_timestamp()
-            }
-            async fn start(&self) -> std::result::Result<(), crate::clients::DeviceError> {
-                Err(crate::clients::DeviceError::Protocol("start failed".into()))
-            }
-            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> {
-                Ok(())
-            }
-            async fn get_realtime_data(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedRealTimePackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_realtime_data().await
-            }
-            async fn get_status(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedStatusPackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_status().await
-            }
-            async fn get_spectrum(
-                &self,
-            ) -> std::result::Result<
-                crate::clients::WrappedSpectrumPackage,
-                crate::clients::DeviceError,
-            > {
-                self.0.get_spectrum().await
-            }
-        }
-        register_device("RunMgrFactoryErr", |_, _| {
-            Err(crate::clients::DeviceError::Protocol("factory boom".into()))
-        });
-        register_device("RunMgrFailStart", |addr, conn| {
-            Ok(Box::new(FailStartDummy(DummyDevice::new(addr, conn))))
+        register_driver("RunMgrFactoryErr", |_, _| {
+            Err(DeviceError::Protocol("factory boom".into()))
         });
 
         let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
 
-        // Unknown type, factory error, and start() error
+        // Unknown type and factory error
         let h1 = rm.add_device(
             DeviceAddress::Other("u1".into()),
             "NoSuchRunMgrDevice".into(),
@@ -1152,15 +1059,9 @@ mod tests {
             "RunMgrFactoryErr".into(),
             ConnectionType::Network,
         );
-        let h3 = rm.add_device(
-            DeviceAddress::Other("u3".into()),
-            "RunMgrFailStart".into(),
-            ConnectionType::Network,
-        );
         rm.runtime_handle().block_on(async {
             drop(h1.await);
             drop(h2.await);
-            drop(h3.await);
         });
         let evs = rm.poll();
         assert!(
@@ -1204,9 +1105,8 @@ mod tests {
             state: DeviceState::Connected,
         })
         .unwrap();
-        tx.send(DeviceEvent::PollBehindSchedule {
+        tx.send(DeviceEvent::Reconnected {
             name: "u_extra".into(),
-            behind_secs: 1.25,
         })
         .unwrap();
         tx.send(DeviceEvent::PollFailed {

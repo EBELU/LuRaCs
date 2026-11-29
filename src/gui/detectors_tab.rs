@@ -108,15 +108,24 @@ impl DetectorsTab {
                                 }
                                 ui.separator();
                                 if ui.button("Reset Spectrum").clicked() {
-                                    dev.reset_spectrum();
+                                    run_manager.send_device_command(
+                                        name,
+                                        crate::clients::DeviceCommand::ResetSpectrum,
+                                    );
                                     ui.close();
                                 }
                                 if ui.button("Start Acquisition").clicked() {
-                                    dev.start_acquisition();
+                                    run_manager.send_device_command(
+                                        name,
+                                        crate::clients::DeviceCommand::StartAcquisition,
+                                    );
                                     ui.close();
                                 }
                                 if ui.button("Stop Acquisition").clicked() {
-                                    dev.stop_acquisition();
+                                    run_manager.send_device_command(
+                                        name,
+                                        crate::clients::DeviceCommand::StopAcquisition,
+                                    );
                                     ui.close();
                                 }
                             });
@@ -152,15 +161,17 @@ impl DetectorsTab {
                                     }
                                 },
                             );
-                            let state = row.and_then(|r| r.state).unwrap_or_else(|| dev.state());
+                            let state = row
+                                .and_then(|r| r.state)
+                                .unwrap_or(DeviceState::Connecting);
 
                             ui.label(temp);
                             ui.label(battery);
                             ui.label(charging);
                             ui.label(voltage);
                             ui.label(format!("{state:?}"));
-                            ui.label(dev.type_key());
-                            ui.label(format!("{:?}", dev.connection()));
+                            ui.label(&dev.model);
+                            ui.label(format!("{:?}", dev.connection_type));
                             ui.end_row();
                         }
                     });
@@ -175,70 +186,47 @@ impl DetectorsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clients::link::MockLink;
     use crate::clients::{
-        ConnectionType, DeviceAddress, DeviceWrapper, DummyDevice, PollConfig, register_device,
+        ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
+        PollConfig, register_driver,
     };
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_detectors_tab_empty_populated_status_and_menu_actions() {
-        struct RunningDummy(DummyDevice);
+        struct DetTabDriver(DeviceInfo);
         #[async_trait::async_trait]
-        impl DeviceWrapper for RunningDummy {
-            fn type_key(&self) -> &'static str {
-                self.0.type_key()
+        impl DeviceDriver for DetTabDriver {
+            fn info(&self) -> DeviceInfo {
+                self.0.clone()
             }
-            fn name(&self) -> &str {
-                self.0.name()
+            async fn read_realtime(&self) -> Result<crate::clients::WrappedRealTimePackage, DeviceError> {
+                Ok(crate::clients::WrappedRealTimePackage::default())
             }
-            fn connection(&self) -> ConnectionType {
-                self.0.connection()
+            async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+                Ok(WrappedStatusPackage::default())
             }
-            fn state(&self) -> DeviceState {
-                self.0.state()
-            }
-            fn set_state(&self, s: DeviceState) {
-                self.0.set_state(s);
-            }
-            fn channels(&self) -> Option<usize> {
-                self.0.channels()
-            }
-            fn is_running(&self) -> bool {
-                true
-            }
-            fn is_stopped(&self) -> bool {
-                false
-            }
-            fn connected_timestamp(&self) -> f64 {
-                self.0.connected_timestamp()
-            }
-            async fn start(&self) -> Result<(), crate::clients::DeviceError> {
-                Ok(())
-            }
-            async fn stop(&self) -> Result<(), crate::clients::DeviceError> {
-                Ok(())
-            }
-            async fn get_realtime_data(
-                &self,
-            ) -> Result<crate::clients::WrappedRealTimePackage, crate::clients::DeviceError>
-            {
-                self.0.get_realtime_data().await
-            }
-            async fn get_status(
-                &self,
-            ) -> Result<WrappedStatusPackage, crate::clients::DeviceError> {
-                self.0.get_status().await
-            }
-            async fn get_spectrum(
-                &self,
-            ) -> Result<crate::clients::WrappedSpectrumPackage, crate::clients::DeviceError>
-            {
-                self.0.get_spectrum().await
+            async fn read_spectrum(&self) -> Result<crate::clients::WrappedSpectrumPackage, DeviceError> {
+                Ok(crate::clients::WrappedSpectrumPackage::default())
             }
         }
-        register_device("DetTabDummy", |addr, conn| {
-            Ok(Box::new(RunningDummy(DummyDevice::new(addr, conn))))
+        register_driver("DetTabDummy", |addr, conn| {
+            let name = match addr {
+                DeviceAddress::Other(s) => s,
+                _ => "DetTabDummy".into(),
+            };
+            Ok(ConnectedDriver {
+                driver: Box::new(DetTabDriver(DeviceInfo {
+                    name,
+                    model: "DetTabDummy".into(),
+                    channels: 16,
+                    connection_type: conn,
+                    supported_settings: Vec::new(),
+                })),
+                link: Box::new(MockLink::usb_mock("MOCK:DetTab")),
+            })
         });
 
         let rm = RunManager::new(8, PollConfig::default()).unwrap();

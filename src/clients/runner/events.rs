@@ -52,5 +52,10 @@ pub enum DeviceCommand {
     StartAcquisition,
     StopAcquisition,
     SetCalibration(Vec<f64>),
+    SetHvEnabled(bool),
+    SetHv(f64),
+    SetLld(f64),
+    SetUld(f64),
+    SetFineGain(f64),
     Stop,
 }

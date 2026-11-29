@@ -39,6 +39,14 @@ impl DeviceHandle {
         self.command_tx.send(cmd).await
     }
 
+    /// Non-blocking command send for synchronous callers (UI, `RunManager`).
+    pub fn try_send_command(
+        &self,
+        cmd: DeviceCommand,
+    ) -> Result<(), mpsc::error::TrySendError<DeviceCommand>> {
+        self.command_tx.try_send(cmd)
+    }
+
     /// Check if the background task has completed or exited.
     #[must_use]
     pub fn is_finished(&self) -> bool {
@@ -141,38 +149,18 @@ impl DeviceRunner {
 
         send_event(DeviceEvent::DeviceStateUpdated {
             name: name.clone(),
-            state: DeviceState::Connected,
+            state: DeviceState::Connecting,
         });
 
+        let mut is_connected = false;
         let mut loops_since_spectrum: usize = 0;
         let mut last_cfg = *self.config.read().unwrap();
 
         loop {
             // 1. Process pending commands
             while let Ok(cmd) = self.command_rx.try_recv() {
-                match cmd {
-                    DeviceCommand::ResetSpectrum => {
-                        drop(self.driver.reset_spectrum().await);
-                    }
-                    DeviceCommand::StartAcquisition => {
-                        drop(self.driver.start_acquisition().await);
-                    }
-                    DeviceCommand::StopAcquisition => {
-                        drop(self.driver.stop_acquisition().await);
-                    }
-                    DeviceCommand::SetCalibration(coeffs) => {
-                        drop(self.driver.set_calibration(&coeffs).await);
-                    }
-                    DeviceCommand::Stop => {
-                        tracing::info!(device = %name, "Detector received stop command");
-                        drop(self.driver.stop_acquisition().await);
-                        drop(self.link.close().await);
-                        send_event(DeviceEvent::DeviceStateUpdated {
-                            name: name.clone(),
-                            state: DeviceState::Stopped,
-                        });
-                        return;
-                    }
+                if !self.handle_command(cmd, &name).await {
+                    return;
                 }
             }
 
@@ -185,19 +173,31 @@ impl DeviceRunner {
                 loops_since_spectrum = 0;
             }
 
+            let loop_delay = cfg.update_loop_delay.max(0.05);
             let spectrum_interval =
-                ((cfg.spectrum_update_delay / cfg.update_loop_delay).ceil() as usize).max(1);
+                ((cfg.spectrum_update_delay / loop_delay).ceil() as usize).max(1);
 
             // 3. Poll Real-Time measurements
             match self.driver.read_realtime().await {
-                Ok(data) => send_event(DeviceEvent::CurrentUpdated {
-                    name: name.clone(),
-                    data,
-                }),
+                Ok(data) => {
+                    if !is_connected {
+                        is_connected = true;
+                        send_event(DeviceEvent::DeviceStateUpdated {
+                            name: name.clone(),
+                            state: DeviceState::Connected,
+                        });
+                    }
+                    send_event(DeviceEvent::CurrentUpdated {
+                        name: name.clone(),
+                        data,
+                    });
+                }
                 Err(e) => {
+                    is_connected = false;
                     if !self.handle_error(e, &name).await {
                         break;
                     }
+                    is_connected = true;
                     continue;
                 }
             }
@@ -209,9 +209,11 @@ impl DeviceRunner {
                     data,
                 }),
                 Err(e) => {
+                    is_connected = false;
                     if !self.handle_error(e, &name).await {
                         break;
                     }
+                    is_connected = true;
                     continue;
                 }
             }
@@ -226,9 +228,11 @@ impl DeviceRunner {
                         data,
                     }),
                     Err(e) => {
+                        is_connected = false;
                         if !self.handle_error(e, &name).await {
                             break;
                         }
+                        is_connected = true;
                         continue;
                     }
                 }
@@ -243,22 +247,65 @@ impl DeviceRunner {
             }
 
             // 7. Sleep for loop delay
-            let delay = Duration::from_secs_f64(cfg.update_loop_delay.max(0.05));
+            let delay = Duration::from_secs_f64(loop_delay);
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {},
                 cmd = self.command_rx.recv() => {
-                    if matches!(cmd, Some(DeviceCommand::Stop)) {
-                        drop(self.driver.stop_acquisition().await);
-                        drop(self.link.close().await);
-                        send_event(DeviceEvent::DeviceStateUpdated {
-                            name,
-                            state: DeviceState::Stopped,
-                        });
+                    if let Some(cmd) = cmd
+                        && !self.handle_command(cmd, &name).await
+                    {
                         return;
                     }
                 }
             }
         }
+    }
+
+    async fn handle_command(&self, cmd: DeviceCommand, name: &str) -> bool {
+        let res = match cmd {
+            DeviceCommand::ResetSpectrum => self.driver.reset_spectrum().await,
+            DeviceCommand::StartAcquisition => self.driver.start_acquisition().await,
+            DeviceCommand::StopAcquisition => self.driver.stop_acquisition().await,
+            DeviceCommand::SetCalibration(coeffs) => self.driver.set_calibration(&coeffs).await,
+            DeviceCommand::SetHvEnabled(enabled) => match self.driver.hv_control() {
+                Some(hv) => hv.set_hv_enabled(enabled).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetHv(volts) => match self.driver.hv_control() {
+                Some(hv) => hv.set_hv(volts).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetLld(lld) => match self.driver.hv_control() {
+                Some(hv) => hv.set_lld(lld).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetUld(uld) => match self.driver.hv_control() {
+                Some(hv) => hv.set_uld(uld).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetFineGain(gain) => match self.driver.hv_control() {
+                Some(hv) => hv.set_fine_gain(gain).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::Stop => {
+                tracing::info!(device = %name, "Detector received stop command");
+                if let Err(e) = self.driver.stop_acquisition().await {
+                    tracing::warn!(device = %name, "stop_acquisition failed during stop: {e}");
+                }
+                if let Err(e) = self.link.close().await {
+                    tracing::warn!(device = %name, "link close failed during stop: {e}");
+                }
+                drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                    name: name.to_string(),
+                    state: DeviceState::Stopped,
+                }));
+                return false;
+            }
+        };
+        if let Err(e) = res {
+            tracing::warn!(device = %name, "Device command failed: {e}");
+        }
+        true
     }
 
     /// Handles an error during polling. Returns `true` if polling should continue,
@@ -282,7 +329,9 @@ impl DeviceRunner {
             match self.link.reconnect().await {
                 Ok(()) => {
                     tracing::info!(device = %name, "Link reconnected successfully, restoring driver state");
-                    drop(self.driver.on_reconnect().await);
+                    if let Err(e) = self.driver.on_reconnect().await {
+                        tracing::warn!(device = %name, "Driver on_reconnect failed: {e}");
+                    }
 
                     drop(self.events_tx.send(DeviceEvent::Reconnected {
                         name: name.to_string(),

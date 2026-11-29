@@ -1,11 +1,13 @@
 //! TCP transport link for network-connected spectrometers (e.g. Detective X, IdentiFinder).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::Mutex;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
@@ -16,12 +18,23 @@ pub struct TcpLink {
     host: String,
     port: u16,
     policy: ReconnectPolicy,
-    stream: Arc<Mutex<Option<TcpStream>>>,
+    connected: AtomicBool,
+    reader: Arc<Mutex<Option<OwnedReadHalf>>>,
+    writer: Arc<Mutex<Option<OwnedWriteHalf>>>,
 }
 
 impl TcpLink {
     /// Connect to a spectrometer over TCP.
     pub async fn connect(host: impl Into<String>, port: u16) -> Result<Self, LinkError> {
+        Self::connect_with_policy(host, port, ReconnectPolicy::never()).await
+    }
+
+    /// Connect to a spectrometer over TCP with an explicit reconnection policy.
+    pub async fn connect_with_policy(
+        host: impl Into<String>,
+        port: u16,
+        policy: ReconnectPolicy,
+    ) -> Result<Self, LinkError> {
         let host_str = host.into();
         let name = format!("NET:{host_str}:{port}");
         let addr = format!("{host_str}:{port}");
@@ -30,13 +43,16 @@ impl TcpLink {
             .await
             .map_err(|_| LinkError::Timeout(Duration::from_secs(3)))?
             .map_err(|e| LinkError::Disconnected(format!("TCP connect to {addr} failed: {e}")))?;
+        let (rx, tx) = stream.into_split();
 
         Ok(Self {
             name,
             host: host_str,
             port,
-            policy: ReconnectPolicy::never(),
-            stream: Arc::new(Mutex::new(Some(stream))),
+            policy,
+            connected: AtomicBool::new(true),
+            reader: Arc::new(Mutex::new(Some(rx))),
+            writer: Arc::new(Mutex::new(Some(tx))),
         })
     }
 }
@@ -48,8 +64,11 @@ impl DeviceLink for TcpLink {
     }
 
     fn status(&self) -> LinkStatus {
-        // Simple non-blocking check
-        LinkStatus::Connected
+        if self.connected.load(Ordering::Relaxed) {
+            LinkStatus::Connected
+        } else {
+            LinkStatus::Disconnected
+        }
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {
@@ -57,7 +76,7 @@ impl DeviceLink for TcpLink {
     }
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        let mut guard = self.stream.lock().await;
+        let mut guard = self.writer.lock().await;
         let stream = guard
             .as_mut()
             .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
@@ -66,12 +85,15 @@ impl DeviceLink for TcpLink {
             .write_all(data)
             .await
             .map_err(|e| LinkError::Disconnected(format!("TCP write failed: {e}")));
+        if res.is_err() {
+            self.connected.store(false, Ordering::Relaxed);
+        }
         drop(guard);
         res
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        let mut guard = self.stream.lock().await;
+        let mut guard = self.reader.lock().await;
         let stream = guard
             .as_mut()
             .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
@@ -80,11 +102,17 @@ impl DeviceLink for TcpLink {
         let read_res = tokio::time::timeout(timeout, stream.read(&mut buf)).await;
         drop(guard);
 
-        let n = read_res
-            .map_err(|_| LinkError::Timeout(timeout))?
-            .map_err(|e| LinkError::Disconnected(format!("TCP read failed: {e}")))?;
+        let n = match read_res {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => {
+                self.connected.store(false, Ordering::Relaxed);
+                return Err(LinkError::Disconnected(format!("TCP read failed: {e}")));
+            }
+            Err(_) => return Err(LinkError::Timeout(timeout)),
+        };
 
         if n == 0 {
+            self.connected.store(false, Ordering::Relaxed);
             return Err(LinkError::Disconnected(
                 "TCP connection closed by peer".into(),
             ));
@@ -100,17 +128,18 @@ impl DeviceLink for TcpLink {
             .await
             .map_err(|_| LinkError::Timeout(Duration::from_secs(3)))?
             .map_err(|e| LinkError::Disconnected(format!("TCP reconnect failed: {e}")))?;
+        let (rx, tx) = stream.into_split();
 
-        let mut guard = self.stream.lock().await;
-        *guard = Some(stream);
-        drop(guard);
+        *self.reader.lock().await = Some(rx);
+        *self.writer.lock().await = Some(tx);
+        self.connected.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        let mut guard = self.stream.lock().await;
-        *guard = None;
-        drop(guard);
+        *self.reader.lock().await = None;
+        *self.writer.lock().await = None;
+        self.connected.store(false, Ordering::Relaxed);
         Ok(())
     }
 }
