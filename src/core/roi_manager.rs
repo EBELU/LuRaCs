@@ -529,9 +529,11 @@ impl RoiManager {
         self.roi_groupings = self.calculate_roi_groups();
 
         if update_all {
-            for t in &old_group {
-                self.update_roi(spectra, None, Some(t), optimizer_use_chi2_weight);
+            let mut tags: Vec<String> = old_group.into_iter().collect();
+            if !tags.iter().any(|t| t == tag) {
+                tags.push(tag.to_string());
             }
+            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
         } else {
             self.update_roi(spectra, None, Some(tag), optimizer_use_chi2_weight);
         }
@@ -544,6 +546,22 @@ impl RoiManager {
         roi_tag: Option<&str>,
         optimizer_use_chi2_weight: bool,
     ) {
+        let single = roi_tag.map(str::to_string);
+        self.update_roi_tags(
+            spectra,
+            spectrum_name,
+            single.as_ref().map(std::slice::from_ref),
+            optimizer_use_chi2_weight,
+        );
+    }
+
+    fn update_roi_tags(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        spectrum_name: Option<&str>,
+        roi_tags: Option<&[String]>,
+        optimizer_use_chi2_weight: bool,
+    ) {
         if self.roi_registry.is_empty() {
             return;
         }
@@ -552,8 +570,8 @@ impl RoiManager {
             || spectra.keys().cloned().collect(),
             |n| vec![n.to_string()],
         );
-        let tags: Vec<String> = match roi_tag {
-            Some(t) => vec![t.to_string()],
+        let tags: Vec<String> = match roi_tags {
+            Some(t) => t.to_vec(),
             None => self.roi_registry.keys().cloned().collect(),
         };
 
@@ -732,32 +750,45 @@ impl RoiManager {
         }
 
         // y_axis for counts (this is independent of fit_gaussians).
-        let y_axis: Vec<f64> = if !self.spectrum_is_bkg_sub {
-            spectrum
-                .get_foreground(false, false)
-                .map(|a| a.to_vec())
-                .unwrap_or_default()
+        let fg_y_axis: Option<Vec<f64>> = if !self.spectrum_is_bkg_sub {
+            Some(
+                spectrum
+                    .get_foreground(false, false)
+                    .map(|a| a.to_vec())
+                    .unwrap_or_default(),
+            )
         } else {
+            None
+        };
+        let bkg_sub_y_axis: Option<Vec<f64>> = if self.spectrum_is_bkg_sub {
             match spectrum.get_bkg_sub(false) {
-                Some(arr) => arr.iter().map(|v| v * fg_live_time).collect(),
+                Some(arr) => Some(arr.iter().map(|v| v * fg_live_time).collect()),
                 None => return,
             }
+        } else {
+            None
         };
+        let y_axis: &[f64] = fg_y_axis
+            .as_deref()
+            .or(bkg_sub_y_axis.as_deref())
+            .unwrap_or(&[]);
         let x_axis: Vec<f64> = spectrum.x_axis.to_vec();
 
         // Per-ROI counts.
         let per_counts: Vec<f64> = bounds
             .iter()
-            .map(|&(lo, hi)| get_roi_counts(&y_axis, &x_axis, lo, hi))
+            .map(|&(lo, hi)| get_roi_counts(y_axis, &x_axis, lo, hi))
             .collect();
-        let total = get_roi_counts(&y_axis, &x_axis, group_min, group_max);
+        let total = get_roi_counts(y_axis, &x_axis, group_min, group_max);
 
         // Fit only if there is enough signal and the user asked for one.
         let fits_opt: Option<Vec<Fit>> = if total > 32.0 && fit_type != FitType::None {
-            let fg_y_axis = spectrum
-                .get_foreground(false, false)
-                .map(|a| a.to_vec())
-                .unwrap_or_default();
+            let fg_y_axis = fg_y_axis.unwrap_or_else(|| {
+                spectrum
+                    .get_foreground(false, false)
+                    .map(|a| a.to_vec())
+                    .unwrap_or_default()
+            });
             let fg_live = effective_live_time(spectrum.foreground.as_ref().unwrap());
 
             let (bg_y_axis, bg_live) = if self.spectrum_is_bkg_sub {
@@ -769,7 +800,7 @@ impl RoiManager {
             };
 
             match fit_gaussians(
-                &spectrum.x_axis.to_vec(),
+                &x_axis,
                 &fg_y_axis,
                 fg_live,
                 bg_y_axis.as_deref(),

@@ -134,6 +134,7 @@ pub struct SpectrumPlotState {
     pub roi_view: RoiViewState,
     pub peak_id_enabled: bool,
     pub peak_id_cache: PeakIdCache,
+    last_live_drag_eval: Option<(String, (f64, f64))>,
 }
 
 impl SpectrumPlotState {
@@ -185,6 +186,7 @@ impl SpectrumPlotState {
             roi_view: RoiViewState::default(),
             peak_id_enabled: false,
             peak_id_cache: PeakIdCache::default(),
+            last_live_drag_eval: None,
         }
     }
 
@@ -800,6 +802,8 @@ fn collect_roi_curves(
             continue;
         }
 
+        let mut seen_groups: std::collections::HashSet<(u64, u64, usize)> =
+            std::collections::HashSet::new();
         for resolved in spectrum.rois.values() {
             let Some(fit) = &resolved.fit else { continue };
             let Some(roi) = spectrum_manager.roi_manager.get_roi(&resolved.tag) else {
@@ -813,6 +817,9 @@ fn collect_roi_curves(
                 (Some(lo), Some(hi)) => (lo, hi),
                 _ => roi.roi_bound,
             };
+            if !seen_groups.insert((x_min.to_bits(), x_max.to_bits(), fit.params.len())) {
+                continue;
+            }
 
             let x_slice: Vec<f64> = spectrum
                 .x_axis
@@ -1299,22 +1306,34 @@ fn snap_peak_bounds(spectrum: &crate::containers::Spectrum, click_x: f64) -> Opt
 fn draw_live_drag_readout(
     ui: &egui::Ui,
     plot_area: egui::Rect,
-    state: &SpectrumPlotState,
+    state: &mut SpectrumPlotState,
     spectrum_manager: &mut SpectrumManager,
     use_chi2: bool,
 ) {
     let dragged_tag = match &state.roi_view.interaction {
         crate::containers::RoiInteraction::DraggingEdge { tag, .. }
         | crate::containers::RoiInteraction::DraggingRegion { tag, .. } => tag.clone(),
-        _ => return,
+        _ => {
+            state.last_live_drag_eval = None;
+            return;
+        }
     };
 
-    spectrum_manager.roi_manager.on_roi_change(
-        &mut spectrum_manager.spectrum_registry,
-        &dragged_tag,
-        use_chi2,
-        true,
-    );
+    let current_bounds = spectrum_manager
+        .roi_manager
+        .get_roi(&dragged_tag)
+        .map(|r| r.roi_bound);
+    if let Some(bounds) = current_bounds
+        && state.last_live_drag_eval.as_ref() != Some(&(dragged_tag.clone(), bounds))
+    {
+        spectrum_manager.roi_manager.on_roi_change(
+            &mut spectrum_manager.spectrum_registry,
+            &dragged_tag,
+            use_chi2,
+            true,
+        );
+        state.last_live_drag_eval = Some((dragged_tag.clone(), bounds));
+    }
 
     let evaluated_roi =
         primary_spectrum_for_view(state, spectrum_manager).and_then(|s| s.rois.get(&dragged_tag));
