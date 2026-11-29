@@ -13,7 +13,6 @@ pub struct ConsoleTab {
     history_idx: usize,
     input: String,
     output: Vec<String>,
-    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for ConsoleTab {
@@ -29,7 +28,6 @@ impl ConsoleTab {
             history_idx: 0,
             input: String::new(),
             output: vec!["LuRaCs Console — type 'help' for available commands.".to_string()],
-            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

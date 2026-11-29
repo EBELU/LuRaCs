@@ -277,8 +277,7 @@ pub struct IsotopicsTab {
 
     pub debug: DebugViewState,
     pub debug_open: bool,
-    pub auto_set_emissions_requested: bool,
-    pub events: crate::core::WidgetEventQueue,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl IsotopicsTab {
@@ -297,8 +296,7 @@ impl IsotopicsTab {
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
             debug_open: false,
-            auto_set_emissions_requested: false,
-            events: crate::core::WidgetEventQueue::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -318,8 +316,7 @@ impl IsotopicsTab {
             search_window_length: 11,
             debug: DebugViewState::new_headless(),
             debug_open: false,
-            auto_set_emissions_requested: false,
-            events: crate::core::WidgetEventQueue::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -457,7 +454,8 @@ impl IsotopicsTab {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 if ui.button("Auto Set Emissions").clicked() {
-                    self.auto_set_emissions_requested = true;
+                    self.gui_events
+                        .push(crate::gui::GuiEvent::AutoSetIsotopicEmissions);
                 }
 
                 ui.add_space(4.0);
@@ -873,7 +871,11 @@ mod tests {
         // Auto Set Emissions
         harness.get_by_label("Auto Set Emissions").click();
         harness.run();
-        assert!(harness.state().0.auto_set_emissions_requested);
+        assert!(!harness.state().0.gui_events.is_empty());
+        assert!(matches!(
+            harness.state_mut().0.gui_events.drain().as_slice(),
+            [crate::gui::GuiEvent::AutoSetIsotopicEmissions]
+        ));
 
         // Search peaks
         harness.get_by_label("Search peaks").click();

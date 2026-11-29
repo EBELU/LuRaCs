@@ -239,6 +239,7 @@ pub struct BluetoothWindow {
     selected_idx: Option<usize>,
     selected_kind: BleDeviceKind,
     error_message: Option<String>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for BluetoothWindow {
@@ -261,6 +262,7 @@ impl BluetoothWindow {
             selected_idx: None,
             selected_kind: BleDeviceKind::Auto,
             error_message: None,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
@@ -298,9 +300,9 @@ impl BluetoothWindow {
         self.scan_started_at = None;
         self.rx = None;
     }
-    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) {
         if !self.open {
-            return None;
+            return;
         }
 
         self.poll_scan();
@@ -327,8 +329,10 @@ impl BluetoothWindow {
             self.cancel_scan();
             self.open = false;
         }
-
-        request
+        if let Some(req) = request {
+            self.gui_events
+                .push(crate::gui::GuiEvent::Connection(req));
+        }
     }
     pub fn render_contents(
         &mut self,
@@ -491,6 +495,7 @@ pub struct UsbWindow {
     selected_idx: Option<usize>,
     selected_kind: UsbDeviceKind,
     error_message: Option<String>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for UsbWindow {
@@ -510,6 +515,7 @@ impl UsbWindow {
             selected_idx: None,
             selected_kind: UsbDeviceKind::Auto,
             error_message: None,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
@@ -532,9 +538,9 @@ impl UsbWindow {
             ctx_clone.request_repaint();
         });
     }
-    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) {
         if !self.open {
-            return None;
+            return;
         }
 
         self.poll_scan();
@@ -557,8 +563,10 @@ impl UsbWindow {
         if close_requested {
             self.open = false;
         }
-
-        request
+        if let Some(req) = request {
+            self.gui_events
+                .push(crate::gui::GuiEvent::Connection(req));
+        }
     }
     pub fn render_contents(
         &mut self,
@@ -709,6 +717,7 @@ pub struct NetworkWindow {
     pub address: String,
     pub kind: NetworkDeviceKind,
     pub use_gps: bool,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for NetworkWindow {
@@ -725,6 +734,7 @@ impl NetworkWindow {
             address: String::new(),
             kind: NetworkDeviceKind::DetectiveX,
             use_gps: false,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -735,9 +745,9 @@ impl NetworkWindow {
         self.open = true;
     }
 
-    pub fn render(&mut self, ui: &egui::Ui) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui) {
         if !self.open {
-            return None;
+            return;
         }
 
         let (request, close_requested) = show_connection_viewport(
@@ -752,8 +762,10 @@ impl NetworkWindow {
         if close_requested {
             self.open = false;
         }
-
-        request
+        if let Some(req) = request {
+            self.gui_events
+                .push(crate::gui::GuiEvent::Connection(req));
+        }
     }
 
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionRequest>, bool) {
@@ -830,6 +842,7 @@ pub struct SerialGpsWindow {
     pub baud_rate: u32,
     ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for SerialGpsWindow {
@@ -847,6 +860,7 @@ impl SerialGpsWindow {
             baud_rate: 4800,
             ports: Vec::new(),
             error_message: None,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -886,9 +900,9 @@ impl SerialGpsWindow {
         }
     }
 
-    pub fn render(&mut self, ui: &egui::Ui, gps_connected: bool) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui, gps_connected: bool) {
         if !self.open {
-            return None;
+            return;
         }
 
         let (request, close_requested) = show_connection_viewport(
@@ -903,8 +917,10 @@ impl SerialGpsWindow {
         if close_requested {
             self.open = false;
         }
-
-        request
+        if let Some(req) = request {
+            self.gui_events
+                .push(crate::gui::GuiEvent::Connection(req));
+        }
     }
 
     pub fn render_contents(
@@ -1265,7 +1281,8 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let mut win = BluetoothWindow::new();
         let mut closed_harness = Harness::builder().build_ui(|ui| {
-            assert!(win.render(ui, rt.handle()).is_none());
+            win.render(ui, rt.handle());
+            assert!(win.gui_events.is_empty());
         });
         closed_harness.run();
         drop(closed_harness);
@@ -1357,7 +1374,8 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let mut win = UsbWindow::new();
         let mut closed_harness = Harness::builder().build_ui(|ui| {
-            assert!(win.render(ui, rt.handle()).is_none());
+            win.render(ui, rt.handle());
+            assert!(win.gui_events.is_empty());
         });
         closed_harness.run();
         drop(closed_harness);
@@ -1434,7 +1452,8 @@ mod tests {
         // NetworkWindow
         let mut net = NetworkWindow::new();
         let mut closed = Harness::builder().build_ui(|ui| {
-            assert!(net.render(ui).is_none());
+            net.render(ui);
+            assert!(net.gui_events.is_empty());
         });
         closed.run();
         drop(closed);
@@ -1481,7 +1500,8 @@ mod tests {
         // SerialGpsWindow
         let mut gps = SerialGpsWindow::new();
         let mut gps_closed = Harness::builder().build_ui(|ui| {
-            assert!(gps.render(ui, false).is_none());
+            gps.render(ui, false);
+            assert!(gps.gui_events.is_empty());
         });
         gps_closed.run();
         drop(gps_closed);

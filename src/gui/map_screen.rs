@@ -700,7 +700,6 @@ pub struct MapScreen {
     online_dialog: LoadOnlineMapDialog,
     file_slot: PendingFileSlot<Option<PathBuf>>,
     pending_file_op: Option<PendingMapFileOp>,
-    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for MapScreen {
@@ -743,7 +742,6 @@ impl MapScreen {
             online_dialog: LoadOnlineMapDialog::default(),
             file_slot: PendingFileSlot::default(),
             pending_file_op: None,
-            events: crate::core::WidgetEventQueue::new(),
         }
     }
     pub fn on_spectrogram_added(&mut self, name: &str) {

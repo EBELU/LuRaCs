@@ -54,6 +54,7 @@ use crate::utils::numerics::{polyval, searchsorted_left_arr};
 // Events
 // ===========================================================================
 
+#[derive(Debug, Clone)]
 #[allow(clippy::enum_variant_names)]
 pub enum SpectrogramScreenEvent {
     RequestStart {
@@ -165,7 +166,7 @@ pub struct SpectrogramScreen {
     lut_state: HistogramLutState,
     lut_auto: bool,
     lut_dirty: bool,
-    pub events: crate::core::WidgetEventQueue,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl SpectrogramScreen {
@@ -209,7 +210,7 @@ impl SpectrogramScreen {
         settings: &Settings,
         theme_def: &ThemeDefinition,
         devices: &[String], // ← was `run_manager: &mut RunManager`
-    ) -> Vec<SpectrogramScreenEvent> {
+    ) {
         let mut events = Vec::new();
 
         // First frame: pick the first available spectrogram.
@@ -312,7 +313,10 @@ impl SpectrogramScreen {
         self.render_export_dialog(&mut events, ui);
         self.render_confirm_clear_rois(spectrogram_manager, &mut events, ui);
 
-        events
+        for ev in events {
+            self.gui_events
+                .push(crate::gui::GuiEvent::Spectrogram(ev));
+        }
     }
     fn with_plots(bar_plot: Option<Plot1D>, waterfall_plot: Option<Plot1D>) -> Self {
         Self {
@@ -337,7 +341,7 @@ impl SpectrogramScreen {
             lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
             lut_auto: true,
             lut_dirty: false,
-            events: crate::core::WidgetEventQueue::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     fn render_controls(
@@ -1199,7 +1203,7 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let ev = st.screen.render(
+                    st.screen.render(
                         ui,
                         &st.mgr,
                         &st.data,
@@ -1207,7 +1211,11 @@ mod tests {
                         &st.theme,
                         &st.devices,
                     );
-                    st.events.extend(ev);
+                    for ev in st.screen.gui_events.drain() {
+                        if let crate::gui::GuiEvent::Spectrogram(s_ev) = ev {
+                            st.events.push(s_ev);
+                        }
+                    }
                 },
                 State {
                     screen: SpectrogramScreen::new_headless(),

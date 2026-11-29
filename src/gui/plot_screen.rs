@@ -49,8 +49,7 @@ use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use crate::settings::Settings;
 use crate::theme_manager;
 
-fn render_empty_state(ui: &mut egui::Ui) -> Option<PlotEmptyAction> {
-    let mut action = None;
+fn render_empty_state(ui: &mut egui::Ui, gui_events: &mut crate::gui::GuiEventQueue) {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
 
@@ -67,19 +66,18 @@ fn render_empty_state(ui: &mut egui::Ui) -> Option<PlotEmptyAction> {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Import Spectrum…").clicked() {
-                            action = Some(PlotEmptyAction::Import);
+                            gui_events.push(crate::gui::GuiEvent::OpenImportDialog);
                         }
                         if ui.button("Open Data Library").clicked() {
-                            action = Some(PlotEmptyAction::OpenLibrary);
+                            gui_events.push(crate::gui::GuiEvent::OpenDataLibrary(None));
                         }
                         if ui.button("Connect Detector…").clicked() {
-                            action = Some(PlotEmptyAction::ConnectDetector);
+                            gui_events.push(crate::gui::GuiEvent::OpenUsbConnect);
                         }
                     });
                 });
             });
     });
-    action
 }
 
 // ===========================================================================
@@ -91,13 +89,6 @@ pub enum PlotMode {
     #[default]
     Combined,
     Tabbed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlotEmptyAction {
-    Import,
-    OpenLibrary,
-    ConnectDetector,
 }
 
 // ===========================================================================
@@ -154,7 +145,7 @@ pub struct SpectrumScreen {
     /// creation: any new `SpectrumPlotState` inherits these.
     feature_lines: HashMap<String, FeatureLine>,
     plot_colors: Option<theme_manager::ResolvedPlotColors>,
-    pub events: crate::core::WidgetEventQueue,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl SpectrumScreen {
@@ -165,14 +156,6 @@ impl SpectrumScreen {
     #[must_use]
     pub(crate) fn new_headless() -> Self {
         Self::with_combined(SpectrumPlotState::new_headless())
-    }
-    pub fn drain_events(&mut self) -> Vec<crate::core::AppEvent> {
-        let mut out = self.events.drain();
-        out.extend(self.combined.events.drain());
-        for state in self.tabs.values_mut() {
-            out.extend(state.events.drain());
-        }
-        out
     }
     pub fn retheme(&mut self, colors: &theme_manager::ResolvedPlotColors) {
         self.combined.retheme(colors);
@@ -452,11 +435,12 @@ impl SpectrumScreen {
         settings: &Settings,
         theme_def: &theme_manager::ThemeDefinition,
         render_state: Option<&RenderState>,
-    ) -> Option<PlotEmptyAction> {
+    ) {
         self.sync_spectra(spectrum_manager, render_state);
 
         if spectrum_manager.get_spectra_dict().is_empty() {
-            return render_empty_state(ui);
+            render_empty_state(ui, &mut self.gui_events);
+            return;
         }
 
         match self.mode {
@@ -482,12 +466,11 @@ impl SpectrumScreen {
                         }
                     }
                     None => {
-                        return render_empty_state(ui);
+                        render_empty_state(ui, &mut self.gui_events);
                     }
                 }
             }
         }
-        None
     }
     fn with_combined(combined: SpectrumPlotState) -> Self {
         Self {
@@ -498,7 +481,7 @@ impl SpectrumScreen {
             current_tab: None,
             feature_lines: HashMap::new(),
             plot_colors: None,
-            events: crate::core::WidgetEventQueue::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 }

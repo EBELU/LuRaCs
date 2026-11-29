@@ -132,7 +132,6 @@ pub struct SpectrumPlotState {
 
     pub roi_view: RoiViewState,
     last_live_drag_eval: Option<(String, (f64, f64))>,
-    pub events: crate::core::WidgetEventQueue,
 }
 
 impl SpectrumPlotState {
@@ -187,7 +186,6 @@ impl SpectrumPlotState {
             reset_pending: true,
             roi_view: RoiViewState::default(),
             last_live_drag_eval: None,
-            events: crate::core::WidgetEventQueue::new(),
         }
     }
     const fn sync_settings(&mut self, settings: &Settings) {

@@ -399,32 +399,81 @@ impl LuRaCsApp {
     // Event dispatch
     // -----------------------------------------------------------------------
 
-    fn collect_widget_events(&mut self) -> Vec<crate::core::AppEvent> {
-        let mut out = self.spectrum_screen.drain_events();
-        out.extend(self.spectrogram_screen.events.drain());
-        out.extend(self.map_screen.events.drain());
-        out.extend(self.measure_screen.events.drain());
-        out.extend(self.spectrum_roi_tab.events.drain());
-        out.extend(self.spectrogram_roi_tab.events.drain());
-        out.extend(self.devices_tab.events.drain());
-        out.extend(self.isotopics_tab.events.drain());
-        out.extend(self.console_tab.events.drain());
-        out.extend(self.data_library.events.drain());
+    fn collect_gui_events(&mut self) -> Vec<crate::gui::GuiEvent> {
+        let mut out = self.spectrum_screen.gui_events.drain();
+        out.extend(self.spectrogram_screen.gui_events.drain());
+        out.extend(self.isotopics_tab.gui_events.drain());
+        out.extend(self.data_library.gui_events.drain());
+        out.extend(self.settings_dialog.gui_events.drain());
+        out.extend(self.bluetooth_window.gui_events.drain());
+        out.extend(self.usb_window.gui_events.drain());
+        out.extend(self.network_window.gui_events.drain());
+        out.extend(self.serial_gps_window.gui_events.drain());
         out
+    }
+
+    fn handle_gui_events(&mut self, ctx: &egui::Context, events: Vec<crate::gui::GuiEvent>) {
+        use crate::gui::GuiEvent;
+
+        for ev in events {
+            match ev {
+                GuiEvent::OpenImportDialog => menu_bar::open_import_dialog(self, ctx),
+                GuiEvent::OpenDataLibrary(None) => self.data_library.open(),
+                GuiEvent::OpenDataLibrary(Some(tab)) => {
+                    let idx = match tab {
+                        crate::gui::DataLibraryTab::Spectrum => 0,
+                        crate::gui::DataLibraryTab::Spectrogram => 1,
+                        crate::gui::DataLibraryTab::Roi => 2,
+                        crate::gui::DataLibraryTab::UniqueInstruments => 3,
+                        crate::gui::DataLibraryTab::GenericInstruments => 4,
+                    };
+                    self.data_library.open_tab(idx);
+                }
+                GuiEvent::OpenUsbConnect => self.usb_window.open = true,
+                GuiEvent::SwitchToSpectrumTab => self.top_tab = TopTab::Spectrum,
+                GuiEvent::SelectSpectrogram(name) => {
+                    self.spectrogram_screen.selected_spectrogram = Some(name);
+                    self.top_tab = TopTab::Spectrogram;
+                }
+                GuiEvent::Spectrogram(s_ev) => self.handle_spectrogram_events(vec![s_ev]),
+                GuiEvent::Connection(req) => self.handle_connection_request(req),
+                GuiEvent::SettingsApplied(effects) => {
+                    if let Some(scheme) = effects.color_scheme {
+                        self.real_time_values_tab.set_color_scheme(scheme);
+                        self.spectrogram_roi_tab.set_color_scheme(scheme);
+                    }
+                    if let Some(len) = effects.spectrogram_history_len {
+                        self.run_manager.resize_spectrogram_deque(len);
+                    }
+                }
+                GuiEvent::AutoSetIsotopicEmissions => {
+                    let use_chi2 = self.settings.read_settings().optimizer.use_chi2_weight;
+                    let matches = self.spectrum_screen.match_nuclide_to_rois(
+                        &mut self.spectrum_manager,
+                        75.0,
+                        use_chi2,
+                    );
+                    let message = crate::gui::format_match_result(&matches);
+                    self.modal_stack
+                        .push(crate::gui::Modal::root(crate::gui::ModalKind::Info(
+                            crate::gui::InfoModal::new("Nuclide match", message),
+                        )));
+                }
+            }
+        }
     }
 
     fn dispatch_all_events(&mut self, ctx: &egui::Context) {
         use crate::core::{AppEvent, RoiManagerEvent};
 
-        // Run the central event dispatch cycle across all managers and widget queues
-        let widget_events = self.collect_widget_events();
+        // Run the central event dispatch cycle across all managers
         let frame_events = self.dispatcher.dispatch_with_widgets(
             &mut self.spectrum_manager,
             &mut self.run_manager,
             &mut self.io_manager,
             Some(&mut self.theme_manager),
             &self.settings,
-            widget_events,
+            Vec::new(),
         );
 
         // React to events emitted during this frame to update UI views
@@ -557,36 +606,21 @@ impl LuRaCsApp {
 
         match self.top_tab {
             TopTab::Spectrum => {
-                let empty_action = {
-                    let theme_def = self.theme_manager.current();
-                    let settings_guard = self.settings.read_settings();
-                    self.spectrum_screen.render(
-                        ui,
-                        &mut self.spectrum_manager,
-                        &settings_guard,
-                        theme_def,
-                        self.render_state.as_ref(),
-                    )
-                };
-                if let Some(action) = empty_action {
-                    match action {
-                        crate::gui::PlotEmptyAction::Import => {
-                            menu_bar::open_import_dialog(self, ui.ctx());
-                        }
-                        crate::gui::PlotEmptyAction::OpenLibrary => {
-                            self.data_library.open = true;
-                        }
-                        crate::gui::PlotEmptyAction::ConnectDetector => {
-                            self.usb_window.open = true;
-                        }
-                    }
-                }
+                let theme_def = self.theme_manager.current();
+                let settings_guard = self.settings.read_settings();
+                self.spectrum_screen.render(
+                    ui,
+                    &mut self.spectrum_manager,
+                    &settings_guard,
+                    theme_def,
+                    self.render_state.as_ref(),
+                );
             }
             TopTab::Spectrogram => {
                 let devices = self.run_manager.list_devices();
                 let theme = self.theme_manager.current();
                 let settings_guard = self.settings.read_settings();
-                let events = self.spectrogram_screen.render(
+                self.spectrogram_screen.render(
                     ui,
                     self.run_manager.spectrogram_manager(),
                     &self.spectrogram_data,
@@ -594,8 +628,6 @@ impl LuRaCsApp {
                     theme,
                     &devices,
                 );
-                drop(settings_guard);
-                self.handle_spectrogram_events(events);
             }
             TopTab::Map => self
                 .map_screen
@@ -819,20 +851,13 @@ impl LuRaCsApp {
     fn render_windows(&mut self, ui: &egui::Ui) {
         // Each StubWindow no-ops when `.open == false`. Real windows keep
         // the same contract: `render` checks its own `open` flag.
-        let dl_outcome = self.data_library.render(
+        self.data_library.render(
             ui,
             &mut self.io_manager,
             &mut self.spectrum_manager,
             &mut self.run_manager,
             &self.settings,
         );
-        if dl_outcome.loaded_spectrum {
-            self.top_tab = TopTab::Spectrum;
-        }
-        if let Some(name) = dl_outcome.loaded_spectrogram {
-            self.spectrogram_screen.selected_spectrogram = Some(name);
-            self.top_tab = TopTab::Spectrogram;
-        }
         let drivers_dir = self
             .settings
             .read_settings()
@@ -841,19 +866,12 @@ impl LuRaCsApp {
             .clone();
         self.driver_dialog.render(ui, &drivers_dir);
         if self.settings_dialog.open {
-            let effects = self.settings_dialog.render(
+            self.settings_dialog.render(
                 ui,
                 &self.settings,
                 &mut self.theme_manager,
                 &mut self.modal_stack,
             );
-            if let Some(scheme) = effects.color_scheme {
-                self.real_time_values_tab.set_color_scheme(scheme);
-                self.spectrogram_roi_tab.set_color_scheme(scheme);
-            }
-            if let Some(len) = effects.spectrogram_history_len {
-                self.run_manager.resize_spectrogram_deque(len);
-            }
             let tabbed = self.settings.read_settings().plotting.tabbed_spectrum_view;
             self.io_manager.importer.tabbed_spectrum_view = tabbed;
             let desired_mode = if tabbed {
@@ -865,19 +883,11 @@ impl LuRaCsApp {
                 .set_mode(desired_mode, &mut self.spectrum_manager);
         }
         let handle = self.run_manager.runtime_handle().clone();
-        if let Some(req) = self.bluetooth_window.render(ui, &handle) {
-            self.handle_connection_request(req);
-        }
-        if let Some(req) = self.usb_window.render(ui, &handle) {
-            self.handle_connection_request(req);
-        }
-        if let Some(req) = self.network_window.render(ui) {
-            self.handle_connection_request(req);
-        }
+        self.bluetooth_window.render(ui, &handle);
+        self.usb_window.render(ui, &handle);
+        self.network_window.render(ui);
         let gps_connected = self.run_manager.has_gps();
-        if let Some(req) = self.serial_gps_window.render(ui, gps_connected) {
-            self.handle_connection_request(req);
-        }
+        self.serial_gps_window.render(ui, gps_connected);
         let (doc_dir, bib_path) = {
             let s = self.settings.read_settings();
             (
@@ -1072,24 +1082,12 @@ impl LuRaCsApp {
             });
         }
 
-        if self.isotopics_tab.auto_set_emissions_requested {
-            self.isotopics_tab.auto_set_emissions_requested = false;
-
-            let use_chi2 = self.settings.read_settings().optimizer.use_chi2_weight;
-            let matches = self.spectrum_screen.match_nuclide_to_rois(
-                &mut self.spectrum_manager,
-                75.0,
-                use_chi2,
-            );
-            let message = crate::gui::format_match_result(&matches);
-            self.modal_stack
-                .push(crate::gui::Modal::root(crate::gui::ModalKind::Info(
-                    crate::gui::InfoModal::new("Nuclide match", message),
-                )));
-        }
-
         // --- Floating windows ---
         self.render_windows(ui);
+
+        // --- Unified GUI event dispatch ---
+        let gui_events = self.collect_gui_events();
+        self.handle_gui_events(ui.ctx(), gui_events);
 
         // --- Modals for the main viewport ---
         render_modals_for(ui, self, egui::ViewportId::ROOT);

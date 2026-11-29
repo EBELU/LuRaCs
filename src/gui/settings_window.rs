@@ -23,7 +23,7 @@ use crate::gui::{ColorScheme, ConfirmAction, ConfirmModal, InfoModal, Modal, Mod
 use crate::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use crate::theme_manager::ThemeManager;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SettingsSideEffects {
     pub color_scheme: Option<ColorScheme>,
     pub spectrogram_history_len: Option<usize>,
@@ -198,6 +198,7 @@ pub struct SettingsDialog {
     pub open: bool,
     draft: SettingsDraft,
     close_after_modal: bool,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl SettingsDialog {
@@ -217,6 +218,7 @@ impl SettingsDialog {
                 crate::settings::Paths::new().expect("paths must resolve"),
             )),
             close_after_modal: false,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -226,6 +228,7 @@ impl SettingsDialog {
             open: false,
             draft: SettingsDraft::from_settings(settings),
             close_after_modal: false,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -248,10 +251,10 @@ impl SettingsDialog {
         settings: &SharedSettings,
         theme_manager: &mut ThemeManager,
         modal_stack: &mut Vec<Modal>,
-    ) -> SettingsSideEffects {
+    ) {
         let mut effects = SettingsSideEffects::default();
         if !self.open {
-            return effects;
+            return;
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
@@ -260,7 +263,7 @@ impl SettingsDialog {
         {
             self.open = false;
             self.close_after_modal = false;
-            return effects;
+            return;
         }
 
         let builder = egui::ViewportBuilder::default()
@@ -308,7 +311,10 @@ impl SettingsDialog {
         if close_from_buttons {
             self.open = false;
         }
-        effects
+        if effects.color_scheme.is_some() || effects.spectrogram_history_len.is_some() {
+            self.gui_events
+                .push(crate::gui::GuiEvent::SettingsApplied(effects));
+        }
     }
 
     fn render_sections_with_registry(
@@ -983,6 +989,7 @@ mod tests {
             open: false,
             draft,
             close_after_modal: false,
+            gui_events: crate::gui::GuiEventQueue::new(),
         };
 
         let registry = ThemeRegistry::with_builtins();

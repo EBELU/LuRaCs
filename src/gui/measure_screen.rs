@@ -340,7 +340,6 @@ pub struct MeasureScreen {
     report_dialog: ReportFormDialog,
     report_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     completed_notified: bool,
-    pub events: crate::core::WidgetEventQueue,
 }
 
 impl MeasureScreen {
@@ -768,7 +767,6 @@ impl MeasureScreen {
             report_dialog: ReportFormDialog::default(),
             report_slot: PendingFileSlot::default(),
             completed_notified: false,
-            events: crate::core::WidgetEventQueue::new(),
         }
     }
     const fn active_measurement(&self) -> &Measurement {

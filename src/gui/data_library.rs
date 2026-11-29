@@ -29,12 +29,6 @@ use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::utils::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
 
-#[derive(Debug, Default)]
-pub struct DataLibraryOutcome {
-    pub loaded_spectrum: bool,
-    pub loaded_spectrogram: Option<String>,
-}
-
 enum PendingExport {
     Copy {
         selected: Vec<PathBuf>,
@@ -154,7 +148,7 @@ pub struct DataLibraryWindow {
     edit_instrument: Option<EditInstrumentState>,
     export_slot: PendingFileSlot<Option<PathBuf>>,
     pending_export: Option<PendingExport>,
-    pub events: crate::core::WidgetEventQueue,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for DataLibraryWindow {
@@ -185,7 +179,7 @@ impl DataLibraryWindow {
             edit_instrument: None,
             export_slot: PendingFileSlot::default(),
             pending_export: None,
-            events: crate::core::WidgetEventQueue::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -210,10 +204,9 @@ impl DataLibraryWindow {
         spectrum_manager: &mut SpectrumManager,
         run_manager: &mut RunManager,
         settings: &SharedSettings,
-    ) -> DataLibraryOutcome {
-        let mut outcome = DataLibraryOutcome::default();
+    ) {
         if !self.open {
-            return outcome;
+            return;
         }
 
         self.poll_export();
@@ -245,7 +238,6 @@ impl DataLibraryWindow {
                             spectrum_manager,
                             run_manager,
                             settings,
-                            &mut outcome,
                         );
                     });
                 });
@@ -258,13 +250,11 @@ impl DataLibraryWindow {
                             spectrum_manager,
                             run_manager,
                             settings,
-                            &mut outcome,
                         );
                     });
                     self.render_modals(ui.ctx(), io_manager, run_manager);
                 });
             });
-        outcome
     }
     pub fn render_tabs_table(
         &mut self,
@@ -340,15 +330,14 @@ impl DataLibraryWindow {
         spectrum_manager: &mut SpectrumManager,
         run_manager: &mut RunManager,
         settings: &SharedSettings,
-        outcome: &mut DataLibraryOutcome,
     ) {
         let quick = self.render_tabs_table(ui, io_manager);
         match quick {
             Some(QuickLoad::Spectrum(p)) => {
-                self.load_spectrums(io_manager, spectrum_manager, &[p], outcome);
+                self.load_spectrums(io_manager, spectrum_manager, &[p]);
             }
             Some(QuickLoad::Spectrogram(p)) => {
-                self.load_spectrograms(run_manager, settings, &[p], outcome);
+                self.load_spectrograms(run_manager, settings, &[p]);
             }
             Some(QuickLoad::Roi(p)) => self.load_rois_to_spectrum(spectrum_manager, &[p]),
             None => {}
@@ -828,7 +817,6 @@ impl DataLibraryWindow {
         spectrum_manager: &mut SpectrumManager,
         run_manager: &mut RunManager,
         settings: &SharedSettings,
-        outcome: &mut DataLibraryOutcome,
     ) {
         ui.horizontal(|ui| {
             let has_selection = match self.active_tab {
@@ -853,10 +841,10 @@ impl DataLibraryWindow {
 
                 match self.active_tab {
                     DataLibraryTab::Spectrum => {
-                        self.render_spectrum_actions(ui, io_manager, spectrum_manager, outcome);
+                        self.render_spectrum_actions(ui, io_manager, spectrum_manager);
                     }
                     DataLibraryTab::Spectrogram => {
-                        self.render_spectrogram_actions(ui, run_manager, settings, outcome);
+                        self.render_spectrogram_actions(ui, run_manager, settings);
                     }
                     DataLibraryTab::Roi => {
                         self.render_roi_actions(ui, spectrum_manager, run_manager);
@@ -876,14 +864,13 @@ impl DataLibraryWindow {
         ui: &mut egui::Ui,
         io_manager: &IoManager,
         spectrum_manager: &mut SpectrumManager,
-        outcome: &mut DataLibraryOutcome,
     ) {
         let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
             .clicked()
         {
-            self.load_spectrums(io_manager, spectrum_manager, &sel, outcome);
+            self.load_spectrums(io_manager, spectrum_manager, &sel);
         }
 
         ui.menu_button("Export", |ui| {
@@ -913,14 +900,13 @@ impl DataLibraryWindow {
         ui: &mut egui::Ui,
         run_manager: &mut RunManager,
         settings: &SharedSettings,
-        outcome: &mut DataLibraryOutcome,
     ) {
         let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
             .clicked()
         {
-            self.load_spectrograms(run_manager, settings, &sel, outcome);
+            self.load_spectrograms(run_manager, settings, &sel);
         }
 
         ui.menu_button("Export", |ui| {
@@ -1013,7 +999,6 @@ impl DataLibraryWindow {
         io_manager: &IoManager,
         spectrum_manager: &mut SpectrumManager,
         paths: &[PathBuf],
-        outcome: &mut DataLibraryOutcome,
     ) {
         for path in paths {
             if let Some(parsed) = io_manager.importer.parse_spectrum(path) {
@@ -1034,7 +1019,8 @@ impl DataLibraryWindow {
                 if let Err(e) = spectrum_manager.import_spectrum(bundle, opts) {
                     self.status_message = Some((format!("Failed to import spectrum: {e}"), true));
                 } else {
-                    outcome.loaded_spectrum = true;
+                    self.gui_events
+                        .push(crate::gui::GuiEvent::SwitchToSpectrumTab);
                 }
             } else {
                 self.status_message = Some((format!("Failed to parse {}", path.display()), true));
@@ -1046,7 +1032,6 @@ impl DataLibraryWindow {
         run_manager: &mut RunManager,
         settings: &SharedSettings,
         paths: &[PathBuf],
-        outcome: &mut DataLibraryOutcome,
     ) {
         for path in paths {
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
@@ -1072,7 +1057,8 @@ impl DataLibraryWindow {
                         self.status_message =
                             Some((format!("Failed to add spectrogram: {e}"), true));
                     } else {
-                        outcome.loaded_spectrogram = Some(name);
+                        self.gui_events
+                            .push(crate::gui::GuiEvent::SelectSpectrogram(name));
                     }
                 }
                 Err(e) => {
@@ -2156,12 +2142,10 @@ mod tests {
         let mut win = DataLibraryWindow::new();
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
-        let mut outcome = DataLibraryOutcome::default();
         win.load_spectrums(
             &app.io_manager,
             &mut app.spectrum_manager,
             std::slice::from_ref(&spec_path),
-            &mut outcome,
         );
         assert!(!app.spectrum_manager.spectrum_registry.is_empty());
 
@@ -2175,14 +2159,12 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut AppState| {
-                    let mut outcome = DataLibraryOutcome::default();
                     st.win.render_bottom_bar(
                         ui,
                         &st.app.io_manager,
                         &mut st.app.spectrum_manager,
                         &mut st.app.run_manager,
                         &st.app.settings,
-                        &mut outcome,
                     );
                     st.win
                         .render_modals(ui.ctx(), &mut st.app.io_manager, &st.app.run_manager);

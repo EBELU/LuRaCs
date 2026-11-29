@@ -14,7 +14,6 @@ pub struct SpectrumRoisTab {
     cps: bool,
     info_open: bool,
     info_selected_tag: String,
-    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for SpectrumRoisTab {
@@ -29,7 +28,6 @@ impl SpectrumRoisTab {
             cps: false,
             info_open: false,
             info_selected_tag: String::new(),
-            events: crate::core::WidgetEventQueue::new(),
         }
     }
 
