@@ -615,7 +615,7 @@ fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
             ImportOutcome::Instrument(inst) => {
                 if let InstrumentData::Unique(u) = inst
                     && let Err(e) = app
-                        .spectrum_manager
+                        .io_manager
                         .unique_instrument_library
                         .add_instrument(Instrument::Unique(u))
                 {

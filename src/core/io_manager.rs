@@ -35,6 +35,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::containers::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
+use crate::core::events::AppEvent;
+use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
+use crate::core::spectrum_manager::SpectrumManagerEvent;
 use crate::utils::{DbParseError, DbParser};
 use crate::utils::{InstrumentData, ParsedData, XmlParseError, XmlParser};
 use crate::utils::{LibraryZipError, unzip_library, zip_library};
@@ -898,6 +901,9 @@ pub struct IoManager {
     pub file_index: FileIndex,
     pub importer: Importer,
     pub exporter: Exporter,
+    pub unique_instrument_library: InstrumentLibrary,
+    pub generic_instrument_library: InstrumentLibrary,
+    unique_instrument_library_dir: PathBuf,
 }
 
 impl IoManager {
@@ -921,6 +927,87 @@ impl IoManager {
             file_index,
             importer: Importer::new(last_opened_dir.clone(), tabbed_spectrum_view),
             exporter: Exporter::new(last_opened_dir),
+            unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
+            generic_instrument_library: InstrumentLibrary::new(LibraryKind::Generic),
+            unique_instrument_library_dir: appdata.join("unique_instrument_library"),
+        }
+    }
+
+    /// React to file-index and spectrum instrument events.
+    pub fn handle_event(&mut self, event: &AppEvent) {
+        match event {
+            AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) => match which {
+                IndexKind::UniqueInstrument => {
+                    if let Some(p) = self
+                        .file_index
+                        .unique_instrument
+                        .get(path)
+                        .and_then(|f| f.as_xml())
+                    {
+                        let key = path.to_string_lossy().into_owned();
+                        drop(
+                            self.unique_instrument_library
+                                .set_instrument_from_parser(&key, p),
+                        );
+                    }
+                }
+                IndexKind::GenericInstrument => {
+                    if let Some(p) = self
+                        .file_index
+                        .generic_instrument
+                        .get(path)
+                        .and_then(|f| f.as_xml())
+                    {
+                        let key = path.to_string_lossy().into_owned();
+                        drop(
+                            self.generic_instrument_library
+                                .set_instrument_from_parser(&key, p),
+                        );
+                    }
+                }
+                IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
+            },
+            AppEvent::Spectrum(SpectrumManagerEvent::InstrumentDiscovered(instr)) => {
+                if self
+                    .unique_instrument_library
+                    .get_instrument_by_name(&instr.name)
+                    .is_some()
+                {
+                    return;
+                }
+                if let Err(e) = std::fs::create_dir_all(&self.unique_instrument_library_dir) {
+                    tracing::warn!("create unique_instrument_library_dir failed: {e}");
+                    return;
+                }
+                let file_path = self
+                    .unique_instrument_library_dir
+                    .join(&instr.name)
+                    .with_extension("xml");
+                let mut dummy = Spectrum::new(1, "Dummy");
+                dummy.instrument = Some(Arc::new((**instr).clone()));
+                if let Err(e) = crate::utils::N42Writer::new(
+                    &dummy,
+                    &file_path,
+                    crate::utils::WriteOptions {
+                        export_spectrum: false,
+                        export_rois: false,
+                        export_instrument: true,
+                        comment: None,
+                    },
+                )
+                .and_then(|w| w.write_out())
+                {
+                    tracing::warn!(instrument = %instr.name, "persist instrument failed: {e}");
+                    return;
+                }
+                if let Err(e) = self.unique_instrument_library.set_raw(
+                    file_path.to_string_lossy().into_owned(),
+                    Instrument::Unique((**instr).clone()),
+                ) {
+                    tracing::warn!(instrument = %instr.name, "register instrument failed: {e}");
+                }
+            }
+            _ => {}
         }
     }
 }

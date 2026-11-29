@@ -13,7 +13,7 @@ use rsplot::{Marker, Plot1D, YAxis, leastsq};
 use serde::{Deserialize, Serialize};
 
 use crate::containers::{CountField, dimensionless};
-use crate::core::SpectrumManager;
+use crate::core::{IoManager, SpectrumManager};
 use crate::utils::EfficiencySignature;
 use crate::utils::numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
 use crate::utils::numerics::calibration::u_intrinsic_efficiency;
@@ -682,7 +682,7 @@ impl EfficiencyWindow {
 
     fn assign_to_instruments(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        io_manager: &mut IoManager,
         include_all_of_model: bool,
     ) {
         if self.fit_params.len() != 4 {
@@ -703,18 +703,18 @@ impl EfficiencyWindow {
 
         let target_key = self.selected_instrument.clone();
         let mut count = 0usize;
-        if let Some(instr) = spectrum_manager
+        if let Some(instr) = io_manager
             .unique_instrument_library
             .get_instrument_by_name(&target_key)
         {
             let model = instr.model().to_string();
             let keys: Vec<String> = if include_all_of_model {
-                spectrum_manager
+                io_manager
                     .unique_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .unique_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
@@ -724,7 +724,7 @@ impl EfficiencyWindow {
                 vec![target_key]
             };
             for k in &keys {
-                if spectrum_manager
+                if io_manager
                     .unique_instrument_library
                     .set_efficiency(k, &params, &self.energies, &self.efficiencies)
                     .is_ok()
@@ -733,19 +733,19 @@ impl EfficiencyWindow {
                 }
             }
             if include_all_of_model {
-                let g_keys: Vec<String> = spectrum_manager
+                let g_keys: Vec<String> = io_manager
                     .generic_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .generic_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
                     })
                     .collect();
                 for k in &g_keys {
-                    if spectrum_manager
+                    if io_manager
                         .generic_instrument_library
                         .set_efficiency(k, &params, &self.energies, &self.efficiencies)
                         .is_ok()
@@ -754,18 +754,18 @@ impl EfficiencyWindow {
                     }
                 }
             }
-        } else if let Some(instr) = spectrum_manager
+        } else if let Some(instr) = io_manager
             .generic_instrument_library
             .get_instrument_by_name(&target_key)
         {
             let model = instr.model().to_string();
             let keys: Vec<String> = if include_all_of_model {
-                spectrum_manager
+                io_manager
                     .generic_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .generic_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
@@ -775,7 +775,7 @@ impl EfficiencyWindow {
                 vec![target_key]
             };
             for k in &keys {
-                if spectrum_manager
+                if io_manager
                     .generic_instrument_library
                     .set_efficiency(k, &params, &self.energies, &self.efficiencies)
                     .is_ok()
@@ -787,7 +787,12 @@ impl EfficiencyWindow {
         self.status_msg = format!("Assigned efficiency curve to {count} instrument(s).");
     }
 
-    pub fn render(&mut self, ui: &egui::Ui, spectrum_manager: &mut SpectrumManager) {
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
         if !self.open {
             return;
         }
@@ -805,24 +810,29 @@ impl EfficiencyWindow {
                     close_requested = true;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    self.render_contents(ui, spectrum_manager);
+                    self.render_contents(ui, spectrum_manager, io_manager);
                 });
             });
 
         self.open = !close_requested;
     }
 
-    pub fn render_contents(&mut self, ui: &mut egui::Ui, spectrum_manager: &mut SpectrumManager) {
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
         let peaks = self.collect_peaks(spectrum_manager);
         let nuclides = spectrum_manager.nuclide_library.sorted_nuclide_names(false);
         let spectra: Vec<String> = std::iter::once("None".to_string())
             .chain(spectrum_manager.spectrum_registry.keys().cloned())
             .collect();
-        let mut instruments = spectrum_manager
+        let mut instruments = io_manager
             .unique_instrument_library
             .get_instrument_names();
         instruments.extend(
-            spectrum_manager
+            io_manager
                 .generic_instrument_library
                 .get_instrument_names(),
         );
@@ -1106,10 +1116,10 @@ impl EfficiencyWindow {
             self.calculate(&peaks);
         }
         if do_assign_one {
-            self.assign_to_instruments(spectrum_manager, false);
+            self.assign_to_instruments(io_manager, false);
         }
         if do_assign_model {
-            self.assign_to_instruments(spectrum_manager, true);
+            self.assign_to_instruments(io_manager, true);
         }
     }
 }
@@ -1295,8 +1305,18 @@ mod tests {
             Path::new("resources/nuclide_data"),
         )
         .unwrap();
+        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = IoManager::new(
+            std::path::Path::new("."),
+            std::path::PathBuf::from("."),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
         let mut harness = Harness::builder().build_ui(|ui| {
-            win.render(ui, &mut sm);
+            win.render(ui, &sm, &mut io);
         });
         harness.run();
         drop(harness);
@@ -1308,10 +1328,21 @@ mod tests {
         struct State {
             win: EfficiencyWindow,
             sm: SpectrumManager,
+            io: IoManager,
         }
         let mut win = EfficiencyWindow::new_headless();
         win.open();
         let sm = make_spectrum_manager_with_peaks();
+        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let io = IoManager::new(
+            std::path::Path::new("."),
+            std::path::PathBuf::from("."),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1020.0, 640.0))
             .with_accessibility_check(false)
@@ -1319,9 +1350,9 @@ mod tests {
                 |ui, state: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    state.win.render_contents(ui, &mut state.sm);
+                    state.win.render_contents(ui, &state.sm, &mut state.io);
                 },
-                State { win, sm },
+                State { win, sm, io },
             );
         harness.run();
 

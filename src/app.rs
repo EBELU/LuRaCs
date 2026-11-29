@@ -860,11 +860,11 @@ impl LuRaCsApp {
         self.documentation_dialog.render(ui, &doc_dir);
         self.bibliography_dialog.render(ui, &bib_path);
         self.efficiency_window
-            .render(ui, &mut self.spectrum_manager);
+            .render(ui, &self.spectrum_manager, &mut self.io_manager);
         self.calibration_window
-            .render(ui, &mut self.spectrum_manager);
+            .render(ui, &mut self.spectrum_manager, &mut self.io_manager);
         self.resolution_window
-            .render(ui, &mut self.spectrum_manager);
+            .render(ui, &self.spectrum_manager, &mut self.io_manager);
         // DeconvolutionWindow needs `&mut self` (the app) while rendering, so
         // we briefly swap it out to avoid the double-borrow.
         let mut deconv = std::mem::take(&mut self.deconvolution_window);

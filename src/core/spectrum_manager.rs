@@ -35,13 +35,9 @@ use crate::containers::{Spectrum, SpectrumData};
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
 use crate::core::run_manager::RunManagerEvent;
-use crate::core::{
-    Instrument, InstrumentLibrary, InstrumentLibraryError, LibraryKind, NuclideLibrary,
-    NuclideLibraryError,
-};
+use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
 use crate::gui::{ColorRotator, ColorScheme};
 use crate::utils::{InstrumentData, N42Error, ParsedData};
-use crate::utils::{N42Writer, WriteOptions};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -90,6 +86,8 @@ pub enum SpectrumManagerEvent {
     ColorUpdated(String),
     /// Emitted when imported spectrum peaks should be registered as ROIs.
     PeaksImported(Vec<NewRoi>),
+    /// Emitted when an imported spectrum carries an instrument for IoManager to persist/register.
+    InstrumentDiscovered(Box<UniqueInstrument>),
 }
 
 // ---------------------------------------------------------------------------
@@ -177,8 +175,6 @@ pub struct SpectrumManager {
     pub color_rotation: ColorRotator,
     pub spectrum_registry: HashMap<String, Spectrum>,
     pub roi_manager: RoiManager,
-    pub unique_instrument_library: InstrumentLibrary,
-    pub generic_instrument_library: InstrumentLibrary,
     pub nuclide_library: NuclideLibrary,
     pub unique_instrument_library_dir: PathBuf,
     events: VecDeque<SpectrumManagerEvent>,
@@ -194,8 +190,6 @@ impl SpectrumManager {
             color_rotation: ColorRotator::new(color_scheme),
             spectrum_registry: HashMap::new(),
             roi_manager: RoiManager::new(),
-            unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
-            generic_instrument_library: InstrumentLibrary::new(LibraryKind::Generic),
             nuclide_library: NuclideLibrary::load_from_dir(nuclide_data_dir)?,
             unique_instrument_library_dir,
             events: VecDeque::new(),
@@ -291,18 +285,6 @@ impl SpectrumManager {
 
         let mut new_spect = Spectrum::new(channels, name.to_string());
         new_spect.connection = device.map(str::to_string);
-
-        // Attach a matching library instrument, if any.
-        if let Some(dev) = device {
-            let lookup = self
-                .unique_instrument_library
-                .get_instrument_by_name(dev)
-                .and_then(|i| i.as_unique())
-                .cloned();
-            if let Some(u) = lookup {
-                new_spect.instrument = Some(Arc::new(u));
-            }
-        }
 
         // Assign foreground and background colors.
         let (fg_clr, bkg_clr) = self.color_rotation.get_color_pair();
@@ -609,7 +591,8 @@ impl SpectrumManager {
         if let Some(instr) = bundle.instrument
             && (!opts.external_import || opts.load_instrument_on_import)
         {
-            self.attach_or_store_instrument(&bundle.name, instr)?;
+            self.set_spectrum_instrument(&bundle.name, instr.clone())?;
+            self.emit(SpectrumManagerEvent::InstrumentDiscovered(Box::new(instr)));
         }
 
         if let Some(spec) = self.spectrum_registry.get_mut(&bundle.name) {
@@ -637,68 +620,6 @@ impl SpectrumManager {
             return Ok(());
         };
         self.set_background_spectrum(spectrum_name, fg)
-    }
-
-    /// Internal helper: attach a parsed instrument to a spectrum, persisting
-    /// it to the library if it isn't known yet.
-    fn attach_or_store_instrument(
-        &mut self,
-        spectrum_name: &str,
-        instrument: UniqueInstrument,
-    ) -> Result<()> {
-        // One lookup: is this instrument already in the library?
-        if let Some(existing) = self
-            .unique_instrument_library
-            .get_instrument_by_name(&instrument.name)
-            .and_then(|i| i.as_unique())
-            .cloned()
-        {
-            // Known instrument — attach a copy of the stored version so future
-            // library updates propagate to this spectrum.
-            self.set_spectrum_instrument(spectrum_name, existing)?;
-            return Ok(());
-        }
-
-        // Unknown instrument — persist a stub XML file for it, register in the
-        // library, then attach the newly stored version.
-        std::fs::create_dir_all(&self.unique_instrument_library_dir)?;
-        let file_path = self
-            .unique_instrument_library_dir
-            .join(&instrument.name)
-            .with_extension("xml");
-
-        let mut dummy = Spectrum::new(1, "Dummy");
-        dummy.instrument = Some(Arc::new(instrument.clone()));
-        N42Writer::new(
-            &dummy,
-            &file_path,
-            WriteOptions {
-                export_spectrum: false,
-                export_rois: false,
-                export_instrument: true,
-                comment: None,
-            },
-        )?
-        .write_out()?;
-
-        // Reuse the *stored copy* (not the incoming `instrument`) so the
-        // spectrum and library point at consistent data if `set_raw` ever
-        // starts normalising fields (e.g. deduping names, filling defaults).
-        self.unique_instrument_library.set_raw(
-            file_path.to_string_lossy().into_owned(),
-            Instrument::Unique(instrument.clone()),
-        )?;
-
-        let stored = self
-            .unique_instrument_library
-            .get_instrument_by_name(&instrument.name)
-            .and_then(|i| i.as_unique())
-            .cloned()
-            .unwrap_or(instrument);
-
-        self.set_spectrum_instrument(spectrum_name, stored)?;
-        self.emit(SpectrumManagerEvent::NewInstrumentLoaded(file_path));
-        Ok(())
     }
 }
 

@@ -217,10 +217,10 @@ impl EventDispatcher {
         for ev in spectrum_mgr.roi_manager.drain_events() {
             collected.push(AppEvent::Roi(ev));
         }
-        for ev in spectrum_mgr.unique_instrument_library.drain_events() {
+        for ev in io_mgr.unique_instrument_library.drain_events() {
             collected.push(AppEvent::Instrument(ev));
         }
-        for ev in spectrum_mgr.generic_instrument_library.drain_events() {
+        for ev in io_mgr.generic_instrument_library.drain_events() {
             collected.push(AppEvent::Instrument(ev));
         }
         for ev in spectrum_mgr.nuclide_library.drain_events() {
@@ -298,45 +298,34 @@ impl EventDispatcher {
         for ev in &current_batch {
             tracing::trace!(target: "luracs::events", event = ?ev, "dispatching event");
 
-            // Route file-index instrument additions to instrument libraries
-            if let AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) = ev {
-                match which {
-                    IndexKind::UniqueInstrument => {
-                        if let Some(p) = io_mgr
-                            .file_index
-                            .unique_instrument
-                            .get(path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                spectrum_mgr
-                                    .unique_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::GenericInstrument => {
-                        if let Some(p) = io_mgr
-                            .file_index
-                            .generic_instrument
-                            .get(path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                spectrum_mgr
-                                    .generic_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
-                }
-            }
+            // IO manager handles file-index instrument additions and discovered instruments
+            io_mgr.handle_event(ev);
 
             // Spectrum manager ingests device / spectrum command events
             spectrum_mgr.handle_event(ev, load_calibration);
+
+            // Attach matching library instrument when a new device spectrum is created
+            if let AppEvent::Spectrum(SpectrumManagerEvent::SpectrumCreated(name)) = ev
+                && let Some(dev) = spectrum_mgr
+                    .get_spectrum(name)
+                    .filter(|s| s.instrument.is_none())
+                    .and_then(|s| s.connection.clone())
+                && let Some(u) = io_mgr
+                    .unique_instrument_library
+                    .get_instrument_by_name(&dev)
+                    .and_then(|i| i.as_unique())
+                    .cloned()
+            {
+                let coeffs = if load_calibration {
+                    u.calibration_coefficients.clone()
+                } else {
+                    None
+                };
+                drop(spectrum_mgr.set_spectrum_instrument(name, u));
+                if let Some(c) = coeffs {
+                    drop(spectrum_mgr.calibrate_spectrum(name, c));
+                }
+            }
 
             // ROI manager ingests ROI commands and spectrum lifecycle events
             spectrum_mgr.roi_manager.handle_event(

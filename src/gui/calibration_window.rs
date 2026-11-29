@@ -7,7 +7,7 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
 
 use crate::containers::CountField;
-use crate::core::SpectrumManager;
+use crate::core::{IoManager, SpectrumManager};
 use crate::utils::numerics::calibration::calibrate_x_axis;
 
 #[derive(Debug, Clone)]
@@ -198,7 +198,11 @@ impl CalibrationWindow {
         }
     }
 
-    fn assign_to_instrument(&mut self, spectrum_manager: &mut SpectrumManager) {
+    fn assign_to_instrument(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
             self.status_msg = "No calibration coefficients to assign.".into();
@@ -216,7 +220,7 @@ impl CalibrationWindow {
             return;
         };
         let instr_name = instr.name.clone();
-        match spectrum_manager.unique_instrument_library.set_calibration(
+        match io_manager.unique_instrument_library.set_calibration(
             &instr_name,
             self.poly_degree as u32,
             &coeffs,
@@ -232,7 +236,12 @@ impl CalibrationWindow {
         }
     }
 
-    pub fn render(&mut self, ui: &egui::Ui, spectrum_manager: &mut SpectrumManager) {
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &mut SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
         if !self.open {
             return;
         }
@@ -410,7 +419,7 @@ impl CalibrationWindow {
             self.assign_to_spectrum(spectrum_manager);
         }
         if do_assign_instr {
-            self.assign_to_instrument(spectrum_manager);
+            self.assign_to_instrument(spectrum_manager, io_manager);
         }
         self.open = !close_requested;
     }
@@ -476,10 +485,20 @@ mod tests {
         )
         .unwrap();
 
+        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = IoManager::new(
+            &dir,
+            dir.clone(),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
         let mut u = UniqueInstrument::from_template("CalDet", &GenericInstrument::default());
         u.name = "CalDet".to_string();
         u.calibration_coefficients = Some(vec![2.0, 0.0]);
-        sm.unique_instrument_library
+        io.unique_instrument_library
             .add_instrument(crate::core::Instrument::Unique(u.clone()))
             .unwrap();
         sm.spectrum_registry
@@ -493,10 +512,10 @@ mod tests {
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, sm): &mut (CalibrationWindow, SpectrumManager)| {
-                    w.render(ui, sm);
+                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
+                    w.render(ui, sm, io);
                 },
-                (win, sm),
+                (win, sm, io),
             );
 
         // Closed by default

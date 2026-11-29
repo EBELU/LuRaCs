@@ -237,7 +237,7 @@ impl DataLibraryWindow {
     // -----------------------------------------------------------------------
 
     fn render_content(&mut self, app: &mut LuRaCsApp, ui: &mut egui::Ui) {
-        let quick = self.render_tabs_table(&app.io_manager.file_index, &app.spectrum_manager, ui);
+        let quick = self.render_tabs_table(&app.io_manager, ui);
         match quick {
             Some(QuickLoad::Spectrum(p)) => self.load_spectrums(app, &[p]),
             Some(QuickLoad::Spectrogram(p)) => self.load_spectrograms(app, &[p]),
@@ -248,10 +248,10 @@ impl DataLibraryWindow {
 
     pub fn render_tabs_table(
         &mut self,
-        file_index: &FileIndex,
-        spectrum_manager: &SpectrumManager,
+        io_manager: &crate::core::IoManager,
         ui: &mut egui::Ui,
     ) -> Option<QuickLoad> {
+        let file_index = &io_manager.file_index;
         ui.horizontal(|ui| {
             ui.selectable_value(
                 &mut self.active_tab,
@@ -297,11 +297,11 @@ impl DataLibraryWindow {
                 .map(QuickLoad::Spectrogram),
             DataLibraryTab::Roi => self.render_roi_tab(file_index, ui).map(QuickLoad::Roi),
             DataLibraryTab::UniqueInstruments => {
-                self.render_unique_instruments_tab(spectrum_manager, ui);
+                self.render_unique_instruments_tab(io_manager, ui);
                 None
             }
             DataLibraryTab::GenericInstruments => {
-                self.render_generic_instruments_tab(spectrum_manager, ui);
+                self.render_generic_instruments_tab(io_manager, ui);
                 None
             }
         }
@@ -621,10 +621,10 @@ impl DataLibraryWindow {
 
     fn render_unique_instruments_tab(
         &mut self,
-        spectrum_manager: &SpectrumManager,
+        io_manager: &crate::core::IoManager,
         ui: &mut egui::Ui,
     ) {
-        let mut keys: Vec<String> = spectrum_manager
+        let mut keys: Vec<String> = io_manager
             .unique_instrument_library
             .iter()
             .map(|(k, _)| k.clone())
@@ -663,7 +663,7 @@ impl DataLibraryWindow {
 
                         // Rows
                         for key in &keys {
-                            let inst = spectrum_manager
+                            let inst = io_manager
                                 .unique_instrument_library
                                 .get(key)
                                 .and_then(|i| i.as_unique());
@@ -717,10 +717,10 @@ impl DataLibraryWindow {
 
     fn render_generic_instruments_tab(
         &mut self,
-        spectrum_manager: &SpectrumManager,
+        io_manager: &crate::core::IoManager,
         ui: &mut egui::Ui,
     ) {
-        let mut keys: Vec<String> = spectrum_manager
+        let mut keys: Vec<String> = io_manager
             .generic_instrument_library
             .iter()
             .map(|(k, _)| k.clone())
@@ -757,7 +757,7 @@ impl DataLibraryWindow {
 
                         // Rows
                         for key in &keys {
-                            let inst = spectrum_manager
+                            let inst = io_manager
                                 .generic_instrument_library
                                 .get(key)
                                 .and_then(|i| i.as_generic());
@@ -1183,7 +1183,7 @@ impl DataLibraryWindow {
             PendingDelete::Instruments { kind, keys } => match kind {
                 DataLibraryTab::UniqueInstruments => {
                     for key in &keys {
-                        app.spectrum_manager
+                        app.io_manager
                             .unique_instrument_library
                             .remove_instrument(key);
                         let p = Path::new(key);
@@ -1196,7 +1196,7 @@ impl DataLibraryWindow {
                 }
                 DataLibraryTab::GenericInstruments => {
                     for key in &keys {
-                        app.spectrum_manager
+                        app.io_manager
                             .generic_instrument_library
                             .remove_instrument(key);
                         let p = Path::new(key);
@@ -1304,7 +1304,7 @@ impl DataLibraryWindow {
     fn start_edit_instrument(&mut self, app: &LuRaCsApp, is_unique: bool, key: &str) {
         if is_unique {
             if let Some(inst) = app
-                .spectrum_manager
+                .io_manager
                 .unique_instrument_library
                 .get(key)
                 .and_then(|i| i.as_unique())
@@ -1321,7 +1321,7 @@ impl DataLibraryWindow {
                 });
             }
         } else if let Some(inst) = app
-            .spectrum_manager
+            .io_manager
             .generic_instrument_library
             .get(key)
             .and_then(|i| i.as_generic())
@@ -1572,7 +1572,7 @@ impl DataLibraryWindow {
                                             state.selected_generic_template = None;
                                         }
                                         for (key, inst) in
-                                            app.spectrum_manager.generic_instrument_library.iter()
+                                            app.io_manager.generic_instrument_library.iter()
                                         {
                                             let selected =
                                                 state.selected_generic_template.as_deref()
@@ -1618,7 +1618,7 @@ impl DataLibraryWindow {
                                         .selected_generic_template
                                         .as_ref()
                                         .and_then(|k| {
-                                            app.spectrum_manager.generic_instrument_library.get(k)
+                                            app.io_manager.generic_instrument_library.get(k)
                                         })
                                         .and_then(|i| i.as_generic().cloned())
                                         .unwrap_or_default();
@@ -1633,7 +1633,7 @@ impl DataLibraryWindow {
 
                                     if let Some(old_key) = &state.key {
                                         drop(
-                                            app.spectrum_manager
+                                            app.io_manager
                                                 .unique_instrument_library
                                                 .rename_instrument(
                                                     old_key,
@@ -1648,7 +1648,7 @@ impl DataLibraryWindow {
                                         );
                                     } else {
                                         drop(
-                                            app.spectrum_manager
+                                            app.io_manager
                                                 .unique_instrument_library
                                                 .add_instrument(Instrument::Unique(u.clone())),
                                         );
@@ -1672,7 +1672,7 @@ impl DataLibraryWindow {
                                 };
                                 if let Some(old_key) = &state.key {
                                     if let Some(orig) = app
-                                        .spectrum_manager
+                                        .io_manager
                                         .generic_instrument_library
                                         .get(old_key)
                                         .and_then(|i| i.as_generic())
@@ -1683,7 +1683,7 @@ impl DataLibraryWindow {
                                         g.remark.clone_from(&state.remark);
                                     }
                                     drop(
-                                        app.spectrum_manager
+                                        app.io_manager
                                             .generic_instrument_library
                                             .rename_instrument(
                                                 old_key,
@@ -1698,7 +1698,7 @@ impl DataLibraryWindow {
                                     );
                                 } else {
                                     drop(
-                                        app.spectrum_manager
+                                        app.io_manager
                                             .generic_instrument_library
                                             .add_instrument(Instrument::Generic(g.clone())),
                                     );
@@ -2079,20 +2079,31 @@ mod tests {
             manufacturer: "MfrY".into(),
             ..Default::default()
         };
-        sm.generic_instrument_library
+        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = crate::core::IoManager::new(
+            &dir,
+            dir.clone(),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
+        io.file_index = file_index;
+        io.generic_instrument_library
             .set_raw("GenX", Instrument::Generic(tmpl.clone()))
             .unwrap();
-        sm.unique_instrument_library
+        io.unique_instrument_library
             .set_raw(
                 "MyDet",
                 Instrument::Unique(UniqueInstrument::from_template("MyDet", &tmpl)),
             )
             .unwrap();
+        drop(sm);
 
         struct State {
             win: DataLibraryWindow,
-            file_index: FileIndex,
-            sm: SpectrumManager,
+            io: crate::core::IoManager,
             quick: Option<QuickLoad>,
         }
         let mut win = DataLibraryWindow::new();
@@ -2105,15 +2116,14 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let q = st.win.render_tabs_table(&st.file_index, &st.sm, ui);
+                    let q = st.win.render_tabs_table(&st.io, ui);
                     if q.is_some() {
                         st.quick = q;
                     }
                 },
                 State {
                     win,
-                    file_index,
-                    sm,
+                    io,
                     quick: None,
                 },
             );

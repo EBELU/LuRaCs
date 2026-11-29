@@ -223,13 +223,13 @@ impl DeconvolutionWindow {
 
     fn refresh_lists(&mut self, app: &LuRaCsApp) {
         let mut instruments: Vec<(String, String)> = app
-            .spectrum_manager
+            .io_manager
             .generic_instrument_library
             .iter()
             .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string()))
             .collect();
         instruments.extend(
-            app.spectrum_manager
+            app.io_manager
                 .unique_instrument_library
                 .iter()
                 .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string())),
@@ -420,7 +420,7 @@ impl DeconvolutionWindow {
         // Try the unique library first, fall back to the generic one.
         let k = {
             let from_unique = app
-                .spectrum_manager
+                .io_manager
                 .unique_instrument_library
                 .get(&instrument_key)
                 .and_then(|inst| inst.as_unique())
@@ -428,7 +428,7 @@ impl DeconvolutionWindow {
                 .and_then(|p| p.first().copied());
 
             from_unique.or_else(|| {
-                app.spectrum_manager
+                app.io_manager
                     .generic_instrument_library
                     .get(&instrument_key)
                     .and_then(|inst| inst.as_generic())

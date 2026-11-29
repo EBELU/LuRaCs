@@ -9,7 +9,7 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis, leastsq};
 
 use crate::containers::CountField;
-use crate::core::SpectrumManager;
+use crate::core::{IoManager, SpectrumManager};
 use crate::utils::ResolutionSignature;
 use crate::utils::numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
 
@@ -246,7 +246,7 @@ impl ResolutionWindow {
 
     fn assign_to_instruments(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        io_manager: &mut IoManager,
         include_all_of_model: bool,
     ) {
         if self.params.is_empty() {
@@ -256,18 +256,18 @@ impl ResolutionWindow {
         let target_key = self.selected_instrument.clone();
         let mut count = 0usize;
 
-        if let Some(instr) = spectrum_manager
+        if let Some(instr) = io_manager
             .unique_instrument_library
             .get_instrument_by_name(&target_key)
         {
             let model = instr.model().to_string();
             let keys: Vec<String> = if include_all_of_model {
-                spectrum_manager
+                io_manager
                     .unique_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .unique_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
@@ -277,7 +277,7 @@ impl ResolutionWindow {
                 vec![target_key]
             };
             for k in &keys {
-                if spectrum_manager
+                if io_manager
                     .unique_instrument_library
                     .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
                     .is_ok()
@@ -286,19 +286,19 @@ impl ResolutionWindow {
                 }
             }
             if include_all_of_model {
-                let g_keys: Vec<String> = spectrum_manager
+                let g_keys: Vec<String> = io_manager
                     .generic_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .generic_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
                     })
                     .collect();
                 for k in &g_keys {
-                    if spectrum_manager
+                    if io_manager
                         .generic_instrument_library
                         .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
                         .is_ok()
@@ -307,18 +307,18 @@ impl ResolutionWindow {
                     }
                 }
             }
-        } else if let Some(instr) = spectrum_manager
+        } else if let Some(instr) = io_manager
             .generic_instrument_library
             .get_instrument_by_name(&target_key)
         {
             let model = instr.model().to_string();
             let keys: Vec<String> = if include_all_of_model {
-                spectrum_manager
+                io_manager
                     .generic_instrument_library
                     .get_instrument_names()
                     .into_iter()
                     .filter(|k| {
-                        spectrum_manager
+                        io_manager
                             .generic_instrument_library
                             .get_instrument_by_name(k)
                             .is_some_and(|i| i.model() == model)
@@ -328,7 +328,7 @@ impl ResolutionWindow {
                 vec![target_key]
             };
             for k in &keys {
-                if spectrum_manager
+                if io_manager
                     .generic_instrument_library
                     .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
                     .is_ok()
@@ -340,17 +340,22 @@ impl ResolutionWindow {
         self.status_msg = format!("Assigned resolution curve to {count} instrument(s).");
     }
 
-    pub fn render(&mut self, ui: &egui::Ui, spectrum_manager: &mut SpectrumManager) {
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
         if !self.open {
             return;
         }
 
         let peaks = Self::collect_peaks(spectrum_manager);
-        let mut instruments = spectrum_manager
+        let mut instruments = io_manager
             .unique_instrument_library
             .get_instrument_names();
         instruments.extend(
-            spectrum_manager
+            io_manager
                 .generic_instrument_library
                 .get_instrument_names(),
         );
@@ -492,10 +497,10 @@ impl ResolutionWindow {
             self.calculate(&peaks);
         }
         if do_assign_one {
-            self.assign_to_instruments(spectrum_manager, false);
+            self.assign_to_instruments(io_manager, false);
         }
         if do_assign_model {
-            self.assign_to_instruments(spectrum_manager, true);
+            self.assign_to_instruments(io_manager, true);
         }
         self.open = !close_requested;
     }
@@ -591,27 +596,37 @@ mod tests {
         let tag = sm.roi_manager.add_roi(roi);
         sm.roi_manager
             .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = IoManager::new(
+            &dir,
+            dir.clone(),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
         let g = GenericInstrument {
             model: "ResGeneric".into(),
             ..GenericInstrument::default()
         };
-        sm.generic_instrument_library
+        io.generic_instrument_library
             .add_instrument(crate::core::Instrument::Generic(g.clone()))
             .unwrap();
         let u = UniqueInstrument::from_template("ResUnique", &g);
-        sm.unique_instrument_library
+        io.unique_instrument_library
             .add_instrument(crate::core::Instrument::Unique(u))
             .unwrap();
 
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, sm): &mut (ResolutionWindow, SpectrumManager)| {
+                |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, sm);
+                    w.render(ui, sm, io);
                 },
-                (ResolutionWindow::new_headless(), sm),
+                (ResolutionWindow::new_headless(), sm, io),
             );
 
         harness.run();
