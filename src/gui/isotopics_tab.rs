@@ -686,8 +686,7 @@ impl IsotopicsTab {
 
                 for (left, _centre, right) in &result.peaks {
                     let (le_e, re_e) = (x_axis[*left], x_axis[*right]);
-                    let mut nr = NewRoi::new(le_e, re_e);
-                    nr.merge = false;
+                    let nr = NewRoi::new(le_e, re_e);
                     spectrum_manager.roi_manager.add_roi(nr);
                 }
             }
