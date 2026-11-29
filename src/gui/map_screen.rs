@@ -203,7 +203,57 @@ impl MapTrack {
         Ok(track)
     }
 
+    fn parse_rctrk_json(content: &str) -> Result<Self, String> {
+        let root: Value =
+            serde_json::from_str(content).map_err(|e| format!("Invalid .rctrk JSON: {e}"))?;
+        let markers = root
+            .get("markers")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "No valid track points found in .rctrk file".to_string())?;
+
+        let mut points: Vec<(f64, f64, f64, f64, f64)> = Vec::with_capacity(markers.len());
+        for m in markers {
+            let (Some(lat), Some(lon)) = (
+                m.get("lat").and_then(Value::as_f64),
+                m.get("lon").and_then(Value::as_f64),
+            ) else {
+                continue;
+            };
+            if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
+                continue;
+            }
+            let dr = m.get("doseRate").and_then(Value::as_f64).unwrap_or(f64::NAN);
+            let cps = m
+                .get("countRate")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NAN);
+            if dr < 0.0 || cps < 0.0 {
+                continue;
+            }
+            let ts = m.get("date").and_then(Value::as_f64).unwrap_or(0.0);
+            points.push((ts, lon, lat, cps, dr));
+        }
+
+        if points.is_empty() {
+            return Err("No valid track points found in .rctrk file".into());
+        }
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut track = Self::default();
+        for (ts, lon, lat, cps, dr) in points {
+            track.timestamps.push(ts);
+            track.longitudes.push(Some(lon));
+            track.latitudes.push(Some(lat));
+            track.count_rate.push(cps);
+            track.dose_rate.push(dr);
+        }
+        Ok(track)
+    }
+
     fn parse_rctrk(content: &str) -> Result<Self, String> {
+        if content.trim_start().starts_with('{') {
+            return Self::parse_rctrk_json(content);
+        }
         #[derive(Clone, Copy)]
         struct RctrkLayout {
             ts: usize,
@@ -1211,6 +1261,15 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
         assert!((parsed_tsv.dose_rate[0] - 4.03).abs() < 1e-6);
         assert!((parsed_tsv.count_rate[0] - 2.17).abs() < 1e-6);
         assert!((parsed_tsv.timestamps[0] - 1_764_885_426.193).abs() < 0.01);
+
+        // Radiacode JSON .rctrk fixture (tests/data/simple_track.rctrk)
+        let fixture =
+            MapTrack::import_from_file(Path::new("tests/data/simple_track.rctrk")).unwrap();
+        assert_eq!(fixture.timestamps.len(), 7);
+        assert_eq!(fixture.timestamps[0], 1_754_311_653.0);
+        assert_eq!(fixture.timestamps[6], 1_754_311_773.0);
+        assert_eq!(fixture.latitudes[0], Some(55.780528));
+        assert_eq!(fixture.longitudes[0], Some(13.014642));
     }
 
     #[test]
