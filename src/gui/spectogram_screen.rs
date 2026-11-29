@@ -89,8 +89,29 @@ pub enum SpectrogramScreenEvent {
     RequestShowDataStore {
         tab: usize,
     },
+    RequestAddRoi {
+        e_region: (f64, f64),
+        alias: Option<String>,
+    },
     RequestClearRois,
     RequestImportRois,
+}
+
+#[derive(Debug, Clone)]
+pub struct AddRoiDialogState {
+    pub low: String,
+    pub high: String,
+    pub alias: String,
+}
+
+impl Default for AddRoiDialogState {
+    fn default() -> Self {
+        Self {
+            low: "600".to_string(),
+            high: "720".to_string(),
+            alias: String::new(),
+        }
+    }
 }
 
 // ===========================================================================
@@ -146,6 +167,8 @@ pub struct SpectrogramScreen {
     // Dialogs
     pub start_dialog: Option<StartDialogState>,
     pub export_dialog: Option<ExportDialogState>,
+    pub add_roi_dialog: Option<AddRoiDialogState>,
+    roi_drag_start_ch: Option<f64>,
 
     // Modals
     pub pending_clear_rois_confirm: bool,
@@ -199,6 +222,8 @@ impl SpectrogramScreen {
             selector_range: (1.0, 9.0),
             start_dialog: None,
             export_dialog: None,
+            add_roi_dialog: None,
+            roi_drag_start_ch: None,
             pending_clear_rois_confirm: false,
             pending_message: None,
             bar_plot,
@@ -316,6 +341,7 @@ impl SpectrogramScreen {
                         spectrogram_data,
                         theme_def,
                         settings,
+                        &mut events,
                         ui,
                     );
                 },
@@ -331,6 +357,7 @@ impl SpectrogramScreen {
         // ---- Modals ----
         self.render_start_dialog(&mut events, ui);
         self.render_export_dialog(&mut events, ui);
+        self.render_add_roi_dialog(&mut events, ui);
         self.render_confirm_clear_rois(spectrogram_manager, &mut events, ui);
 
         for ev in events {
@@ -433,6 +460,9 @@ impl SpectrogramScreen {
                 ui.checkbox(&mut self.keep_aspect, "Keep Aspect Ratio");
                 ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
                 ui.separator();
+                if ui.button("Add ROI").clicked() {
+                    self.add_roi_dialog = Some(AddRoiDialogState::default());
+                }
                 if ui.button("Load ROIs").clicked() {
                     events.push(SpectrogramScreenEvent::RequestShowDataStore { tab: 2 });
                 }
@@ -608,6 +638,7 @@ impl SpectrogramScreen {
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         _theme_def: &ThemeDefinition,
         _settings: &Settings,
+        events: &mut Vec<SpectrogramScreenEvent>,
         ui: &mut egui::Ui,
     ) {
         let Some(name) = &self.selected_spectrogram else {
@@ -825,7 +856,54 @@ impl SpectrogramScreen {
         if is_new_spec {
             self.last_zoom_spectrogram = Some(name.clone());
         }
-        plot.show(ui);
+        let plot_resp = plot.show(ui);
+        let transform = &plot_resp.transform;
+        let resp = &plot_resp.response;
+        let max_ch = (channels - 1) as f64;
+
+        if self.roi_drag_start_ch.is_none()
+            && resp.drag_started()
+            && ui.input(|i| i.modifiers.shift)
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let ch = transform.pixel_to_data(pos).0.clamp(0.0, max_ch);
+            self.roi_drag_start_ch = Some(ch);
+        }
+
+        if let Some(ch0) = self.roi_drag_start_ch {
+            let ch1 = resp
+                .interact_pointer_pos()
+                .map_or(ch0, |p| transform.pixel_to_data(p).0.clamp(0.0, max_ch));
+            let px0 = transform.data_to_pixel(ch0.min(ch1), 0.0).x;
+            let px1 = transform.data_to_pixel(ch0.max(ch1), 0.0).x;
+            let band = egui::Rect::from_min_max(
+                egui::pos2(px0, transform.area.top()),
+                egui::pos2(px1, transform.area.bottom()),
+            );
+            ui.painter().with_clip_rect(transform.area).rect_filled(
+                band,
+                0.0,
+                Color32::from_rgba_unmultiplied(255, 200, 0, 55),
+            );
+
+            if !resp.is_pointer_button_down_on() {
+                self.roi_drag_start_ch = None;
+                if let Some(x_axis) = &x_cal
+                    && !x_axis.is_empty()
+                {
+                    let i0 = (ch0.round() as usize).min(x_axis.len() - 1);
+                    let i1 = (ch1.round() as usize).min(x_axis.len() - 1);
+                    let e0 = x_axis[i0].min(x_axis[i1]);
+                    let e1 = x_axis[i0].max(x_axis[i1]);
+                    if (e1 - e0).abs() > 0.0 {
+                        events.push(SpectrogramScreenEvent::RequestAddRoi {
+                            e_region: (e0, e1),
+                            alias: None,
+                        });
+                    }
+                }
+            }
+        }
     }
     fn render_time_selector(
         &mut self,
@@ -1018,6 +1096,81 @@ impl SpectrogramScreen {
 
         if open {
             self.export_dialog = Some(dialog);
+        }
+    }
+    fn render_add_roi_dialog(&mut self, events: &mut Vec<SpectrogramScreenEvent>, ui: &egui::Ui) {
+        let Some(mut dialog) = self.add_roi_dialog.take() else {
+            return;
+        };
+
+        let mut open = true;
+        let mut accepted = false;
+        let mut cancel_requested = false;
+
+        egui::Window::new("Add Spectrogram ROI")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Grid::new("sg_add_roi_grid")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Low (keV):");
+                        ui.text_edit_singleline(&mut dialog.low);
+                        ui.end_row();
+
+                        ui.label("High (keV):");
+                        ui.text_edit_singleline(&mut dialog.high);
+                        ui.end_row();
+
+                        ui.label("Alias (optional):");
+                        ui.text_edit_singleline(&mut dialog.alias);
+                        ui.end_row();
+                    });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Add").clicked() {
+                        accepted = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel_requested = true;
+                    }
+                });
+            });
+
+        if cancel_requested {
+            open = false;
+        }
+
+        if accepted {
+            let low = dialog.low.trim().parse::<f64>();
+            let high = dialog.high.trim().parse::<f64>();
+            match (low, high) {
+                (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() > 0.0 => {
+                    let alias = {
+                        let t = dialog.alias.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    };
+                    events.push(SpectrogramScreenEvent::RequestAddRoi {
+                        e_region: (l.min(h), l.max(h)),
+                        alias,
+                    });
+                    open = false;
+                }
+                _ => {
+                    self.pending_message = Some("Enter valid distinct low/high energies (keV)".into());
+                }
+            }
+        }
+
+        if open {
+            self.add_roi_dialog = Some(dialog);
         }
     }
     fn render_confirm_clear_rois(

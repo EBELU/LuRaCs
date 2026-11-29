@@ -709,6 +709,15 @@ impl LuRaCsApp {
                 crate::gui::SpectrogramScreenEvent::RequestShowDataStore { tab } => {
                     self.data_library.open_tab(tab);
                 }
+                crate::gui::SpectrogramScreenEvent::RequestAddRoi { e_region, alias } => {
+                    self.run_manager.spectrogram_manager_mut().add_roi(
+                        crate::core::NewSpectrogramRoi {
+                            e_region,
+                            alias,
+                            emission: None,
+                        },
+                    );
+                }
                 crate::gui::SpectrogramScreenEvent::RequestClearRois => {
                     self.run_manager.spectrogram_manager_mut().clear_rois();
                 }
