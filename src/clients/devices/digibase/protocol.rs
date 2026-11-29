@@ -9,6 +9,8 @@ use crate::clients::link::{DeviceLink, LinkError};
 
 /// USB Vendor ID for ORTEC/AMETEK instruments.
 pub const VENDOR_ID: u16 = 0x0A2D;
+/// USB Product ID for standard digiBase.
+pub const PRODUCT_ID_STD: u16 = 0x0013;
 /// USB Product ID for digiBase-RH.
 pub const PRODUCT_ID_RH: u16 = 0x001F;
 /// Standard USB endpoints for digiBase (non-RH).

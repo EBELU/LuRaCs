@@ -20,24 +20,23 @@
 //!
 //! ## Not ported
 //!
-//! - USB device scanning: `rusb`-based `scan_all_usb` returns only vendor/
-//!   product IDs; product-name lookup requires opening each device.
 //! - `device.use_gps` toggle when connecting a serial GPS: skipped since
-//!   the `DeviceWrapper` trait doesn't yet have a per-device flag.
+//!   the `DeviceDriver` trait doesn't yet have a per-device flag.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter};
 use btleplug::platform::Manager as BleManager;
+use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
-    DeviceInfo, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
+    DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
     WrappedSpectrumPackage, WrappedStatusPackage, connect_device,
 };
 use crate::clients::{Gps, GpsData, GpsError};
@@ -189,19 +188,22 @@ pub enum RunManagerEvent {
 // Shared state (async + sync)
 // ---------------------------------------------------------------------------
 
+struct DeviceEntry {
+    info: DeviceInfo,
+    handle: DeviceHandle,
+    cps_buffer: BoundedDeque<f64>,
+    dr_buffer: BoundedDeque<f64>,
+}
+
 pub struct RunManagerShared {
     handle: tokio::runtime::Handle,
     device_event_tx: mpsc::UnboundedSender<DeviceEvent>,
     event_tx: mpsc::UnboundedSender<RunManagerEvent>,
 
-    /// Connected detector metadata by name.
-    devices: RwLock<HashMap<String, DeviceInfo>>,
-    /// Runner handles (owns the JoinHandles + command channels).
-    device_handles: Mutex<HashMap<String, DeviceHandle>>,
-
-    /// Rolling CPS / DR buffers per device name.
-    cps_buffers: Mutex<HashMap<String, BoundedDeque<f64>>>,
-    dr_buffers: Mutex<HashMap<String, BoundedDeque<f64>>>,
+    /// Connected detectors (metadata, runner handle, and rolling CPS/DR buffers).
+    devices: Mutex<HashMap<String, DeviceEntry>>,
+    /// Address keys currently in the middle of `connect_device` to prevent duplicate opens.
+    pending_adds: Mutex<HashSet<String>>,
 
     poll_config: Arc<RwLock<PollConfig>>,
     queue_len: usize,
@@ -248,10 +250,8 @@ impl RunManager {
             handle: runtime.handle().clone(),
             device_event_tx: device_tx,
             event_tx,
-            devices: RwLock::new(HashMap::new()),
-            device_handles: Mutex::new(HashMap::new()),
-            cps_buffers: Mutex::new(HashMap::new()),
-            dr_buffers: Mutex::new(HashMap::new()),
+            devices: Mutex::new(HashMap::new()),
+            pending_adds: Mutex::new(HashSet::new()),
             poll_config: Arc::new(RwLock::new(poll_config)),
             queue_len,
         });
@@ -275,17 +275,22 @@ impl RunManager {
         &self.shared.handle
     }
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
-        self.shared.devices.read().unwrap().get(name).cloned()
+        self.shared
+            .devices
+            .lock()
+            .unwrap()
+            .get(name)
+            .map(|e| e.info.clone())
     }
     pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
-        if let Some(handle) = self.shared.device_handles.lock().unwrap().get(name) {
-            drop(handle.try_send_command(cmd));
+        if let Some(entry) = self.shared.devices.lock().unwrap().get(name) {
+            drop(entry.handle.try_send_command(cmd));
         }
     }
     pub fn list_devices(&self) -> Vec<String> {
         self.shared
             .devices
-            .read()
+            .lock()
             .unwrap()
             .keys()
             .cloned()
@@ -401,12 +406,12 @@ impl RunManager {
     pub fn add_device(
         &self,
         address: DeviceAddress,
-        device_type: String,
+        kind: DeviceKind,
         conn_type: ConnectionType,
     ) -> tokio::task::JoinHandle<()> {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
-            add_device_async(shared, address, device_type, conn_type).await;
+            add_device_async(shared, address, kind, conn_type).await;
         })
     }
     /// Fire-and-forget device removal.
@@ -422,21 +427,21 @@ impl RunManager {
         }
     }
     pub fn reset_all_spectra(&self) {
-        let handles = self.shared.device_handles.lock().unwrap();
-        for handle in handles.values() {
-            drop(handle.try_send_command(DeviceCommand::ResetSpectrum));
+        let devices = self.shared.devices.lock().unwrap();
+        for entry in devices.values() {
+            drop(entry.handle.try_send_command(DeviceCommand::ResetSpectrum));
         }
     }
     pub fn start_acquisition_all(&self) {
-        let handles = self.shared.device_handles.lock().unwrap();
-        for handle in handles.values() {
-            drop(handle.try_send_command(DeviceCommand::StartAcquisition));
+        let devices = self.shared.devices.lock().unwrap();
+        for entry in devices.values() {
+            drop(entry.handle.try_send_command(DeviceCommand::StartAcquisition));
         }
     }
     pub fn stop_acquisition_all(&self) {
-        let handles = self.shared.device_handles.lock().unwrap();
-        for handle in handles.values() {
-            drop(handle.try_send_command(DeviceCommand::StopAcquisition));
+        let devices = self.shared.devices.lock().unwrap();
+        for entry in devices.values() {
+            drop(entry.handle.try_send_command(DeviceCommand::StopAcquisition));
         }
     }
     pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) -> Result<()> {
@@ -544,16 +549,11 @@ impl RunManager {
                             continue;
                         };
                         let dev_name = dev.name.as_deref().unwrap_or(&dev.address);
-                        let lower = dev_name.to_ascii_lowercase();
-                        let kind = if lower.contains("raysid") {
-                            "raysid"
-                        } else {
-                            "radiacode"
-                        };
+                        let kind = DeviceKind::from_name(dev_name);
                         add_device_async(
                             Arc::clone(&shared),
                             DeviceAddress::Other(dev.address.clone()),
-                            kind.to_string(),
+                            kind,
                             ConnectionType::Ble,
                         )
                         .await;
@@ -565,23 +565,15 @@ impl RunManager {
         Ok(())
     }
     pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
-        use rusb::{Context, UsbContext};
-        let Ok(ctx) = Context::new() else {
-            return Vec::new();
-        };
-        let Ok(devices) = ctx.devices() else {
+        let Ok(devices) = nusb::list_devices().wait() else {
             return Vec::new();
         };
         devices
-            .iter()
-            .filter_map(|d| {
-                let desc = d.device_descriptor().ok()?;
-                Some(UsbDeviceInfo {
-                    vendor_id: desc.vendor_id(),
-                    product_id: desc.product_id(),
-                    bus: d.bus_number(),
-                    address: d.address(),
-                })
+            .map(|d| UsbDeviceInfo {
+                vendor_id: d.vendor_id(),
+                product_id: d.product_id(),
+                bus: d.busnum(),
+                address: d.device_address(),
             })
             .collect()
     }
@@ -596,7 +588,7 @@ impl RunManager {
         let shared = Arc::clone(&self.shared);
         self._runtime.block_on(async move {
             let device_names: Vec<String> =
-                shared.devices.read().unwrap().keys().cloned().collect();
+                shared.devices.lock().unwrap().keys().cloned().collect();
             let mut tasks = Vec::new();
             for name in device_names {
                 let s = Arc::clone(&shared);
@@ -626,25 +618,15 @@ impl RunManager {
         match ev {
             DeviceEvent::CurrentUpdated { name, data } => {
                 // Update CPS/DR buffers
-                {
-                    let mut cps = self.shared.cps_buffers.lock().unwrap();
-                    let mut dr = self.shared.dr_buffers.lock().unwrap();
-                    if let Some(buf) = cps.get_mut(&name) {
-                        buf.push(data.cps);
-                    }
-                    if let Some(buf) = dr.get_mut(&name) {
-                        buf.push(data.dr);
-                    }
-                    drop(dr);
-                    drop(cps);
-                }
                 let (cps_vec, dr_vec) = {
-                    let cps = self.shared.cps_buffers.lock().unwrap();
-                    let dr = self.shared.dr_buffers.lock().unwrap();
-                    (
-                        cps.get(&name).map(|b| b.to_vec()).unwrap_or_default(),
-                        dr.get(&name).map(|b| b.to_vec()).unwrap_or_default(),
-                    )
+                    let mut devices = self.shared.devices.lock().unwrap();
+                    if let Some(entry) = devices.get_mut(&name) {
+                        entry.cps_buffer.push(data.cps);
+                        entry.dr_buffer.push(data.dr);
+                        (entry.cps_buffer.to_vec(), entry.dr_buffer.to_vec())
+                    } else {
+                        (Vec::new(), Vec::new())
+                    }
                 };
                 drop(
                     self.shared
@@ -708,6 +690,9 @@ impl RunManager {
             }
             DeviceEvent::Reconnected { name } => {
                 tracing::info!(device = %name, "device reconnected");
+            }
+            DeviceEvent::PollBehindSchedule { name, behind_secs } => {
+                tracing::warn!(device = %name, behind_secs, "poll loop behind schedule");
             }
             DeviceEvent::PollFailed {
                 name,
@@ -805,18 +790,30 @@ pub async fn scan_ble_peripherals(
 async fn add_device_async(
     shared: Arc<RunManagerShared>,
     address: DeviceAddress,
-    device_type: String,
+    kind: DeviceKind,
     conn_type: ConnectionType,
 ) {
-    let connected = match connect_device(address, &device_type, conn_type).await {
+    let addr_key = address.display_name();
+    {
+        let devices = shared.devices.lock().unwrap();
+        let mut pending = shared.pending_adds.lock().unwrap();
+        if devices.contains_key(&addr_key) || !pending.insert(addr_key.clone()) {
+            return;
+        }
+    }
+
+    let connect_res = connect_device(address, kind, conn_type).await;
+    shared.pending_adds.lock().unwrap().remove(&addr_key);
+
+    let connected = match connect_res {
         Ok(c) => c,
         Err(e) => {
             shared.emit(RunManagerEvent::DeviceStateUpdated {
-                name: device_type.clone(),
+                name: addr_key.clone(),
                 state: DeviceState::ConnectionFailed,
             });
             shared.emit(RunManagerEvent::DeviceError {
-                name: device_type,
+                name: addr_key,
                 error: e.to_string(),
             });
             return;
@@ -827,40 +824,39 @@ async fn add_device_async(
     let name = info.name.clone();
     let channels = info.channels;
 
-    if shared.devices.read().unwrap().contains_key(&name) {
+    let dup_link = {
+        let mut devices = shared.devices.lock().unwrap();
+        if devices.contains_key(&name) {
+            Some(connected.link)
+        } else {
+            shared.emit(RunManagerEvent::DeviceStateUpdated {
+                name: name.clone(),
+                state: DeviceState::Connecting,
+            });
+            shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
+
+            let handle = DeviceRunner::spawn(
+                connected.driver,
+                connected.link,
+                shared.device_event_tx.clone(),
+                Arc::clone(&shared.poll_config),
+            );
+
+            devices.insert(
+                name.clone(),
+                DeviceEntry {
+                    info,
+                    handle,
+                    cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
+                    dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
+                },
+            );
+            None
+        }
+    };
+    if let Some(link) = dup_link {
+        drop(link.close().await);
         return;
-    }
-
-    shared.emit(RunManagerEvent::DeviceStateUpdated {
-        name: name.clone(),
-        state: DeviceState::Connecting,
-    });
-    shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
-
-    let handle = DeviceRunner::spawn(
-        connected.driver,
-        connected.link,
-        shared.device_event_tx.clone(),
-        Arc::clone(&shared.poll_config),
-    );
-
-    // Register
-    shared.devices.write().unwrap().insert(name.clone(), info);
-    shared
-        .device_handles
-        .lock()
-        .unwrap()
-        .insert(name.clone(), handle);
-
-    // Buffers
-    {
-        shared
-            .cps_buffers
-            .lock()
-            .unwrap()
-            .insert(name.clone(), BoundedDeque::filled_nan(shared.queue_len));
-        let mut dr = shared.dr_buffers.lock().unwrap();
-        dr.insert(name.clone(), BoundedDeque::filled_nan(shared.queue_len));
     }
 
     shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
@@ -872,8 +868,8 @@ async fn add_device_async(
 }
 
 async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove_spectrum: bool) {
-    let removed = shared.devices.write().unwrap().remove(&name).is_some();
-    let handle = shared.device_handles.lock().unwrap().remove(&name);
+    let entry = shared.devices.lock().unwrap().remove(&name);
+    let removed = entry.is_some();
 
     if removed {
         shared.emit(RunManagerEvent::DeviceStateUpdated {
@@ -882,8 +878,8 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
         });
     }
 
-    if let Some(handle) = handle {
-        handle.stop().await;
+    if let Some(entry) = entry {
+        entry.handle.shutdown().await;
     }
 
     if removed {
@@ -983,10 +979,10 @@ mod tests {
         rm.set_gps(false);
         assert!(!rm.has_gps());
 
-        // Add & manage a DummyDevice via the internal runtime
+        // Add & manage a TestDriver via the internal runtime
         let jh = rm.add_device(
             DeviceAddress::Other("rm_dummy".into()),
-            "RunMgrDummy".into(),
+            DeviceKind::Custom("RunMgrDummy".into()),
             ConnectionType::Network,
         );
         rm.runtime_handle().block_on(jh).unwrap();
@@ -1051,12 +1047,12 @@ mod tests {
         // Unknown type and factory error
         let h1 = rm.add_device(
             DeviceAddress::Other("u1".into()),
-            "NoSuchRunMgrDevice".into(),
+            DeviceKind::Custom("NoSuchRunMgrDevice".into()),
             ConnectionType::Network,
         );
         let h2 = rm.add_device(
             DeviceAddress::Other("u2".into()),
-            "RunMgrFactoryErr".into(),
+            DeviceKind::Custom("RunMgrFactoryErr".into()),
             ConnectionType::Network,
         );
         rm.runtime_handle().block_on(async {

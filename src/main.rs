@@ -211,7 +211,7 @@ fn dispatch_cli_args(
     if cli.debug {
         run_manager.add_device(
             crate::clients::DeviceAddress::Other("None".into()),
-            "mock".to_string(),
+            crate::clients::DeviceKind::Mock,
             crate::clients::ConnectionType::Ble,
         );
         tracing::info!("--debug: mock device added");
@@ -234,7 +234,7 @@ fn dispatch_cli_args(
             let addr = crate::clients::DeviceAddress::from_network_str(ip);
             drop(run_manager.add_device(
                 addr,
-                "detective_x".to_string(),
+                crate::clients::DeviceKind::DetectiveX,
                 crate::clients::ConnectionType::Network,
             ));
             tracing::info!(ip, "--network: added Detective-X device");
@@ -287,10 +287,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "LuRaCs starting"
     );
 
-    // --- 2. Register the mock device (unconditional; `--debug` selects it) ---
-    crate::clients::register_mock_device();
-
-    // --- 3. Settings ---
+    // --- 2. Settings ---
     let shared_settings = load_settings(cli.headless)?;
 
     // --- 4. Managers ---

@@ -3,6 +3,7 @@
 //! Communicates with the Detective X REST API (`/remote/v1/...`) using `reqwest`.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -22,17 +23,29 @@ use crate::clients::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DETECTIVE_X_CHANNELS: usize = 1 << 14; // 16384 channels
 
-/// Lightweight `DeviceLink` adapter for `reqwest`-backed network devices supervised by `DeviceRunner`.
+/// `DeviceLink` adapter for `reqwest`-backed network devices supervised by `DeviceRunner`.
 pub struct HttpLink {
     name: String,
+    base_url: String,
+    client: reqwest::Client,
+    connected: AtomicBool,
     policy: ReconnectPolicy,
 }
 
 impl HttpLink {
     #[must_use]
     pub fn new(base_url: &str) -> Self {
+        drop(rustls::crypto::ring::default_provider().install_default());
+        let trimmed = base_url.trim_end_matches('/').to_string();
+        let client = reqwest::Client::builder()
+            .timeout(DEFAULT_TIMEOUT)
+            .build()
+            .unwrap_or_default();
         Self {
-            name: format!("NET:{base_url}"),
+            name: format!("NET:{trimmed}"),
+            base_url: trimmed,
+            client,
+            connected: AtomicBool::new(true),
             policy: ReconnectPolicy::never(),
         }
     }
@@ -45,7 +58,11 @@ impl DeviceLink for HttpLink {
     }
 
     fn status(&self) -> LinkStatus {
-        LinkStatus::Connected
+        if self.connected.load(Ordering::Relaxed) {
+            LinkStatus::Connected
+        } else {
+            LinkStatus::Disconnected
+        }
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {
@@ -53,18 +70,36 @@ impl DeviceLink for HttpLink {
     }
 
     async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
-        Ok(())
+        if self.connected.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err(LinkError::Disconnected("HTTP link closed".into()))
+        }
     }
 
     async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        Ok(Vec::new())
+        if self.connected.load(Ordering::Relaxed) {
+            Ok(Vec::new())
+        } else {
+            Err(LinkError::Disconnected("HTTP link closed".into()))
+        }
     }
 
     async fn reconnect(&self) -> Result<(), LinkError> {
+        self.client
+            .get(&self.base_url)
+            .send()
+            .await
+            .map_err(|e| {
+                self.connected.store(false, Ordering::Relaxed);
+                LinkError::Disconnected(format!("HTTP probe to {} failed: {e}", self.base_url))
+            })?;
+        self.connected.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     async fn close(&self) -> Result<(), LinkError> {
+        self.connected.store(false, Ordering::Relaxed);
         Ok(())
     }
 }

@@ -32,6 +32,11 @@ pub enum DeviceEvent {
     Reconnected {
         name: String,
     },
+    /// Emitted when the poll loop falls behind its configured `update_loop_delay`.
+    PollBehindSchedule {
+        name: String,
+        behind_secs: f64,
+    },
     /// The runner encountered an unrecoverable failure and stopped itself.
     PollFailed {
         name: String,

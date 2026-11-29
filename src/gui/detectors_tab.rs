@@ -247,7 +247,7 @@ mod tests {
             let rm = &harness.state().1;
             let jh = rm.add_device(
                 DeviceAddress::Other("det_1".into()),
-                "DetTabDummy".into(),
+                crate::clients::DeviceKind::Custom("DetTabDummy".into()),
                 ConnectionType::Network,
             );
             rm.runtime_handle().block_on(jh).unwrap();

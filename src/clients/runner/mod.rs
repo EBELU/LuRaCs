@@ -58,10 +58,22 @@ impl DeviceHandle {
         drop(self.command_tx.send(DeviceCommand::Stop).await);
     }
 
+    /// Request the runner to stop and wait for its task to exit (releasing the link).
+    pub async fn shutdown(self) {
+        drop(self.command_tx.send(DeviceCommand::Stop).await);
+        drop(self.join_handle.await);
+    }
+
     /// Abort the runner task immediately.
     pub fn abort(&self) {
         self.join_handle.abort();
     }
+}
+
+enum PollStep<T> {
+    Value(T),
+    Reconnected,
+    Fatal,
 }
 
 /// The background supervisor engine for a single detector.
@@ -157,6 +169,8 @@ impl DeviceRunner {
         let mut last_cfg = *self.config.read().unwrap();
 
         loop {
+            let iter_start = Instant::now();
+
             // 1. Process pending commands
             while let Ok(cmd) = self.command_rx.try_recv() {
                 if !self.handle_command(cmd, &name).await {
@@ -178,63 +192,45 @@ impl DeviceRunner {
                 ((cfg.spectrum_update_delay / loop_delay).ceil() as usize).max(1);
 
             // 3. Poll Real-Time measurements
-            match self.driver.read_realtime().await {
-                Ok(data) => {
-                    if !is_connected {
-                        is_connected = true;
-                        send_event(DeviceEvent::DeviceStateUpdated {
-                            name: name.clone(),
-                            state: DeviceState::Connected,
-                        });
-                    }
-                    send_event(DeviceEvent::CurrentUpdated {
-                        name: name.clone(),
-                        data,
-                    });
-                }
-                Err(e) => {
-                    is_connected = false;
-                    if !self.handle_error(e, &name).await {
-                        break;
-                    }
-                    is_connected = true;
-                    continue;
-                }
-            }
-
-            // 4. Poll Status
-            match self.driver.read_status().await {
-                Ok(data) => send_event(DeviceEvent::StatusUpdated {
+            match self
+                .poll_step(self.driver.read_realtime().await, &name, &mut is_connected)
+                .await
+            {
+                PollStep::Value(data) => send_event(DeviceEvent::CurrentUpdated {
                     name: name.clone(),
                     data,
                 }),
-                Err(e) => {
-                    is_connected = false;
-                    if !self.handle_error(e, &name).await {
-                        break;
-                    }
-                    is_connected = true;
-                    continue;
-                }
+                PollStep::Reconnected => continue,
+                PollStep::Fatal => break,
+            }
+
+            // 4. Poll Status
+            match self
+                .poll_step(self.driver.read_status().await, &name, &mut is_connected)
+                .await
+            {
+                PollStep::Value(data) => send_event(DeviceEvent::StatusUpdated {
+                    name: name.clone(),
+                    data,
+                }),
+                PollStep::Reconnected => continue,
+                PollStep::Fatal => break,
             }
 
             // 5. Poll Spectrum (at spectrum interval)
             loops_since_spectrum += 1;
             if loops_since_spectrum >= spectrum_interval {
                 loops_since_spectrum = 0;
-                match self.driver.read_spectrum().await {
-                    Ok(data) => send_event(DeviceEvent::SpectrumUpdated {
+                match self
+                    .poll_step(self.driver.read_spectrum().await, &name, &mut is_connected)
+                    .await
+                {
+                    PollStep::Value(data) => send_event(DeviceEvent::SpectrumUpdated {
                         name: name.clone(),
                         data,
                     }),
-                    Err(e) => {
-                        is_connected = false;
-                        if !self.handle_error(e, &name).await {
-                            break;
-                        }
-                        is_connected = true;
-                        continue;
-                    }
+                    PollStep::Reconnected => continue,
+                    PollStep::Fatal => break,
                 }
             }
 
@@ -246,16 +242,53 @@ impl DeviceRunner {
                 });
             }
 
-            // 7. Sleep for loop delay
-            let delay = Duration::from_secs_f64(loop_delay);
-            tokio::select! {
-                _ = tokio::time::sleep(delay) => {},
-                cmd = self.command_rx.recv() => {
-                    if let Some(cmd) = cmd
-                        && !self.handle_command(cmd, &name).await
-                    {
-                        return;
+            // 7. Sleep for remaining loop delay (or report overrun)
+            let target = Duration::from_secs_f64(loop_delay);
+            let elapsed = iter_start.elapsed();
+            if let Some(remaining) = target.checked_sub(elapsed) {
+                tokio::select! {
+                    _ = tokio::time::sleep(remaining) => {},
+                    cmd = self.command_rx.recv() => {
+                        if let Some(cmd) = cmd
+                            && !self.handle_command(cmd, &name).await
+                        {
+                            return;
+                        }
                     }
+                }
+            } else {
+                send_event(DeviceEvent::PollBehindSchedule {
+                    name: name.clone(),
+                    behind_secs: (elapsed - target).as_secs_f64(),
+                });
+            }
+        }
+    }
+
+    async fn poll_step<T>(
+        &self,
+        result: Result<T, DeviceError>,
+        name: &str,
+        is_connected: &mut bool,
+    ) -> PollStep<T> {
+        match result {
+            Ok(val) => {
+                if !*is_connected {
+                    *is_connected = true;
+                    drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                        name: name.to_string(),
+                        state: DeviceState::Connected,
+                    }));
+                }
+                PollStep::Value(val)
+            }
+            Err(e) => {
+                *is_connected = false;
+                if self.handle_error(e, name).await {
+                    *is_connected = true;
+                    PollStep::Reconnected
+                } else {
+                    PollStep::Fatal
                 }
             }
         }

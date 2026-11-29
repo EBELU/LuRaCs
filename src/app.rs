@@ -889,9 +889,9 @@ impl LuRaCsApp {
                     return;
                 };
 
-                let driver_name = match resolved {
-                    BleDeviceKind::Radiacode => "Radiacode",
-                    BleDeviceKind::Raysid => "Raysid",
+                let kind = match resolved {
+                    BleDeviceKind::Radiacode => crate::clients::DeviceKind::Radiacode,
+                    BleDeviceKind::Raysid => crate::clients::DeviceKind::Raysid,
                     BleDeviceKind::Auto => return,
                 };
 
@@ -902,7 +902,7 @@ impl LuRaCsApp {
 
                 drop(self.run_manager.add_device(
                     DeviceAddress::Ble { name },
-                    driver_name.into(),
+                    kind,
                     ConnectionType::Ble,
                 ));
             }
@@ -925,10 +925,12 @@ impl LuRaCsApp {
                     return;
                 };
 
-                let driver_name = match resolved {
-                    UsbDeviceKind::Radiacode => "Radiacode",
-                    UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => "digiBase",
-                    UsbDeviceKind::DigiDart => "digiDART",
+                let kind = match resolved {
+                    UsbDeviceKind::Radiacode => crate::clients::DeviceKind::Radiacode,
+                    UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => {
+                        crate::clients::DeviceKind::DigiBase
+                    }
+                    UsbDeviceKind::DigiDart => crate::clients::DeviceKind::DigiDart,
                     UsbDeviceKind::Auto => return,
                 };
 
@@ -938,7 +940,7 @@ impl LuRaCsApp {
                         product_id,
                         serial,
                     },
-                    driver_name.into(),
+                    kind,
                     ConnectionType::Usb,
                 ));
             }
@@ -952,17 +954,19 @@ impl LuRaCsApp {
                     s.session.last_network_ip = address.clone();
                 }
 
-                let driver_name = match kind {
-                    NetworkDeviceKind::DetectiveX => "detective_x",
-                    NetworkDeviceKind::Identifinder400 => "identifinder_400",
+                let kind = match kind {
+                    NetworkDeviceKind::DetectiveX => crate::clients::DeviceKind::DetectiveX,
+                    NetworkDeviceKind::Identifinder400 => {
+                        crate::clients::DeviceKind::Identifinder400
+                    }
                 };
                 if use_gps {
-                    tracing::info!(%address, "Network GPS requested for {driver_name}");
+                    tracing::info!(%address, "Network GPS requested for {kind}");
                 }
 
                 drop(self.run_manager.add_device(
                     DeviceAddress::from_network_str(&address),
-                    driver_name.into(),
+                    kind,
                     ConnectionType::Network,
                 ));
             }

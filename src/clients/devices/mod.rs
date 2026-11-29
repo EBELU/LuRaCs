@@ -8,12 +8,66 @@ pub mod radiacode;
 pub mod raysid;
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::clients::device_wrapper_base::{ConnectionType, DeviceAddress};
 use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::{BleLink, DeviceLink, MockLink, UsbLink};
+use crate::clients::link::{DeviceLink, MockLink};
 use crate::clients::mock_client::MockDevice;
+
+/// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceKind {
+    DetectiveX,
+    Identifinder400,
+    Raysid,
+    Radiacode,
+    DigiBase,
+    DigiDart,
+    Mock,
+    Custom(String),
+}
+
+impl DeviceKind {
+    /// Parse a CLI or BLE-advertised device name into a `DeviceKind`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        let lower = name.to_ascii_lowercase();
+        if lower == "mock" {
+            Self::Mock
+        } else if lower.contains("detective") {
+            Self::DetectiveX
+        } else if lower.contains("identifinder") || lower.contains("r400") {
+            Self::Identifinder400
+        } else if lower.contains("raysid") {
+            Self::Raysid
+        } else if lower.contains("radiacode") {
+            Self::Radiacode
+        } else if lower.contains("digibase") {
+            Self::DigiBase
+        } else if lower.contains("digidart") {
+            Self::DigiDart
+        } else {
+            Self::Custom(name.to_string())
+        }
+    }
+}
+
+impl fmt::Display for DeviceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DetectiveX => f.write_str("detective_x"),
+            Self::Identifinder400 => f.write_str("identifinder_400"),
+            Self::Raysid => f.write_str("raysid"),
+            Self::Radiacode => f.write_str("radiacode"),
+            Self::DigiBase => f.write_str("digibase"),
+            Self::DigiDart => f.write_str("digidart"),
+            Self::Mock => f.write_str("mock"),
+            Self::Custom(s) => f.write_str(s),
+        }
+    }
+}
 
 /// A connected `DeviceDriver` paired with its `DeviceLink` for supervision by `DeviceRunner`.
 pub struct ConnectedDriver {
@@ -45,21 +99,10 @@ where
         .insert(type_key, Arc::new(factory));
 }
 
-/// Look up a registered custom driver factory by exact key or case-insensitive substring.
+/// Look up a registered custom driver factory by exact key.
 #[must_use]
 pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
-    let reg = driver_registry().read().unwrap();
-    if let Some(f) = reg.get(name) {
-        return Some(Arc::clone(f));
-    }
-    let lower = name.to_ascii_lowercase();
-    for (k, f) in reg.iter() {
-        if lower.contains(&k.to_ascii_lowercase()) {
-            return Some(Arc::clone(f));
-        }
-    }
-    drop(reg);
-    None
+    driver_registry().read().unwrap().get(name).cloned()
 }
 
 fn address_string(address: &DeviceAddress) -> String {
@@ -71,120 +114,86 @@ fn address_string(address: &DeviceAddress) -> String {
     }
 }
 
-/// Connect to a detector (real hardware or mock) and return a `(DeviceDriver, DeviceLink)` pair
-/// ready for `DeviceRunner::spawn`.
+/// Connect to a detector (real hardware, mock, or registered custom driver) and return a
+/// `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device(
     address: DeviceAddress,
-    device_type: &str,
+    kind: DeviceKind,
     conn_type: ConnectionType,
 ) -> Result<ConnectedDriver, DeviceError> {
-    if let Some(factory) = match_driver_to_str(device_type) {
-        return factory(address, conn_type);
+    match kind {
+        DeviceKind::Mock => {
+            let link = MockLink::usb_mock("MOCK");
+            let driver = MockDevice::new(address, conn_type);
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::DetectiveX => {
+            let addr_str = address_string(&address);
+            let base_url = detective_x::normalize_base_url(&addr_str);
+            let link = detective_x::HttpLink::new(&base_url);
+            let driver = detective_x::connect_network(&addr_str, false).await?;
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::Identifinder400 => {
+            let addr_str = address_string(&address);
+            let base_url = detective_x::normalize_base_url(&addr_str);
+            let link = detective_x::HttpLink::new(&base_url);
+            let driver = identifinder::connect_network(&addr_str).await?;
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::Raysid => {
+            let target = address_string(&address);
+            let driver = raysid::connect_ble(&target).await?;
+            let link = Arc::clone(driver.link());
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::Radiacode => connect_radiacode(address, conn_type).await,
+        DeviceKind::DigiBase => {
+            let (product_id, serial) = match &address {
+                DeviceAddress::Usb {
+                    product_id, serial, ..
+                } => (*product_id, serial.as_deref()),
+                _ => (digibase::PRODUCT_ID_STD, None),
+            };
+            let driver = digibase::open_usb(product_id, serial).await?;
+            let link = Arc::clone(driver.link());
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::DigiDart => {
+            let serial = match &address {
+                DeviceAddress::Usb { serial, .. } => serial.as_deref(),
+                _ => None,
+            };
+            let driver = digidart::open_usb(serial).await?;
+            let link = Arc::clone(driver.link());
+            Ok(ConnectedDriver {
+                driver: Box::new(driver),
+                link: Box::new(link),
+            })
+        }
+        DeviceKind::Custom(name) => {
+            let Some(factory) = match_driver_to_str(&name) else {
+                return Err(DeviceError::NotSupported("unknown device type"));
+            };
+            factory(address, conn_type)
+        }
     }
-
-    let lower = device_type.to_ascii_lowercase();
-    if lower.contains("mock") {
-        let link = MockLink::usb_mock("MOCK");
-        let driver = MockDevice::new(address, conn_type);
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    if lower.contains("detective") {
-        let addr_str = address_string(&address);
-        let base_url = detective_x::normalize_base_url(&addr_str);
-        let link = detective_x::HttpLink::new(&base_url);
-        let driver = detective_x::connect_network(&addr_str, false).await?;
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    if lower.contains("identifinder") || lower.contains("r400") {
-        let addr_str = address_string(&address);
-        let base_url = detective_x::normalize_base_url(&addr_str);
-        let link = detective_x::HttpLink::new(&base_url);
-        let driver = identifinder::connect_network(&addr_str).await?;
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    if lower.contains("raysid") {
-        let target = address_string(&address);
-        let link = Arc::new(BleLink::with_default_policy(
-            &target,
-            raysid::TX_UUID,
-            raysid::RX_UUID,
-        ));
-        link.connect().await?;
-        let link: Arc<dyn DeviceLink> = link;
-        let driver = raysid::RaysidDriver::new(Arc::clone(&link), target);
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    if lower.contains("radiacode") {
-        return connect_radiacode(address, conn_type).await;
-    }
-
-    if lower.contains("digibase") {
-        let (product_id, serial) = match &address {
-            DeviceAddress::Usb {
-                product_id, serial, ..
-            } => (*product_id, serial.as_deref()),
-            _ => (0x0013, None),
-        };
-        let (out_ep, in_ep) = if product_id == digibase::PRODUCT_ID_RH {
-            (digibase::RH_OUT_ENDPOINT, digibase::RH_IN_ENDPOINT)
-        } else {
-            (digibase::STD_OUT_ENDPOINT, digibase::STD_IN_ENDPOINT)
-        };
-        let link: Arc<dyn DeviceLink> = Arc::new(
-            UsbLink::open(digibase::VENDOR_ID, product_id, serial, 0, in_ep, out_ep).await?,
-        );
-        let name = serial.map_or_else(|| "digiBase".to_string(), |s| format!("digiBase-{s}"));
-        let driver = digibase::DigiBaseDriver::new(Arc::clone(&link), name);
-        driver.on_reconnect().await?;
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    if lower.contains("digidart") {
-        let serial = match &address {
-            DeviceAddress::Usb { serial, .. } => serial.as_deref(),
-            _ => None,
-        };
-        let link: Arc<dyn DeviceLink> = Arc::new(
-            UsbLink::open(
-                digidart::VENDOR_ID,
-                digidart::PRODUCT_ID,
-                serial,
-                0,
-                digidart::EP_IN,
-                digidart::EP_OUT,
-            )
-            .await?,
-        );
-        let name = serial.map_or_else(|| "digiDART".to_string(), |s| format!("digiDART-{s}"));
-        let driver = digidart::DigiDartDriver::new(Arc::clone(&link), name);
-        driver.on_reconnect().await?;
-        return Ok(ConnectedDriver {
-            driver: Box::new(driver),
-            link: Box::new(link),
-        });
-    }
-
-    Err(DeviceError::NotSupported("unknown device type"))
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -195,14 +204,8 @@ async fn connect_radiacode(
     match conn_type {
         ConnectionType::Ble => {
             let target = address_string(&address);
-            let link = Arc::new(BleLink::with_default_policy(
-                &target,
-                radiacode::BLE_WRITE_UUID,
-                radiacode::BLE_NOTIFY_UUID,
-            ));
-            link.connect().await?;
-            let link: Arc<dyn DeviceLink> = link;
-            let driver = radiacode::RadiacodeDriver::new(Arc::clone(&link), target);
+            let driver = radiacode::connect_ble(&target).await?;
+            let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
                 link: Box::new(link),
@@ -213,23 +216,8 @@ async fn connect_radiacode(
                 DeviceAddress::Usb { serial, .. } => serial.as_deref(),
                 _ => None,
             };
-            let link: Arc<dyn DeviceLink> = Arc::new(
-                UsbLink::open(
-                    radiacode::VENDOR_ID,
-                    radiacode::PRODUCT_ID,
-                    serial,
-                    radiacode::USB_INTERFACE,
-                    radiacode::USB_IN_ENDPOINT,
-                    radiacode::USB_OUT_ENDPOINT,
-                )
-                .await?,
-            );
-            let name = serial.map_or_else(
-                || "RadiaCode USB".to_string(),
-                |s| format!("RadiaCode ({s})"),
-            );
-            let driver = radiacode::RadiacodeDriver::new(Arc::clone(&link), name);
-            driver.on_reconnect().await?;
+            let driver = radiacode::open_usb(serial).await?;
+            let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
                 link: Box::new(link),

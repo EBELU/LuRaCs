@@ -19,9 +19,7 @@ use super::device_wrapper_base::{
     ConnectionType, DeviceAddress, SupportedSetting, WrappedRealTimePackage,
     WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use super::devices::{ConnectedDriver, register_driver};
 use super::driver::{DeviceDriver, DeviceError, DeviceInfo};
-use super::link::MockLink;
 
 // ---------------------------------------------------------------------------
 // Cs-137 template
@@ -229,33 +227,18 @@ impl DeviceDriver for MockDevice {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
-
-/// Register the mock device under `"mock"`. Idempotent — re-registration replaces the entry.
-pub fn register_mock_device() {
-    register_driver("mock", |addr, conn| {
-        Ok(ConnectedDriver {
-            driver: Box::new(MockDevice::new(addr, conn)),
-            link: Box::new(MockLink::usb_mock("MOCK")),
-        })
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::devices::connect_device;
+    use crate::clients::devices::{DeviceKind, connect_device};
 
     #[tokio::test]
     async fn test_mock_device_lifecycle_and_telemetry() {
-        register_mock_device();
         let connected = connect_device(
             DeviceAddress::Ble {
                 name: "MockClient".into(),
             },
-            "mock",
+            DeviceKind::Mock,
             ConnectionType::Usb,
         )
         .await
