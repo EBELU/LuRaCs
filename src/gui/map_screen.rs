@@ -18,7 +18,7 @@ use walkers::{
 
 use crate::clients::{GpsData, format_gps};
 use crate::core::{MappingBuffer, SpectrogramRoi};
-use crate::gui::{InfoModal, Modal, ModalKind, PendingFileSlot};
+use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use crate::settings::{SharedSettings, SharedSettingsExt};
 
 // ---------------------------------------------------------------------------
@@ -1023,14 +1023,12 @@ impl MapScreen {
         )
     }
     /// Render the map screen along with its online-map dialog and file dialogs.
-    /// Returns `Some((url, is_vector))` when an unrecognised tile URL pattern
-    /// needs a `ConfirmModal` before loading.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
         settings: &SharedSettings,
         modal_stack: &mut Vec<Modal>,
-    ) -> Option<(String, bool)> {
+    ) {
         self.poll_file_slot(ui.ctx(), modal_stack);
 
         let point_alpha = settings.read_settings().gps.point_alpha;
@@ -1042,7 +1040,6 @@ impl MapScreen {
             self.online_dialog.open_with_url(&last_url);
         }
 
-        let mut confirm_tile_url = None;
         if let Some((url, mut is_vector, save_url)) = self.online_dialog.render(ui) {
             if save_url {
                 settings.write_settings().session.last_map_url = url.clone();
@@ -1057,7 +1054,15 @@ impl MapScreen {
                 ))));
             }
             if !url.contains("{z}/{x}/{y}") {
-                confirm_tile_url = Some((url, is_vector));
+                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                    "Invalid Tile Pattern",
+                    "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
+                    ConfirmAction::MapOnlineSource {
+                        url,
+                        is_vector,
+                        ctx: ui.ctx().clone(),
+                    },
+                ))));
             } else {
                 self.set_online_source(&url, is_vector, ui.ctx());
             }
@@ -1092,8 +1097,6 @@ impl MapScreen {
                 ))));
             }
         }
-
-        confirm_tile_url
     }
     fn recompute_auto_levels(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {

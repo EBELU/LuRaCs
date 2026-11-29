@@ -596,54 +596,12 @@ impl LuRaCsApp {
                 drop(settings_guard);
                 self.handle_spectrogram_events(events);
             }
-            TopTab::Map => {
-                if let Some((url, is_vector)) =
-                    self.map_screen
-                        .render(ui, &self.settings, &mut self.modal_stack)
-                {
-                    let ctx_clone = ui.ctx().clone();
-                    self.modal_stack
-                        .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                            "Invalid Tile Pattern",
-                            "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
-                            ConfirmAction::Custom(Box::new(move |app| {
-                                app.map_screen.set_online_source(&url, is_vector, &ctx_clone);
-                            })),
-                        ))));
-                }
-            }
-            TopTab::Measure => {
-                if let Some(confirm) =
-                    self.measure_screen
-                        .render(ui, &self.settings, &mut self.modal_stack)
-                {
-                    let modal = match confirm {
-                        crate::gui::MeasureConfirm::ChangeDetector(new_det) => ConfirmModal::new(
-                            "Change Detector",
-                            "Changing detector will reset all previous measurements and all unsaved data will be lost!",
-                            ConfirmAction::Custom(Box::new(move |app| {
-                                app.measure_screen.reset_all_measurements();
-                                app.measure_screen.set_detector(new_det);
-                            })),
-                        ),
-                        crate::gui::MeasureConfirm::StartWithoutTimeLimit => ConfirmModal::new(
-                            "Confirm",
-                            "No time limit for the measurement has been set. Are you sure you want to continue?",
-                            ConfirmAction::Custom(Box::new(|app| {
-                                app.measure_screen.start_measuring();
-                            })),
-                        ),
-                        crate::gui::MeasureConfirm::ClearMeasurement => ConfirmModal::new(
-                            "Confirm",
-                            "Do you want to clear the current measurement? All acquired data will be lost.",
-                            ConfirmAction::Custom(Box::new(|app| {
-                                app.measure_screen.clear_active_measurement();
-                            })),
-                        ),
-                    };
-                    self.modal_stack.push(Modal::root(ModalKind::Confirm(modal)));
-                }
-            }
+            TopTab::Map => self
+                .map_screen
+                .render(ui, &self.settings, &mut self.modal_stack),
+            TopTab::Measure => self
+                .measure_screen
+                .render(ui, &self.settings, &mut self.modal_stack),
         }
     }
 

@@ -41,7 +41,7 @@ pub use efficiency_window::EfficiencyWindow;
 pub use file_dialog::{FileDialogQueue, PendingFileSlot};
 pub use isotopics_tab::*;
 pub use map_screen::MapScreen;
-pub use measure_screen::{MeasureConfirm, MeasureScreen};
+pub use measure_screen::MeasureScreen;
 pub use modals::*;
 pub use peak_features_window::PeakFeaturesWindow;
 pub use plot_screen::*;

@@ -16,16 +16,9 @@ use crate::clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStat
 use crate::containers::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use crate::core::SpectrumManager;
 use crate::gui::color_rotator::{ColorRotator, ColorScheme};
-use crate::gui::{InfoModal, Modal, ModalKind, PendingFileSlot};
+use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::utils::N42ReportWriter;
-
-#[derive(Debug, Clone)]
-pub enum MeasureConfirm {
-    ChangeDetector(String),
-    StartWithoutTimeLimit,
-    ClearMeasurement,
-}
 
 // ---------------------------------------------------------------------------
 // Measurement state (Foreground / Background)
@@ -651,7 +644,7 @@ impl MeasureScreen {
         ui: &mut egui::Ui,
         settings: &SharedSettings,
         modal_stack: &mut Vec<Modal>,
-    ) -> Option<MeasureConfirm> {
+    ) {
         if let Some(Some(path)) = self.report_slot.take_ready() {
             if let Some(parent) = path.parent() {
                 settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
@@ -681,11 +674,13 @@ impl MeasureScreen {
         let (pending_detector_change, request_start, request_clear, request_report) =
             self.render_screen(ui, spectrum_update_delay);
 
-        let mut confirm = None;
-
         if let Some(new_det) = pending_detector_change {
             if self.has_recorded_data() {
-                confirm = Some(MeasureConfirm::ChangeDetector(new_det));
+                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                    "Change Detector",
+                    "Changing detector will reset all previous measurements and all unsaved data will be lost!",
+                    ConfirmAction::MeasureChangeDetector(new_det),
+                ))));
             } else {
                 self.set_detector(new_det);
             }
@@ -698,14 +693,22 @@ impl MeasureScreen {
                     "The measurement could not be started because no detector is connected.",
                 ))));
             } else if !self.has_time_limit() {
-                confirm = Some(MeasureConfirm::StartWithoutTimeLimit);
+                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                    "Confirm",
+                    "No time limit for the measurement has been set. Are you sure you want to continue?",
+                    ConfirmAction::MeasureStartWithoutTimeLimit,
+                ))));
             } else {
                 self.start_measuring();
             }
         }
 
         if request_clear {
-            confirm = Some(MeasureConfirm::ClearMeasurement);
+            modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                "Confirm",
+                "Do you want to clear the current measurement? All acquired data will be lost.",
+                ConfirmAction::MeasureClear,
+            ))));
         }
 
         if request_report {
@@ -729,8 +732,6 @@ impl MeasureScreen {
                 .set_directory(crate::core::initial_dialog_dir(&last_dir));
             self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
         }
-
-        confirm
     }
     pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
         self.report_dialog.render(ui)

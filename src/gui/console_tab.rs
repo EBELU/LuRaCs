@@ -6,8 +6,6 @@ use std::collections::VecDeque;
 
 use eframe::egui;
 
-use crate::app::LuRaCsApp;
-
 const MAX_HISTORY: usize = 200;
 
 pub struct ConsoleTab {

@@ -18,7 +18,7 @@
 //!
 //! Follows the same contract as every other real window:
 //! - Field `pub open: bool` — toggled by the menu bar.
-//! - `render(&mut self, app: &mut LuRaCsApp, ui: &mut egui::Ui)` — called from
+//! - `render(&mut self, ui, spectrum_manager, io_manager, settings)` — called from
 //!   `LuRaCsApp::render_windows`; exits immediately when `open == false`.
 
 use std::path::Path;

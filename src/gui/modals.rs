@@ -124,6 +124,18 @@ pub enum ConfirmAction {
     /// The user clicked Cancel in the settings dialog with pending
     /// unapplied changes and confirmed the discard prompt.
     DiscardSettingsChanges,
+    /// Load an online map tile source with an unrecognised `{z}/{x}/{y}` pattern.
+    MapOnlineSource {
+        url: String,
+        is_vector: bool,
+        ctx: egui::Context,
+    },
+    /// Confirm changing detector on `MeasureScreen` (resets recorded data).
+    MeasureChangeDetector(String),
+    /// Confirm starting a measurement with no time limit.
+    MeasureStartWithoutTimeLimit,
+    /// Confirm clearing the active measurement.
+    MeasureClear,
 }
 
 // ===========================================================================
@@ -202,6 +214,23 @@ fn dispatch_action(app: &mut LuRaCsApp, action: ConfirmAction) {
         ConfirmAction::Custom(f) => f(app),
         ConfirmAction::DiscardSettingsChanges => {
             app.settings_dialog.open = false;
+        }
+        ConfirmAction::MapOnlineSource {
+            url,
+            is_vector,
+            ctx,
+        } => {
+            app.map_screen.set_online_source(&url, is_vector, &ctx);
+        }
+        ConfirmAction::MeasureChangeDetector(new_det) => {
+            app.measure_screen.reset_all_measurements();
+            app.measure_screen.set_detector(new_det);
+        }
+        ConfirmAction::MeasureStartWithoutTimeLimit => {
+            app.measure_screen.start_measuring();
+        }
+        ConfirmAction::MeasureClear => {
+            app.measure_screen.clear_active_measurement();
         }
     }
 }
