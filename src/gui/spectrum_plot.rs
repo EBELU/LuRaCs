@@ -343,7 +343,14 @@ pub fn render(
         }
     }
 
-    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2);
+    let hover_data_x = response
+        .response
+        .hover_pos()
+        .filter(|p| transform.area.contains(*p))
+        .map(|p| transform.pixel_to_data(p).0)
+        .filter(|x| x.is_finite());
+
+    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2, hover_data_x);
 
     // Double-click on the plot snaps a new fitted ROI to the nearest local peak
     if response.response.double_clicked()
@@ -528,7 +535,9 @@ fn render_toolbar(
         ui.add_enabled_ui(has_calibrated, |ui| {
             let resp = ui
                 .toggle_value(&mut state.peak_id_enabled, "Peak ID")
-                .on_hover_text("Detect peaks and match nuclides inline (click a badge to create an ROI)");
+                .on_hover_text(
+                    "Detect peaks and match nuclides inline (click a badge to create an ROI)",
+                );
             if resp.changed() && !state.peak_id_enabled {
                 state.peak_id_cache.clear();
             }
@@ -1296,9 +1305,7 @@ fn draw_live_drag_readout(
 ) {
     let dragged_tag = match &state.roi_view.interaction {
         crate::containers::RoiInteraction::DraggingEdge { tag, .. }
-        | crate::containers::RoiInteraction::DraggingRegion { tag, .. } => {
-            tag.clone()
-        }
+        | crate::containers::RoiInteraction::DraggingRegion { tag, .. } => tag.clone(),
         _ => return,
     };
 
@@ -1309,8 +1316,8 @@ fn draw_live_drag_readout(
         true,
     );
 
-    let evaluated_roi = primary_spectrum_for_view(state, spectrum_manager)
-        .and_then(|s| s.rois.get(&dragged_tag));
+    let evaluated_roi =
+        primary_spectrum_for_view(state, spectrum_manager).and_then(|s| s.rois.get(&dragged_tag));
     let Some(roi) = evaluated_roi.or_else(|| spectrum_manager.roi_manager.get_roi(&dragged_tag))
     else {
         return;
@@ -1344,7 +1351,10 @@ fn draw_live_drag_readout(
         egui::FontId::monospace(11.5),
         ui.visuals().text_color(),
     );
-    let bg_rect = egui::Rect::from_min_size(pos - egui::vec2(6.0, 4.0), galley.size() + egui::vec2(12.0, 8.0));
+    let bg_rect = egui::Rect::from_min_size(
+        pos - egui::vec2(6.0, 4.0),
+        galley.size() + egui::vec2(12.0, 8.0),
+    );
     painter.rect_filled(bg_rect, 4.0, ui.visuals().window_fill.gamma_multiply(0.92));
     painter.rect_stroke(
         bg_rect,
@@ -1360,23 +1370,31 @@ fn handle_plot_shortcuts(
     state: &mut SpectrumPlotState,
     spectrum_manager: &mut SpectrumManager,
     use_chi2: bool,
+    hover_data_x: Option<f64>,
 ) {
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
 
-    let (delete_pressed, esc_pressed, r_pressed, l_pressed) = ui.input(|i| {
-        let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
-        (
-            i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-            i.key_pressed(egui::Key::Escape),
-            no_mods && i.key_pressed(egui::Key::R),
-            no_mods && i.key_pressed(egui::Key::L),
-        )
-    });
+    let (delete_pressed, esc_pressed, r_pressed, l_pressed, c_pressed, v_pressed) =
+        ui.input(|i| {
+            let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
+            let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+            (
+                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::Escape),
+                no_mods && i.key_pressed(egui::Key::R),
+                no_mods && i.key_pressed(egui::Key::L),
+                cmd && i.key_pressed(egui::Key::C),
+                cmd && i.key_pressed(egui::Key::V),
+            )
+        });
 
     if delete_pressed
-        && let Some(tag) = spectrum_manager.roi_manager.selected_roi().map(str::to_string)
+        && let Some(tag) = spectrum_manager
+            .roi_manager
+            .selected_roi()
+            .map(str::to_string)
     {
         spectrum_manager.roi_manager.remove_roi(
             &mut spectrum_manager.spectrum_registry,
@@ -1398,6 +1416,22 @@ fn handle_plot_shortcuts(
     if l_pressed {
         state.log = !state.log;
         refit_y_preserving_x(state, spectrum_manager);
+    }
+    if c_pressed {
+        spectrum_manager.roi_manager.copy_selection_width();
+    }
+    if v_pressed
+        && let Some(center_x) = hover_data_x
+        && let Some(tag) = spectrum_manager
+            .roi_manager
+            .paste_roi_at(center_x, state.owned_spectrum.clone())
+    {
+        spectrum_manager.roi_manager.on_roi_change(
+            &mut spectrum_manager.spectrum_registry,
+            &tag,
+            use_chi2,
+            true,
+        );
     }
 }
 
@@ -1650,7 +1684,9 @@ mod tests {
             },
             None,
         );
-        sm_log_cps.spectrum_registry.insert("LowCps".into(), low_cps);
+        sm_log_cps
+            .spectrum_registry
+            .insert("LowCps".into(), low_cps);
         let mut ps_log_cps = SpectrumPlotState::new_headless();
         ps_log_cps.log = true;
         ps_log_cps.cps = true;
