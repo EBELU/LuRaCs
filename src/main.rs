@@ -306,7 +306,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // --- 5. Startup file discovery ---
     io_manager.file_index.run_index_all();
-    dispatch_file_index_events(&mut io_manager, &mut spectrum_manager);
+    dispatch_file_index_events(&mut io_manager, &spectrum_manager);
 
     // --- 6. CLI argument dispatch (was Python's `parse_cli_args` after startup) ---
     dispatch_cli_args(
@@ -372,6 +372,7 @@ fn run_gui(
         &title,
         options,
         Box::new(move |cc| {
+            walkers::install_renderer(cc.wgpu_render_state.as_ref());
             let mut app = LuRaCsApp::new(
                 cc,
                 shared_settings,
@@ -567,7 +568,7 @@ fn make_save_fns(paths: &crate::settings::Paths) -> (SaveFn, SaveFn, SaveFn, Sav
 ///
 /// On startup, this loads every saved instrument so `run_manager` can find
 /// them when a device with a matching serial arrives.
-fn dispatch_file_index_events(io: &mut IoManager, spectrum_manager: &mut SpectrumManager) {
+fn dispatch_file_index_events(io: &mut IoManager, _spectrum_manager: &SpectrumManager) {
     for ev in io.file_index.drain_events() {
         match ev {
             FileIndexEvent::ItemAdded { which, path } => match which {
@@ -580,8 +581,7 @@ fn dispatch_file_index_events(io: &mut IoManager, spectrum_manager: &mut Spectru
                     {
                         let key = path.to_string_lossy().into_owned();
                         drop(
-                            spectrum_manager
-                                .unique_instrument_library
+                            io.unique_instrument_library
                                 .set_instrument_from_parser(&key, p),
                         );
                     }
@@ -595,8 +595,7 @@ fn dispatch_file_index_events(io: &mut IoManager, spectrum_manager: &mut Spectru
                     {
                         let key = path.to_string_lossy().into_owned();
                         drop(
-                            spectrum_manager
-                                .generic_instrument_library
+                            io.generic_instrument_library
                                 .set_instrument_from_parser(&key, p),
                         );
                     }
@@ -735,7 +734,7 @@ mod tests {
 
         // Startup discovery path with nothing indexed is a no-op
         io_manager.file_index.run_index_all();
-        dispatch_file_index_events(&mut io_manager, &mut spectrum_manager);
+        dispatch_file_index_events(&mut io_manager, &spectrum_manager);
 
         shutdown_all(&mut run_manager, &shared);
         assert!(shared.read_settings().paths.settings_file.exists());
@@ -782,10 +781,10 @@ mod tests {
         // The freshly-written unique instrument is picked up on startup discovery
         let mut spectrum_manager = build_spectrum_manager(&shared).unwrap();
         let mut io_manager = build_io_manager(&shared).unwrap();
-        let before = spectrum_manager.unique_instrument_library.len();
+        let before = io_manager.unique_instrument_library.len();
         io_manager.file_index.run_index_all();
-        dispatch_file_index_events(&mut io_manager, &mut spectrum_manager);
-        assert!(spectrum_manager.unique_instrument_library.len() > before);
+        dispatch_file_index_events(&mut io_manager, &spectrum_manager);
+        assert!(io_manager.unique_instrument_library.len() > before);
 
         drop(std::fs::remove_dir_all(&dir));
     }
