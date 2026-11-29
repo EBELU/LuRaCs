@@ -44,8 +44,9 @@ use crate::gui::{
     BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
     ConfirmModal, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
     DetectorsTab, DocumentationWindow,
-    DriverLibraryDialog, EfficiencyWindow, FileDialogQueue, InfoModal, IsotopicsTab, MapScreen,
-    MeasureScreen, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
+    DriverLibraryDialog, EfficiencyWindow, InfoModal, IsotopicsTab, MapScreen,
+    MeasureScreen, MenuFileDialog, Modal, ModalKind, NetworkDeviceKind, NetworkWindow,
+    PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramRoisTab,
     SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
     UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
@@ -102,7 +103,7 @@ pub struct LuRaCsApp {
 
     // --- Modal stack (scoped per viewport; ROOT is the main window) ---
     pub modal_stack: Vec<Modal>,
-    pub file_dialogs: FileDialogQueue,
+    pub menu_file_dialog: MenuFileDialog,
 
     // --- Layout state ---
     pub top_tab: TopTab,
@@ -243,7 +244,7 @@ impl LuRaCsApp {
             log_buffer,
             render_state: Some(render_state),
             modal_stack: Vec::new(),
-            file_dialogs: FileDialogQueue::new(),
+            menu_file_dialog: MenuFileDialog::new(),
 
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
@@ -324,7 +325,7 @@ impl LuRaCsApp {
             log_buffer,
             render_state: None,
             modal_stack: Vec::new(),
-            file_dialogs: FileDialogQueue::new(),
+            menu_file_dialog: MenuFileDialog::new(),
 
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
@@ -1036,7 +1037,6 @@ impl LuRaCsApp {
 impl LuRaCsApp {
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.dispatch_all_events(ui.ctx());
-        FileDialogQueue::poll(self);
 
         let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
             i.raw

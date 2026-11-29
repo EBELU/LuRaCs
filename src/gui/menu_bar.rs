@@ -277,7 +277,98 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
     cmds
 }
 
+enum MenuFileResult {
+    ExportLibrary(Option<std::path::PathBuf>),
+    ImportLibrary(Option<std::path::PathBuf>),
+    ImportDrivers(Option<Vec<std::path::PathBuf>>),
+    ImportFiles(Option<Vec<std::path::PathBuf>>),
+}
+
+#[derive(Default)]
+pub struct MenuFileDialog {
+    slot: crate::gui::PendingFileSlot<MenuFileResult>,
+}
+
+impl MenuFileDialog {
+    pub const fn new() -> Self {
+        Self {
+            slot: crate::gui::PendingFileSlot::new(),
+        }
+    }
+
+    pub fn poll(app: &mut LuRaCsApp) {
+        let Some(res) = app.menu_file_dialog.slot.take_ready() else {
+            return;
+        };
+        match res {
+            MenuFileResult::ExportLibrary(Some(zip_path)) => {
+                if let Some(parent) = zip_path.parent() {
+                    app.io_manager
+                        .exporter
+                        .set_last_opened_dir(parent.to_path_buf());
+                }
+                let appdata = app.settings.read().unwrap().paths.appdata.clone();
+                match app
+                    .io_manager
+                    .exporter
+                    .do_export_library(&appdata, &zip_path)
+                {
+                    Ok(()) => app.toast(format!("Exported library to {}", zip_path.display())),
+                    Err(e) => {
+                        tracing::error!("Library export failed: {e}");
+                        app.toast(format!("Library export failed: {e}"));
+                    }
+                }
+            }
+            MenuFileResult::ImportLibrary(Some(zip_path)) => {
+                let appdata = app.settings.read().unwrap().paths.appdata.clone();
+                match app
+                    .io_manager
+                    .importer
+                    .do_import_library(&zip_path, &appdata)
+                {
+                    Ok(()) => app.toast("Imported data library"),
+                    Err(e) => {
+                        tracing::error!("Library import failed: {e}");
+                        app.toast(format!("Library import failed: {e}"));
+                    }
+                }
+            }
+            MenuFileResult::ImportDrivers(Some(files)) => {
+                let library = app
+                    .settings
+                    .read()
+                    .unwrap()
+                    .paths
+                    .third_party_drivers_library
+                    .clone();
+                if let Err(e) = std::fs::create_dir_all(&library) {
+                    tracing::error!("Could not create driver library: {e}");
+                    return;
+                }
+                for src in files {
+                    if !src.is_file() {
+                        continue;
+                    }
+                    let Some(file_name) = src.file_name() else {
+                        continue;
+                    };
+                    let dst = library.join(file_name);
+                    if let Err(e) = std::fs::copy(&src, &dst) {
+                        tracing::error!("Could not copy {}: {e}", src.display());
+                    }
+                }
+            }
+            MenuFileResult::ImportFiles(Some(paths)) => {
+                import_files_from_paths(app, &paths);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+    MenuFileDialog::poll(app);
     let mut state = {
         let s = app.settings.read_settings();
         MenuBarViewState {
@@ -323,44 +414,15 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
         MenuBarCommand::OpenDataLibrary => app.data_library.open(),
         MenuBarCommand::ExportDataLibrary => {
             let dlg = app.io_manager.exporter.build_export_library_dialog();
-            app.file_dialogs.save_file(ui.ctx(), dlg, |app, path| {
-                let Some(zip_path) = path else { return };
-                if let Some(parent) = zip_path.parent() {
-                    app.io_manager
-                        .exporter
-                        .set_last_opened_dir(parent.to_path_buf());
-                }
-                let appdata = app.settings.read().unwrap().paths.appdata.clone();
-                match app
-                    .io_manager
-                    .exporter
-                    .do_export_library(&appdata, &zip_path)
-                {
-                    Ok(()) => app.toast(format!("Exported library to {}", zip_path.display())),
-                    Err(e) => {
-                        tracing::error!("Library export failed: {e}");
-                        app.toast(format!("Library export failed: {e}"));
-                    }
-                }
-            });
+            app.menu_file_dialog
+                .slot
+                .spawn(ui.ctx(), move || MenuFileResult::ExportLibrary(dlg.save_file()));
         }
         MenuBarCommand::ImportDataLibrary => {
             let dlg = app.io_manager.importer.build_import_library_dialog();
-            app.file_dialogs.pick_file(ui.ctx(), dlg, |app, path| {
-                let Some(zip_path) = path else { return };
-                let appdata = app.settings.read().unwrap().paths.appdata.clone();
-                match app
-                    .io_manager
-                    .importer
-                    .do_import_library(&zip_path, &appdata)
-                {
-                    Ok(()) => app.toast("Imported data library"),
-                    Err(e) => {
-                        tracing::error!("Library import failed: {e}");
-                        app.toast(format!("Library import failed: {e}"));
-                    }
-                }
-            });
+            app.menu_file_dialog
+                .slot
+                .spawn(ui.ctx(), move || MenuFileResult::ImportLibrary(dlg.pick_file()));
         }
         MenuBarCommand::ShowFileLocation => {
             let appdata = app.settings.read().unwrap().paths.appdata.clone();
@@ -472,35 +534,9 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
 
 fn import_third_party_drivers(app: &mut LuRaCsApp, ctx: &egui::Context) {
     let dlg = rfd::FileDialog::new().set_title("Import driver files");
-    app.file_dialogs.pick_files(ctx, dlg, |app, files| {
-        let Some(files) = files else { return };
-
-        let library = app
-            .settings
-            .read()
-            .unwrap()
-            .paths
-            .third_party_drivers_library
-            .clone();
-
-        if let Err(e) = std::fs::create_dir_all(&library) {
-            tracing::error!("Could not create driver library: {e}");
-            return;
-        }
-
-        for src in files {
-            if !src.is_file() {
-                continue;
-            }
-            let Some(file_name) = src.file_name() else {
-                continue;
-            };
-            let dst = library.join(file_name);
-            if let Err(e) = std::fs::copy(&src, &dst) {
-                tracing::error!("Could not copy {}: {e}", src.display());
-            }
-        }
-    });
+    app.menu_file_dialog
+        .slot
+        .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
 }
 
 pub fn open_import_dialog(app: &mut LuRaCsApp, ctx: &egui::Context) {
@@ -508,10 +544,9 @@ pub fn open_import_dialog(app: &mut LuRaCsApp, ctx: &egui::Context) {
         .io_manager
         .importer
         .build_pick_files_dialog(ImportFilter::All);
-    app.file_dialogs.pick_files(ctx, dlg, |app, files| {
-        let Some(paths) = files else { return };
-        import_files_from_paths(app, &paths);
-    });
+    app.menu_file_dialog
+        .slot
+        .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
 }
 
 /// Import a batch of files (from file dialog, recent files, or drag-and-drop),
