@@ -8,14 +8,16 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use crate::clients::WrappedSpectrumPackage;
+use crate::core::instrument_library::InstrumentLibraryEvent;
 use crate::core::io_manager::{FileIndexEvent, IndexKind, IoManager};
+use crate::core::nuclide_library::NuclideLibraryEvent;
 use crate::core::roi_manager::{NewRoi, RoiManagerEvent};
 use crate::core::run_manager::{RunManager, RunManagerEvent};
 use crate::core::spectogram_manager::SpectrogramManagerEvent;
 use crate::core::spectrum_manager::{
     ImportOptions, SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent,
 };
-use crate::settings::{Category, SharedSettings, SharedSettingsExt};
+use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
 use crate::theme_manager::{ThemeManager, ThemeManagerEvent};
 
 // ===========================================================================
@@ -70,6 +72,9 @@ pub enum AppEvent {
     Spectrogram(SpectrogramManagerEvent),
     FileIndex(FileIndexEvent),
     Theme(ThemeManagerEvent),
+    Instrument(InstrumentLibraryEvent),
+    Nuclide(NuclideLibraryEvent),
+    Settings(SettingsEvent),
     Command(AppCommand),
 }
 
@@ -106,6 +111,24 @@ impl From<FileIndexEvent> for AppEvent {
 impl From<ThemeManagerEvent> for AppEvent {
     fn from(ev: ThemeManagerEvent) -> Self {
         Self::Theme(ev)
+    }
+}
+
+impl From<InstrumentLibraryEvent> for AppEvent {
+    fn from(ev: InstrumentLibraryEvent) -> Self {
+        Self::Instrument(ev)
+    }
+}
+
+impl From<NuclideLibraryEvent> for AppEvent {
+    fn from(ev: NuclideLibraryEvent) -> Self {
+        Self::Nuclide(ev)
+    }
+}
+
+impl From<SettingsEvent> for AppEvent {
+    fn from(ev: SettingsEvent) -> Self {
+        Self::Settings(ev)
     }
 }
 
@@ -154,8 +177,45 @@ impl EventDispatcher {
         &self.frame_events
     }
 
-    /// Run a dispatch cycle: collect produced events from active background services,
-    /// route them through manager inboxes, cascade triggered events, and update state.
+    fn harvest_manager_events(
+        &mut self,
+        spectrum_mgr: &mut SpectrumManager,
+        io_mgr: &mut IoManager,
+        theme_mgr: Option<&mut ThemeManager>,
+        settings: &SharedSettings,
+    ) {
+        for ev in io_mgr.file_index.drain_events() {
+            self.inbox.push_back(AppEvent::FileIndex(ev));
+        }
+        for ev in spectrum_mgr.drain_events() {
+            self.inbox.push_back(AppEvent::Spectrum(ev));
+        }
+        for ev in spectrum_mgr.roi_manager.drain_events() {
+            self.inbox.push_back(AppEvent::Roi(ev));
+        }
+        for ev in spectrum_mgr.unique_instrument_library.drain_events() {
+            self.inbox.push_back(AppEvent::Instrument(ev));
+        }
+        for ev in spectrum_mgr.generic_instrument_library.drain_events() {
+            self.inbox.push_back(AppEvent::Instrument(ev));
+        }
+        for ev in spectrum_mgr.nuclide_library.drain_events() {
+            self.inbox.push_back(AppEvent::Nuclide(ev));
+        }
+        let settings_events = settings.write_settings().drain_events();
+        for ev in settings_events {
+            self.inbox.push_back(AppEvent::Settings(ev));
+        }
+        if let Some(tm) = theme_mgr {
+            for ev in tm.drain_events() {
+                self.inbox.push_back(AppEvent::Theme(ev));
+            }
+        }
+    }
+
+    /// Run a dispatch cycle: collect produced events from active background services
+    /// and manager outboxes, route them through manager inboxes, cascade triggered
+    /// events, and update state.
     pub fn dispatch(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
@@ -166,50 +226,12 @@ impl EventDispatcher {
     ) {
         self.frame_events.clear();
 
-        // 1. Ingest asynchronous events from background sources
+        // 1. Ingest asynchronous events from background sources and any pending
+        //    manager outbox events (including those emitted by direct UI calls).
         for ev in run_mgr.poll() {
             self.inbox.push_back(AppEvent::Run(ev));
         }
-
-        for ev in io_mgr.file_index.drain_events() {
-            match &ev {
-                FileIndexEvent::ItemAdded { which, path } => match which {
-                    IndexKind::UniqueInstrument => {
-                        if let Some(p) = io_mgr
-                            .file_index
-                            .unique_instrument
-                            .get(path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                spectrum_mgr
-                                    .unique_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::GenericInstrument => {
-                        if let Some(p) = io_mgr
-                            .file_index
-                            .generic_instrument
-                            .get(path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                spectrum_mgr
-                                    .generic_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
-                },
-                FileIndexEvent::IndexUpdated { .. } => {}
-            }
-            self.inbox.push_back(AppEvent::FileIndex(ev));
-        }
+        self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr.as_deref_mut(), settings);
 
         let (use_chi2, load_calibration) = {
             let s = settings.read_settings();
@@ -225,8 +247,60 @@ impl EventDispatcher {
             let current_batch: Vec<AppEvent> = self.inbox.drain(..).collect();
 
             for ev in &current_batch {
-                // Spectrum manager ingests device / command / index events
-                spectrum_mgr.handle_event(ev, use_chi2, load_calibration);
+                // Route file-index instrument additions to instrument libraries
+                if let AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) = ev {
+                    match which {
+                        IndexKind::UniqueInstrument => {
+                            if let Some(p) = io_mgr
+                                .file_index
+                                .unique_instrument
+                                .get(path)
+                                .and_then(|f| f.as_xml())
+                            {
+                                let key = path.to_string_lossy().into_owned();
+                                drop(
+                                    spectrum_mgr
+                                        .unique_instrument_library
+                                        .set_instrument_from_parser(&key, p),
+                                );
+                            }
+                        }
+                        IndexKind::GenericInstrument => {
+                            if let Some(p) = io_mgr
+                                .file_index
+                                .generic_instrument
+                                .get(path)
+                                .and_then(|f| f.as_xml())
+                            {
+                                let key = path.to_string_lossy().into_owned();
+                                drop(
+                                    spectrum_mgr
+                                        .generic_instrument_library
+                                        .set_instrument_from_parser(&key, p),
+                                );
+                            }
+                        }
+                        IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
+                    }
+                }
+
+                // Spectrum manager ingests device / spectrum command events
+                spectrum_mgr.handle_event(ev, load_calibration);
+
+                // ROI manager ingests ROI commands and spectrum lifecycle events
+                spectrum_mgr.roi_manager.handle_event(
+                    ev,
+                    &mut spectrum_mgr.spectrum_registry,
+                    use_chi2,
+                );
+
+                // Theme manager ingests SetTheme commands
+                if let AppEvent::Command(AppCommand::SetTheme { name }) = ev
+                    && let Some(tm) = theme_mgr.as_deref_mut()
+                    && let Err(e) = tm.set_theme_by_name(name)
+                {
+                    tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
+                }
 
                 // Theme persistence
                 if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
@@ -243,18 +317,15 @@ impl EventDispatcher {
 
             self.frame_events.extend(current_batch);
 
-            // Harvest cascading events from managers
-            for ev in spectrum_mgr.drain_events() {
-                self.inbox.push_back(AppEvent::Spectrum(ev));
-            }
-            for ev in spectrum_mgr.roi_manager.drain_events() {
-                self.inbox.push_back(AppEvent::Roi(ev));
-            }
-            if let Some(tm) = theme_mgr.as_deref_mut() {
-                for ev in tm.drain_events() {
-                    self.inbox.push_back(AppEvent::Theme(ev));
-                }
-            }
+            // Harvest cascading events from all managers
+            self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr.as_deref_mut(), settings);
+        }
+
+        if !self.inbox.is_empty() {
+            tracing::warn!(
+                remaining = self.inbox.len(),
+                "event cascade hit MAX_CASCADE_ITERATIONS ({MAX_CASCADE_ITERATIONS})"
+            );
         }
     }
 }
@@ -425,6 +496,33 @@ mod tests {
         dispatcher.send(AppCommand::RemoveSpectrum { name: "s1".into() });
         dispatcher.dispatch(&mut spec_mgr, &mut run_mgr, &mut io_mgr, None, &settings);
         assert!(spec_mgr.get_spectrum("s1").is_none());
+
+        // Direct manager mutations (with empty inbox) must still be harvested and dispatched.
+        let direct_tag = spec_mgr.roi_manager.add_roi(NewRoi::new(1.0, 3.0));
+        dispatcher.dispatch(
+            &mut spec_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            Some(&mut theme_mgr),
+            &settings,
+        );
+        assert!(dispatcher.frame_events().iter().any(|e| matches!(
+            e,
+            AppEvent::Roi(RoiManagerEvent::Created { tag }) if tag == &direct_tag
+        )));
+
+        // AppCommand::SetTheme updates ThemeManager and persists via ThemeChanged cascade.
+        dispatcher.send(AppCommand::SetTheme {
+            name: "catppuccin-mocha".into(),
+        });
+        dispatcher.dispatch(
+            &mut spec_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            Some(&mut theme_mgr),
+            &settings,
+        );
+        assert_eq!(settings.read_settings().theme.name, "catppuccin-mocha");
 
         run_mgr.shutdown();
         drop(std::fs::remove_dir_all(&dir));

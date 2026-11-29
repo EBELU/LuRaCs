@@ -25,6 +25,8 @@ use serde_json::{Map, Value};
 use crate::containers::{BkgType, FitType, Roi};
 use crate::containers::{Emission, Fit};
 use crate::containers::{Spectrum, SpectrumData};
+use crate::core::events::{AppCommand, AppEvent};
+use crate::core::spectrum_manager::SpectrumManagerEvent;
 use crate::utils::fit_gaussians;
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
@@ -254,6 +256,51 @@ impl RoiManager {
 
     fn emit(&mut self, ev: RoiManagerEvent) {
         self.events.push_back(ev);
+    }
+
+    /// React to application events and commands without being called directly by other managers.
+    pub fn handle_event(
+        &mut self,
+        event: &AppEvent,
+        spectra: &mut HashMap<String, Spectrum>,
+        use_chi2: bool,
+    ) {
+        match event {
+            AppEvent::Command(AppCommand::AddRoi(roi)) => {
+                self.add_roi(*roi.clone());
+            }
+            AppEvent::Command(AppCommand::RemoveRoi { tag }) => {
+                self.remove_roi(spectra, tag, true, use_chi2);
+            }
+            AppEvent::Command(AppCommand::RefitRois {
+                spectrum_name,
+                roi_tag,
+                use_chi2: cmd_chi2,
+            }) => {
+                self.refit_roi(
+                    spectra,
+                    spectrum_name.as_deref(),
+                    roi_tag.as_deref(),
+                    *cmd_chi2,
+                );
+            }
+            AppEvent::Spectrum(
+                SpectrumManagerEvent::SpectrumCreated(name)
+                | SpectrumManagerEvent::SpectrumUpdated(name),
+            ) => {
+                self.refit_roi(spectra, Some(name), None, use_chi2);
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed {
+                old_name,
+                new_name,
+            }) => {
+                self.rename_owner_spectrum(old_name, new_name);
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
+                self.update_roi(spectra, Some(name), None, use_chi2);
+            }
+            _ => {}
+        }
     }
 
     // ---- CRUD ----------------------------------------------------------

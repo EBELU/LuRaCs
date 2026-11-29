@@ -79,8 +79,8 @@ pub enum SpectrumManagerEvent {
     SpectrumCreated(String),
     SpectrumUpdated(String),
     SpectrumRemoved(String),
-    /// Emitted on the new name after a rename.
-    SpectrumRenamed(String),
+    /// Emitted after a rename with both old and new spectrum names.
+    SpectrumRenamed { old_name: String, new_name: String },
     /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
     /// for parity with the original signal signature.
     BackgroundRemoved(String, String),
@@ -226,7 +226,7 @@ impl SpectrumManager {
     }
 
     /// Ingest an incoming application event or command.
-    pub fn handle_event(&mut self, event: &AppEvent, use_chi2: bool, load_calibration: bool) {
+    pub fn handle_event(&mut self, event: &AppEvent, load_calibration: bool) {
         match event {
             AppEvent::Run(RunManagerEvent::CreateDeviceSpectrum {
                 device_name,
@@ -248,7 +248,6 @@ impl SpectrumManager {
                 {
                     tracing::warn!(device = %name, "set_foreground_spectrum failed: {e}");
                 }
-                self.refit_rois(Some(name), None, use_chi2);
             }
             AppEvent::Command(AppCommand::CreateSpectrum {
                 name,
@@ -271,21 +270,6 @@ impl SpectrumManager {
                 {
                     tracing::warn!(spectrum = %name, "set_foreground_spectrum failed: {e}");
                 }
-                self.refit_rois(Some(name), None, use_chi2);
-            }
-            AppEvent::Command(AppCommand::RefitRois {
-                spectrum_name,
-                roi_tag,
-                use_chi2,
-            }) => {
-                self.refit_rois(spectrum_name.as_deref(), roi_tag.as_deref(), *use_chi2);
-            }
-            AppEvent::Command(AppCommand::AddRoi(roi)) => {
-                self.roi_manager.add_roi(*roi.clone());
-            }
-            AppEvent::Command(AppCommand::RemoveRoi { tag }) => {
-                self.roi_manager
-                    .remove_roi(&mut self.spectrum_registry, tag, true, use_chi2);
             }
             AppEvent::Command(AppCommand::CalibrateSpectrum { name, coefficients }) => {
                 if let Err(e) = self.calibrate_spectrum(name, coefficients.clone()) {
@@ -471,18 +455,17 @@ impl SpectrumManager {
         self.spectrum_registry
             .insert(new_name.to_string(), spectrum);
 
-        // Update ROI owner references.
-        self.roi_manager
-            .rename_owner_spectrum(current_name, new_name);
-
         // Match Python's post-rename signal sequence:
-        //   removed(current) → created(new) → updated(new) → renamed(new)
+        //   removed(current) → created(new) → updated(new) → renamed(old -> new)
         self.emit(SpectrumManagerEvent::SpectrumRemoved(
             current_name.to_string(),
         ));
         self.emit(SpectrumManagerEvent::SpectrumCreated(new_name.to_string()));
         self.emit(SpectrumManagerEvent::SpectrumUpdated(new_name.to_string()));
-        self.emit(SpectrumManagerEvent::SpectrumRenamed(new_name.to_string()));
+        self.emit(SpectrumManagerEvent::SpectrumRenamed {
+            old_name: current_name.to_string(),
+            new_name: new_name.to_string(),
+        });
         Ok(())
     }
 
@@ -519,9 +502,6 @@ impl SpectrumManager {
             name.to_string(),
             state,
         ));
-        // Re-evaluate ROIs on this spectrum.
-        self.roi_manager
-            .update_roi(&mut self.spectrum_registry, Some(name), None, true);
         Ok(())
     }
 
@@ -856,19 +836,9 @@ mod tests {
 
         // Handle AppEvents
         mgr.handle_event(
-            &AppEvent::Command(AppCommand::RefitRois {
-                spectrum_name: Some("spec2".into()),
-                roi_tag: None,
-                use_chi2: false,
-            }),
-            false,
-            false,
-        );
-        mgr.handle_event(
             &AppEvent::Command(AppCommand::RemoveSpectrum {
                 name: "spec2".into(),
             }),
-            false,
             false,
         );
         assert!(mgr.get_spectrum("spec2").is_none());
@@ -881,14 +851,12 @@ mod tests {
                 connection: "dev1".into(),
             }),
             false,
-            false,
         );
         mgr.handle_event(
             &AppEvent::Run(RunManagerEvent::SpectrumUpdated {
                 name: "dev1".into(),
                 data: wrapped.clone(),
             }),
-            false,
             false,
         );
         mgr.clear_background("imported").unwrap();
@@ -899,7 +867,6 @@ mod tests {
             &AppEvent::Run(RunManagerEvent::RemoveDeviceSpectrum {
                 name: "dev1".into(),
             }),
-            false,
             false,
         );
         assert!(mgr.get_spectrum("dev1").is_none());
@@ -946,7 +913,6 @@ mod tests {
                 load_calibration: false,
             }),
             false,
-            false,
         );
         mgr.handle_event(
             &AppEvent::Command(AppCommand::UpdateForeground {
@@ -954,14 +920,12 @@ mod tests {
                 package: wrapped,
             }),
             false,
-            false,
         );
         mgr.handle_event(
             &AppEvent::Command(AppCommand::CalibrateSpectrum {
                 name: "cmd_s".into(),
                 coefficients: vec![2.0, 0.0],
             }),
-            false,
             false,
         );
         let empty_bundle = SpectrumImportBundle {
@@ -987,7 +951,6 @@ mod tests {
         let converted = SpectrumImportBundle::from(parser.into_data());
         mgr.handle_event(
             &AppEvent::Command(AppCommand::ImportSpectrumBundle(Box::new(converted))),
-            false,
             false,
         );
 

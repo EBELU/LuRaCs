@@ -608,6 +608,25 @@ impl ThemeManager {
         self.events.drain(..).collect()
     }
 
+    fn emit(&mut self, ev: ThemeManagerEvent) {
+        self.events.push_back(ev);
+    }
+
+    /// Update the active theme without an `egui::Context` (used by headless/command dispatch).
+    pub fn set_theme_by_name(&mut self, name: &str) -> ThemeResult<()> {
+        let theme = self
+            .registry
+            .get(name)
+            .cloned()
+            .ok_or_else(|| ThemeError::UnknownTheme(name.to_string()))?;
+        self.current = theme;
+        self.version = self.version.wrapping_add(1);
+        self.emit(ThemeManagerEvent::ThemeChanged {
+            name: self.current.meta.name.clone(),
+        });
+        Ok(())
+    }
+
     // ---- Applying -------------------------------------------------------
 
     /// Switch to `name`, apply it to `ctx`, bump the version, and emit a
@@ -656,7 +675,7 @@ impl ThemeManager {
 
         self.current = theme;
         self.version = self.version.wrapping_add(1);
-        self.events.push_back(ThemeManagerEvent::ThemeChanged {
+        self.emit(ThemeManagerEvent::ThemeChanged {
             name: self.current.meta.name.clone(),
         });
     }
