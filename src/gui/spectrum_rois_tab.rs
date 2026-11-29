@@ -68,7 +68,8 @@ impl SpectrumRoisTab {
         ui.separator();
 
         // Collect (roi_tag, spectrum_name) pairs sorted deterministically.
-        let mut spec_names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
+        let mut spec_names: Vec<String> =
+            spectrum_manager.spectrum_registry.keys().cloned().collect();
         spec_names.sort();
 
         let mut roi_tags: Vec<String> = spectrum_manager
@@ -113,7 +114,8 @@ impl SpectrumRoisTab {
                             ui.end_row();
 
                             for tag in &roi_tags {
-                                let Some(base_roi) = spectrum_manager.roi_manager.get_roi(tag) else {
+                                let Some(base_roi) = spectrum_manager.roi_manager.get_roi(tag)
+                                else {
                                     continue;
                                 };
                                 for spec_name in &spec_names {
@@ -122,7 +124,8 @@ impl SpectrumRoisTab {
                                     {
                                         continue;
                                     }
-                                    let Some(spec) = spectrum_manager.spectrum_registry.get(spec_name)
+                                    let Some(spec) =
+                                        spectrum_manager.spectrum_registry.get(spec_name)
                                     else {
                                         continue;
                                     };
@@ -190,7 +193,11 @@ impl SpectrumRoisTab {
                                         ui.label(spec_name);
                                         ui.label(format!("{:.0} keV", fit.lower));
                                         ui.label(format!("{:.0} keV", fit.upper));
-                                        ui.label(format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()));
+                                        ui.label(format!(
+                                            "{:.2} ± {:.2} keV",
+                                            fit.mu(),
+                                            fit.mu_err()
+                                        ));
                                         ui.label(format!(
                                             "{:.2} ± {:.2} keV",
                                             fit.fwhm(),
@@ -301,7 +308,10 @@ fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String
             format!("Tag: {}", roi.tag),
             format!("Spectrum: {}", roi.spectrum),
             format!("Alias: {}", roi.alias),
-            format!("ROI Bound: ({:.3}, {:.3})", roi.roi_bound.0, roi.roi_bound.1),
+            format!(
+                "ROI Bound: ({:.3}, {:.3})",
+                roi.roi_bound.0, roi.roi_bound.1
+            ),
             format!(
                 "Region Bound: ({:.3}, {:.3})",
                 roi.region_bound.0, roi.region_bound.1
@@ -317,8 +327,10 @@ fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String
                 "-- Fit Info --".to_string(),
                 format!(
                     "Region: [{}, {}]",
-                    f.region_lower.map_or_else(|| "None".into(), |v| format!("{v:.5}")),
-                    f.region_upper.map_or_else(|| "None".into(), |v| format!("{v:.5}")),
+                    f.region_lower
+                        .map_or_else(|| "None".into(), |v| format!("{v:.5}")),
+                    f.region_upper
+                        .map_or_else(|| "None".into(), |v| format!("{v:.5}")),
                 ),
                 format!("Bounds: [{:.5}, {:.5}]", f.lower, f.upper),
                 format!("A = {:.5} ± {:.5}", f.a(), f.a_err()),
@@ -385,8 +397,8 @@ mod tests {
     use crate::containers::{BkgType, Emission, FitType, SpectrumData};
     use crate::core::{ForegroundInput, NewRoi};
     use crate::gui::ColorScheme;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use ndarray::Array1;
     use std::path::Path;
 
@@ -396,7 +408,10 @@ mod tests {
         assert_eq!(format_count(Some(1.25), true), "1.2500 CPS");
         assert_eq!(format_count(None, false), "None");
         assert_eq!(format_val_err(Some(10.0), Some(2.0), false), "10 ± 2");
-        assert_eq!(format_val_err(Some(1.5), Some(0.25), true), "1.5000 ± 0.2500 CPS");
+        assert_eq!(
+            format_val_err(Some(1.5), Some(0.25), true),
+            "1.5000 ± 0.2500 CPS"
+        );
         assert_eq!(format_val_err(None, Some(1.0), false), "None");
         assert_eq!(format_grouped_int(-1234), "-1 234");
 
@@ -423,7 +438,10 @@ mod tests {
         // 1. Empty state
         harness.run();
         assert!(harness.query_by_label("No ROIs.").is_some());
-        assert_eq!(format_roi_info_text("", &harness.state().1), "No ROI selected.");
+        assert_eq!(
+            format_roi_info_text("", &harness.state().1),
+            "No ROI selected."
+        );
         assert_eq!(
             format_roi_info_text("missing", &harness.state().1),
             "No spectrum data for this ROI."
@@ -480,7 +498,12 @@ mod tests {
         assert!(harness.query_all_by_label("Gauss50").next().is_some());
         assert!(harness.query_all_by_label("Plain15").next().is_some());
         assert!(harness.query_all_by_label("No Fit").next().is_some());
-        assert!(harness.query_all_by_label("Spectrum Hidden").next().is_some());
+        assert!(
+            harness
+                .query_all_by_label("Spectrum Hidden")
+                .next()
+                .is_some()
+        );
         assert!(harness.query_all_by_label("Annihilation").next().is_some());
 
         // 3. Toggle CPS checkbox

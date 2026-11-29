@@ -805,15 +805,24 @@ mod tests {
 
         let bad_json = dir.join("broken.json");
         std::fs::write(&bad_json, "{not-json").unwrap();
-        assert!(matches!(load_theme_file(&bad_json), Err(ThemeError::Load { .. })));
+        assert!(matches!(
+            load_theme_file(&bad_json),
+            Err(ThemeError::Load { .. })
+        ));
 
         let bad_toml = dir.join("broken.toml");
         std::fs::write(&bad_toml, "not = [toml").unwrap();
-        assert!(matches!(load_theme_file(&bad_toml), Err(ThemeError::Load { .. })));
+        assert!(matches!(
+            load_theme_file(&bad_toml),
+            Err(ThemeError::Load { .. })
+        ));
 
         let bad_xml = dir.join("broken.xml");
         std::fs::write(&bad_xml, "<bad").unwrap();
-        assert!(matches!(load_theme_file(&bad_xml), Err(ThemeError::Load { .. })));
+        assert!(matches!(
+            load_theme_file(&bad_xml),
+            Err(ThemeError::Load { .. })
+        ));
 
         assert!(matches!(
             load_theme_file(&dir.join("missing.json")),

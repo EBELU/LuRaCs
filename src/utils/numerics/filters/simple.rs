@@ -104,7 +104,10 @@ mod tests {
         assert_eq!(short_mean, vec![3.0, 3.0]);
 
         // Window size 1 (radius == 0 -> count == 0 in edge buffers)
-        assert_eq!(mean_filter(&[1.0, 2.0, 3.0], 1, EdgeMode::Mirror), vec![1.0, 2.0, 3.0]);
+        assert_eq!(
+            mean_filter(&[1.0, 2.0, 3.0], 1, EdgeMode::Mirror),
+            vec![1.0, 2.0, 3.0]
+        );
 
         // Long signal (> 1024 to hit DRIFT_RESET_INTERVAL)
         let long_sig = vec![2.0; 1100];
@@ -119,7 +122,13 @@ mod tests {
         // Asymmetric kernel distinguishes correlate1d vs convolve1d
         let sig = [0.0, 0.0, 10.0, 0.0, 0.0];
         let kern = [1.0, 2.0, 3.0];
-        assert_eq!(correlate1d(&sig, &kern, EdgeMode::Zeros), vec![0.0, 30.0, 20.0, 10.0, 0.0]);
-        assert_eq!(convolve1d(&sig, &kern, EdgeMode::Zeros), vec![0.0, 10.0, 20.0, 30.0, 0.0]);
+        assert_eq!(
+            correlate1d(&sig, &kern, EdgeMode::Zeros),
+            vec![0.0, 30.0, 20.0, 10.0, 0.0]
+        );
+        assert_eq!(
+            convolve1d(&sig, &kern, EdgeMode::Zeros),
+            vec![0.0, 10.0, 20.0, 30.0, 0.0]
+        );
     }
 }

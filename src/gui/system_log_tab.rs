@@ -67,8 +67,8 @@ impl SystemLogTab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_system_log_tab_filter_toggle_and_clear() {
@@ -87,13 +87,21 @@ mod tests {
 
         harness.run();
         assert!(harness.query_by_label("[INFO ] app: started").is_some());
-        assert!(harness.query_by_label("[ERROR] link: connection lost").is_some());
+        assert!(
+            harness
+                .query_by_label("[ERROR] link: connection lost")
+                .is_some()
+        );
 
         // Filter to only "error"
         harness.state_mut().0.filter = "error".into();
         harness.run();
         assert!(harness.query_by_label("[INFO ] app: started").is_none());
-        assert!(harness.query_by_label("[ERROR] link: connection lost").is_some());
+        assert!(
+            harness
+                .query_by_label("[ERROR] link: connection lost")
+                .is_some()
+        );
 
         // Clear filter via "×" button
         harness.get_by_label("×").click();

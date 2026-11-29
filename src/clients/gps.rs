@@ -353,7 +353,11 @@ impl Gps {
     }
 
     pub fn is_open(&self) -> bool {
-        self.port.is_some() || self.mock.as_ref().is_some_and(super::mock_gps::MockGps::is_open)
+        self.port.is_some()
+            || self
+                .mock
+                .as_ref()
+                .is_some_and(super::mock_gps::MockGps::is_open)
     }
 
     pub const fn is_mock(&self) -> bool {
@@ -367,9 +371,10 @@ impl Gps {
     }
 
     pub fn packets_received(&self) -> u64 {
-        self.mock
-            .as_ref()
-            .map_or(self.state.packets_received, super::mock_gps::MockGps::packets_received)
+        self.mock.as_ref().map_or(
+            self.state.packets_received,
+            super::mock_gps::MockGps::packets_received,
+        )
     }
 
     /// Drain available bytes from the port, parse complete lines, and merge

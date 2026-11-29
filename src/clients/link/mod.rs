@@ -8,15 +8,15 @@ pub mod policy;
 pub mod tcp;
 pub mod usb;
 
-use std::time::Duration;
 use async_trait::async_trait;
+use std::time::Duration;
 use thiserror::Error;
 
-pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};
-pub use mock::MockLink;
-pub use usb::UsbLink;
 pub use ble::BleLink;
+pub use mock::MockLink;
+pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};
 pub use tcp::TcpLink;
+pub use usb::UsbLink;
 
 /// Current state of the physical communication link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,10 +26,7 @@ pub enum LinkStatus {
     /// Establishing initial connection.
     Connecting,
     /// Actively attempting reconnection after link drop.
-    Reconnecting {
-        attempt: u32,
-        next_retry: Duration,
-    },
+    Reconnecting { attempt: u32, next_retry: Duration },
     /// Link cleanly closed / stopped.
     Disconnected,
     /// Unrecoverable failure.
@@ -62,7 +59,10 @@ impl LinkError {
     /// True if an automatic reconnect or retry can potentially resolve the problem.
     #[must_use]
     pub const fn is_recoverable(&self) -> bool {
-        matches!(self, Self::Timeout(_) | Self::Transient(_) | Self::Disconnected(_))
+        matches!(
+            self,
+            Self::Timeout(_) | Self::Transient(_) | Self::Disconnected(_)
+        )
     }
 }
 

@@ -15,8 +15,12 @@ use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 #[async_trait]
 trait UsbInterfaceHandle: Send + Sync {
     async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError>;
-    async fn bulk_in(&self, endpoint: u8, max_len: usize, timeout: Duration)
-        -> Result<Vec<u8>, LinkError>;
+    async fn bulk_in(
+        &self,
+        endpoint: u8,
+        max_len: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError>;
 }
 
 #[async_trait]
@@ -354,12 +358,44 @@ mod tests {
 
     #[test]
     fn test_matches_usb_device() {
-        assert!(matches_usb_device(0x0483, 0xf123, Some("ABC"), 0x0483, 0xf123, None));
-        assert!(matches_usb_device(0x0483, 0xf123, Some("ABC"), 0x0483, 0xf123, Some("ABC")));
-        assert!(!matches_usb_device(0x0483, 0xf123, Some("ABC"), 0x0483, 0xf123, Some("XYZ")));
-        assert!(!matches_usb_device(0x0483, 0xf123, None, 0x0483, 0xf123, Some("ABC")));
-        assert!(!matches_usb_device(0x1111, 0xf123, None, 0x0483, 0xf123, None));
-        assert!(!matches_usb_device(0x0483, 0x2222, None, 0x0483, 0xf123, None));
+        assert!(matches_usb_device(
+            0x0483,
+            0xf123,
+            Some("ABC"),
+            0x0483,
+            0xf123,
+            None
+        ));
+        assert!(matches_usb_device(
+            0x0483,
+            0xf123,
+            Some("ABC"),
+            0x0483,
+            0xf123,
+            Some("ABC")
+        ));
+        assert!(!matches_usb_device(
+            0x0483,
+            0xf123,
+            Some("ABC"),
+            0x0483,
+            0xf123,
+            Some("XYZ")
+        ));
+        assert!(!matches_usb_device(
+            0x0483,
+            0xf123,
+            None,
+            0x0483,
+            0xf123,
+            Some("ABC")
+        ));
+        assert!(!matches_usb_device(
+            0x1111, 0xf123, None, 0x0483, 0xf123, None
+        ));
+        assert!(!matches_usb_device(
+            0x0483, 0x2222, None, 0x0483, 0xf123, None
+        ));
     }
 
     #[tokio::test]
@@ -392,9 +428,10 @@ mod tests {
         assert!(matches!(err, LinkError::NotFound(_)));
 
         // Open with serial
-        let link = UsbLink::open_with_backend(&backend, 0x0483, 0xf123, Some("RC-01"), 0, 0x81, 0x01)
-            .await
-            .unwrap();
+        let link =
+            UsbLink::open_with_backend(&backend, 0x0483, 0xf123, Some("RC-01"), 0, 0x81, 0x01)
+                .await
+                .unwrap();
         assert_eq!(link.address_name(), "USB:0483:f123:RC-01");
         assert_eq!(link.status(), LinkStatus::Connected);
         assert_eq!(link.reconnect_policy(), &ReconnectPolicy::never());
@@ -419,7 +456,10 @@ mod tests {
 
         // Send error
         *iface.out_error.lock().unwrap() = Some(LinkError::Disconnected("pipe broken".into()));
-        assert!(matches!(link.send(b"x").await, Err(LinkError::Disconnected(_))));
+        assert!(matches!(
+            link.send(b"x").await,
+            Err(LinkError::Disconnected(_))
+        ));
 
         // Reconnect is fail-fast Fatal
         assert!(matches!(link.reconnect().await, Err(LinkError::Fatal(_))));
@@ -427,7 +467,10 @@ mod tests {
         // Close transitions to Disconnected and rejects send/recv
         link.close().await.unwrap();
         assert_eq!(link.status(), LinkStatus::Disconnected);
-        assert!(matches!(link.send(b"x").await, Err(LinkError::Disconnected(_))));
+        assert!(matches!(
+            link.send(b"x").await,
+            Err(LinkError::Disconnected(_))
+        ));
         assert!(matches!(
             link.recv(Duration::from_millis(10)).await,
             Err(LinkError::Disconnected(_))

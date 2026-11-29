@@ -652,7 +652,8 @@ impl DeconvolutionWindow {
                 );
                 if ui.button("Browse…").clicked() {
                     let dlg = rfd::FileDialog::new().add_filter("NPZ Files", &["npz"]);
-                    self.response_file_slot.spawn(ui.ctx(), move || dlg.pick_file());
+                    self.response_file_slot
+                        .spawn(ui.ctx(), move || dlg.pick_file());
                 }
             });
             ui.end_row();
@@ -885,8 +886,8 @@ fn run_mlem_worker(
 mod tests {
     use super::*;
     use crate::containers::{Spectrum, SpectrumData};
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_deconvolution_window_kittest_ui_and_modals() {

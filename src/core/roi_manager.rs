@@ -782,14 +782,7 @@ impl RoiManager {
                 bkg_est_channels,
             ) {
                 Ok(outcome) if outcome.converged => Some(outcome.fits),
-                Ok(_) => {
-                    tracing::warn!("fit did not converge");
-                    None
-                }
-                Err(e) => {
-                    tracing::warn!("fit errored: {e}");
-                    None
-                }
+                _ => None,
             }
         } else {
             None
@@ -1032,7 +1025,10 @@ mod tests {
         assert!(mgr.set_owner_spectrum(&tag0, Some("s1".into())));
         assert!(!mgr.set_owner_spectrum("missing", None));
         mgr.rename_owner_spectrum("s1", "s2");
-        assert_eq!(mgr.get_roi(&tag0).unwrap().owner_spectrum.as_deref(), Some("s2"));
+        assert_eq!(
+            mgr.get_roi(&tag0).unwrap().owner_spectrum.as_deref(),
+            Some("s2")
+        );
 
         // Re-enable Gaussian fit with bkg_sub=false, then also test bkg_sub=true with background
         mgr.set_bkg_sub(false);

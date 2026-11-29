@@ -473,7 +473,10 @@ pub mod tests {
 
         let summary = parser.get_summary().unwrap();
         assert!((summary.total_duration - 20.0).abs() < 1e-12);
-        assert_eq!(summary.total_spectrum.as_slice().unwrap(), &[10.0, 20.0, 30.0, 40.0]);
+        assert_eq!(
+            summary.total_spectrum.as_slice().unwrap(),
+            &[10.0, 20.0, 30.0, 40.0]
+        );
 
         let cols = parser.get_spectrogram_by_date(None, None).unwrap();
         assert_eq!(cols.timestamps.len(), 2);

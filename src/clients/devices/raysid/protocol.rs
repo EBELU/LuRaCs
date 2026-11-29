@@ -2,7 +2,7 @@
 //!
 //! Ported from the reversed RaySID Android app protocol (`RaysidClient`).
 
-use uuid::{uuid, Uuid};
+use uuid::{Uuid, uuid};
 
 pub const SERVICE_UUID: Uuid = uuid!("49535343-fe7d-4ae5-8fa9-9fafd205e455");
 pub const RX_UUID: Uuid = uuid!("49535343-1e4d-4bd9-ba61-23c647249616");
@@ -256,7 +256,11 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     if data.len() < 7 {
         return None;
     }
-    let total_bytes = if data[0] == 0 { 256 } else { usize::from(data[0]) };
+    let total_bytes = if data[0] == 0 {
+        256
+    } else {
+        usize::from(data[0])
+    };
     let pkt = if data.len() > total_bytes + 1 {
         &data[..=total_bytes]
     } else {
@@ -316,7 +320,11 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
                     }
                     let byte = pkt[pos];
                     let hi_nibble = i32::from(byte >> 4);
-                    let diff1 = if hi_nibble > 7 { hi_nibble - 16 } else { hi_nibble };
+                    let diff1 = if hi_nibble > 7 {
+                        hi_nibble - 16
+                    } else {
+                        hi_nibble
+                    };
                     current_value += diff1;
                     if !push_div(current_value, &mut x, &mut values) {
                         return None;
@@ -325,7 +333,11 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
 
                     if count < point_amount {
                         let lo_nibble = i32::from(byte & 0x0F);
-                        let diff2 = if lo_nibble > 7 { lo_nibble - 16 } else { lo_nibble };
+                        let diff2 = if lo_nibble > 7 {
+                            lo_nibble - 16
+                        } else {
+                            lo_nibble
+                        };
                         current_value += diff2;
                         if !push_div(current_value, &mut x, &mut values) {
                             return None;
@@ -404,8 +416,9 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
                 if pos + 2 >= pkt.len() {
                     return None;
                 }
-                let mut diff =
-                    i32::from(pkt[pos + 2]) | (i32::from(pkt[pos + 1]) << 8) | (i32::from(pkt[pos]) << 16);
+                let mut diff = i32::from(pkt[pos + 2])
+                    | (i32::from(pkt[pos + 1]) << 8)
+                    | (i32::from(pkt[pos]) << 16);
                 if diff > 0x7F_FFFF {
                     diff -= 0x100_0000;
                 }
@@ -468,8 +481,7 @@ impl SpectrumAccumulator {
         }
         let end = chunk.end_ch.min(self.spectrum.len());
         let len = end.saturating_sub(chunk.start_ch).min(chunk.values.len());
-        self.spectrum[chunk.start_ch..chunk.start_ch + len]
-            .copy_from_slice(&chunk.values[..len]);
+        self.spectrum[chunk.start_ch..chunk.start_ch + len].copy_from_slice(&chunk.values[..len]);
     }
 
     pub const fn update_meta(&mut self, meta: &DecodedMeta) {

@@ -103,8 +103,8 @@ pub fn spectrum_data_from_wrapped(
     let channels = spectrum.y_axis.len();
     let live_time = spectrum.live_time;
     let end = Utc::now();
-    let start = end
-        - Duration::milliseconds((spectrum.real_time.unwrap_or(live_time) * 1000.0) as i64);
+    let start =
+        end - Duration::milliseconds((spectrum.real_time.unwrap_or(live_time) * 1000.0) as i64);
     SpectrumData {
         y_axis: spectrum.y_axis.clone(),
         channels,
@@ -217,8 +217,12 @@ impl SpectrumManager {
         roi_tag: Option<&str>,
         use_chi2: bool,
     ) {
-        self.roi_manager
-            .refit_roi(&mut self.spectrum_registry, spectrum_name, roi_tag, use_chi2);
+        self.roi_manager.refit_roi(
+            &mut self.spectrum_registry,
+            spectrum_name,
+            roi_tag,
+            use_chi2,
+        );
     }
 
     /// Ingest an incoming application event or command.
@@ -229,12 +233,9 @@ impl SpectrumManager {
                 channels,
                 connection,
             }) => {
-                if let Err(e) = self.create_spectrum(
-                    device_name,
-                    *channels,
-                    Some(connection),
-                    load_calibration,
-                ) {
+                if let Err(e) =
+                    self.create_spectrum(device_name, *channels, Some(connection), load_calibration)
+                {
                     tracing::warn!(device = %device_name, "create_spectrum failed: {e}");
                 }
             }
@@ -255,12 +256,9 @@ impl SpectrumManager {
                 connection,
                 load_calibration,
             }) => {
-                if let Err(e) = self.create_spectrum(
-                    name,
-                    *channels,
-                    connection.as_deref(),
-                    *load_calibration,
-                ) {
+                if let Err(e) =
+                    self.create_spectrum(name, *channels, connection.as_deref(), *load_calibration)
+                {
                     tracing::warn!(spectrum = %name, "create_spectrum failed: {e}");
                 }
             }
@@ -280,17 +278,14 @@ impl SpectrumManager {
                 roi_tag,
                 use_chi2,
             }) => {
-                self.refit_rois(
-                    spectrum_name.as_deref(),
-                    roi_tag.as_deref(),
-                    *use_chi2,
-                );
+                self.refit_rois(spectrum_name.as_deref(), roi_tag.as_deref(), *use_chi2);
             }
             AppEvent::Command(AppCommand::AddRoi(roi)) => {
                 self.roi_manager.add_roi(*roi.clone());
             }
             AppEvent::Command(AppCommand::RemoveRoi { tag }) => {
-                self.roi_manager.remove_roi(&mut self.spectrum_registry, tag, true, use_chi2);
+                self.roi_manager
+                    .remove_roi(&mut self.spectrum_registry, tag, true, use_chi2);
             }
             AppEvent::Command(AppCommand::CalibrateSpectrum { name, coefficients }) => {
                 if let Err(e) = self.calibrate_spectrum(name, coefficients.clone()) {
@@ -910,20 +905,29 @@ mod tests {
         assert!(mgr.get_spectrum("dev1").is_none());
 
         // Error branches for unknown spectrum
-        assert!(mgr.set_foreground_spectrum("nope", ForegroundInput::Wrapped(wrapped.clone())).is_err());
-        assert!(mgr.set_background_spectrum("nope", SpectrumData {
-            y_axis: Array1::zeros(4),
-            channels: 4,
-            total_counts: 0,
-            live_time: 1.0,
-            real_time: None,
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        }).is_err());
+        assert!(
+            mgr.set_foreground_spectrum("nope", ForegroundInput::Wrapped(wrapped.clone()))
+                .is_err()
+        );
+        assert!(
+            mgr.set_background_spectrum(
+                "nope",
+                SpectrumData {
+                    y_axis: Array1::zeros(4),
+                    channels: 4,
+                    total_counts: 0,
+                    live_time: 1.0,
+                    real_time: None,
+                    avg_dose_rate: None,
+                    avg_cps: None,
+                    start_date: None,
+                    end_date: None,
+                    spectrum_name: None,
+                    instrument: None,
+                }
+            )
+            .is_err()
+        );
         assert!(mgr.rename_spectrum("nope", "x").is_err());
         assert!(mgr.calibrate_spectrum("nope", vec![1.0]).is_err());
         assert!(mgr.set_color("nope", "fg", Color32::RED).is_err());
@@ -971,11 +975,15 @@ mod tests {
             instrument_model: None,
             instrument_id: None,
         };
-        mgr.import_spectrum(empty_bundle.clone(), ImportOptions::default()).unwrap();
-        mgr.import_spectrum_as_background("cmd_s", empty_bundle).unwrap();
+        mgr.import_spectrum(empty_bundle.clone(), ImportOptions::default())
+            .unwrap();
+        mgr.import_spectrum_as_background("cmd_s", empty_bundle)
+            .unwrap();
 
         // From<ParsedData> for SpectrumImportBundle
-        let parser = crate::utils::XmlParser::open(Path::new("tests/data/Raysid-GRF-Eu152.xml"), false).unwrap();
+        let parser =
+            crate::utils::XmlParser::open(Path::new("tests/data/Raysid-GRF-Eu152.xml"), false)
+                .unwrap();
         let converted = SpectrumImportBundle::from(parser.into_data());
         mgr.handle_event(
             &AppEvent::Command(AppCommand::ImportSpectrumBundle(Box::new(converted))),

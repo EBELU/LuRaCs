@@ -977,24 +977,61 @@ mod tests {
         struct RunningDummy(DummyDevice);
         #[async_trait::async_trait]
         impl DeviceWrapper for RunningDummy {
-            fn type_key(&self) -> &'static str { self.0.type_key() }
-            fn name(&self) -> &str { self.0.name() }
-            fn connection(&self) -> ConnectionType { self.0.connection() }
-            fn state(&self) -> DeviceState { self.0.state() }
-            fn set_state(&self, s: DeviceState) { self.0.set_state(s); }
-            fn channels(&self) -> Option<usize> { self.0.channels() }
-            fn is_running(&self) -> bool { true }
-            fn is_stopped(&self) -> bool { false }
-            fn connected_timestamp(&self) -> f64 { self.0.connected_timestamp() }
-            async fn start(&self) -> std::result::Result<(), crate::clients::DeviceError> { Ok(()) }
-            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> { Ok(()) }
-            async fn get_realtime_data(&self) -> std::result::Result<crate::clients::WrappedRealTimePackage, crate::clients::DeviceError> {
+            fn type_key(&self) -> &'static str {
+                self.0.type_key()
+            }
+            fn name(&self) -> &str {
+                self.0.name()
+            }
+            fn connection(&self) -> ConnectionType {
+                self.0.connection()
+            }
+            fn state(&self) -> DeviceState {
+                self.0.state()
+            }
+            fn set_state(&self, s: DeviceState) {
+                self.0.set_state(s);
+            }
+            fn channels(&self) -> Option<usize> {
+                self.0.channels()
+            }
+            fn is_running(&self) -> bool {
+                true
+            }
+            fn is_stopped(&self) -> bool {
+                false
+            }
+            fn connected_timestamp(&self) -> f64 {
+                self.0.connected_timestamp()
+            }
+            async fn start(&self) -> std::result::Result<(), crate::clients::DeviceError> {
+                Ok(())
+            }
+            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> {
+                Ok(())
+            }
+            async fn get_realtime_data(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedRealTimePackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_realtime_data().await
             }
-            async fn get_status(&self) -> std::result::Result<crate::clients::WrappedStatusPackage, crate::clients::DeviceError> {
+            async fn get_status(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedStatusPackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_status().await
             }
-            async fn get_spectrum(&self) -> std::result::Result<crate::clients::WrappedSpectrumPackage, crate::clients::DeviceError> {
+            async fn get_spectrum(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedSpectrumPackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_spectrum().await
             }
         }
@@ -1057,13 +1094,12 @@ mod tests {
         rm.add_spectrogram("sg_rm".into(), sp).unwrap();
         assert!(rm.get_spectrogram("sg_rm").is_some());
         assert!(rm.get_spectrogram_mut("sg_rm").is_some());
-        rm.spectrogram_manager_mut().add_roi(
-            crate::core::spectogram_manager::NewSpectrogramRoi {
+        rm.spectrogram_manager_mut()
+            .add_roi(crate::core::spectogram_manager::NewSpectrogramRoi {
                 e_region: (10.0, 50.0),
                 alias: Some("sg_r".into()),
                 emission: None,
-            },
-        );
+            });
 
         std::thread::sleep(std::time::Duration::from_millis(80));
         let evs = rm.poll();
@@ -1086,26 +1122,61 @@ mod tests {
         struct FailStartDummy(DummyDevice);
         #[async_trait::async_trait]
         impl DeviceWrapper for FailStartDummy {
-            fn type_key(&self) -> &'static str { self.0.type_key() }
-            fn name(&self) -> &str { self.0.name() }
-            fn connection(&self) -> ConnectionType { self.0.connection() }
-            fn state(&self) -> DeviceState { self.0.state() }
-            fn set_state(&self, s: DeviceState) { self.0.set_state(s); }
-            fn channels(&self) -> Option<usize> { self.0.channels() }
-            fn is_running(&self) -> bool { self.0.is_running() }
-            fn is_stopped(&self) -> bool { self.0.is_stopped() }
-            fn connected_timestamp(&self) -> f64 { self.0.connected_timestamp() }
+            fn type_key(&self) -> &'static str {
+                self.0.type_key()
+            }
+            fn name(&self) -> &str {
+                self.0.name()
+            }
+            fn connection(&self) -> ConnectionType {
+                self.0.connection()
+            }
+            fn state(&self) -> DeviceState {
+                self.0.state()
+            }
+            fn set_state(&self, s: DeviceState) {
+                self.0.set_state(s);
+            }
+            fn channels(&self) -> Option<usize> {
+                self.0.channels()
+            }
+            fn is_running(&self) -> bool {
+                self.0.is_running()
+            }
+            fn is_stopped(&self) -> bool {
+                self.0.is_stopped()
+            }
+            fn connected_timestamp(&self) -> f64 {
+                self.0.connected_timestamp()
+            }
             async fn start(&self) -> std::result::Result<(), crate::clients::DeviceError> {
                 Err(crate::clients::DeviceError::Protocol("start failed".into()))
             }
-            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> { Ok(()) }
-            async fn get_realtime_data(&self) -> std::result::Result<crate::clients::WrappedRealTimePackage, crate::clients::DeviceError> {
+            async fn stop(&self) -> std::result::Result<(), crate::clients::DeviceError> {
+                Ok(())
+            }
+            async fn get_realtime_data(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedRealTimePackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_realtime_data().await
             }
-            async fn get_status(&self) -> std::result::Result<crate::clients::WrappedStatusPackage, crate::clients::DeviceError> {
+            async fn get_status(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedStatusPackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_status().await
             }
-            async fn get_spectrum(&self) -> std::result::Result<crate::clients::WrappedSpectrumPackage, crate::clients::DeviceError> {
+            async fn get_spectrum(
+                &self,
+            ) -> std::result::Result<
+                crate::clients::WrappedSpectrumPackage,
+                crate::clients::DeviceError,
+            > {
                 self.0.get_spectrum().await
             }
         }
@@ -1140,7 +1211,10 @@ mod tests {
             drop(h3.await);
         });
         let evs = rm.poll();
-        assert!(evs.iter().any(|e| matches!(e, RunManagerEvent::DeviceError { .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
+        );
         assert!(evs.iter().any(|e| matches!(
             e,
             RunManagerEvent::DeviceStateUpdated {
@@ -1205,7 +1279,11 @@ mod tests {
         rm.spectrogram_manager_mut().remove_roi("nonexistent");
         std::thread::sleep(std::time::Duration::from_millis(25));
         let polled = rm.poll();
-        assert!(polled.iter().any(|e| matches!(e, RunManagerEvent::DeviceError { .. })));
+        assert!(
+            polled
+                .iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
+        );
         assert!(polled.iter().any(|e| matches!(
             e,
             RunManagerEvent::SpectrumUpdated { name, .. } if name == "u_extra"

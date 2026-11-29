@@ -1,8 +1,7 @@
-
 use ndarray::Array1;
 use rayon::prelude::*;
 
-use super::csr::{CsrMatrix};
+use super::csr::CsrMatrix;
 
 pub const EPSILON: f64 = 1e-12;
 pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
@@ -13,11 +12,7 @@ pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 // =============================================================================
 
 /// Forward projection: out = A * x.
-fn forward(
-    matrix: &CsrMatrix,
-    x: &Array1<f64>,
-    out: &mut Array1<f64>,
-) {
+fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
     assert_eq!(x.len(), matrix.ncols());
     assert_eq!(out.len(), matrix.nrows());
 
@@ -45,11 +40,7 @@ fn forward(
 }
 
 /// Backward projection: out = Aᵀ * y.
-fn backward(
-    matrix: &CsrMatrix,
-    y: &Array1<f64>,
-    out: &mut Array1<f64>,
-) {
+fn backward(matrix: &CsrMatrix, y: &Array1<f64>, out: &mut Array1<f64>) {
     assert_eq!(y.len(), matrix.nrows());
     assert_eq!(out.len(), matrix.ncols());
 
@@ -67,8 +58,7 @@ fn backward(
                         for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
                             let col = matrix.indices[idx];
 
-                            local[col] =
-                                matrix.values[idx].mul_add(value, local[col]);
+                            local[col] = matrix.values[idx].mul_add(value, local[col]);
                         }
                     }
 
@@ -152,11 +142,7 @@ pub fn ml_em(
 
         backward(matrix, &ratio, &mut correction);
 
-        for ((xi, &ci), &si) in x
-            .iter_mut()
-            .zip(correction.iter())
-            .zip(sensitivity.iter())
-        {
+        for ((xi, &ci), &si) in x.iter_mut().zip(correction.iter()).zip(sensitivity.iter()) {
             *xi *= ci / si.max(EPSILON);
         }
     }
@@ -175,15 +161,16 @@ mod tests {
 
         // Small serial case (n = 4 < 512)
         let n_small = 4;
-        let csr_small = CsrMatrix::from_parts(
-            vec![0, 1, 2, 3, 4],
-            vec![0, 1, 2, 3],
-            vec![1.0; 4],
-            n_small,
-        );
+        let csr_small =
+            CsrMatrix::from_parts(vec![0, 1, 2, 3, 4], vec![0, 1, 2, 3], vec![1.0; 4], n_small);
         let y_small = Array1::from_vec(vec![0.0, 10.0, 20.0, 0.0]);
         let sens_small = Array1::ones(n_small);
-        let x_small = ml_em(&y_small, &csr_small, &sens_small, &MlEmOptions { iterations: 5 });
+        let x_small = ml_em(
+            &y_small,
+            &csr_small,
+            &sens_small,
+            &MlEmOptions { iterations: 5 },
+        );
         assert!((x_small[1] - 10.0).abs() < 1e-6);
         assert!((x_small[2] - 20.0).abs() < 1e-6);
 
@@ -200,4 +187,3 @@ mod tests {
         assert!((x_big[100] - 50.0).abs() < 1e-6);
     }
 }
-

@@ -392,8 +392,12 @@ mod tests {
         assert_eq!(spec_mgr.roi_manager.registry().len(), 1);
 
         // Exercise From<...> impls, ThemeChanged persistence, and remaining AppCommands
-        drop(AppEvent::from(RunManagerEvent::DeviceRemoved { name: "d".into() }));
-        drop(AppEvent::from(SpectrumManagerEvent::SpectrumRemoved("s".into())));
+        drop(AppEvent::from(RunManagerEvent::DeviceRemoved {
+            name: "d".into(),
+        }));
+        drop(AppEvent::from(SpectrumManagerEvent::SpectrumRemoved(
+            "s".into(),
+        )));
         drop(AppEvent::from(RoiManagerEvent::Deleted { tag: "t".into() }));
         drop(AppEvent::from(SpectrogramManagerEvent::RoiCountsUpdated {
             logger_name: "l".into(),

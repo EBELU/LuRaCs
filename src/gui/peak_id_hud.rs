@@ -96,10 +96,7 @@ impl PeakIdCache {
             return;
         };
 
-        let total_counts_key = spectrum
-            .foreground
-            .as_ref()
-            .map_or(0, |f| f.total_counts);
+        let total_counts_key = spectrum.foreground.as_ref().map_or(0, |f| f.total_counts);
         let bkg_key = match state.bkg_mode {
             BkgDisplayMode::None => 0,
             BkgDisplayMode::Overlay => 1,
@@ -176,7 +173,11 @@ pub fn detect_and_match_peaks(
         return Vec::new();
     }
 
-    let total: f64 = y_axis.iter().copied().filter(|v| v.is_finite() && *v > 0.0).sum();
+    let total: f64 = y_axis
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .sum();
     if total < MIN_TOTAL_COUNTS {
         return Vec::new();
     }
@@ -252,7 +253,9 @@ fn match_candidates(
     }
 
     if (energy_kev - 511.0).abs() <= tolerance_kev
-        && !candidates.iter().any(|c| (c.emission_kev - 511.0).abs() < 0.5)
+        && !candidates
+            .iter()
+            .any(|c| (c.emission_kev - 511.0).abs() < 0.5)
     {
         let ann = Emission::annihilation();
         candidates.push(PeakMatchCandidate {
@@ -319,17 +322,13 @@ pub fn draw_peak_id_hud(
             continue;
         }
 
-        let covered_by_roi = spectrum_manager
-            .roi_manager
-            .registry()
-            .values()
-            .any(|roi| {
-                let owner_ok = state
-                    .owned_spectrum
-                    .as_ref()
-                    .is_none_or(|o| roi.owner_spectrum.as_deref() == Some(o.as_str()));
-                owner_ok && badge.energy_kev >= roi.roi_bound.0 && badge.energy_kev <= roi.roi_bound.1
-            });
+        let covered_by_roi = spectrum_manager.roi_manager.registry().values().any(|roi| {
+            let owner_ok = state
+                .owned_spectrum
+                .as_ref()
+                .is_none_or(|o| roi.owner_spectrum.as_deref() == Some(o.as_str()));
+            owner_ok && badge.energy_kev >= roi.roi_bound.0 && badge.energy_kev <= roi.roi_bound.1
+        });
 
         let label = badge.matches.first().map_or_else(
             || format!("? {:.1} keV", badge.energy_kev),
@@ -344,7 +343,8 @@ pub fn draw_peak_id_hud(
             size.x.mul_add(0.5, plot_area.left()) + 2.0,
             size.x.mul_add(-0.5, plot_area.right()) - 2.0,
         );
-        let mut bottom_y = (px_y - 10.0).clamp(plot_area.top() + size.y + 2.0, plot_area.bottom() - 2.0);
+        let mut bottom_y =
+            (px_y - 10.0).clamp(plot_area.top() + size.y + 2.0, plot_area.bottom() - 2.0);
 
         let mut rect = Rect::from_min_size(
             Pos2::new(size.x.mul_add(-0.5, center_x), bottom_y - size.y),
@@ -366,7 +366,9 @@ pub fn draw_peak_id_hud(
         }
         placed_rects.push(rect);
 
-        let id = ui.scope_id().with(("peak_id_badge", idx, badge.energy_kev.to_bits()));
+        let id = ui
+            .scope_id()
+            .with(("peak_id_badge", idx, badge.energy_kev.to_bits()));
         let resp = ui.interact(rect, id, egui::Sense::click());
         let hovered = resp.hovered();
 
@@ -397,7 +399,12 @@ pub fn draw_peak_id_hud(
             Stroke::new(1.0, border.gamma_multiply(0.7)),
         );
         painter.rect_filled(rect, CornerRadius::same(4), bg);
-        painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
         painter.galley(rect.min + pad, galley, text_col);
 
         if hovered {
@@ -406,7 +413,10 @@ pub fn draw_peak_id_hud(
 
         let resp = resp.on_hover_ui(|ui| {
             ui.strong(format!("Peak @ {:.2} keV", badge.energy_kev));
-            ui.label(format!("Window: {:.1} – {:.1} keV", badge.lo_kev, badge.hi_kev));
+            ui.label(format!(
+                "Window: {:.1} – {:.1} keV",
+                badge.lo_kev, badge.hi_kev
+            ));
             if badge.matches.is_empty() {
                 ui.weak("No nuclide match within tolerance");
             } else {
@@ -471,7 +481,11 @@ mod tests {
         let lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data"))
             .expect("nuclide_data should load");
         let badges = detect_and_match_peaks("test", &x, &y, 10.0, &lib, 12.0);
-        assert!(badges.len() >= 2, "expected at least 2 peaks, got {}", badges.len());
+        assert!(
+            badges.len() >= 2,
+            "expected at least 2 peaks, got {}",
+            badges.len()
+        );
 
         let cs_badge = badges
             .iter()
@@ -480,7 +494,11 @@ mod tests {
         assert!(
             cs_badge.matches.iter().any(|m| m.nuclide_name == "Cs137"),
             "expected Cs137 among {:?}",
-            cs_badge.matches.iter().map(|m| &m.nuclide_name).collect::<Vec<_>>()
+            cs_badge
+                .matches
+                .iter()
+                .map(|m| &m.nuclide_name)
+                .collect::<Vec<_>>()
         );
 
         let k_badge = badges
@@ -490,7 +508,11 @@ mod tests {
         assert!(
             k_badge.matches.iter().any(|m| m.nuclide_name == "K40"),
             "expected K40 among {:?}",
-            k_badge.matches.iter().map(|m| &m.nuclide_name).collect::<Vec<_>>()
+            k_badge
+                .matches
+                .iter()
+                .map(|m| &m.nuclide_name)
+                .collect::<Vec<_>>()
         );
     }
 
@@ -596,9 +618,10 @@ mod tests {
         let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
         let click_x = (661.7_f32 / 2048.0).mul_add(area.width(), area.left());
         let click_y = (1510.0_f32 / 2000.0).mul_add(-area.height(), area.bottom()) - 18.0;
-        harness.input_mut().events.push(egui::Event::PointerMoved(
-            egui::Pos2::new(click_x, click_y),
-        ));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::Pos2::new(click_x, click_y)));
         harness.run();
         harness.input_mut().events.push(egui::Event::PointerButton {
             pos: egui::Pos2::new(click_x, click_y),

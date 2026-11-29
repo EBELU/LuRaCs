@@ -840,16 +840,8 @@ impl SpectrogramScreen {
         } else if self.time_selector_enabled
             && let Some((h1, h2)) = self.selector_handles
         {
-            plot.set_marker_position(
-                h1,
-                0.0,
-                self.selector_range.0.clamp(0.0, max_row),
-            );
-            plot.set_marker_position(
-                h2,
-                0.0,
-                self.selector_range.1.clamp(0.0, max_row),
-            );
+            plot.set_marker_position(h1, 0.0, self.selector_range.0.clamp(0.0, max_row));
+            plot.set_marker_position(h2, 0.0, self.selector_range.1.clamp(0.0, max_row));
         }
 
         // Enforce aspect-lock, bounds, and inverted Y (newest row at the top).

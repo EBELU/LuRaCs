@@ -253,13 +253,7 @@ mod tests {
 
     #[test]
     fn test_mock_gps_circular_motion() {
-        let mut mock = MockGps::with_params(
-            55.0,
-            13.0,
-            25.0,
-            1.0,
-            Duration::from_millis(10),
-        );
+        let mut mock = MockGps::with_params(55.0, 13.0, 25.0, 1.0, Duration::from_millis(10));
         mock.open();
 
         let lat0 = mock.data().latitude.unwrap();

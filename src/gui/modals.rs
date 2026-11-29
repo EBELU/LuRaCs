@@ -263,18 +263,15 @@ mod tests {
         assert_ne!(settings_modal.target, ViewportId::ROOT);
 
         let deconv_id = ViewportId::from_hash_of(crate::gui::deconvolution_window::VIEWPORT_ID);
-        let deconv_modal = Modal::new(
-            deconv_id,
-            ModalKind::Info(InfoModal::new("Deconv", "Msg")),
-        );
+        let deconv_modal = Modal::new(deconv_id, ModalKind::Info(InfoModal::new("Deconv", "Msg")));
         assert_eq!(deconv_modal.target, deconv_id);
         assert_ne!(deconv_modal.target, settings_id);
     }
 
     #[test]
     fn test_modals_kittest_confirm_cancel_and_info() {
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
 
         #[derive(Default)]
         struct State {
@@ -316,7 +313,10 @@ mod tests {
         harness.get_by_label("OK").click();
         harness.run();
         assert_eq!(harness.state().actions.len(), 1);
-        assert!(matches!(harness.state().actions[0], ConfirmAction::ResetAllSpectra));
+        assert!(matches!(
+            harness.state().actions[0],
+            ConfirmAction::ResetAllSpectra
+        ));
 
         // Next ROOT modal is ConfirmCancel
         assert!(harness.query_by_label("CancelMsg").is_some());

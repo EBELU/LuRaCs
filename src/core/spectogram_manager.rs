@@ -448,13 +448,24 @@ mod tests {
         // Valid axis + ROIs
         let axis = energy_axis_from_calibration(&[10.0, 0.0], 4);
         assert_eq!(axis.as_slice().unwrap(), &[0.0, 10.0, 20.0, 30.0]);
-        assert_eq!(energy_axis_from_calibration(&[], 3).as_slice().unwrap(), &[0.0, 1.0, 2.0]);
+        assert_eq!(
+            energy_axis_from_calibration(&[], 3).as_slice().unwrap(),
+            &[0.0, 1.0, 2.0]
+        );
         mgr.set_energy_axis("sg0", axis);
         mgr.receive_buffer("sg0", &buf).unwrap();
 
         let events = mgr.drain_events();
-        assert!(events.iter().any(|e| matches!(e, SpectrogramManagerEvent::RoiCountsUpdated { .. })));
-        assert!(events.iter().any(|e| matches!(e, SpectrogramManagerEvent::MapBufferUpdated { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SpectrogramManagerEvent::RoiCountsUpdated { .. }))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SpectrogramManagerEvent::MapBufferUpdated { .. }))
+        );
 
         // load_rois, remove_roi, clear_rois, unregister_logger
         let r = Roi {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::from_link;
-use super::protocol::{decode_fine_gain, encode_command, encode_fine_gain, Opcode};
+use super::protocol::{Opcode, decode_fine_gain, encode_command, encode_fine_gain};
 use crate::clients::driver::DeviceDriver;
 use crate::clients::link::MockLink;
 
@@ -32,7 +32,9 @@ fn test_digidart_command_and_fine_gain_encoding() {
     let pkt = encode_command(Opcode::Clear as u16, 2, &[0, 0x8000]);
     assert_eq!(
         pkt,
-        vec![0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]
+        vec![
+            0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00
+        ]
     );
 
     assert!(encode_fine_gain(0.40).is_err());
@@ -120,7 +122,10 @@ async fn test_digidart_hv_control() {
 
     let sent = mock.sent_packets();
     assert_eq!(sent[0], encode_command(Opcode::SetHv as u16, 2, &[900]));
-    assert_eq!(sent[1], encode_command(Opcode::Clear as u16, 2, &[0, 0x8000]));
+    assert_eq!(
+        sent[1],
+        encode_command(Opcode::Clear as u16, 2, &[0, 0x8000])
+    );
     assert_eq!(sent[2], encode_command(Opcode::SetLld as u16, 2, &[20]));
 }
 

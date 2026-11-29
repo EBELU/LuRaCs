@@ -161,7 +161,10 @@ mod tests {
         let vec_json = r##"{"primary":"#123456","list":[[10,20,30,255]],"accent":null}"##;
         let decoded: Palette = serde_json::from_str(vec_json).unwrap();
         assert_eq!(decoded.primary, p.primary);
-        assert_eq!(decoded.list, vec![Color32::from_rgba_unmultiplied(10, 20, 30, 255)]);
+        assert_eq!(
+            decoded.list,
+            vec![Color32::from_rgba_unmultiplied(10, 20, 30, 255)]
+        );
 
         // RGB / RGBA array forms & None
         let raw_json = r##"{"primary":[10,20,30],"list":[],"accent":[1,2,3,4]}"##;

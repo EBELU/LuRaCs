@@ -239,10 +239,7 @@ mod tests {
             Some(Duration::from_millis(50))
         );
         // Exceeded elapsed 1s
-        assert_eq!(
-            policy.next_attempt(2, Duration::from_millis(1001)),
-            None
-        );
+        assert_eq!(policy.next_attempt(2, Duration::from_millis(1001)), None);
     }
 
     #[test]
@@ -253,9 +250,21 @@ mod tests {
             Duration::from_millis(200),
         );
 
-        assert_eq!(policy.next_attempt(0, Duration::ZERO), Some(Duration::from_millis(100)));
-        assert_eq!(policy.next_attempt(1, Duration::ZERO), Some(Duration::from_millis(150)));
-        assert_eq!(policy.next_attempt(2, Duration::ZERO), Some(Duration::from_millis(200)));
-        assert_eq!(policy.next_attempt(3, Duration::ZERO), Some(Duration::from_millis(200)));
+        assert_eq!(
+            policy.next_attempt(0, Duration::ZERO),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(
+            policy.next_attempt(1, Duration::ZERO),
+            Some(Duration::from_millis(150))
+        );
+        assert_eq!(
+            policy.next_attempt(2, Duration::ZERO),
+            Some(Duration::from_millis(200))
+        );
+        assert_eq!(
+            policy.next_attempt(3, Duration::ZERO),
+            Some(Duration::from_millis(200))
+        );
     }
 }

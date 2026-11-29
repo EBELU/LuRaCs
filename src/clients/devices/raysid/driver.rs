@@ -8,9 +8,7 @@ use async_trait::async_trait;
 use ndarray::Array1;
 use tokio::task::JoinHandle;
 
-use super::protocol::{
-    self, EnergyRange, SpectrumAccumulator, NUM_CHANNELS,
-};
+use super::protocol::{self, EnergyRange, NUM_CHANNELS, SpectrumAccumulator};
 use crate::clients::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };

@@ -147,6 +147,7 @@ use crate::gui::{ColorScheme, SpectrumScreen};
 use crate::logging::LogBuffer;
 use crate::settings::{Settings, SharedSettings, SharedSettingsExt};
 use crate::theme_manager::ThemeManager;
+use crate::utils::serde_color::vec;
 use crate::utils::{
     InstrumentRef, save_instrument_to_library, save_rois_to_library, save_spectrum_to_library,
 };
@@ -381,7 +382,8 @@ fn run_gui(
             );
             if let Some(url) = map_url {
                 let is_vector = url.contains(".pbf");
-                app.map_screen.set_online_source(&url, is_vector, &cc.egui_ctx);
+                app.map_screen
+                    .set_online_source(&url, is_vector, &cc.egui_ctx);
             } else if let Some(path) = map_file {
                 app.map_screen.set_offline_pmtiles(&path, &cc.egui_ctx);
             }
@@ -687,7 +689,10 @@ mod tests {
         {
             let s = shared.read_settings();
             assert_eq!(poll.update_loop_delay, s.scanning.update_loop_delay_s);
-            assert_eq!(poll.spectrum_update_delay, s.scanning.spectrum_update_delay_s);
+            assert_eq!(
+                poll.spectrum_update_delay,
+                s.scanning.spectrum_update_delay_s
+            );
         }
 
         let mut spectrum_manager = build_spectrum_manager(&shared).unwrap();
@@ -721,7 +726,10 @@ mod tests {
 
         dispatch_cli_args(&cli, &shared, &mut run_manager, &mut spectrum_manager).unwrap();
 
-        let roi = spectrum_manager.roi_manager.get_roi("ROI_0").expect("ROI from --roi");
+        let roi = spectrum_manager
+            .roi_manager
+            .get_roi("ROI_0")
+            .expect("ROI from --roi");
         assert_eq!(roi.roi_bound, (100.0, 200.0));
         assert!(run_manager.has_gps());
 
@@ -747,22 +755,29 @@ mod tests {
         let spectrum = crate::containers::Spectrum::new(4, "MainSpec");
 
         // Each callback rejects inputs meant for another library
-        let is_wrong_input = |r: &Result<PathBuf, String>| {
-            matches!(r, Err(e) if e.starts_with("wrong input"))
-        };
-        assert!(is_wrong_input(&spectrum_save(SaveInput::GenericInstrument(&generic))));
+        let is_wrong_input =
+            |r: &Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
+        assert!(is_wrong_input(&spectrum_save(
+            SaveInput::GenericInstrument(&generic)
+        )));
         assert!(is_wrong_input(&roi_save(SaveInput::Spectrum(&spectrum))));
         assert!(is_wrong_input(&unique_save(SaveInput::Spectrum(&spectrum))));
-        assert!(is_wrong_input(&generic_save(SaveInput::UniqueInstrument(&unique))));
+        assert!(is_wrong_input(&generic_save(SaveInput::UniqueInstrument(
+            &unique
+        ))));
 
         // Matching inputs are routed to the save helpers
-        assert!(!is_wrong_input(&spectrum_save(SaveInput::Spectrum(&spectrum))));
+        assert!(!is_wrong_input(&spectrum_save(SaveInput::Spectrum(
+            &spectrum
+        ))));
         assert!(!is_wrong_input(&roi_save(SaveInput::Rois {
             rois: &[],
             name: "MainRois",
         })));
         assert!(unique_save(SaveInput::UniqueInstrument(&unique)).is_ok());
-        assert!(!is_wrong_input(&generic_save(SaveInput::GenericInstrument(&generic))));
+        assert!(!is_wrong_input(&generic_save(
+            SaveInput::GenericInstrument(&generic)
+        )));
 
         // The freshly-written unique instrument is picked up on startup discovery
         let mut spectrum_manager = build_spectrum_manager(&shared).unwrap();

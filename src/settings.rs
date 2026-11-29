@@ -1090,8 +1090,12 @@ mod tests {
             .build()
             .unwrap();
 
-        s.update(Category::Theme, "name", Value::String("light-catppuccin".into()))
-            .unwrap();
+        s.update(
+            Category::Theme,
+            "name",
+            Value::String("light-catppuccin".into()),
+        )
+        .unwrap();
         s.update(Category::Optimizer, "use_chi2_weight", Value::Bool(true))
             .unwrap();
         s.update(Category::Importing, "load_calibration", Value::Bool(false))
@@ -1123,13 +1127,19 @@ mod tests {
 
         let evs = shared.write_settings().drain_events();
         assert!(evs.iter().any(|e| e.as_setting_changed().is_some()));
-        assert!(evs.iter().any(|e| e.as_latest_connection_updated().is_some()));
+        assert!(
+            evs.iter()
+                .any(|e| e.as_latest_connection_updated().is_some())
+        );
 
         let mut extra = Vec::new();
         shared.write_settings().drain_events_into(&mut extra);
         assert!(extra.is_empty());
 
-        shared.write_settings().paths.set_config(dir.join("cfg2.json"));
+        shared
+            .write_settings()
+            .paths
+            .set_config(dir.join("cfg2.json"));
         shared.write_settings().paths.set_appdata(dir.join("app2"));
 
         drop(std::fs::remove_dir_all(&dir));
@@ -1142,7 +1152,10 @@ mod tests {
             assert_eq!(cat.to_string(), cat.display_name());
             assert_eq!(cat.as_str().parse::<Category>().unwrap(), *cat);
             assert_eq!(
-                cat.as_str().to_ascii_uppercase().parse::<Category>().unwrap(),
+                cat.as_str()
+                    .to_ascii_uppercase()
+                    .parse::<Category>()
+                    .unwrap(),
                 *cat
             );
         }
@@ -1195,7 +1208,11 @@ mod tests {
             }
         }
         let changed = s.drain_events();
-        assert!(changed.iter().all(|e| e.as_latest_connection_updated().is_none()));
+        assert!(
+            changed
+                .iter()
+                .all(|e| e.as_latest_connection_updated().is_none())
+        );
         assert!(changed.iter().all(|e| e.as_setting_changed().is_some()));
 
         // add_new_connection only tracks BLE connections

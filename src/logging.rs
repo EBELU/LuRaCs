@@ -308,7 +308,11 @@ mod tests {
 
         let snap = buf.snapshot();
         assert_eq!(snap.len(), 6);
-        assert!(snap[0].contains("[ERROR]") && snap[0].contains("err msg") && snap[0].contains("code=42"));
+        assert!(
+            snap[0].contains("[ERROR]")
+                && snap[0].contains("err msg")
+                && snap[0].contains("code=42")
+        );
         assert!(snap[1].contains("[WARN ]"));
         assert!(snap[2].contains("[INFO ]") && snap[2].contains("extra=str_val"));
         assert!(snap[3].contains("[DEBUG]"));

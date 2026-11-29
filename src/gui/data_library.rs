@@ -26,7 +26,7 @@ use crate::core::{
 };
 use crate::settings::SharedSettingsExt;
 use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
-use crate::utils::{csv_export, xlsx_export, DbParser, DbWriter, XmlParser};
+use crate::utils::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
 
 pub const VIEWPORT_ID: &str = "data_library_window";
 
@@ -202,8 +202,8 @@ impl DataLibraryWindow {
                     self.open = false;
                 }
 
-                let modal_open = self.has_open_modal()
-                    || crate::gui::modals::has_modal_for(app, viewport_id);
+                let modal_open =
+                    self.has_open_modal() || crate::gui::modals::has_modal_for(app, viewport_id);
 
                 egui::Panel::bottom("data_library_buttons").show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
@@ -309,12 +309,17 @@ impl DataLibraryWindow {
     // Tab 1: Spectrum
     // -----------------------------------------------------------------------
 
-    fn render_spectrum_tab(&mut self, file_index: &FileIndex, ui: &mut egui::Ui) -> Option<PathBuf> {
+    fn render_spectrum_tab(
+        &mut self,
+        file_index: &FileIndex,
+        ui: &mut egui::Ui,
+    ) -> Option<PathBuf> {
         let registry = &file_index.spectrum;
         let mut paths: Vec<PathBuf> = registry.paths().cloned().collect();
         paths.sort();
 
-        let all_selected = !paths.is_empty() && paths.iter().all(|p| self.selected_spectrums.contains(p));
+        let all_selected =
+            !paths.is_empty() && paths.iter().all(|p| self.selected_spectrums.contains(p));
         let mut toggle_all = all_selected;
 
         let mut double_clicked_path = None;
@@ -360,20 +365,28 @@ impl DataLibraryWindow {
                                 .to_string();
                             let name = header
                                 .as_ref()
-                                .and_then(|h| if h.name.is_empty() { None } else { Some(h.name.clone()) })
+                                .and_then(|h| {
+                                    if h.name.is_empty() {
+                                        None
+                                    } else {
+                                        Some(h.name.clone())
+                                    }
+                                })
                                 .unwrap_or(stem);
 
-                            let date = fg
-                                .as_ref()
-                                .and_then(|f| f.start_date)
-                                .map_or_else(|| "—".into(), |d| d.format("%Y-%m-%d %H:%M:%S").to_string());
+                            let date = fg.as_ref().and_then(|f| f.start_date).map_or_else(
+                                || "—".into(),
+                                |d| d.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            );
                             let live_time = fg
                                 .as_ref()
                                 .map_or_else(|| "—".into(), |f| format_duration(f.live_time));
                             let has_bg = if bg.is_some() { "Yes" } else { "No" };
                             let instr = header
                                 .as_ref()
-                                .and_then(|h| h.instrument_model.as_ref().or(h.instrument_id.as_ref()))
+                                .and_then(|h| {
+                                    h.instrument_model.as_ref().or(h.instrument_id.as_ref())
+                                })
                                 .map_or("None", |s| s.as_str());
 
                             let is_sel = self.selected_spectrums.contains(path);
@@ -423,7 +436,8 @@ impl DataLibraryWindow {
         let mut paths: Vec<PathBuf> = registry.paths().cloned().collect();
         paths.sort();
 
-        let all_selected = !paths.is_empty() && paths.iter().all(|p| self.selected_spectrograms.contains(p));
+        let all_selected =
+            !paths.is_empty() && paths.iter().all(|p| self.selected_spectrograms.contains(p));
         let mut toggle_all = all_selected;
 
         let mut double_clicked_path = None;
@@ -465,12 +479,14 @@ impl DataLibraryWindow {
                                 .to_string_lossy()
                                 .to_string();
 
-                            let start_date = header
-                                .as_ref()
-                                .map_or_else(|| "—".into(), |h| h.created.format("%Y-%m-%d %H:%M:%S").to_string());
-                            let end_date = summary
-                                .as_ref()
-                                .map_or_else(|| "—".into(), |s| s.last_update.format("%Y-%m-%d %H:%M:%S").to_string());
+                            let start_date = header.as_ref().map_or_else(
+                                || "—".into(),
+                                |h| h.created.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            );
+                            let end_date = summary.as_ref().map_or_else(
+                                || "—".into(),
+                                |s| s.last_update.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            );
                             let duration = summary
                                 .as_ref()
                                 .map_or_else(|| "—".into(), |s| format_duration(s.total_duration));
@@ -520,7 +536,8 @@ impl DataLibraryWindow {
         let mut paths: Vec<PathBuf> = registry.paths().cloned().collect();
         paths.sort();
 
-        let all_selected = !paths.is_empty() && paths.iter().all(|p| self.selected_rois.contains(p));
+        let all_selected =
+            !paths.is_empty() && paths.iter().all(|p| self.selected_rois.contains(p));
         let mut toggle_all = all_selected;
 
         let mut double_clicked_path = None;
@@ -600,7 +617,11 @@ impl DataLibraryWindow {
     // Tab 4: Instruments (Unique)
     // -----------------------------------------------------------------------
 
-    fn render_unique_instruments_tab(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
+    fn render_unique_instruments_tab(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        ui: &mut egui::Ui,
+    ) {
         let mut keys: Vec<String> = spectrum_manager
             .unique_instrument_library
             .iter()
@@ -608,7 +629,10 @@ impl DataLibraryWindow {
             .collect();
         keys.sort();
 
-        let all_selected = !keys.is_empty() && keys.iter().all(|k| self.selected_unique_instruments.contains(k));
+        let all_selected = !keys.is_empty()
+            && keys
+                .iter()
+                .all(|k| self.selected_unique_instruments.contains(k));
         let mut toggle_all = all_selected;
 
         egui::ScrollArea::both()
@@ -624,7 +648,8 @@ impl DataLibraryWindow {
                             if all_selected {
                                 self.selected_unique_instruments.clear();
                             } else {
-                                self.selected_unique_instruments.extend(keys.iter().cloned());
+                                self.selected_unique_instruments
+                                    .extend(keys.iter().cloned());
                             }
                         }
                         ui.strong("Name");
@@ -663,9 +688,21 @@ impl DataLibraryWindow {
                             }
 
                             ui.label(&u.generic.model);
-                            ui.label(if u.calibration_coefficients.is_some() { "Yes" } else { "No" });
-                            ui.label(if u.generic.resolution_fn.is_some() { "Yes" } else { "No" });
-                            ui.label(if u.generic.int_efficiency_fn.is_some() { "Yes" } else { "No" });
+                            ui.label(if u.calibration_coefficients.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            });
+                            ui.label(if u.generic.resolution_fn.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            });
+                            ui.label(if u.generic.int_efficiency_fn.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            });
                             ui.end_row();
                         }
                     });
@@ -676,7 +713,11 @@ impl DataLibraryWindow {
     // Tab 5: Generic Instruments
     // -----------------------------------------------------------------------
 
-    fn render_generic_instruments_tab(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
+    fn render_generic_instruments_tab(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        ui: &mut egui::Ui,
+    ) {
         let mut keys: Vec<String> = spectrum_manager
             .generic_instrument_library
             .iter()
@@ -684,7 +725,10 @@ impl DataLibraryWindow {
             .collect();
         keys.sort();
 
-        let all_selected = !keys.is_empty() && keys.iter().all(|k| self.selected_generic_instruments.contains(k));
+        let all_selected = !keys.is_empty()
+            && keys
+                .iter()
+                .all(|k| self.selected_generic_instruments.contains(k));
         let mut toggle_all = all_selected;
 
         egui::ScrollArea::both()
@@ -700,7 +744,8 @@ impl DataLibraryWindow {
                             if all_selected {
                                 self.selected_generic_instruments.clear();
                             } else {
-                                self.selected_generic_instruments.extend(keys.iter().cloned());
+                                self.selected_generic_instruments
+                                    .extend(keys.iter().cloned());
                             }
                         }
                         ui.strong("Model");
@@ -736,8 +781,16 @@ impl DataLibraryWindow {
                                 }
                             }
 
-                            ui.label(if g.resolution_fn.is_some() { "Yes" } else { "No" });
-                            ui.label(if g.int_efficiency_fn.is_some() { "Yes" } else { "No" });
+                            ui.label(if g.resolution_fn.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            });
+                            ui.label(if g.int_efficiency_fn.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            });
                             ui.end_row();
                         }
                     });
@@ -806,7 +859,8 @@ impl DataLibraryWindow {
                         ui.checkbox(&mut self.load_instrument, "Load Instrument");
                     }
                     DataLibraryTab::Spectrogram => {
-                        let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
+                        let sel: Vec<PathBuf> =
+                            self.selected_spectrograms.iter().cloned().collect();
                         if ui
                             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
                             .clicked()
@@ -817,10 +871,21 @@ impl DataLibraryWindow {
                         // Export menu
                         ui.menu_button("Export", |ui| {
                             if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
-                                export_same(app, ui.ctx(), &sel, "db", "LuRaCs SQLite Database (*.db)");
+                                export_same(
+                                    app,
+                                    ui.ctx(),
+                                    &sel,
+                                    "db",
+                                    "LuRaCs SQLite Database (*.db)",
+                                );
                             }
                             if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                                export_xlsx_spectrogram(app, ui.ctx(), &sel, self.export_spectrum_data);
+                                export_xlsx_spectrogram(
+                                    app,
+                                    ui.ctx(),
+                                    &sel,
+                                    self.export_spectrum_data,
+                                );
                             }
                         });
 
@@ -865,7 +930,8 @@ impl DataLibraryWindow {
                         }
                     }
                     DataLibraryTab::UniqueInstruments => {
-                        let sel: Vec<String> = self.selected_unique_instruments.iter().cloned().collect();
+                        let sel: Vec<String> =
+                            self.selected_unique_instruments.iter().cloned().collect();
                         if ui.button("New").clicked() {
                             self.start_new_instrument(true);
                         }
@@ -873,8 +939,18 @@ impl DataLibraryWindow {
                         // Export menu
                         ui.menu_button("Export", |ui| {
                             if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
-                                let paths: Vec<PathBuf> = sel.iter().map(PathBuf::from).filter(|p| p.exists()).collect();
-                                export_same(app, ui.ctx(), &paths, "xml", "LuRaCs Instrument File (*.xml)");
+                                let paths: Vec<PathBuf> = sel
+                                    .iter()
+                                    .map(PathBuf::from)
+                                    .filter(|p| p.exists())
+                                    .collect();
+                                export_same(
+                                    app,
+                                    ui.ctx(),
+                                    &paths,
+                                    "xml",
+                                    "LuRaCs Instrument File (*.xml)",
+                                );
                             }
                         });
 
@@ -887,7 +963,8 @@ impl DataLibraryWindow {
                         }
                     }
                     DataLibraryTab::GenericInstruments => {
-                        let sel: Vec<String> = self.selected_generic_instruments.iter().cloned().collect();
+                        let sel: Vec<String> =
+                            self.selected_generic_instruments.iter().cloned().collect();
                         if ui.button("New").clicked() {
                             self.start_new_instrument(false);
                         }
@@ -895,8 +972,18 @@ impl DataLibraryWindow {
                         // Export menu
                         ui.menu_button("Export", |ui| {
                             if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
-                                let paths: Vec<PathBuf> = sel.iter().map(PathBuf::from).filter(|p| p.exists()).collect();
-                                export_same(app, ui.ctx(), &paths, "xml", "LuRaCs Instrument File (*.xml)");
+                                let paths: Vec<PathBuf> = sel
+                                    .iter()
+                                    .map(PathBuf::from)
+                                    .filter(|p| p.exists())
+                                    .collect();
+                                export_same(
+                                    app,
+                                    ui.ctx(),
+                                    &paths,
+                                    "xml",
+                                    "LuRaCs Instrument File (*.xml)",
+                                );
                             }
                         });
 
@@ -950,7 +1037,12 @@ impl DataLibraryWindow {
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            let library_dir = app.settings.read_settings().paths.spectrogram_library.clone();
+            let library_dir = app
+                .settings
+                .read_settings()
+                .paths
+                .spectrogram_library
+                .clone();
             let config = {
                 let s = app.settings.read_settings();
                 SpectrogramConfig {
@@ -963,7 +1055,8 @@ impl DataLibraryWindow {
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
                     if let Err(e) = app.run_manager.add_spectrogram(name.clone(), sp) {
-                        self.status_message = Some((format!("Failed to add spectrogram: {e}"), true));
+                        self.status_message =
+                            Some((format!("Failed to add spectrogram: {e}"), true));
                     } else {
                         app.spectrogram_screen.selected_spectrogram = Some(name);
                         app.top_tab = TopTab::Spectrogram;
@@ -981,7 +1074,8 @@ impl DataLibraryWindow {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
                 app.spectrum_manager.roi_manager.load_rois(rois);
-                self.status_message = Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
+                self.status_message =
+                    Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
             }
         }
     }
@@ -991,7 +1085,8 @@ impl DataLibraryWindow {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
                 app.run_manager.spectrogram_manager_mut().load_rois(rois);
-                self.status_message = Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
+                self.status_message =
+                    Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
             }
         }
     }
@@ -1086,7 +1181,9 @@ impl DataLibraryWindow {
             PendingDelete::Instruments { kind, keys } => match kind {
                 DataLibraryTab::UniqueInstruments => {
                     for key in &keys {
-                        app.spectrum_manager.unique_instrument_library.remove_instrument(key);
+                        app.spectrum_manager
+                            .unique_instrument_library
+                            .remove_instrument(key);
                         let p = Path::new(key);
                         if p.exists() {
                             drop(app.io_manager.file_index.unique_instrument.delete_file(p));
@@ -1097,7 +1194,9 @@ impl DataLibraryWindow {
                 }
                 DataLibraryTab::GenericInstruments => {
                     for key in &keys {
-                        app.spectrum_manager.generic_instrument_library.remove_instrument(key);
+                        app.spectrum_manager
+                            .generic_instrument_library
+                            .remove_instrument(key);
                         let p = Path::new(key);
                         if p.exists() {
                             drop(app.io_manager.file_index.generic_instrument.delete_file(p));
@@ -1125,16 +1224,20 @@ impl DataLibraryWindow {
         let header = xml.map(|x| x.get_header());
         let name = header
             .as_ref()
-            .and_then(|h| if h.name.is_empty() { None } else { Some(h.name.clone()) })
+            .and_then(|h| {
+                if h.name.is_empty() {
+                    None
+                } else {
+                    Some(h.name.clone())
+                }
+            })
             .unwrap_or_else(|| {
                 path.file_stem()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string()
             });
-        let remark = header
-            .and_then(|h| h.remark)
-            .unwrap_or_default();
+        let remark = header.and_then(|h| h.remark).unwrap_or_default();
 
         self.edit_spectrum = Some(EditSpectrumState {
             path: path.to_path_buf(),
@@ -1302,7 +1405,12 @@ impl DataLibraryWindow {
                                 spec.name.clone_from(&state.name);
                                 spec.remark.clone_from(&state.remark);
                                 drop(app.io_manager.file_index.spectrum.delete_file(&state.path));
-                                drop(app.io_manager.file_index.spectrum.save_file(SaveInput::Spectrum(&spec)));
+                                drop(
+                                    app.io_manager
+                                        .file_index
+                                        .spectrum
+                                        .save_file(SaveInput::Spectrum(&spec)),
+                                );
                                 self.needs_refresh = true;
                                 self.status_message = Some(("Spectrum updated".into(), false));
                             }
@@ -1343,11 +1451,18 @@ impl DataLibraryWindow {
                             let new_name = state.name.trim();
                             if !new_name.is_empty() {
                                 let new_path = state.path.with_file_name(format!("{new_name}.db"));
-                                if let Err(e) = app.io_manager.file_index.spectrogram.rename_file(&state.path, &new_path) {
-                                    self.status_message = Some((format!("Failed to rename: {e}"), true));
+                                if let Err(e) = app
+                                    .io_manager
+                                    .file_index
+                                    .spectrogram
+                                    .rename_file(&state.path, &new_path)
+                                {
+                                    self.status_message =
+                                        Some((format!("Failed to rename: {e}"), true));
                                 } else {
                                     self.needs_refresh = true;
-                                    self.status_message = Some(("Spectrogram renamed".into(), false));
+                                    self.status_message =
+                                        Some(("Spectrogram renamed".into(), false));
                                 }
                             }
                             close_dialog = true;
@@ -1416,7 +1531,11 @@ impl DataLibraryWindow {
         if let Some(mut state) = self.edit_instrument.clone() {
             let mut close_dialog = false;
             let title = if state.is_new {
-                if state.is_unique { "New Unique Instrument" } else { "New Generic Instrument" }
+                if state.is_unique {
+                    "New Unique Instrument"
+                } else {
+                    "New Generic Instrument"
+                }
             } else if state.is_unique {
                 "Edit Unique Instrument"
             } else {
@@ -1433,17 +1552,33 @@ impl DataLibraryWindow {
                         .show(ui, |ui| {
                             if state.is_unique {
                                 ui.label("Generic Template:");
-                                let current_template = state.selected_generic_template.clone().unwrap_or_else(|| "None".into());
+                                let current_template = state
+                                    .selected_generic_template
+                                    .clone()
+                                    .unwrap_or_else(|| "None".into());
                                 egui::ComboBox::from_id_salt("inst_template_combo")
                                     .selected_text(&current_template)
                                     .width(200.0)
                                     .show_ui(ui, |ui| {
-                                        if ui.selectable_label(state.selected_generic_template.is_none(), "None").clicked() {
+                                        if ui
+                                            .selectable_label(
+                                                state.selected_generic_template.is_none(),
+                                                "None",
+                                            )
+                                            .clicked()
+                                        {
                                             state.selected_generic_template = None;
                                         }
-                                        for (key, inst) in app.spectrum_manager.generic_instrument_library.iter() {
-                                            let selected = state.selected_generic_template.as_deref() == Some(key);
-                                            if ui.selectable_label(selected, inst.name_or_model()).clicked() {
+                                        for (key, inst) in
+                                            app.spectrum_manager.generic_instrument_library.iter()
+                                        {
+                                            let selected =
+                                                state.selected_generic_template.as_deref()
+                                                    == Some(key);
+                                            if ui
+                                                .selectable_label(selected, inst.name_or_model())
+                                                .clicked()
+                                            {
                                                 state.selected_generic_template = Some(key.clone());
                                                 if let Some(g) = inst.as_generic() {
                                                     state.model.clone_from(&g.model);
@@ -1480,29 +1615,51 @@ impl DataLibraryWindow {
                                     let base_generic = state
                                         .selected_generic_template
                                         .as_ref()
-                                        .and_then(|k| app.spectrum_manager.generic_instrument_library.get(k))
+                                        .and_then(|k| {
+                                            app.spectrum_manager.generic_instrument_library.get(k)
+                                        })
                                         .and_then(|i| i.as_generic().cloned())
                                         .unwrap_or_default();
 
-                                    let mut u = UniqueInstrument::from_template(state.name.trim(), &base_generic);
+                                    let mut u = UniqueInstrument::from_template(
+                                        state.name.trim(),
+                                        &base_generic,
+                                    );
                                     u.generic.model.clone_from(&state.model);
                                     u.generic.manufacturer.clone_from(&state.manufacturer);
                                     u.generic.remark.clone_from(&state.remark);
 
                                     if let Some(old_key) = &state.key {
-                                        drop(app.spectrum_manager.unique_instrument_library.rename_instrument(
-                                            old_key,
-                                            Instrument::Unique(u.clone()),
-                                        ));
-                                        drop(app.io_manager.file_index.unique_instrument.delete_file(Path::new(old_key)));
+                                        drop(
+                                            app.spectrum_manager
+                                                .unique_instrument_library
+                                                .rename_instrument(
+                                                    old_key,
+                                                    Instrument::Unique(u.clone()),
+                                                ),
+                                        );
+                                        drop(
+                                            app.io_manager
+                                                .file_index
+                                                .unique_instrument
+                                                .delete_file(Path::new(old_key)),
+                                        );
                                     } else {
-                                        drop(app.spectrum_manager.unique_instrument_library.add_instrument(
-                                            Instrument::Unique(u.clone()),
-                                        ));
+                                        drop(
+                                            app.spectrum_manager
+                                                .unique_instrument_library
+                                                .add_instrument(Instrument::Unique(u.clone())),
+                                        );
                                     }
-                                    drop(app.io_manager.file_index.unique_instrument.save_file(SaveInput::UniqueInstrument(&u)));
+                                    drop(
+                                        app.io_manager
+                                            .file_index
+                                            .unique_instrument
+                                            .save_file(SaveInput::UniqueInstrument(&u)),
+                                    );
                                     self.needs_refresh = true;
-                                    self.status_message = Some(("Unique instrument saved".into(), false));
+                                    self.status_message =
+                                        Some(("Unique instrument saved".into(), false));
                                 }
                             } else if !state.model.trim().is_empty() {
                                 let mut g = GenericInstrument {
@@ -1512,25 +1669,47 @@ impl DataLibraryWindow {
                                     ..Default::default()
                                 };
                                 if let Some(old_key) = &state.key {
-                                    if let Some(orig) = app.spectrum_manager.generic_instrument_library.get(old_key).and_then(|i| i.as_generic()) {
+                                    if let Some(orig) = app
+                                        .spectrum_manager
+                                        .generic_instrument_library
+                                        .get(old_key)
+                                        .and_then(|i| i.as_generic())
+                                    {
                                         g = orig.clone();
                                         g.model.clone_from(&state.model);
                                         g.manufacturer.clone_from(&state.manufacturer);
                                         g.remark.clone_from(&state.remark);
                                     }
-                                    drop(app.spectrum_manager.generic_instrument_library.rename_instrument(
-                                        old_key,
-                                        Instrument::Generic(g.clone()),
-                                    ));
-                                    drop(app.io_manager.file_index.generic_instrument.delete_file(Path::new(old_key)));
+                                    drop(
+                                        app.spectrum_manager
+                                            .generic_instrument_library
+                                            .rename_instrument(
+                                                old_key,
+                                                Instrument::Generic(g.clone()),
+                                            ),
+                                    );
+                                    drop(
+                                        app.io_manager
+                                            .file_index
+                                            .generic_instrument
+                                            .delete_file(Path::new(old_key)),
+                                    );
                                 } else {
-                                    drop(app.spectrum_manager.generic_instrument_library.add_instrument(
-                                        Instrument::Generic(g.clone()),
-                                    ));
+                                    drop(
+                                        app.spectrum_manager
+                                            .generic_instrument_library
+                                            .add_instrument(Instrument::Generic(g.clone())),
+                                    );
                                 }
-                                drop(app.io_manager.file_index.generic_instrument.save_file(SaveInput::GenericInstrument(&g)));
+                                drop(
+                                    app.io_manager
+                                        .file_index
+                                        .generic_instrument
+                                        .save_file(SaveInput::GenericInstrument(&g)),
+                                );
                                 self.needs_refresh = true;
-                                self.status_message = Some(("Generic instrument saved".into(), false));
+                                self.status_message =
+                                    Some(("Generic instrument saved".into(), false));
                             }
                             close_dialog = true;
                         }
@@ -1768,8 +1947,7 @@ fn export_xlsx_spectrogram(
             let dest = dest.with_extension("xlsx");
             match DbParser::open(&src) {
                 Ok(parser) => {
-                    if let Err(e) =
-                        DbWriter::export_full_xlsx(&parser, &dest, export_spectrum_data)
+                    if let Err(e) = DbWriter::export_full_xlsx(&parser, &dest, export_spectrum_data)
                     {
                         app.data_library.status_message =
                             Some((format!("Export failed: {e}"), true));
@@ -1950,10 +2128,7 @@ mod tests {
         // Tab 2 & Tab 3
         harness.get_by_label("Spectrogram Library").click();
         harness.run();
-        assert_eq!(
-            harness.state().win.active_tab,
-            DataLibraryTab::Spectrogram
-        );
+        assert_eq!(harness.state().win.active_tab, DataLibraryTab::Spectrogram);
 
         harness.get_by_label("ROI Library").click();
         harness.run();
@@ -2072,4 +2247,3 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
     }
 }
-

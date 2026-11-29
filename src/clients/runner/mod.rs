@@ -13,10 +13,10 @@ use futures_util::FutureExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-pub use events::{DeviceCommand, DeviceEvent};
 use crate::clients::device_wrapper_base::{DeviceState, PollConfig};
 use crate::clients::driver::{DeviceDriver, DeviceError};
 use crate::clients::link::{DeviceLink, LinkError};
+pub use events::{DeviceCommand, DeviceEvent};
 
 /// Public handle to an active, supervised detector task.
 pub struct DeviceHandle {
@@ -32,7 +32,10 @@ impl DeviceHandle {
     }
 
     /// Send a command to this detector (e.g. start, stop, reset spectrum).
-    pub async fn send_command(&self, cmd: DeviceCommand) -> Result<(), mpsc::error::SendError<DeviceCommand>> {
+    pub async fn send_command(
+        &self,
+        cmd: DeviceCommand,
+    ) -> Result<(), mpsc::error::SendError<DeviceCommand>> {
         self.command_tx.send(cmd).await
     }
 
@@ -182,7 +185,8 @@ impl DeviceRunner {
                 loops_since_spectrum = 0;
             }
 
-            let spectrum_interval = ((cfg.spectrum_update_delay / cfg.update_loop_delay).ceil() as usize).max(1);
+            let spectrum_interval =
+                ((cfg.spectrum_update_delay / cfg.update_loop_delay).ceil() as usize).max(1);
 
             // 3. Poll Real-Time measurements
             match self.driver.read_realtime().await {
@@ -326,13 +330,13 @@ impl DeviceRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
-    use ndarray::Array1;
     use crate::clients::device_wrapper_base::{
         ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
     };
     use crate::clients::driver::DeviceInfo;
     use crate::clients::link::MockLink;
+    use async_trait::async_trait;
+    use ndarray::Array1;
 
     struct TestDriver {
         name: String,
@@ -405,7 +409,9 @@ mod tests {
         }
 
         // Verify that TaskPanicked was emitted and the device state is Error
-        let panicked = events.iter().any(|ev| matches!(ev, DeviceEvent::TaskPanicked { .. }));
+        let panicked = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::TaskPanicked { .. }));
         let state_err = events.iter().any(|ev| {
             matches!(
                 ev,
@@ -446,9 +452,15 @@ mod tests {
             events.push(ev);
         }
 
-        let has_realtime = events.iter().any(|ev| matches!(ev, DeviceEvent::CurrentUpdated { .. }));
-        let has_status = events.iter().any(|ev| matches!(ev, DeviceEvent::StatusUpdated { .. }));
-        let has_spectrum = events.iter().any(|ev| matches!(ev, DeviceEvent::SpectrumUpdated { .. }));
+        let has_realtime = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::CurrentUpdated { .. }));
+        let has_status = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::StatusUpdated { .. }));
+        let has_spectrum = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::SpectrumUpdated { .. }));
 
         assert!(has_realtime);
         assert!(has_status);
@@ -527,9 +539,19 @@ mod tests {
         let handle = DeviceRunner::spawn(driver, link, tx, config.clone());
 
         drop(handle.command_tx.send(DeviceCommand::ResetSpectrum).await);
-        drop(handle.command_tx.send(DeviceCommand::StartAcquisition).await);
+        drop(
+            handle
+                .command_tx
+                .send(DeviceCommand::StartAcquisition)
+                .await,
+        );
         drop(handle.command_tx.send(DeviceCommand::StopAcquisition).await);
-        drop(handle.command_tx.send(DeviceCommand::SetCalibration(vec![0.0, 1.0])).await);
+        drop(
+            handle
+                .command_tx
+                .send(DeviceCommand::SetCalibration(vec![0.0, 1.0]))
+                .await,
+        );
         tokio::time::sleep(Duration::from_millis(80)).await;
 
         config.write().unwrap().update_loop_delay = 0.06;
@@ -543,7 +565,11 @@ mod tests {
         while let Ok(ev) = rx.try_recv() {
             events.push(ev);
         }
-        assert!(events.iter().any(|ev| matches!(ev, DeviceEvent::GpsUpdated { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|ev| matches!(ev, DeviceEvent::GpsUpdated { .. }))
+        );
         assert!(events.iter().any(|ev| matches!(
             ev,
             DeviceEvent::DeviceStateUpdated {
@@ -578,7 +604,10 @@ mod tests {
         while let Ok(ev) = rx1.try_recv() {
             ev1.push(ev);
         }
-        assert!(ev1.iter().any(|ev| matches!(ev, DeviceEvent::Reconnected { .. })));
+        assert!(
+            ev1.iter()
+                .any(|ev| matches!(ev, DeviceEvent::Reconnected { .. }))
+        );
 
         // 2. Recoverable error -> reconnect fails -> ConnectionLost
         let (tx2, mut rx2) = mpsc::unbounded_channel();
@@ -596,7 +625,9 @@ mod tests {
             gps_data: None,
         });
         let link2 = MockLink::ble_mock("BLE:ReconnFail");
-        link2.set_fail_next_reconnect(Some(crate::clients::link::LinkError::Disconnected("nope".into())));
+        link2.set_fail_next_reconnect(Some(crate::clients::link::LinkError::Disconnected(
+            "nope".into(),
+        )));
         let h2 = DeviceRunner::spawn(drv2, Box::new(link2), tx2, cfg2);
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(h2.is_finished());

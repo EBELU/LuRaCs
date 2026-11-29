@@ -175,7 +175,10 @@ mod tests {
 
     #[test]
     fn test_savgol_errors_and_short_signal_path() {
-        assert!(matches!(savgol_coeffs(4, 2, 0), Err(SavgolError::EvenWindow(4))));
+        assert!(matches!(
+            savgol_coeffs(4, 2, 0),
+            Err(SavgolError::EvenWindow(4))
+        ));
         assert!(matches!(
             savgol_coeffs(3, 3, 0),
             Err(SavgolError::PolyorderTooLarge { .. })

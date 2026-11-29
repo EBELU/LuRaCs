@@ -257,36 +257,38 @@ impl SettingsDialog {
             .with_resizable(false);
 
         let mut close_from_buttons = false;
-        ui.ctx().show_viewport_immediate(viewport_id, builder, |ui, _class| {
-            if ui.input(|i| i.viewport().close_requested()) {
-                if self.request_cancel(app) {
-                    self.open = false;
-                } else {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    if self.request_cancel(app) {
+                        self.open = false;
+                    } else {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    }
                 }
-            }
 
-            let modal_open = crate::gui::modals::has_modal_for(app, viewport_id);
+                let modal_open = crate::gui::modals::has_modal_for(app, viewport_id);
 
-            egui::Panel::bottom("settings_buttons").show(ui, |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    close_from_buttons = self.render_buttons(app, ui);
-                });
-            });
-
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        self.render_sections(app, ui);
+                egui::Panel::bottom("settings_buttons").show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| {
+                        close_from_buttons = self.render_buttons(app, ui);
                     });
                 });
-            });
 
-            crate::gui::modals::render_modals_for(app, viewport_id, ui);
-            if !app.settings_dialog.open {
-                self.open = false;
-            }
-        });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            self.render_sections(app, ui);
+                        });
+                    });
+                });
+
+                crate::gui::modals::render_modals_for(app, viewport_id, ui);
+                if !app.settings_dialog.open {
+                    self.open = false;
+                }
+            });
 
         if close_from_buttons {
             self.open = false;
@@ -558,15 +560,14 @@ impl SettingsDialog {
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        app.modal_stack
-            .push(Modal::new(
-                viewport_id,
-                ModalKind::Confirm(ConfirmModal::new(
-                    "Discard changes?",
-                    "You have unapplied changes. Discard them and close the settings window?",
-                    ConfirmAction::DiscardSettingsChanges,
-                )),
-            ));
+        app.modal_stack.push(Modal::new(
+            viewport_id,
+            ModalKind::Confirm(ConfirmModal::new(
+                "Discard changes?",
+                "You have unapplied changes. Discard them and close the settings window?",
+                ConfirmAction::DiscardSettingsChanges,
+            )),
+        ));
         false // keep dialog open until the modal decides
     }
 
@@ -864,14 +865,10 @@ impl SettingsDialog {
                 restart_fields.join("\n")
             );
             let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-            app.modal_stack
-                .push(Modal::new(
-                    viewport_id,
-                    ModalKind::Info(InfoModal::new(
-                        "Restart required",
-                        message,
-                    )),
-                ));
+            app.modal_stack.push(Modal::new(
+                viewport_id,
+                ModalKind::Info(InfoModal::new("Restart required", message)),
+            ));
         }
     }
 }
@@ -930,8 +927,8 @@ mod tests {
     use super::*;
     use crate::settings::{PathOverrides, Paths};
     use crate::theme_manager::ThemeRegistry;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_settings_dialog_kittest_sections_and_helpers() {

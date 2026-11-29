@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use super::from_link;
 use super::protocol::{
-    build_ping_packet, build_reset_packet, build_spectrum_request, build_tx2_packet,
+    EnergyRange, build_ping_packet, build_reset_packet, build_spectrum_request, build_tx2_packet,
     checksum_decode, decode_cps_packet, decode_meta_packet, decode_spectrum_packet,
-    decode_status_packet, verify_cps_checksum, verify_spectrum_checksum, EnergyRange,
+    decode_status_packet, verify_cps_checksum, verify_spectrum_checksum,
 };
 use crate::clients::driver::DeviceDriver;
 use crate::clients::link::MockLink;

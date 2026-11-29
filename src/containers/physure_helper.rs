@@ -229,7 +229,13 @@ mod tests {
         );
 
         let some_vals = DimlessOptVec {
-            vals: Some(vec![Quantity::new_scalar(1.5, 0.25, dimensionless(), None, None)]),
+            vals: Some(vec![Quantity::new_scalar(
+                1.5,
+                0.25,
+                dimensionless(),
+                None,
+                None,
+            )]),
         };
         let json = serde_json::to_string(&some_vals).unwrap();
         let decoded: DimlessOptVec = serde_json::from_str(&json).unwrap();

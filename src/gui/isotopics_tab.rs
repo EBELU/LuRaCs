@@ -372,18 +372,13 @@ impl IsotopicsTab {
                     egui::ScrollArea::vertical()
                         .id_salt("isotopics_nuclide_list")
                         .auto_shrink([false, false])
-                        .show_rows(
-                            ui,
-                            ROW_HEIGHT,
-                            self.filtered_rows.len(),
-                            |ui, row_range| {
-                                for idx in row_range {
-                                    let row_idx = self.filtered_rows[idx];
-                                    let row = self.all_rows[row_idx].clone();
-                                    self.render_row(&row, spectrum_manager, ui);
-                                }
-                            },
-                        );
+                        .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
+                            for idx in row_range {
+                                let row_idx = self.filtered_rows[idx];
+                                let row = self.all_rows[row_idx].clone();
+                                self.render_row(&row, spectrum_manager, ui);
+                            }
+                        });
                 },
             );
 
@@ -552,9 +547,7 @@ impl IsotopicsTab {
                         RowItem::Nuclide { display_lower, .. } => {
                             display_lower.contains(&filter_lower)
                         }
-                        RowItem::Chain { name_lower, .. } => {
-                            name_lower.contains(&filter_lower)
-                        }
+                        RowItem::Chain { name_lower, .. } => name_lower.contains(&filter_lower),
                     };
                     if matches { Some(idx) } else { None }
                 })
@@ -626,11 +619,7 @@ impl IsotopicsTab {
             }
 
             RowItem::Chain { name, label, .. } => {
-                let is_checked = self
-                    .chain_checked
-                    .get(name)
-                    .copied()
-                    .unwrap_or(false);
+                let is_checked = self.chain_checked.get(name).copied().unwrap_or(false);
 
                 let mut checked = is_checked;
                 let changed = ui
@@ -643,9 +632,7 @@ impl IsotopicsTab {
 
                 if changed {
                     self.chain_checked.insert(name.clone(), checked);
-                    let members = spectrum_manager
-                        .nuclide_library
-                        .decay_chain_ids(name);
+                    let members = spectrum_manager.nuclide_library.decay_chain_ids(name);
                     if let Some(members) = members {
                         for id in members {
                             let color = self
@@ -771,8 +758,8 @@ mod tests {
         use crate::core::ForegroundInput;
         use crate::gui::ColorScheme;
         use crate::settings::{PathOverrides, Paths};
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
         use ndarray::Array1;
         use std::path::Path;
 

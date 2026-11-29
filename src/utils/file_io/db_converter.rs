@@ -331,8 +331,8 @@ mod tests {
         DbWriter::export_full_xlsx(&parser, &xlsx_path, true).unwrap();
         assert!(xlsx_path.exists());
 
-        let spec_full = DbWriter::build_spectrum_from_db(&parser, dir.join("full.xml"), None, None)
-            .unwrap();
+        let spec_full =
+            DbWriter::build_spectrum_from_db(&parser, dir.join("full.xml"), None, None).unwrap();
         assert_eq!(spec_full.channels, 4);
         assert!(spec_full.calibrated);
 

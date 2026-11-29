@@ -138,7 +138,10 @@ impl DeviceLink for MockLink {
             drop(st);
             return Err(LinkError::Disconnected("link is not connected".into()));
         }
-        let res = st.incoming_queue.pop_front().ok_or(LinkError::Timeout(timeout));
+        let res = st
+            .incoming_queue
+            .pop_front()
+            .ok_or(LinkError::Timeout(timeout));
         drop(st);
         res
     }

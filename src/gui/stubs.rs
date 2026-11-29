@@ -69,8 +69,8 @@ impl StubWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_stub_and_stub_window_render() {

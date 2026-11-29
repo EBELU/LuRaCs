@@ -1,16 +1,16 @@
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::protocol::{
-    decode_data_buf, decode_spectrum, encode_request, execute_transaction, read_virtual_string,
-    write_virtual_string, Command, VirtualString,
+    Command, VirtualString, decode_data_buf, decode_spectrum, encode_request, execute_transaction,
+    read_virtual_string, write_virtual_string,
 };
-use super::{from_link, RadiacodeDriver};
+use super::{RadiacodeDriver, from_link};
 use crate::clients::driver::DeviceDriver;
 use crate::clients::link::MockLink;
-use crate::clients::runner::events::DeviceEvent;
 use crate::clients::runner::DeviceRunner;
+use crate::clients::runner::events::DeviceEvent;
 
 #[test]
 fn test_encode_request() {
@@ -23,7 +23,9 @@ fn test_encode_request() {
     // [4 bytes args]: [0x01, 0xff, 0x12, 0xff]
     assert_eq!(
         req,
-        vec![0x08, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x83, 0x01, 0xff, 0x12, 0xff]
+        vec![
+            0x08, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x83, 0x01, 0xff, 0x12, 0xff
+        ]
     );
 }
 
@@ -276,12 +278,10 @@ async fn test_radiacode_runner_integration() {
     mock.push_incoming(resp);
 
     let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let config = std::sync::Arc::new(std::sync::RwLock::new(
-        crate::clients::PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.5,
-        },
-    ));
+    let config = std::sync::Arc::new(std::sync::RwLock::new(crate::clients::PollConfig {
+        update_loop_delay: 0.05,
+        spectrum_update_delay: 0.5,
+    }));
 
     let handle = DeviceRunner::spawn(
         Box::new(driver),

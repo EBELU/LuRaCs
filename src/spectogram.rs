@@ -1171,8 +1171,7 @@ mod tests {
         sp2.close();
 
         // Resume from DB
-        let mut resumed =
-            Spectrogram::open("sg_test", &dir, cfg, SpectrogramMode::Resume).unwrap();
+        let mut resumed = Spectrogram::open("sg_test", &dir, cfg, SpectrogramMode::Resume).unwrap();
         assert!(!resumed.drain_events().is_empty());
         resumed.close();
 

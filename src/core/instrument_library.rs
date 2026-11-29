@@ -405,7 +405,8 @@ impl InstrumentLibrary {
         use chrono::Utc;
         use physure_core::quantity::Quantity;
 
-        let to_qty = |(v, u): &(f64, f64)| Quantity::new_scalar(*v, *u, dimensionless(), None, None);
+        let to_qty =
+            |(v, u): &(f64, f64)| Quantity::new_scalar(*v, *u, dimensionless(), None, None);
         let q_params: Vec<Quantity> = params.iter().map(to_qty).collect();
         let q_eff: Vec<Quantity> = eff_points.iter().map(to_qty).collect();
         let now = Utc::now();
@@ -637,7 +638,10 @@ mod tests {
         // Generic library
         let mut glib = InstrumentLibrary::new(LibraryKind::Generic);
         glib.set_raw("g1", Instrument::Generic(g)).unwrap();
-        assert_eq!(glib.get("g1").unwrap().model(), glib.get("g1").unwrap().name_or_model());
+        assert_eq!(
+            glib.get("g1").unwrap().model(),
+            glib.get("g1").unwrap().name_or_model()
+        );
         assert!(glib.get("g1").unwrap().as_generic().is_some());
         glib.set_efficiency("g1", &[(1.0, 0.1)], &[662.0], &[(0.5, 0.01)])
             .unwrap();
@@ -653,7 +657,11 @@ mod tests {
         ));
 
         // Parser with no instrument attached + parser with UniqueInstrument
-        let p = XmlParser::open(std::path::Path::new("tests/data/Raysid-GRF-Eu152.xml"), false).unwrap();
+        let p = XmlParser::open(
+            std::path::Path::new("tests/data/Raysid-GRF-Eu152.xml"),
+            false,
+        )
+        .unwrap();
         assert!(matches!(
             glib.set_instrument_from_parser("p", &p),
             Err(InstrumentLibraryError::NoInstrument)
@@ -681,12 +689,16 @@ mod tests {
         .write_out()
         .unwrap();
         let p_inst = XmlParser::open(dir.join("inst.xml"), false).unwrap();
-        ulib.set_instrument_from_parser("from_xml", &p_inst).unwrap();
+        ulib.set_instrument_from_parser("from_xml", &p_inst)
+            .unwrap();
         assert!(matches!(
             glib.set_instrument_from_parser("wrong", &p_inst),
             Err(InstrumentLibraryError::WrongKind { .. })
         ));
-        assert!(ulib.get_key_from_attr("no_such_attr", &Value::Null).is_none());
+        assert!(
+            ulib.get_key_from_attr("no_such_attr", &Value::Null)
+                .is_none()
+        );
 
         let mut g_updates = Map::new();
         g_updates.insert("remark".into(), Value::String("g_updated".into()));

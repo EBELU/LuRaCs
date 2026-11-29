@@ -117,9 +117,7 @@ impl Measurement {
             return;
         };
 
-        let acc = self
-            .spectrum
-            .get_or_insert_with(|| vec![0.0; y_axis.len()]);
+        let acc = self.spectrum.get_or_insert_with(|| vec![0.0; y_axis.len()]);
         if acc.len() != y_axis.len() {
             acc.resize(y_axis.len(), 0.0);
         }
@@ -509,10 +507,8 @@ impl MeasureScreen {
                 && let Some(mgr_spec) = spectrum_manager.get_spectrum(name)
                 && mgr_spec.calibrated
             {
-                calib_from_mgr = Some((
-                    mgr_spec.calibration_coefficients.clone(),
-                    mgr_spec.channels,
-                ));
+                calib_from_mgr =
+                    Some((mgr_spec.calibration_coefficients.clone(), mgr_spec.channels));
             } else {
                 calib_from_mgr = Some((spectrum.calib_coeff.clone(), spectrum.y_axis.len()));
             }
@@ -585,9 +581,8 @@ impl MeasureScreen {
     }
 
     fn confirm_time(&mut self) {
-        let total = u64::from(self.hours) * 3600
-            + u64::from(self.minutes) * 60
-            + u64::from(self.seconds);
+        let total =
+            u64::from(self.hours) * 3600 + u64::from(self.minutes) * 60 + u64::from(self.seconds);
         self.time_limit_seconds = total as f64;
         self.completed_notified = false;
     }
@@ -858,10 +853,11 @@ impl MeasureScreen {
 
         if request_start {
             if app.measure_screen.selected_detector.is_empty() {
-                app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "No Detector",
-                    "The measurement could not be started because no detector is connected.",
-                ))));
+                app.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "No Detector",
+                        "The measurement could not be started because no detector is connected.",
+                    ))));
             } else if app.measure_screen.time_limit_seconds == 0.0 {
                 app.modal_stack.push(Modal::root(ModalKind::Confirm(
                     ConfirmModal::new(
@@ -880,23 +876,23 @@ impl MeasureScreen {
         }
 
         if request_clear {
-            app.modal_stack.push(Modal::root(ModalKind::Confirm(
-                ConfirmModal::new(
+            app.modal_stack
+                .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
                     "Confirm",
                     "Do you want to clear the current measurement? All acquired data will be lost.",
                     ConfirmAction::Custom(Box::new(|app| {
                         app.measure_screen.clear_active_measurement();
                     })),
-                ),
-            )));
+                ))));
         }
 
         if request_report {
             if app.measure_screen.active_measurement().measurement_time <= 0.0 {
-                app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "No Measurement",
-                    "No measurement to report on.",
-                ))));
+                app.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "No Measurement",
+                        "No measurement to report on.",
+                    ))));
             } else {
                 app.measure_screen.report_dialog.open();
             }
@@ -1060,7 +1056,6 @@ fn export_measurement_report(app: &mut LuRaCsApp, ctx: &egui::Context) {
 }
 
 fn finish_export_measurement_report(app: &mut LuRaCsApp, path: std::path::PathBuf) {
-
     if let Some(parent) = path.parent() {
         app.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
     }
@@ -1072,18 +1067,15 @@ fn finish_export_measurement_report(app: &mut LuRaCsApp, path: std::path::PathBu
         .to_string();
 
     let fg_y = app.measure_screen.fg.spectrum.clone().unwrap_or_default();
-    let channels = fg_y.len().max(
-        app.measure_screen
-            .bg
-            .spectrum
-            .as_ref()
-            .map_or(0, Vec::len),
-    );
+    let channels = fg_y
+        .len()
+        .max(app.measure_screen.bg.spectrum.as_ref().map_or(0, Vec::len));
     if channels == 0 {
-        app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Report Error",
-            "No spectrum channels recorded to export.",
-        ))));
+        app.modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                "Report Error",
+                "No spectrum channels recorded to export.",
+            ))));
         return;
     }
 
@@ -1158,16 +1150,18 @@ fn finish_export_measurement_report(app: &mut LuRaCsApp, path: std::path::PathBu
 
     match N42ReportWriter::new(&spec, &path, &report).and_then(|w| w.write_out()) {
         Ok(()) => {
-            app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                "Report Exported",
-                format!("Saved measurement report to {}", path.display()),
-            ))));
+            app.modal_stack
+                .push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "Report Exported",
+                    format!("Saved measurement report to {}", path.display()),
+                ))));
         }
         Err(e) => {
-            app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                "Report Export Failed",
-                format!("Failed to write report: {e}"),
-            ))));
+            app.modal_stack
+                .push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "Report Export Failed",
+                    format!("Failed to write report: {e}"),
+                ))));
         }
     }
 }

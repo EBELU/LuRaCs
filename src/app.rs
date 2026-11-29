@@ -41,14 +41,13 @@ use crate::core::IoManager;
 use crate::core::{EventDispatcher, ForegroundInput, SpectrumManager};
 use crate::core::{RunManager, RunManagerEvent};
 use crate::gui::{
-    BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest, ConsoleTab,
-    BibliographyWindow, DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow,
-    DriverLibraryDialog, EfficiencyWindow, FileDialogQueue,
-    InfoModal, IsotopicsTab, MapScreen, MeasureScreen, Modal, ModalKind, NetworkDeviceKind,
-    NetworkWindow, PeakFeaturesWindow, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
-    SettingsDialog, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab,
-    SpectrumScreen, SystemLogTab, UsbDeviceKind, UsbWindow, menu_bar,
-    render_modals_for,
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest,
+    ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow,
+    DriverLibraryDialog, EfficiencyWindow, FileDialogQueue, InfoModal, IsotopicsTab, MapScreen,
+    MeasureScreen, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
+    RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramRoisTab,
+    SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
+    UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
 };
 use crate::logging::LogBuffer;
 use crate::settings::{Category, SharedSettings, SharedSettingsExt};
@@ -475,7 +474,11 @@ impl LuRaCsApp {
                     self.measure_screen.on_realtime_updated(name, data);
                 }
                 AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
-                    let delay = self.settings.read_settings().scanning.spectrum_update_delay_s;
+                    let delay = self
+                        .settings
+                        .read_settings()
+                        .scanning
+                        .spectrum_update_delay_s;
                     if let Some((title, message)) = self.measure_screen.on_spectrum_updated(
                         name,
                         data,
@@ -487,7 +490,8 @@ impl LuRaCsApp {
                     }
                 }
                 AppEvent::Run(RunManagerEvent::RealTimeBuffersUpdated { name, cps, dr }) => {
-                    self.real_time_values_tab.update_buffers(name, cps.clone(), dr.clone());
+                    self.real_time_values_tab
+                        .update_buffers(name, cps.clone(), dr.clone());
                 }
                 _ => {}
             }
@@ -831,7 +835,10 @@ impl LuRaCsApp {
         }
         let (doc_dir, bib_path) = {
             let s = self.settings.read_settings();
-            (s.paths.documentation_dir.clone(), s.paths.bibliography.clone())
+            (
+                s.paths.documentation_dir.clone(),
+                s.paths.bibliography.clone(),
+            )
         };
         self.documentation_dialog.render(ui, &doc_dir);
         self.bibliography_dialog.render(ui, &bib_path);
@@ -950,22 +957,24 @@ impl LuRaCsApp {
             }
             ConnectionRequest::SerialGps { port, baud_rate } => {
                 if let Err(e) = self.run_manager.connect_serial_gps(&port, baud_rate) {
-                    self.modal_stack.push(Modal::root(crate::gui::ModalKind::Info(
-                        crate::gui::InfoModal {
-                            title: "Serial GPS Error".into(),
-                            message: format!("Failed to open {port} at {baud_rate} baud: {e}"),
-                        },
-                    )));
+                    self.modal_stack
+                        .push(Modal::root(crate::gui::ModalKind::Info(
+                            crate::gui::InfoModal {
+                                title: "Serial GPS Error".into(),
+                                message: format!("Failed to open {port} at {baud_rate} baud: {e}"),
+                            },
+                        )));
                 }
             }
             ConnectionRequest::MockGps => {
                 if let Err(e) = self.run_manager.connect_mock_gps() {
-                    self.modal_stack.push(Modal::root(crate::gui::ModalKind::Info(
-                        crate::gui::InfoModal {
-                            title: "Mock GPS Error".into(),
-                            message: format!("Failed to start Mock GPS: {e}"),
-                        },
-                    )));
+                    self.modal_stack
+                        .push(Modal::root(crate::gui::ModalKind::Info(
+                            crate::gui::InfoModal {
+                                title: "Mock GPS Error".into(),
+                                message: format!("Failed to start Mock GPS: {e}"),
+                            },
+                        )));
                 }
             }
             ConnectionRequest::DisconnectGps => {

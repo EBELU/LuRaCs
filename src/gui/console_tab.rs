@@ -130,8 +130,7 @@ impl ConsoleTab {
         match cmd {
             "help" => {
                 self.output.push(
-                    "Commands: help, clear, devices, spectra, rois, start, stop, reset"
-                        .to_string(),
+                    "Commands: help, clear, devices, spectra, rois, start, stop, reset".to_string(),
                 );
             }
             "clear" => {
@@ -174,9 +173,15 @@ impl ConsoleTab {
                     );
                 }
             }
-            "start" => self.output.push("Started acquisition on all devices.".to_string()),
-            "stop" => self.output.push("Stopped acquisition on all devices.".to_string()),
-            "reset" => self.output.push("Reset spectra on all devices.".to_string()),
+            "start" => self
+                .output
+                .push("Started acquisition on all devices.".to_string()),
+            "stop" => self
+                .output
+                .push("Stopped acquisition on all devices.".to_string()),
+            "reset" => self
+                .output
+                .push("Reset spectra on all devices.".to_string()),
             _ => self.output.push(format!("Unknown command: {cmd}")),
         }
     }
@@ -188,8 +193,8 @@ mod tests {
     use crate::clients::PollConfig;
     use crate::core::{NewRoi, RunManager, SpectrumManager};
     use crate::gui::ColorScheme;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use std::path::Path;
 
     #[test]
@@ -214,9 +219,11 @@ mod tests {
             (ConsoleTab::default(), rm, sm),
         );
         harness.run();
-        assert!(harness
-            .query_by_label("LuRaCs Console — type 'help' for available commands.")
-            .is_some());
+        assert!(
+            harness
+                .query_by_label("LuRaCs Console — type 'help' for available commands.")
+                .is_some()
+        );
 
         for cmd in [
             "help", "devices", "spectra", "rois", "start", "stop", "reset", "bogus",
@@ -225,9 +232,7 @@ mod tests {
             harness.get_by_label("Enter").click();
             harness.run();
         }
-        assert!(harness
-            .query_by_label("Unknown command: bogus")
-            .is_some());
+        assert!(harness.query_by_label("Unknown command: bogus").is_some());
 
         // Clear output via "clear" command
         harness.state_mut().0.input = "clear".into();
@@ -236,7 +241,9 @@ mod tests {
         assert!(harness.state().0.output.is_empty());
 
         // History bounded + ArrowUp/ArrowDown navigation
-        harness.get_by_role(egui::accesskit::Role::TextInput).focus();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
         harness.run();
         harness.key_press(egui::Key::ArrowUp);
         harness.run();
@@ -250,13 +257,7 @@ mod tests {
             let (tab, _, sm) = harness.state_mut();
             tab.execute(vec!["Det1".into()], sm, "devices");
         }
-        assert!(harness
-            .state()
-            .0
-            .output
-            .last()
-            .unwrap()
-            .contains("Det1"));
+        assert!(harness.state().0.output.last().unwrap().contains("Det1"));
 
         drop(std::fs::remove_dir_all(&dir));
     }

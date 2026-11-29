@@ -245,10 +245,20 @@ pub fn draw_menus(state: &mut MenuBarViewState, ui: &mut egui::Ui) -> Vec<MenuBa
             }
             ui.separator();
             let prev_tabbed = state.tabbed_spectrum_view;
-            ui.radio_value(&mut state.tabbed_spectrum_view, false, "Combined Spectrum View");
-            ui.radio_value(&mut state.tabbed_spectrum_view, true, "Tabbed Spectrum View");
+            ui.radio_value(
+                &mut state.tabbed_spectrum_view,
+                false,
+                "Combined Spectrum View",
+            );
+            ui.radio_value(
+                &mut state.tabbed_spectrum_view,
+                true,
+                "Tabbed Spectrum View",
+            );
             if state.tabbed_spectrum_view != prev_tabbed {
-                cmds.push(MenuBarCommand::SetSpectrumTabbed(state.tabbed_spectrum_view));
+                cmds.push(MenuBarCommand::SetSpectrumTabbed(
+                    state.tabbed_spectrum_view,
+                ));
             }
         });
 
@@ -652,35 +662,50 @@ mod tests {
         harness.run();
         harness.get_by_label("Data Library").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::OpenDataLibrary));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::OpenDataLibrary)
+        );
 
         // Detector -> Start Acquisition
         harness.get_by_label("Detector").click();
         harness.run();
         harness.get_by_label("Start Acquisition").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::StartAcquisition));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::StartAcquisition)
+        );
 
         // Devices -> Retry Last Connection -> RadiaCode-102
         harness.get_by_label("Devices").click();
         harness.run();
         harness.get_by_label("Connect USB").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::ConnectUsb));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::ConnectUsb)
+        );
 
         // Gamma Tools -> Calibration
         harness.get_by_label("Gamma Tools").click();
         harness.run();
         harness.get_by_label("Calibration").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::OpenCalibration));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::OpenCalibration)
+        );
 
         // Tools -> Add Calc ROI
         harness.get_by_label("Tools").click();
         harness.run();
         harness.get_by_label("Add Calc ROI").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::AddCalcRoi));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::AddCalcRoi)
+        );
 
         // Options -> Toggle Si-Mode & Tabbed Spectrum View
         harness.get_by_label("Options").click();
@@ -716,7 +741,10 @@ mod tests {
         harness.run();
         harness.get_by_label("About").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::ShowAbout));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuBarCommand::ShowAbout)
+        );
     }
 
     #[test]
@@ -808,7 +836,12 @@ mod tests {
             .unwrap()
             .write_out()
             .unwrap();
-        let spec_lib = app.settings.read_settings().paths.spectrogram_library.clone();
+        let spec_lib = app
+            .settings
+            .read_settings()
+            .paths
+            .spectrogram_library
+            .clone();
         let mut outcomes =
             app.io_manager
                 .importer
@@ -845,7 +878,12 @@ mod tests {
         outcomes.push(ImportOutcome::Spectrogram("does_not_exist".into()));
         dispatch_import_outcomes(&mut app, outcomes);
         assert!(!app.spectrum_manager.spectrum_registry.is_empty());
-        assert!(app.spectrum_manager.roi_manager.get_roi("roi_imp").is_some());
+        assert!(
+            app.spectrum_manager
+                .roi_manager
+                .get_roi("roi_imp")
+                .is_some()
+        );
         assert_eq!(app.modal_stack.len(), 1);
 
         drop(std::fs::remove_dir_all(&dir));

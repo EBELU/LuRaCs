@@ -5,8 +5,8 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use super::protocol::{parse_leading_number, parse_seconds, parse_stream_line};
 use super::IdentifinderDriver;
+use super::protocol::{parse_leading_number, parse_seconds, parse_stream_line};
 use crate::clients::driver::DeviceDriver;
 
 #[test]
@@ -111,9 +111,18 @@ async fn test_identifinder_stream_and_commands() {
     driver.stop_acquisition().await.unwrap();
 
     let reqs = recorded.lock().unwrap();
-    assert!(reqs.iter().any(|r| r.contains("/virtualPha/api/?action=Start")));
-    assert!(reqs.iter().any(|r| r.contains("/virtualPha/api/?action=Clear")));
-    assert!(reqs.iter().any(|r| r.contains("/virtualPha/api/?action=Stop")));
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Start"))
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Clear"))
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Stop"))
+    );
     drop(reqs);
 }
 

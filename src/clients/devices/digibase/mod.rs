@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 pub use driver::DigiBaseDriver;
 pub use protocol::{
-    ExtGateMode, StatusRegister, PRODUCT_ID_RH, RH_IN_ENDPOINT, RH_OUT_ENDPOINT, STD_IN_ENDPOINT,
-    STD_OUT_ENDPOINT, VENDOR_ID,
+    ExtGateMode, PRODUCT_ID_RH, RH_IN_ENDPOINT, RH_OUT_ENDPOINT, STD_IN_ENDPOINT, STD_OUT_ENDPOINT,
+    StatusRegister, VENDOR_ID,
 };
 
 use crate::clients::driver::{DeviceDriver, DeviceError};

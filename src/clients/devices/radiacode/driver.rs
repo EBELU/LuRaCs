@@ -2,7 +2,7 @@
 //!
 //! Provides structured telemetry polling, spectrum acquisition, and calibration control.
 
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,9 +10,7 @@ use async_trait::async_trait;
 use chrono::{Datelike, Local, Timelike};
 use ndarray::Array1;
 
-use super::protocol::{
-    self, Command, DecodedSpectrum, VirtualString,
-};
+use super::protocol::{self, Command, DecodedSpectrum, VirtualString};
 use crate::clients::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
@@ -91,7 +89,9 @@ impl RadiacodeDriver {
             DEFAULT_TIMEOUT,
         )
         .await?;
-        Ok(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string())
+        Ok(String::from_utf8_lossy(&bytes)
+            .trim_end_matches('\0')
+            .to_string())
     }
 }
 

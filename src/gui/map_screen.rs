@@ -758,11 +758,7 @@ impl MapScreen {
                     .selected_text(curr_label)
                     .show_ui(ui, |ui| {
                         for (label, key) in &self.data_kinds {
-                            ui.selectable_value(
-                                &mut self.selected_data_key,
-                                key.clone(),
-                                label,
-                            );
+                            ui.selectable_value(&mut self.selected_data_key, key.clone(), label);
                         }
                     });
                 if self.selected_data_key != prev_key {
@@ -779,11 +775,7 @@ impl MapScreen {
                     })
                     .show_ui(ui, |ui| {
                         for name in &self.track_names {
-                            ui.selectable_value(
-                                &mut self.selected_track,
-                                name.clone(),
-                                name,
-                            );
+                            ui.selectable_value(&mut self.selected_track, name.clone(), name);
                         }
                     });
                 if self.selected_track != prev_track {

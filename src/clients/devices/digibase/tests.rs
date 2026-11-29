@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::from_link;
-use super::protocol::{StatusRegister, NUM_CHANNELS};
+use super::protocol::{NUM_CHANNELS, StatusRegister};
 use crate::clients::driver::DeviceDriver;
 use crate::clients::link::MockLink;
 

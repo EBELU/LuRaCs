@@ -103,7 +103,10 @@ mod tests {
         for_each_window(&[10.0, 20.0], 3, EdgeMode::Zeros, |w| {
             windows_short.push(w.to_vec());
         });
-        assert_eq!(windows_short, vec![vec![0.0, 10.0, 20.0], vec![10.0, 20.0, 0.0]]);
+        assert_eq!(
+            windows_short,
+            vec![vec![0.0, 10.0, 20.0], vec![10.0, 20.0, 0.0]]
+        );
 
         // Normal signal path (n > 2 * radius)
         let mut windows_long = Vec::new();

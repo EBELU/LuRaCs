@@ -551,15 +551,12 @@ fn render_tab_strip(tab_order: &[String], current_tab: &mut Option<String>, ui: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_plot_screen_format_and_tab_strip_kittest() {
-        assert_eq!(
-            format_match_result(&[]),
-            "No matching nuclides were found"
-        );
+        assert_eq!(format_match_result(&[]), "No matching nuclides were found");
         let m = NuclideMatch {
             alias: "ROI_0".into(),
             nuclide: "Cs-137".into(),

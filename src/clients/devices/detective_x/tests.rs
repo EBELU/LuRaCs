@@ -6,11 +6,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::protocol::{endpoints, parse_iso_duration};
-use super::{normalize_base_url, DetectiveXDriver, HttpLink};
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::runner::events::DeviceEvent;
-use crate::clients::runner::DeviceRunner;
+use super::{DetectiveXDriver, HttpLink, normalize_base_url};
 use crate::clients::PollConfig;
+use crate::clients::driver::{DeviceDriver, DeviceError};
+use crate::clients::runner::DeviceRunner;
+use crate::clients::runner::events::DeviceEvent;
 
 struct MockHttpServer {
     base_url: String,
@@ -64,7 +64,10 @@ impl MockHttpServer {
 #[test]
 fn test_normalize_base_url() {
     assert_eq!(normalize_base_url("192.168.1.50"), "http://192.168.1.50");
-    assert_eq!(normalize_base_url("localhost:8000/"), "http://localhost:8000");
+    assert_eq!(
+        normalize_base_url("localhost:8000/"),
+        "http://localhost:8000"
+    );
     assert_eq!(
         normalize_base_url("http://10.0.0.42:8080/"),
         "http://10.0.0.42:8080"
@@ -244,7 +247,10 @@ async fn test_detective_x_runner_integration() {
         }
     }
 
-    assert!(got_realtime, "expected real-time telemetry from DetectiveX runner");
+    assert!(
+        got_realtime,
+        "expected real-time telemetry from DetectiveX runner"
+    );
     handle.abort();
 }
 
@@ -254,7 +260,8 @@ async fn test_detective_x_http_link_connect_network_and_protocol_errors() {
     use crate::clients::link::{DeviceLink, LinkStatus};
 
     let status_ok = r#"{"InstrumentStatus":{"Battery":50.0,"CrystalTemperature":273.0,"Coordinates":[0.0,0.0]}}"#;
-    let cal_ok = r#"{"CalibrationType":{"EquationModel":{"Model":"Polynomial","Coefficients":[1.0,0.5]}}}"#;
+    let cal_ok =
+        r#"{"CalibrationType":{"EquationModel":{"Model":"Polynomial","Coefficients":[1.0,0.5]}}}"#;
     let server = MockHttpServer::start(vec![
         ("200 OK", status_ok.to_string()),
         ("200 OK", cal_ok.to_string()),
@@ -278,13 +285,15 @@ async fn test_detective_x_http_link_connect_network_and_protocol_errors() {
     assert!(link.close().await.is_ok());
 
     // Protocol error branches
-    let bad_cal = r#"{"CalibrationType":{"EquationModel":{"Model":"Linear","Coefficients":[1.0]}}}"#;
+    let bad_cal =
+        r#"{"CalibrationType":{"EquationModel":{"Model":"Linear","Coefficients":[1.0]}}}"#;
     let cal_srv = MockHttpServer::start(vec![("200 OK", bad_cal.to_string())]).await;
     let cal_drv = DetectiveXDriver::new(&cal_srv.base_url, "DX_err", false).unwrap();
     assert!(cal_drv.fetch_calibration().await.is_err());
 
     let missing_gamma = r#"{"Measurement":{"CountDoseData":[]}}"#;
-    let resp1: super::protocol::DoseCountRateResponse = serde_json::from_str(missing_gamma).unwrap();
+    let resp1: super::protocol::DoseCountRateResponse =
+        serde_json::from_str(missing_gamma).unwrap();
     assert!(super::protocol::extract_gamma_current(&resp1).is_err());
 
     let bad_unit = r#"{"Measurement":{"CountDoseData":[{"DetectorType":"Gamma","Remark":"Current","DoseRate":[],"CountRate":{"unit":"cpm","value":1.0}}]}}"#;

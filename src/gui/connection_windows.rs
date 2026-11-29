@@ -266,11 +266,7 @@ impl BluetoothWindow {
         }
     }
 
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        handle: &Handle,
-    ) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
         if !self.open {
             return None;
         }
@@ -317,7 +313,10 @@ impl BluetoothWindow {
         request
     }
 
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionRequest>, bool, bool) {
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> (Option<ConnectionRequest>, bool, bool) {
         let mut request = None;
         let mut close_requested = false;
         let mut rescan_requested = false;
@@ -360,9 +359,7 @@ impl BluetoothWindow {
                 } else {
                     for (idx, dev) in self.devices.iter().enumerate() {
                         let prefix = if dev.is_priority { "☢ " } else { "" };
-                        let rssi_str = dev
-                            .rssi
-                            .map_or_else(String::new, |r| format!(" ({r} dBm)"));
+                        let rssi_str = dev.rssi.map_or_else(String::new, |r| format!(" ({r} dBm)"));
                         let label = format!("{prefix}{} [{}]{rssi_str}", dev.name, dev.address);
                         let resp = ui.selectable_label(self.selected_idx == Some(idx), label);
                         if resp.clicked() {
@@ -417,9 +414,11 @@ impl BluetoothWindow {
 
 pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
     devices.sort_by(|a, b| {
-        b.is_priority
-            .cmp(&a.is_priority)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        b.is_priority.cmp(&a.is_priority).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
     devices
 }
@@ -529,11 +528,7 @@ impl UsbWindow {
         }
     }
 
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        handle: &Handle,
-    ) -> Option<ConnectionRequest> {
+    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
         if !self.open {
             return None;
         }
@@ -576,7 +571,10 @@ impl UsbWindow {
         request
     }
 
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionRequest>, bool, bool) {
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> (Option<ConnectionRequest>, bool, bool) {
         let mut request = None;
         let mut close_requested = false;
         let mut rescan_requested = false;
@@ -673,9 +671,11 @@ impl UsbWindow {
 
 pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
     devices.sort_by(|a, b| {
-        b.is_priority
-            .cmp(&a.is_priority)
-            .then_with(|| a.product.to_ascii_lowercase().cmp(&b.product.to_ascii_lowercase()))
+        b.is_priority.cmp(&a.is_priority).then_with(|| {
+            a.product
+                .to_ascii_lowercase()
+                .cmp(&b.product.to_ascii_lowercase())
+        })
     });
     devices
 }
@@ -886,9 +886,11 @@ impl SerialGpsWindow {
                     .into_iter()
                     .map(|p| {
                         let desc = match p.port_type {
-                            serialport::SerialPortType::UsbPort(info) => info
-                                .product
-                                .unwrap_or_else(|| format!("USB {:04x}:{:04x}", info.vid, info.pid)),
+                            serialport::SerialPortType::UsbPort(info) => {
+                                info.product.unwrap_or_else(|| {
+                                    format!("USB {:04x}:{:04x}", info.vid, info.pid)
+                                })
+                            }
                             serialport::SerialPortType::BluetoothPort => "Bluetooth".into(),
                             serialport::SerialPortType::PciPort => "PCI".into(),
                             serialport::SerialPortType::Unknown => "Serial".into(),
@@ -1114,7 +1116,8 @@ impl DriverLibraryDialog {
                 });
             });
 
-        if delete_selected && let Some(idx) = self.selected.take()
+        if delete_selected
+            && let Some(idx) = self.selected.take()
             && let Some(path) = self.drivers.get(idx).cloned()
         {
             if path.is_file() {

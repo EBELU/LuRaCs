@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use ndarray::Array1;
 
-use super::protocol::{self, StatusRegister, NUM_CHANNELS};
+use super::protocol::{self, NUM_CHANNELS, StatusRegister};
 use crate::clients::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,

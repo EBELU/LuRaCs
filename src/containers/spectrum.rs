@@ -315,7 +315,13 @@ mod tests {
         assert_eq!(spec.x_axis.as_slice().unwrap(), &[0.0, 1.0, 2.0, 3.0]);
 
         // No foreground -> zeros
-        assert_eq!(spec.get_foreground(false, false).unwrap().as_slice().unwrap(), &[0.0; 4]);
+        assert_eq!(
+            spec.get_foreground(false, false)
+                .unwrap()
+                .as_slice()
+                .unwrap(),
+            &[0.0; 4]
+        );
         assert!(spec.get_background(false, false).is_none());
         assert!(spec.get_bkg_sub(false).is_none());
 
@@ -325,12 +331,18 @@ mod tests {
         assert!(spec.get_instrument().is_some());
 
         // Set foreground (adopts spectrum's instrument)
-        spec.set_foreground(make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0), Some(Color32::RED));
+        spec.set_foreground(
+            make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0),
+            Some(Color32::RED),
+        );
         assert_eq!(spec.color_foreground, Color32::RED);
         assert!(spec.foreground.as_ref().unwrap().instrument.is_some());
 
         // Bkg-sub falls back to foreground cps when no background
-        assert_eq!(spec.get_bkg_sub(false).unwrap().as_slice().unwrap(), &[5.0, 10.0, 0.0, 20.0]);
+        assert_eq!(
+            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
+            &[5.0, 10.0, 0.0, 20.0]
+        );
 
         // Log foreground
         let fg_log = spec.get_foreground(true, false).unwrap();
@@ -338,15 +350,27 @@ mod tests {
         assert!(fg_log[2].is_nan());
 
         // Set background
-        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), Some(Color32::BLUE));
+        spec.set_background(
+            make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0),
+            Some(Color32::BLUE),
+        );
         assert_eq!(spec.color_background, Color32::BLUE);
-        assert_eq!(spec.get_background(false, true).unwrap().as_slice().unwrap(), &[1.0, 2.0, 0.0, 5.0]);
+        assert_eq!(
+            spec.get_background(false, true)
+                .unwrap()
+                .as_slice()
+                .unwrap(),
+            &[1.0, 2.0, 0.0, 5.0]
+        );
         let bg_log = spec.get_background(true, false).unwrap();
         assert!(bg_log[2].is_nan());
         assert!((bg_log[3] - 1.0).abs() < 1e-12);
 
         // Bkg-sub with background (linear & log)
-        assert_eq!(spec.get_bkg_sub(false).unwrap().as_slice().unwrap(), &[4.0, 8.0, 0.0, 15.0]);
+        assert_eq!(
+            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
+            &[4.0, 8.0, 0.0, 15.0]
+        );
         let sub_log = spec.get_bkg_sub(true).unwrap();
         assert!(sub_log[2].is_nan());
         assert!((sub_log[0] - 4.0_f64.log10()).abs() < 1e-12);
@@ -396,5 +420,3 @@ mod tests {
         assert!(spec.get_instrument().is_none());
     }
 }
-
-

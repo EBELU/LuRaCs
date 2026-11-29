@@ -245,6 +245,9 @@ mod tests {
         // No fit -> fit fields return None
         roi.fit = None;
         assert!(roi.get_count_data(CountField::A, false).is_none());
-        assert_eq!(roi.get_count_data(CountField::RoiCounts, false), Some(200.0));
+        assert_eq!(
+            roi.get_count_data(CountField::RoiCounts, false),
+            Some(200.0)
+        );
     }
 }

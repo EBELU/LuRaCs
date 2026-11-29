@@ -10,9 +10,7 @@ use async_trait::async_trait;
 use ndarray::Array1;
 use tokio::task::JoinHandle;
 
-use super::protocol::{
-    self, endpoints, SignalRPayload, DEFAULT_CHANNELS,
-};
+use super::protocol::{self, DEFAULT_CHANNELS, SignalRPayload, endpoints};
 use crate::clients::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
@@ -53,7 +51,9 @@ impl IdentifinderDriver {
             .timeout(COMMAND_TIMEOUT)
             .build()
             .map_err(|e| {
-                DeviceError::Link(LinkError::Fatal(format!("failed to build HTTP client: {e}")))
+                DeviceError::Link(LinkError::Fatal(format!(
+                    "failed to build HTTP client: {e}"
+                )))
             })?;
 
         let stream_client = reqwest::Client::builder()

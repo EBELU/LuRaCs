@@ -254,7 +254,10 @@ impl SourceUiDraft {
             activity_uncert: act_s,
             activity_unit: act_u,
             calibration_str: src.calibration_time.format("%Y-%m-%d %H:%M:%S").to_string(),
-            meas_start_str: src.measurement_start.format("%Y-%m-%d %H:%M:%S").to_string(),
+            meas_start_str: src
+                .measurement_start
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
             meas_end_str: src.measurement_end.format("%Y-%m-%d %H:%M:%S").to_string(),
             distance_cm: src.distance_cm,
             distance_uncert_cm: src.distance_uncert_cm,
@@ -516,9 +519,10 @@ impl EfficiencyWindow {
                 .parent_nuclide
                 .map_or_else(|| "Other".to_string(), |n| n.to_string());
             let energy_kev = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
-            let (yield_frac, yield_uncert) = em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
-                (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
-            });
+            let (yield_frac, yield_uncert) =
+                em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
+                    (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
+                });
             let counts = roi
                 .get_count_data(CountField::PeakArea, false)
                 .filter(|v| v.is_finite() && *v > 0.0)
@@ -530,7 +534,9 @@ impl EfficiencyWindow {
             let source_name = self
                 .sources
                 .iter()
-                .find(|s| s.nuclide == nuclide && (s.spectrum == "None" || s.spectrum == roi.spectrum))
+                .find(|s| {
+                    s.nuclide == nuclide && (s.spectrum == "None" || s.spectrum == roi.spectrum)
+                })
                 .map_or_else(|| "—".to_string(), |s| s.name.clone());
 
             out.push(PeakRow {
@@ -568,11 +574,9 @@ impl EfficiencyWindow {
             if !self.selected_peaks.contains(&row.tag) {
                 continue;
             }
-            let Some(src) = self
-                .sources
-                .iter()
-                .find(|s| s.nuclide == row.nuclide && (s.spectrum == "None" || s.spectrum == row.spectrum))
-            else {
+            let Some(src) = self.sources.iter().find(|s| {
+                s.nuclide == row.nuclide && (s.spectrum == "None" || s.spectrum == row.spectrum)
+            }) else {
                 continue;
             };
             match compute_point_efficiency(
@@ -608,7 +612,9 @@ impl EfficiencyWindow {
         let sigma: Vec<f64> = self.efficiencies.iter().map(|(_, s)| *s).collect();
         let eval_fn = lookup_efficiency(EfficiencySignature::ExpPoly);
         let model = |xs: &[f64], params: &[f64]| -> Vec<f64> {
-            xs.iter().map(|&e| eval_fn(e, params).unwrap_or(0.0)).collect()
+            xs.iter()
+                .map(|&e| eval_fn(e, params).unwrap_or(0.0))
+                .collect()
         };
         let sig_opt = if self.weighted_fit {
             Some(sigma.as_slice())
@@ -687,7 +693,12 @@ impl EfficiencyWindow {
             .fit_params
             .iter()
             .copied()
-            .zip(self.fit_uncerts.iter().copied().chain(std::iter::repeat(0.0)))
+            .zip(
+                self.fit_uncerts
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat(0.0)),
+            )
             .collect();
 
         let target_key = self.selected_instrument.clone();
@@ -853,249 +864,243 @@ impl EfficiencyWindow {
         let mut do_assign_model = false;
 
         ui.label("Peaks:");
-                egui::ScrollArea::vertical()
-                    .id_salt("eff_peaks_scroll")
-                    .max_height(130.0)
+        egui::ScrollArea::vertical()
+            .id_salt("eff_peaks_scroll")
+            .max_height(130.0)
+            .show(ui, |ui| {
+                egui::Grid::new("eff_peaks_grid")
+                    .striped(true)
+                    .num_columns(8)
+                    .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        egui::Grid::new("eff_peaks_grid")
-                            .striped(true)
-                            .num_columns(8)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                for h in [
-                                    "", "Source", "ROI", "Spectrum", "Counts", "Yield", "Energy",
-                                    "Nuclide",
-                                ] {
-                                    ui.strong(h);
+                        for h in [
+                            "", "Source", "ROI", "Spectrum", "Counts", "Yield", "Energy", "Nuclide",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+                        for row in &peaks {
+                            let mut checked = self.selected_peaks.contains(&row.tag);
+                            if ui.checkbox(&mut checked, "").changed() {
+                                if checked {
+                                    self.selected_peaks.insert(row.tag.clone());
+                                } else {
+                                    self.selected_peaks.remove(&row.tag);
                                 }
-                                ui.end_row();
-                                for row in &peaks {
-                                    let mut checked = self.selected_peaks.contains(&row.tag);
-                                    if ui.checkbox(&mut checked, "").changed() {
-                                        if checked {
-                                            self.selected_peaks.insert(row.tag.clone());
-                                        } else {
-                                            self.selected_peaks.remove(&row.tag);
-                                        }
-                                    }
-                                    ui.label(&row.source_name);
-                                    ui.label(&row.roi_alias);
-                                    ui.label(&row.spectrum);
-                                    ui.label(format!("{:.0}", row.counts));
-                                    ui.label(format!("{:.2}%", row.yield_frac * 100.0));
-                                    ui.label(format!("{:.2} keV", row.energy_kev));
-                                    ui.label(&row.nuclide);
-                                    ui.end_row();
-                                }
-                            });
+                            }
+                            ui.label(&row.source_name);
+                            ui.label(&row.roi_alias);
+                            ui.label(&row.spectrum);
+                            ui.label(format!("{:.0}", row.counts));
+                            ui.label(format!("{:.2}%", row.yield_frac * 100.0));
+                            ui.label(format!("{:.2} keV", row.energy_kev));
+                            ui.label(&row.nuclide);
+                            ui.end_row();
+                        }
                     });
+            });
 
-                ui.separator();
+        ui.separator();
 
-                ui.horizontal(|ui| {
-                    if ui.button("Add Source").clicked() {
-                        self.sync_draft_to_selected();
-                        let n = self.sources.len() + 1;
-                        let src = EfficiencySource {
-                            name: format!("Source {n}"),
-                            ..EfficiencySource::default()
-                        };
-                        self.sources.push(src.clone());
-                        self.selected_source = Some(self.sources.len() - 1);
-                        self.draft = Some(SourceUiDraft::from_source(&src));
-                    }
-                    if ui.button("Remove Source").clicked()
-                        && let Some(idx) = self.selected_source
-                        && self.sources.len() > 1
+        ui.horizontal(|ui| {
+            if ui.button("Add Source").clicked() {
+                self.sync_draft_to_selected();
+                let n = self.sources.len() + 1;
+                let src = EfficiencySource {
+                    name: format!("Source {n}"),
+                    ..EfficiencySource::default()
+                };
+                self.sources.push(src.clone());
+                self.selected_source = Some(self.sources.len() - 1);
+                self.draft = Some(SourceUiDraft::from_source(&src));
+            }
+            if ui.button("Remove Source").clicked()
+                && let Some(idx) = self.selected_source
+                && self.sources.len() > 1
+            {
+                self.sources.remove(idx);
+                let next = idx.min(self.sources.len() - 1);
+                self.selected_source = Some(next);
+                self.draft = self.sources.get(next).map(SourceUiDraft::from_source);
+            }
+            if ui.button("From JSON").clicked() {
+                let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+                self.import_slot.spawn(ui.ctx(), move || dlg.pick_file());
+            }
+            if ui.button("To JSON").clicked() {
+                let dlg = rfd::FileDialog::new()
+                    .add_filter("JSON", &["json"])
+                    .set_file_name("sources.json");
+                self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+            }
+        });
+
+        ui.columns(2, |cols| {
+            cols[0].group(|ui| {
+                ui.label("Sources:");
+                let mut clicked_idx = None;
+                for (i, src) in self.sources.iter().enumerate() {
+                    if ui
+                        .selectable_label(self.selected_source == Some(i), &src.name)
+                        .clicked()
                     {
-                        self.sources.remove(idx);
-                        let next = idx.min(self.sources.len() - 1);
-                        self.selected_source = Some(next);
-                        self.draft = self.sources.get(next).map(SourceUiDraft::from_source);
+                        clicked_idx = Some(i);
                     }
-                    if ui.button("From JSON").clicked() {
-                        let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
-                        self.import_slot.spawn(ui.ctx(), move || dlg.pick_file());
-                    }
-                    if ui.button("To JSON").clicked() {
-                        let dlg = rfd::FileDialog::new()
-                            .add_filter("JSON", &["json"])
-                            .set_file_name("sources.json");
-                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
-                    }
-                });
+                }
+                if let Some(i) = clicked_idx {
+                    self.sync_draft_to_selected();
+                    self.selected_source = Some(i);
+                    self.draft = self.sources.get(i).map(SourceUiDraft::from_source);
+                }
+            });
 
-                ui.columns(2, |cols| {
-                    cols[0].group(|ui| {
-                        ui.label("Sources:");
-                        let mut clicked_idx = None;
-                        for (i, src) in self.sources.iter().enumerate() {
-                            if ui
-                                .selectable_label(self.selected_source == Some(i), &src.name)
-                                .clicked()
-                            {
-                                clicked_idx = Some(i);
-                            }
-                        }
-                        if let Some(i) = clicked_idx {
-                            self.sync_draft_to_selected();
-                            self.selected_source = Some(i);
-                            self.draft = self.sources.get(i).map(SourceUiDraft::from_source);
-                        }
-                    });
-
-                    cols[1].group(|ui| {
-                        if let Some(d) = &mut self.draft {
-                            egui::Grid::new("eff_source_form")
-                                .num_columns(2)
-                                .spacing([8.0, 4.0])
-                                .show(ui, |ui| {
-                                    ui.label("Nuclide:");
-                                    let prev_nuc = d.nuclide.clone();
-                                    egui::ComboBox::from_id_salt("eff_src_nuc")
-                                        .selected_text(&d.nuclide)
-                                        .show_ui(ui, |ui| {
-                                            for n in &nuclides {
-                                                ui.selectable_value(&mut d.nuclide, n.clone(), n);
-                                            }
-                                        });
-                                    if d.nuclide != prev_nuc
-                                        && let Some(nuc) =
-                                            spectrum_manager.nuclide_library.get_nuclide_by_name(&d.nuclide)
-                                    {
-                                        let hl = nuc.half_life_s.value.mean();
-                                        if hl.is_finite() && hl > 0.0 {
-                                            let (v, u) = format_duration_unit(hl);
-                                            d.half_life_val = v;
-                                            d.half_life_unit = u;
-                                        }
+            cols[1].group(|ui| {
+                if let Some(d) = &mut self.draft {
+                    egui::Grid::new("eff_source_form")
+                        .num_columns(2)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label("Nuclide:");
+                            let prev_nuc = d.nuclide.clone();
+                            egui::ComboBox::from_id_salt("eff_src_nuc")
+                                .selected_text(&d.nuclide)
+                                .show_ui(ui, |ui| {
+                                    for n in &nuclides {
+                                        ui.selectable_value(&mut d.nuclide, n.clone(), n);
                                     }
-                                    ui.end_row();
-
-                                    ui.label("Spectrum:");
-                                    egui::ComboBox::from_id_salt("eff_src_spec")
-                                        .selected_text(&d.spectrum)
-                                        .show_ui(ui, |ui| {
-                                            for s in &spectra {
-                                                ui.selectable_value(&mut d.spectrum, s.clone(), s);
-                                            }
-                                        });
-                                    ui.end_row();
-
-                                    ui.label("Half-life:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(&mut d.half_life_val).speed(0.1));
-                                        egui::ComboBox::from_id_salt("eff_hl_u")
-                                            .width(55.0)
-                                            .selected_text(d.half_life_unit.label())
-                                            .show_ui(ui, |ui| {
-                                                for u in TimeUnit::ALL {
-                                                    ui.selectable_value(
-                                                        &mut d.half_life_unit,
-                                                        u,
-                                                        u.label(),
-                                                    );
-                                                }
-                                            });
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("Ref Activity:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(&mut d.activity_val).speed(1.0));
-                                        ui.label("±");
-                                        ui.add(
-                                            egui::DragValue::new(&mut d.activity_uncert).speed(0.5),
-                                        );
-                                        egui::ComboBox::from_id_salt("eff_act_u")
-                                            .width(55.0)
-                                            .selected_text(d.activity_unit.label())
-                                            .show_ui(ui, |ui| {
-                                                for u in ActivityUnit::ALL {
-                                                    ui.selectable_value(
-                                                        &mut d.activity_unit,
-                                                        u,
-                                                        u.label(),
-                                                    );
-                                                }
-                                            });
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("Distance [cm]:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::DragValue::new(&mut d.distance_cm)
-                                                .range(0.01..=1e5)
-                                                .speed(0.1),
-                                        );
-                                        ui.label("±");
-                                        ui.add(
-                                            egui::DragValue::new(&mut d.distance_uncert_cm)
-                                                .range(0.0..=1e4)
-                                                .speed(0.05),
-                                        );
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("Options:");
-                                    ui.horizontal(|ui| {
-                                        ui.checkbox(
-                                            &mut d.measurement_decay_compensate,
-                                            "Decay Compensate",
-                                        );
-                                        ui.checkbox(&mut d.manual_solid_angle, "Manual Ω");
-                                    });
-                                    ui.end_row();
                                 });
-                        }
-                    });
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Instrument:");
-                    egui::ComboBox::from_id_salt("eff_instr_combo")
-                        .selected_text(&self.selected_instrument)
-                        .show_ui(ui, |ui| {
-                            for k in &instruments {
-                                ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
+                            if d.nuclide != prev_nuc
+                                && let Some(nuc) = spectrum_manager
+                                    .nuclide_library
+                                    .get_nuclide_by_name(&d.nuclide)
+                            {
+                                let hl = nuc.half_life_s.value.mean();
+                                if hl.is_finite() && hl > 0.0 {
+                                    let (v, u) = format_duration_unit(hl);
+                                    d.half_life_val = v;
+                                    d.half_life_unit = u;
+                                }
                             }
+                            ui.end_row();
+
+                            ui.label("Spectrum:");
+                            egui::ComboBox::from_id_salt("eff_src_spec")
+                                .selected_text(&d.spectrum)
+                                .show_ui(ui, |ui| {
+                                    for s in &spectra {
+                                        ui.selectable_value(&mut d.spectrum, s.clone(), s);
+                                    }
+                                });
+                            ui.end_row();
+
+                            ui.label("Half-life:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut d.half_life_val).speed(0.1));
+                                egui::ComboBox::from_id_salt("eff_hl_u")
+                                    .width(55.0)
+                                    .selected_text(d.half_life_unit.label())
+                                    .show_ui(ui, |ui| {
+                                        for u in TimeUnit::ALL {
+                                            ui.selectable_value(
+                                                &mut d.half_life_unit,
+                                                u,
+                                                u.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
+                            ui.label("Ref Activity:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut d.activity_val).speed(1.0));
+                                ui.label("±");
+                                ui.add(egui::DragValue::new(&mut d.activity_uncert).speed(0.5));
+                                egui::ComboBox::from_id_salt("eff_act_u")
+                                    .width(55.0)
+                                    .selected_text(d.activity_unit.label())
+                                    .show_ui(ui, |ui| {
+                                        for u in ActivityUnit::ALL {
+                                            ui.selectable_value(&mut d.activity_unit, u, u.label());
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
+                            ui.label("Distance [cm]:");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut d.distance_cm)
+                                        .range(0.01..=1e5)
+                                        .speed(0.1),
+                                );
+                                ui.label("±");
+                                ui.add(
+                                    egui::DragValue::new(&mut d.distance_uncert_cm)
+                                        .range(0.0..=1e4)
+                                        .speed(0.05),
+                                );
+                            });
+                            ui.end_row();
+
+                            ui.label("Options:");
+                            ui.horizontal(|ui| {
+                                ui.checkbox(
+                                    &mut d.measurement_decay_compensate,
+                                    "Decay Compensate",
+                                );
+                                ui.checkbox(&mut d.manual_solid_angle, "Manual Ω");
+                            });
+                            ui.end_row();
                         });
-                    ui.label("Detector Area [cm²]:");
-                    ui.add(
-                        egui::DragValue::new(&mut self.detector_area_cm2)
-                            .range(0.01..=1e5)
-                            .speed(0.1),
-                    );
-                    ui.label("±");
-                    ui.add(
-                        egui::DragValue::new(&mut self.detector_area_unc_cm2)
-                            .range(0.0..=1e4)
-                            .speed(0.01),
-                    );
-                });
+                }
+            });
+        });
 
-                ui.horizontal(|ui| {
-                    if ui.button("Calculate").clicked() {
-                        do_calc = true;
-                    }
-                    ui.checkbox(&mut self.weighted_fit, "Weighted Fit");
-                    if ui.button("Assign to Instrument").clicked() {
-                        do_assign_one = true;
-                    }
-                    if ui.button("Assign to All of Model").clicked() {
-                        do_assign_model = true;
-                    }
-                    if !self.status_msg.is_empty() {
-                        ui.label(&self.status_msg);
+        ui.horizontal(|ui| {
+            ui.label("Instrument:");
+            egui::ComboBox::from_id_salt("eff_instr_combo")
+                .selected_text(&self.selected_instrument)
+                .show_ui(ui, |ui| {
+                    for k in &instruments {
+                        ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
                     }
                 });
+            ui.label("Detector Area [cm²]:");
+            ui.add(
+                egui::DragValue::new(&mut self.detector_area_cm2)
+                    .range(0.01..=1e5)
+                    .speed(0.1),
+            );
+            ui.label("±");
+            ui.add(
+                egui::DragValue::new(&mut self.detector_area_unc_cm2)
+                    .range(0.0..=1e4)
+                    .speed(0.01),
+            );
+        });
 
-                ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
-                    }
-                });
+        ui.horizontal(|ui| {
+            if ui.button("Calculate").clicked() {
+                do_calc = true;
+            }
+            ui.checkbox(&mut self.weighted_fit, "Weighted Fit");
+            if ui.button("Assign to Instrument").clicked() {
+                do_assign_one = true;
+            }
+            if ui.button("Assign to All of Model").clicked() {
+                do_assign_model = true;
+            }
+            if !self.status_msg.is_empty() {
+                ui.label(&self.status_msg);
+            }
+        });
+
+        ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            }
+        });
 
         if do_calc {
             self.calculate(&peaks);
@@ -1208,8 +1213,14 @@ mod tests {
         assert_eq!(format_duration_unit(1e-7).1, TimeUnit::Us);
 
         assert_eq!(format_activity_unit(0.0, 0.0), (0.0, 0.0, ActivityUnit::Bq));
-        assert_eq!(format_activity_unit(2_000.0, 100.0), (2.0, 0.1, ActivityUnit::KBq));
-        assert_eq!(format_activity_unit(0.5, 0.05), (0.5, 0.05, ActivityUnit::Bq));
+        assert_eq!(
+            format_activity_unit(2_000.0, 100.0),
+            (2.0, 0.1, ActivityUnit::KBq)
+        );
+        assert_eq!(
+            format_activity_unit(0.5, 0.05),
+            (0.5, 0.05, ActivityUnit::Bq)
+        );
 
         assert!(parse_datetime_utc("2025-01-01T12:00:00Z").is_some());
         assert!(parse_datetime_utc("2025-01-01 12:00:00").is_some());
@@ -1220,7 +1231,10 @@ mod tests {
     fn test_decay_and_efficiency_math() {
         let (a_half, _) = decay_corrected_activity(1000.0, 50.0, 100.0, 100.0);
         assert!((a_half - 500.0).abs() < 1e-6);
-        assert_eq!(decay_corrected_activity(1000.0, 50.0, 0.0, 100.0), (1000.0, 50.0));
+        assert_eq!(
+            decay_corrected_activity(1000.0, 50.0, 0.0, 100.0),
+            (1000.0, 50.0)
+        );
 
         let (decays, _) = number_of_decays(1000.0, 10.0, 100.0, 100.0);
         let expected = 1000.0 * (100.0 / LN_2) * 0.5;
@@ -1341,15 +1355,19 @@ mod tests {
         // Reset Decay Compensate = false / Manual Ω = false by toggling back, select 2 peaks -> < 4 points msg.
         harness.get_by_label("Decay Compensate").click();
         harness.get_by_label("Manual Ω").click();
-        harness.state_mut().win.selected_peaks.insert("roi_0".into());
-        harness.state_mut().win.selected_peaks.insert("roi_1".into());
+        harness
+            .state_mut()
+            .win
+            .selected_peaks
+            .insert("roi_0".into());
+        harness
+            .state_mut()
+            .win
+            .selected_peaks
+            .insert("roi_1".into());
         harness.get_by_label("Calculate").click();
         harness.run();
-        assert!(harness
-            .state()
-            .win
-            .status_msg
-            .contains("need >= 4 points"));
+        assert!(harness.state().win.status_msg.contains("need >= 4 points"));
 
         // Select all 4 peaks and calculate -> 4-parameter fit runs.
         let nuclide_str = harness
@@ -1363,11 +1381,18 @@ mod tests {
             .unwrap();
         harness.state_mut().win.sources[0].nuclide = nuclide_str;
         harness.state_mut().win.sources[0].ref_activity_bq = 3.7e7;
-        harness.state_mut().win.draft = Some(SourceUiDraft::from_source(
-            &harness.state().win.sources[0],
-        ));
-        harness.state_mut().win.selected_peaks.insert("roi_2".into());
-        harness.state_mut().win.selected_peaks.insert("roi_3".into());
+        harness.state_mut().win.draft =
+            Some(SourceUiDraft::from_source(&harness.state().win.sources[0]));
+        harness
+            .state_mut()
+            .win
+            .selected_peaks
+            .insert("roi_2".into());
+        harness
+            .state_mut()
+            .win
+            .selected_peaks
+            .insert("roi_3".into());
         harness.get_by_label("Calculate").click();
         harness.run();
         assert_eq!(
@@ -1387,18 +1412,22 @@ mod tests {
         // Assign to one instrument and all of model.
         harness.get_by_label("Assign to Instrument").click();
         harness.run();
-        assert!(harness
-            .state()
-            .win
-            .status_msg
-            .contains("Assigned efficiency curve to"));
+        assert!(
+            harness
+                .state()
+                .win
+                .status_msg
+                .contains("Assigned efficiency curve to")
+        );
         harness.get_by_label("Assign to All of Model").click();
         harness.run();
-        assert!(harness
-            .state()
-            .win
-            .status_msg
-            .contains("Assigned efficiency curve to"));
+        assert!(
+            harness
+                .state()
+                .win
+                .status_msg
+                .contains("Assigned efficiency curve to")
+        );
 
         // Test JSON export/import slots.
         let tmp = std::env::temp_dir().join("luracs_eff_win_test.json");

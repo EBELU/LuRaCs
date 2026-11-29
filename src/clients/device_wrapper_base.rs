@@ -845,17 +845,37 @@ mod tests {
         }
         #[async_trait]
         impl DeviceWrapper for ActiveWrapper {
-            fn type_key(&self) -> &'static str { "Active" }
-            fn name(&self) -> &str { "active" }
-            fn connection(&self) -> ConnectionType { ConnectionType::Network }
-            fn state(&self) -> DeviceState { DeviceState::Connected }
+            fn type_key(&self) -> &'static str {
+                "Active"
+            }
+            fn name(&self) -> &str {
+                "active"
+            }
+            fn connection(&self) -> ConnectionType {
+                ConnectionType::Network
+            }
+            fn state(&self) -> DeviceState {
+                DeviceState::Connected
+            }
             fn set_state(&self, _: DeviceState) {}
-            fn channels(&self) -> Option<usize> { Some(1024) }
-            fn is_running(&self) -> bool { true }
-            fn is_stopped(&self) -> bool { false }
-            fn connected_timestamp(&self) -> f64 { 0.0 }
-            async fn start(&self) -> Result<(), DeviceError> { Ok(()) }
-            async fn stop(&self) -> Result<(), DeviceError> { Ok(()) }
+            fn channels(&self) -> Option<usize> {
+                Some(1024)
+            }
+            fn is_running(&self) -> bool {
+                true
+            }
+            fn is_stopped(&self) -> bool {
+                false
+            }
+            fn connected_timestamp(&self) -> f64 {
+                0.0
+            }
+            async fn start(&self) -> Result<(), DeviceError> {
+                Ok(())
+            }
+            async fn stop(&self) -> Result<(), DeviceError> {
+                Ok(())
+            }
             async fn get_realtime_data(&self) -> Result<WrappedRealTimePackage, DeviceError> {
                 if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
                     Ok(WrappedRealTimePackage::default())
@@ -900,17 +920,37 @@ mod tests {
         }
         #[async_trait]
         impl DeviceWrapper for EdgeWrapper {
-            fn type_key(&self) -> &'static str { "Edge" }
-            fn name(&self) -> &str { "edge" }
-            fn connection(&self) -> ConnectionType { ConnectionType::Network }
-            fn state(&self) -> DeviceState { DeviceState::Connected }
+            fn type_key(&self) -> &'static str {
+                "Edge"
+            }
+            fn name(&self) -> &str {
+                "edge"
+            }
+            fn connection(&self) -> ConnectionType {
+                ConnectionType::Network
+            }
+            fn state(&self) -> DeviceState {
+                DeviceState::Connected
+            }
             fn set_state(&self, _: DeviceState) {}
-            fn channels(&self) -> Option<usize> { Some(64) }
-            fn is_running(&self) -> bool { true }
-            fn is_stopped(&self) -> bool { false }
-            fn connected_timestamp(&self) -> f64 { 0.0 }
-            async fn start(&self) -> Result<(), DeviceError> { Ok(()) }
-            async fn stop(&self) -> Result<(), DeviceError> { Ok(()) }
+            fn channels(&self) -> Option<usize> {
+                Some(64)
+            }
+            fn is_running(&self) -> bool {
+                true
+            }
+            fn is_stopped(&self) -> bool {
+                false
+            }
+            fn connected_timestamp(&self) -> f64 {
+                0.0
+            }
+            async fn start(&self) -> Result<(), DeviceError> {
+                Ok(())
+            }
+            async fn stop(&self) -> Result<(), DeviceError> {
+                Ok(())
+            }
             async fn get_realtime_data(&self) -> Result<WrappedRealTimePackage, DeviceError> {
                 match self.kind {
                     FailKind::TimeoutAll => {
@@ -944,7 +984,9 @@ mod tests {
         }));
         let cancel = CancellationToken::new();
         let j = tokio::spawn(run_poll_loop(
-            Arc::new(EdgeWrapper { kind: FailKind::TimeoutAll }),
+            Arc::new(EdgeWrapper {
+                kind: FailKind::TimeoutAll,
+            }),
             tx,
             Arc::clone(&cfg),
             cancel.clone(),
@@ -966,7 +1008,9 @@ mod tests {
             spectrum_update_delay: 0.001,
         }));
         let j_s = tokio::spawn(run_poll_loop(
-            Arc::new(EdgeWrapper { kind: FailKind::StatusErr }),
+            Arc::new(EdgeWrapper {
+                kind: FailKind::StatusErr,
+            }),
             tx_s,
             cfg_s,
             CancellationToken::new(),
@@ -987,7 +1031,9 @@ mod tests {
             spectrum_update_delay: 0.001,
         }));
         let j_p = tokio::spawn(run_poll_loop(
-            Arc::new(EdgeWrapper { kind: FailKind::SpectrumErr }),
+            Arc::new(EdgeWrapper {
+                kind: FailKind::SpectrumErr,
+            }),
             tx_p,
             cfg_p,
             CancellationToken::new(),

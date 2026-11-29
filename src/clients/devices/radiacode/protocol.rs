@@ -134,8 +134,7 @@ pub async fn read_virtual_string(
     timeout: Duration,
 ) -> Result<Vec<u8>, DeviceError> {
     let args = vs_id.to_le_bytes();
-    let resp =
-        execute_transaction(link, Command::RdVirtString as u16, seq, &args, timeout).await?;
+    let resp = execute_transaction(link, Command::RdVirtString as u16, seq, &args, timeout).await?;
     if resp.len() < 8 {
         return Err(DeviceError::Protocol(format!(
             "RD_VIRT_STRING response too short: got {} bytes",
@@ -180,8 +179,7 @@ pub async fn write_virtual_string(
     args.extend_from_slice(&(data.len() as u32).to_le_bytes());
     args.extend_from_slice(data);
 
-    let resp =
-        execute_transaction(link, Command::WrVirtString as u16, seq, &args, timeout).await?;
+    let resp = execute_transaction(link, Command::WrVirtString as u16, seq, &args, timeout).await?;
     if resp.len() < 4 {
         return Err(DeviceError::Protocol(
             "WR_VIRT_STRING response missing retcode".into(),
@@ -233,7 +231,7 @@ pub fn decode_spectrum(data: &[u8], format_version: u32) -> Result<DecodedSpectr
         other => {
             return Err(DeviceError::Protocol(format!(
                 "unsupported spectrum format version {other}"
-            )))
+            )));
         }
     };
 

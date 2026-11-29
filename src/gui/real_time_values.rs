@@ -73,11 +73,7 @@ impl RealTimeValuesTab {
         Self::with_plots(None, None, scheme)
     }
 
-    fn with_plots(
-        cps_plot: Option<Plot1D>,
-        dr_plot: Option<Plot1D>,
-        scheme: ColorScheme,
-    ) -> Self {
+    fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
         Self {
             cps_plot,
             dr_plot,
@@ -358,8 +354,8 @@ fn format_cell(v: f64, decimals: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_real_time_values_table_and_format_cell() {

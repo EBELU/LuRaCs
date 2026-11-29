@@ -135,12 +135,13 @@ impl DetectorsTab {
                             );
                             let battery = status.map_or_else(
                                 || "None".to_string(),
-                                |s| s.battery.map_or_else(|| "nan".to_string(), |b| format!("{b}%")),
+                                |s| {
+                                    s.battery
+                                        .map_or_else(|| "nan".to_string(), |b| format!("{b}%"))
+                                },
                             );
-                            let charging = status.map_or_else(
-                                || "None".to_string(),
-                                |s| s.charging.to_string(),
-                            );
+                            let charging = status
+                                .map_or_else(|| "None".to_string(), |s| s.charging.to_string());
                             let voltage = status.map_or_else(
                                 || "None".to_string(),
                                 |s| {
@@ -151,9 +152,7 @@ impl DetectorsTab {
                                     }
                                 },
                             );
-                            let state = row
-                                .and_then(|r| r.state)
-                                .unwrap_or_else(|| dev.state());
+                            let state = row.and_then(|r| r.state).unwrap_or_else(|| dev.state());
 
                             ui.label(temp);
                             ui.label(battery);
@@ -177,34 +176,64 @@ impl DetectorsTab {
 mod tests {
     use super::*;
     use crate::clients::{
-        register_device, ConnectionType, DeviceAddress, DeviceWrapper, DummyDevice, PollConfig,
+        ConnectionType, DeviceAddress, DeviceWrapper, DummyDevice, PollConfig, register_device,
     };
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_detectors_tab_empty_populated_status_and_menu_actions() {
         struct RunningDummy(DummyDevice);
         #[async_trait::async_trait]
         impl DeviceWrapper for RunningDummy {
-            fn type_key(&self) -> &'static str { self.0.type_key() }
-            fn name(&self) -> &str { self.0.name() }
-            fn connection(&self) -> ConnectionType { self.0.connection() }
-            fn state(&self) -> DeviceState { self.0.state() }
-            fn set_state(&self, s: DeviceState) { self.0.set_state(s); }
-            fn channels(&self) -> Option<usize> { self.0.channels() }
-            fn is_running(&self) -> bool { true }
-            fn is_stopped(&self) -> bool { false }
-            fn connected_timestamp(&self) -> f64 { self.0.connected_timestamp() }
-            async fn start(&self) -> Result<(), crate::clients::DeviceError> { Ok(()) }
-            async fn stop(&self) -> Result<(), crate::clients::DeviceError> { Ok(()) }
-            async fn get_realtime_data(&self) -> Result<crate::clients::WrappedRealTimePackage, crate::clients::DeviceError> {
+            fn type_key(&self) -> &'static str {
+                self.0.type_key()
+            }
+            fn name(&self) -> &str {
+                self.0.name()
+            }
+            fn connection(&self) -> ConnectionType {
+                self.0.connection()
+            }
+            fn state(&self) -> DeviceState {
+                self.0.state()
+            }
+            fn set_state(&self, s: DeviceState) {
+                self.0.set_state(s);
+            }
+            fn channels(&self) -> Option<usize> {
+                self.0.channels()
+            }
+            fn is_running(&self) -> bool {
+                true
+            }
+            fn is_stopped(&self) -> bool {
+                false
+            }
+            fn connected_timestamp(&self) -> f64 {
+                self.0.connected_timestamp()
+            }
+            async fn start(&self) -> Result<(), crate::clients::DeviceError> {
+                Ok(())
+            }
+            async fn stop(&self) -> Result<(), crate::clients::DeviceError> {
+                Ok(())
+            }
+            async fn get_realtime_data(
+                &self,
+            ) -> Result<crate::clients::WrappedRealTimePackage, crate::clients::DeviceError>
+            {
                 self.0.get_realtime_data().await
             }
-            async fn get_status(&self) -> Result<WrappedStatusPackage, crate::clients::DeviceError> {
+            async fn get_status(
+                &self,
+            ) -> Result<WrappedStatusPackage, crate::clients::DeviceError> {
                 self.0.get_status().await
             }
-            async fn get_spectrum(&self) -> Result<crate::clients::WrappedSpectrumPackage, crate::clients::DeviceError> {
+            async fn get_spectrum(
+                &self,
+            ) -> Result<crate::clients::WrappedSpectrumPackage, crate::clients::DeviceError>
+            {
                 self.0.get_spectrum().await
             }
         }

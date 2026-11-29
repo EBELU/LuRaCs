@@ -210,8 +210,11 @@ impl ResolutionWindow {
                     m.color = Color32::from_rgb(80, 200, 255);
                     plot.add_marker_data(&m);
                 }
-                let y_curve: Vec<f64> =
-                    r_curve.iter().zip(x_curve.iter()).map(|(r, e)| r * e).collect();
+                let y_curve: Vec<f64> = r_curve
+                    .iter()
+                    .zip(x_curve.iter())
+                    .map(|(r, e)| r * e)
+                    .collect();
                 plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
             }
             ResolutionPlotMode::ResVsE => {
@@ -375,105 +378,113 @@ impl ResolutionWindow {
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.label("Peaks:");
-                egui::ScrollArea::vertical()
-                    .id_salt("res_peaks_scroll")
-                    .max_height(150.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("res_peaks_grid")
-                            .striped(true)
-                            .num_columns(7)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                for h in [
-                                    "",
-                                    "ROI",
-                                    "Spectrum",
-                                    "Nuclide",
-                                    "Energy",
-                                    "FWHM",
-                                    "Resolution",
-                                ] {
-                                    ui.strong(h);
-                                }
-                                ui.end_row();
-                                for row in &peaks {
-                                    let mut checked = self.selected_peaks.contains(&row.tag);
-                                    if ui.checkbox(&mut checked, "").changed() {
-                                        if checked {
-                                            self.selected_peaks.insert(row.tag.clone());
-                                        } else {
-                                            self.selected_peaks.remove(&row.tag);
-                                        }
+                    egui::ScrollArea::vertical()
+                        .id_salt("res_peaks_scroll")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            egui::Grid::new("res_peaks_grid")
+                                .striped(true)
+                                .num_columns(7)
+                                .spacing([12.0, 4.0])
+                                .show(ui, |ui| {
+                                    for h in [
+                                        "",
+                                        "ROI",
+                                        "Spectrum",
+                                        "Nuclide",
+                                        "Energy",
+                                        "FWHM",
+                                        "Resolution",
+                                    ] {
+                                        ui.strong(h);
                                     }
-                                    ui.label(&row.roi_alias);
-                                    ui.label(&row.spectrum);
-                                    ui.label(&row.nuclide);
-                                    ui.label(format!("{:.2} keV", row.energy_kev));
-                                    ui.label(format!("{:.2} keV", row.fwhm_kev));
-                                    ui.label(format!("{:.2}%", row.resolution * 100.0));
                                     ui.end_row();
+                                    for row in &peaks {
+                                        let mut checked = self.selected_peaks.contains(&row.tag);
+                                        if ui.checkbox(&mut checked, "").changed() {
+                                            if checked {
+                                                self.selected_peaks.insert(row.tag.clone());
+                                            } else {
+                                                self.selected_peaks.remove(&row.tag);
+                                            }
+                                        }
+                                        ui.label(&row.roi_alias);
+                                        ui.label(&row.spectrum);
+                                        ui.label(&row.nuclide);
+                                        ui.label(format!("{:.2} keV", row.energy_kev));
+                                        ui.label(format!("{:.2} keV", row.fwhm_kev));
+                                        ui.label(format!("{:.2}%", row.resolution * 100.0));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+
+                    ui.separator();
+
+                    ui.horizontal(|ui| {
+                        ui.label("Instrument:");
+                        egui::ComboBox::from_id_salt("res_instr_combo")
+                            .selected_text(&self.selected_instrument)
+                            .show_ui(ui, |ui| {
+                                for k in &instruments {
+                                    ui.selectable_value(
+                                        &mut self.selected_instrument,
+                                        k.clone(),
+                                        k,
+                                    );
                                 }
                             });
+                        if ui.button("Calculate").clicked() {
+                            do_calc = true;
+                        }
                     });
 
-                ui.separator();
-
-                ui.horizontal(|ui| {
-                    ui.label("Instrument:");
-                    egui::ComboBox::from_id_salt("res_instr_combo")
-                        .selected_text(&self.selected_instrument)
-                        .show_ui(ui, |ui| {
-                            for k in &instruments {
-                                ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
-                            }
-                        });
-                    if ui.button("Calculate").clicked() {
-                        do_calc = true;
-                    }
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Plot option:");
-                    let prev_mode = self.plot_mode;
-                    ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::FwhmVsE, "FWHM / E");
-                    ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
-                    ui.radio_value(
-                        &mut self.plot_mode,
-                        ResolutionPlotMode::ResVsInvSqrtE,
-                        "R / (1 / √(E))",
-                    );
-                    if self.plot_mode != prev_mode {
-                        self.rebuild_plot();
-                    }
-                });
-
-                if !self.result_text.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label("Result fn:");
-                        ui.monospace(&self.result_text);
+                        ui.label("Plot option:");
+                        let prev_mode = self.plot_mode;
+                        ui.radio_value(
+                            &mut self.plot_mode,
+                            ResolutionPlotMode::FwhmVsE,
+                            "FWHM / E",
+                        );
+                        ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
+                        ui.radio_value(
+                            &mut self.plot_mode,
+                            ResolutionPlotMode::ResVsInvSqrtE,
+                            "R / (1 / √(E))",
+                        );
+                        if self.plot_mode != prev_mode {
+                            self.rebuild_plot();
+                        }
                     });
-                }
 
-                ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
+                    if !self.result_text.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label("Result fn:");
+                            ui.monospace(&self.result_text);
+                        });
                     }
-                });
 
-                ui.horizontal(|ui| {
-                    if ui.button("Assign to Instrument Model").clicked() {
-                        do_assign_model = true;
-                    }
-                    if ui.button("Assign to Selected Instrument").clicked() {
-                        do_assign_one = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close_requested = true;
-                    }
-                    if !self.status_msg.is_empty() {
-                        ui.label(&self.status_msg);
-                    }
-                });
+                    ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
+                        if let Some(plot) = &mut self.plot {
+                            plot.show(ui);
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui.button("Assign to Instrument Model").clicked() {
+                            do_assign_model = true;
+                        }
+                        if ui.button("Assign to Selected Instrument").clicked() {
+                            do_assign_one = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if !self.status_msg.is_empty() {
+                            ui.label(&self.status_msg);
+                        }
+                    });
                 });
             });
 
@@ -534,8 +545,8 @@ mod tests {
         use crate::containers::{FitType, GenericInstrument, SpectrumData, UniqueInstrument};
         use crate::core::{ForegroundInput, NewRoi};
         use crate::gui::ColorScheme;
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
         use ndarray::Array1;
         use std::path::Path;
 
@@ -618,7 +629,9 @@ mod tests {
         );
 
         // No fit yet -> Assign warns
-        harness.get_by_label("Assign to Selected Instrument").click();
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
         harness.run();
         assert_eq!(
             harness.state().0.status_msg,
@@ -662,15 +675,19 @@ mod tests {
         harness.get_by_label("R / (1 / √(E))").click();
         harness.run();
 
-        harness.get_by_label("Assign to Selected Instrument").click();
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
         harness.run();
         harness.get_by_label("Assign to Instrument Model").click();
         harness.run();
-        assert!(harness
-            .state()
-            .0
-            .status_msg
-            .starts_with("Assigned resolution curve"));
+        assert!(
+            harness
+                .state()
+                .0
+                .status_msg
+                .starts_with("Assigned resolution curve")
+        );
 
         harness.get_by_label("Close").click();
         harness.run();

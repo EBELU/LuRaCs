@@ -694,11 +694,7 @@ fn write_generic_instrument_fields(
     instrument: &GenericInstrument,
     section: &mut XmlNode,
 ) -> N42Result<()> {
-    append_text(
-        section,
-        "Model",
-        XmlValue::scalar(instrument.model.clone()),
-    );
+    append_text(section, "Model", XmlValue::scalar(instrument.model.clone()));
     append_text(
         section,
         "Manufacturer",
@@ -706,11 +702,7 @@ fn write_generic_instrument_fields(
     );
 
     if let Some(m) = &instrument.detector_material {
-        append_text(
-            section,
-            "DetectorMaterial",
-            XmlValue::scalar(m.clone()),
-        );
+        append_text(section, "DetectorMaterial", XmlValue::scalar(m.clone()));
     }
     if let Some(s) = &instrument.detector_shape {
         append_text(section, "DetectorShape", XmlValue::scalar(s.clone()));

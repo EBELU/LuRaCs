@@ -225,7 +225,10 @@ mod tests {
             assert_eq!(scheme.as_str().parse::<ColorScheme>().unwrap(), *scheme);
             assert!(!scheme.palette().is_empty());
         }
-        assert_eq!("matplotlib".parse::<ColorScheme>().unwrap(), ColorScheme::Mpl);
+        assert_eq!(
+            "matplotlib".parse::<ColorScheme>().unwrap(),
+            ColorScheme::Mpl
+        );
         assert_eq!(
             "libreoffice".parse::<ColorScheme>().unwrap(),
             ColorScheme::LibreOffice

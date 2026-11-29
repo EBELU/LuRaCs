@@ -250,10 +250,7 @@ fn collect_doc_entries(doc_dir: &Path) -> Vec<DocEntry> {
             continue;
         }
         let rel = path.strip_prefix(doc_dir).unwrap_or(path);
-        let label = rel
-            .with_extension("")
-            .to_string_lossy()
-            .replace('\\', "/");
+        let label = rel.with_extension("").to_string_lossy().replace('\\', "/");
         entries.push(DocEntry {
             label,
             path: path.to_path_buf(),
@@ -276,8 +273,8 @@ mod tests {
 
     #[test]
     fn test_documentation_and_bibliography_windows_kittest() {
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
 
         let dir = std::env::temp_dir().join("luracs_test_doc_windows");
         drop(std::fs::remove_dir_all(&dir));

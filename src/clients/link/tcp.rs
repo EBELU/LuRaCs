@@ -85,7 +85,9 @@ impl DeviceLink for TcpLink {
             .map_err(|e| LinkError::Disconnected(format!("TCP read failed: {e}")))?;
 
         if n == 0 {
-            return Err(LinkError::Disconnected("TCP connection closed by peer".into()));
+            return Err(LinkError::Disconnected(
+                "TCP connection closed by peer".into(),
+            ));
         }
 
         buf.truncate(n);

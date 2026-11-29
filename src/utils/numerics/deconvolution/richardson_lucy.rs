@@ -2,7 +2,7 @@ use ndarray::{Array1, Array2};
 use rayon::prelude::*;
 
 use super::csr::{CsrMatrix, PARALLEL_ROW_THRESHOLD};
-use super::ml_em::{ml_em, MlEmOptions, FWHM_C};
+use super::ml_em::{FWHM_C, MlEmOptions, ml_em};
 
 // =============================================================================
 // Gaussian response
@@ -17,11 +17,7 @@ fn get_sigma(k: f64, energy: f64) -> f64 {
 ///
 /// Each row is centered on its corresponding axis value and truncated
 /// at `nsigma * sigma[i]`.
-fn build_gaussian_response_dense(
-    axis: &[f64],
-    sigma: &[f64],
-    nsigma: f64,
-) -> Array2<f64> {
+fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Array2<f64> {
     let n = axis.len();
     assert_eq!(sigma.len(), n);
 
@@ -82,14 +78,8 @@ fn build_gaussian_response_dense(
 }
 
 /// Build a sparse Gaussian response matrix.
-fn build_gaussian_response(
-    axis: &[f64],
-    sigma: &[f64],
-    nsigma: f64,
-) -> CsrMatrix {
-    CsrMatrix::from_dense(
-        &build_gaussian_response_dense(axis, sigma, nsigma),
-    )
+fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
+    CsrMatrix::from_dense(&build_gaussian_response_dense(axis, sigma, nsigma))
 }
 
 // =============================================================================
@@ -98,7 +88,7 @@ fn build_gaussian_response(
 
 /// Richardson–Lucy with a Gaussian PSF whose per-row sigma
 /// depends on the source energy.
-/// 
+///
 pub fn richardson_lucy(
     x_axis: &Array1<f64>,
     y: &Array1<f64>,
@@ -113,9 +103,7 @@ pub fn richardson_lucy(
 
     let axis = x_axis.slice(ndarray::s![..n]);
 
-    let sigma = Array1::from_iter(
-        axis.iter().map(|&energy| get_sigma(k, energy)),
-    );
+    let sigma = Array1::from_iter(axis.iter().map(|&energy| get_sigma(k, energy)));
 
     let matrix = build_gaussian_response(
         axis.as_slice().expect("axis must be contiguous"),
@@ -147,7 +135,10 @@ mod tests {
 
         // Empty (n == 0) & zero-sigma (k == 0.0)
         let empty = Array1::zeros(0);
-        assert_eq!(richardson_lucy(&empty, &empty, 0.01, &empty, &opts).len(), 0);
+        assert_eq!(
+            richardson_lucy(&empty, &empty, 0.01, &empty, &opts).len(),
+            0
+        );
         let zero_k = richardson_lucy(&x_axis, &y, 0.0, &sens, &MlEmOptions { iterations: 2 });
         assert!((zero_k[15] - 100.0).abs() < 1e-6);
 
@@ -157,7 +148,13 @@ mod tests {
         let mut y_big = Array1::zeros(n_big);
         y_big[200] = 50.0;
         let sens_big = Array1::ones(n_big);
-        let deconv_big = richardson_lucy(&x_big, &y_big, 0.01, &sens_big, &MlEmOptions { iterations: 2 });
+        let deconv_big = richardson_lucy(
+            &x_big,
+            &y_big,
+            0.01,
+            &sens_big,
+            &MlEmOptions { iterations: 2 },
+        );
         assert_eq!(deconv_big.len(), n_big);
     }
 }

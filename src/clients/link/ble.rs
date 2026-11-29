@@ -12,7 +12,7 @@ use btleplug::api::{
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures_util::StreamExt;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
@@ -115,8 +115,9 @@ impl BleBackend for BtleplugBackend {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
 
-        let peripheral = target_peripheral
-            .ok_or_else(|| LinkError::NotFound(format!("BLE peripheral {target_name:?} not found")))?;
+        let peripheral = target_peripheral.ok_or_else(|| {
+            LinkError::NotFound(format!("BLE peripheral {target_name:?} not found"))
+        })?;
 
         peripheral
             .connect()
@@ -296,7 +297,9 @@ impl DeviceLink for BleLink {
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
         let mut guard = self.inner.lock().await;
         let Some(inner) = guard.as_mut() else {
-            return Err(LinkError::Disconnected("BLE peripheral not connected".into()));
+            return Err(LinkError::Disconnected(
+                "BLE peripheral not connected".into(),
+            ));
         };
 
         let opt_pkt = tokio::time::timeout(timeout, inner.notify_rx.recv()).await;
@@ -368,8 +371,8 @@ impl DeviceLink for BleLink {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
     use crate::clients::link::{BackoffStrategy, ReconnectLimit};
@@ -456,7 +459,10 @@ mod tests {
         assert_eq!(link.reconnect_policy(), &fast_policy(3));
 
         // Disconnected send/recv fail
-        assert!(matches!(link.send(b"abc").await, Err(LinkError::Disconnected(_))));
+        assert!(matches!(
+            link.send(b"abc").await,
+            Err(LinkError::Disconnected(_))
+        ));
         assert!(matches!(
             link.recv(Duration::from_millis(10)).await,
             Err(LinkError::Disconnected(_))
@@ -493,7 +499,10 @@ mod tests {
 
         // Write error propagates
         *peripheral.write_error.lock().unwrap() = Some(LinkError::Disconnected("gatt drop".into()));
-        assert!(matches!(link.send(b"x").await, Err(LinkError::Disconnected(_))));
+        assert!(matches!(
+            link.send(b"x").await,
+            Err(LinkError::Disconnected(_))
+        ));
 
         // Close disconnects peripheral
         link.close().await.unwrap();
@@ -513,13 +522,8 @@ mod tests {
             ])),
         });
 
-        let link = BleLink::with_backend(
-            "RaySID",
-            Uuid::nil(),
-            Uuid::nil(),
-            fast_policy(3),
-            backend,
-        );
+        let link =
+            BleLink::with_backend("RaySID", Uuid::nil(), Uuid::nil(), fast_policy(3), backend);
         link.reconnect().await.unwrap();
         let fatal = link.reconnect().await.expect_err("expected Fatal");
         assert!(matches!(fatal, LinkError::Fatal(_)));

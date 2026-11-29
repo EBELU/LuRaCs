@@ -1376,21 +1376,20 @@ fn handle_plot_shortcuts(
         return;
     }
 
-    let (delete_pressed, esc_pressed, r_pressed, l_pressed, c_pressed, v_pressed) =
-        ui.input(|i| {
-            let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
-            let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
-            let copy_event = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
-            let paste_event = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
-            (
-                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-                i.key_pressed(egui::Key::Escape),
-                no_mods && i.key_pressed(egui::Key::R),
-                no_mods && i.key_pressed(egui::Key::L),
-                copy_event || (cmd && i.key_pressed(egui::Key::C)),
-                paste_event || (cmd && i.key_pressed(egui::Key::V)),
-            )
-        });
+    let (delete_pressed, esc_pressed, r_pressed, l_pressed, c_pressed, v_pressed) = ui.input(|i| {
+        let no_mods = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
+        let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+        let copy_event = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+        let paste_event = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
+        (
+            i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+            i.key_pressed(egui::Key::Escape),
+            no_mods && i.key_pressed(egui::Key::R),
+            no_mods && i.key_pressed(egui::Key::L),
+            copy_event || (cmd && i.key_pressed(egui::Key::C)),
+            paste_event || (cmd && i.key_pressed(egui::Key::V)),
+        )
+    });
 
     if delete_pressed
         && let Some(tag) = spectrum_manager
@@ -1419,9 +1418,7 @@ fn handle_plot_shortcuts(
         state.log = !state.log;
         refit_y_preserving_x(state, spectrum_manager);
     }
-    if c_pressed
-        && let Some(width) = spectrum_manager.roi_manager.copy_selection_width()
-    {
+    if c_pressed && let Some(width) = spectrum_manager.roi_manager.copy_selection_width() {
         ui.ctx().copy_text(format!("roi:{width}"));
     }
     if v_pressed

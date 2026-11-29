@@ -111,8 +111,7 @@ impl SpectrumInfoTab {
                                 ui.label(format_large_u64(fg.total_counts));
                                 ui.label(format_hms(fg.live_time));
                                 ui.label(
-                                    fg.real_time
-                                        .map_or_else(|| "None".to_string(), format_hms),
+                                    fg.real_time.map_or_else(|| "None".to_string(), format_hms),
                                 );
                                 ui.label(calibrated_str);
                                 ui.label(&instr_name);
@@ -144,8 +143,7 @@ impl SpectrumInfoTab {
                                 ui.label(format_large_u64(bg.total_counts));
                                 ui.label(format_hms(bg.live_time));
                                 ui.label(
-                                    bg.real_time
-                                        .map_or_else(|| "None".to_string(), format_hms),
+                                    bg.real_time.map_or_else(|| "None".to_string(), format_hms),
                                 );
                                 ui.label(calibrated_str);
                                 ui.label(&instr_name);
@@ -202,8 +200,8 @@ mod tests {
     use crate::containers::SpectrumData;
     use crate::core::ForegroundInput;
     use crate::gui::ColorScheme;
-    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use ndarray::Array1;
     use std::path::Path;
 
@@ -288,7 +286,11 @@ mod tests {
         harness.run();
         harness.get_by_label("Remove Background").click();
         harness.run();
-        assert!(harness.state().1.spectrum_registry["SpecA"].background.is_none());
+        assert!(
+            harness.state().1.spectrum_registry["SpecA"]
+                .background
+                .is_none()
+        );
 
         // Disconnect & Remove
         harness.get_by_label("...").click();

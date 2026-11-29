@@ -124,7 +124,10 @@ impl CalibrationWindow {
     }
 
     fn calculate(&mut self, spectrum_manager: &SpectrumManager) {
-        let Some(bundle) = spectrum_manager.spectrum_registry.get(&self.selected_spectrum) else {
+        let Some(bundle) = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+        else {
             self.status_msg = "No spectrum selected.".into();
             return;
         };
@@ -201,7 +204,10 @@ impl CalibrationWindow {
             self.status_msg = "No calibration coefficients to assign.".into();
             return;
         }
-        let Some(bundle) = spectrum_manager.spectrum_registry.get(&self.selected_spectrum) else {
+        let Some(bundle) = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+        else {
             self.status_msg = "No spectrum selected.".into();
             return;
         };
@@ -264,118 +270,118 @@ impl CalibrationWindow {
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.horizontal(|ui| {
-                    ui.label("Spectrum:");
-                    let prev = self.selected_spectrum.clone();
-                    egui::ComboBox::from_id_salt("cal_spec_combo")
-                        .selected_text(&self.selected_spectrum)
-                        .show_ui(ui, |ui| {
-                            for s in &spectra {
-                                ui.selectable_value(&mut self.selected_spectrum, s.clone(), s);
-                            }
-                        });
-                    if self.selected_spectrum != prev {
-                        self.populate_table(spectrum_manager);
-                    }
-                    if ui.button("Add New Point").clicked() {
-                        self.rows.push(CalibrationRow {
-                            checked: true,
-                            roi_name: "None".into(),
-                            nuclide: "None".into(),
-                            measured: 0.0,
-                            reference: 0.0,
-                        });
-                    }
-                });
-
-                ui.separator();
-
-                egui::ScrollArea::vertical()
-                    .id_salt("cal_roi_scroll")
-                    .max_height(150.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("cal_roi_grid")
-                            .striped(true)
-                            .num_columns(6)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                for h in [
-                                    "",
-                                    "ROI",
-                                    "Nuclide",
-                                    "Measured",
-                                    "Reference",
-                                    "Difference",
-                                ] {
-                                    ui.strong(h);
-                                }
-                                ui.end_row();
-                                for row in &mut self.rows {
-                                    ui.checkbox(&mut row.checked, "");
-                                    ui.label(&row.roi_name);
-                                    ui.label(&row.nuclide);
-                                    ui.add(
-                                        egui::DragValue::new(&mut row.measured)
-                                            .speed(0.5)
-                                            .max_decimals(2),
-                                    );
-                                    ui.add(
-                                        egui::DragValue::new(&mut row.reference)
-                                            .speed(0.5)
-                                            .max_decimals(2),
-                                    );
-                                    ui.label(format!("{:.2}", row.reference - row.measured));
-                                    ui.end_row();
+                        ui.label("Spectrum:");
+                        let prev = self.selected_spectrum.clone();
+                        egui::ComboBox::from_id_salt("cal_spec_combo")
+                            .selected_text(&self.selected_spectrum)
+                            .show_ui(ui, |ui| {
+                                for s in &spectra {
+                                    ui.selectable_value(&mut self.selected_spectrum, s.clone(), s);
                                 }
                             });
+                        if self.selected_spectrum != prev {
+                            self.populate_table(spectrum_manager);
+                        }
+                        if ui.button("Add New Point").clicked() {
+                            self.rows.push(CalibrationRow {
+                                checked: true,
+                                roi_name: "None".into(),
+                                nuclide: "None".into(),
+                                measured: 0.0,
+                                reference: 0.0,
+                            });
+                        }
                     });
 
-                ui.separator();
+                    ui.separator();
 
-                ui.horizontal(|ui| {
-                    ui.label("Degree:");
-                    ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
-                    for i in 0..4 {
-                        ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                            ui.label(format!("a{i} ="));
-                            ui.add(
-                                egui::DragValue::new(&mut self.poly_coeffs_asc[i])
-                                    .speed(0.01)
-                                    .max_decimals(6),
-                            );
+                    egui::ScrollArea::vertical()
+                        .id_salt("cal_roi_scroll")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            egui::Grid::new("cal_roi_grid")
+                                .striped(true)
+                                .num_columns(6)
+                                .spacing([12.0, 4.0])
+                                .show(ui, |ui| {
+                                    for h in [
+                                        "",
+                                        "ROI",
+                                        "Nuclide",
+                                        "Measured",
+                                        "Reference",
+                                        "Difference",
+                                    ] {
+                                        ui.strong(h);
+                                    }
+                                    ui.end_row();
+                                    for row in &mut self.rows {
+                                        ui.checkbox(&mut row.checked, "");
+                                        ui.label(&row.roi_name);
+                                        ui.label(&row.nuclide);
+                                        ui.add(
+                                            egui::DragValue::new(&mut row.measured)
+                                                .speed(0.5)
+                                                .max_decimals(2),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(&mut row.reference)
+                                                .speed(0.5)
+                                                .max_decimals(2),
+                                        );
+                                        ui.label(format!("{:.2}", row.reference - row.measured));
+                                        ui.end_row();
+                                    }
+                                });
                         });
-                    }
-                });
 
-                ui.horizontal(|ui| {
-                    ui.label(format!("Instrument: {instr_name}"));
-                    if ui.button("Get calibration from instrument").clicked() {
-                        do_get_instr = true;
-                    }
-                    if ui.button("Calculate").clicked() {
-                        do_calc = true;
-                    }
-                });
+                    ui.separator();
 
-                ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
-                    }
-                });
+                    ui.horizontal(|ui| {
+                        ui.label("Degree:");
+                        ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
+                        for i in 0..4 {
+                            ui.add_enabled_ui(i <= self.poly_degree, |ui| {
+                                ui.label(format!("a{i} ="));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.poly_coeffs_asc[i])
+                                        .speed(0.01)
+                                        .max_decimals(6),
+                                );
+                            });
+                        }
+                    });
 
-                ui.horizontal(|ui| {
-                    if ui.button("Assign to spectrum").clicked() {
-                        do_assign_spec = true;
-                    }
-                    if ui.button("Assign to instrument").clicked() {
-                        do_assign_instr = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close_requested = true;
-                    }
-                    if !self.status_msg.is_empty() {
-                        ui.label(&self.status_msg);
-                    }
-                });
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Instrument: {instr_name}"));
+                        if ui.button("Get calibration from instrument").clicked() {
+                            do_get_instr = true;
+                        }
+                        if ui.button("Calculate").clicked() {
+                            do_calc = true;
+                        }
+                    });
+
+                    ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
+                        if let Some(plot) = &mut self.plot {
+                            plot.show(ui);
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui.button("Assign to spectrum").clicked() {
+                            do_assign_spec = true;
+                        }
+                        if ui.button("Assign to instrument").clicked() {
+                            do_assign_instr = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if !self.status_msg.is_empty() {
+                            ui.label(&self.status_msg);
+                        }
+                    });
                 });
             });
 
@@ -436,8 +442,8 @@ mod tests {
         use crate::containers::{GenericInstrument, SpectrumData, UniqueInstrument};
         use crate::core::ForegroundInput;
         use crate::gui::ColorScheme;
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
         use ndarray::Array1;
         use std::path::Path;
 
@@ -515,7 +521,9 @@ mod tests {
         );
 
         // Get calibration from instrument
-        harness.get_by_label("Get calibration from instrument").click();
+        harness
+            .get_by_label("Get calibration from instrument")
+            .click();
         harness.run();
         assert_eq!(
             harness.state().0.status_msg,
@@ -536,11 +544,13 @@ mod tests {
         }
         harness.get_by_label("Calculate").click();
         harness.run();
-        assert!(harness
-            .state()
-            .0
-            .status_msg
-            .starts_with("Calibrated degree-1 polynomial"));
+        assert!(
+            harness
+                .state()
+                .0
+                .status_msg
+                .starts_with("Calibrated degree-1 polynomial")
+        );
 
         // Assign to spectrum & instrument
         harness.get_by_label("Assign to spectrum").click();

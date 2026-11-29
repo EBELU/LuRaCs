@@ -176,11 +176,7 @@ impl SpectrogramRoisTab {
         render_state: Option<&RenderState>,
         compact: bool,
     ) {
-        let mut roi_tags: Vec<String> = spectrogram_manager
-            .roi_registry
-            .keys()
-            .cloned()
-            .collect();
+        let mut roi_tags: Vec<String> = spectrogram_manager.roi_registry.keys().cloned().collect();
         roi_tags.sort();
 
         if roi_tags.is_empty() && self.calc_rois.is_empty() {
@@ -292,9 +288,12 @@ impl SpectrogramRoisTab {
                                         );
                                     }
 
-                                    ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |ui| {
-                                        plot.show(ui);
-                                    });
+                                    ui.allocate_ui(
+                                        egui::vec2(ui.available_width(), plot_h),
+                                        |ui| {
+                                            plot.show(ui);
+                                        },
+                                    );
                                 }
                             }
 
@@ -327,14 +326,22 @@ impl SpectrogramRoisTab {
                                             }
                                         });
                                     egui::ComboBox::from_id_salt(("calc_r1", &calc.label))
-                                        .selected_text(if calc.roi1.is_empty() { "Select ROI" } else { &calc.roi1 })
+                                        .selected_text(if calc.roi1.is_empty() {
+                                            "Select ROI"
+                                        } else {
+                                            &calc.roi1
+                                        })
                                         .show_ui(ui, |ui| {
                                             for tag in &roi_tags {
                                                 let alias = spectrogram_manager
                                                     .roi_registry
                                                     .get(tag)
                                                     .map_or(tag.as_str(), |r| r.alias.as_str());
-                                                ui.selectable_value(&mut calc.roi1, tag.clone(), alias);
+                                                ui.selectable_value(
+                                                    &mut calc.roi1,
+                                                    tag.clone(),
+                                                    alias,
+                                                );
                                             }
                                         });
                                     egui::ComboBox::from_id_salt(("calc_op", &calc.label))
@@ -353,22 +360,42 @@ impl SpectrogramRoisTab {
                                             }
                                         });
                                     egui::ComboBox::from_id_salt(("calc_r2", &calc.label))
-                                        .selected_text(if calc.roi2.is_empty() { "Select ROI" } else { &calc.roi2 })
+                                        .selected_text(if calc.roi2.is_empty() {
+                                            "Select ROI"
+                                        } else {
+                                            &calc.roi2
+                                        })
                                         .show_ui(ui, |ui| {
                                             for tag in &roi_tags {
                                                 let alias = spectrogram_manager
                                                     .roi_registry
                                                     .get(tag)
                                                     .map_or(tag.as_str(), |r| r.alias.as_str());
-                                                ui.selectable_value(&mut calc.roi2, tag.clone(), alias);
+                                                ui.selectable_value(
+                                                    &mut calc.roi2,
+                                                    tag.clone(),
+                                                    alias,
+                                                );
                                             }
                                         });
                                 });
 
-                                let d1 = self.roi_data.get(&calc.roi1).and_then(|m| m.get(&calc.sg1)).cloned();
-                                let d2 = self.roi_data.get(&calc.roi2).and_then(|m| m.get(&calc.sg2)).cloned();
-                                let dt1 = run_manager.get_spectrogram(&calc.sg1).map_or(1.0, |s| s.save_interval());
-                                let dt2 = run_manager.get_spectrogram(&calc.sg2).map_or(1.0, |s| s.save_interval());
+                                let d1 = self
+                                    .roi_data
+                                    .get(&calc.roi1)
+                                    .and_then(|m| m.get(&calc.sg1))
+                                    .cloned();
+                                let d2 = self
+                                    .roi_data
+                                    .get(&calc.roi2)
+                                    .and_then(|m| m.get(&calc.sg2))
+                                    .cloned();
+                                let dt1 = run_manager
+                                    .get_spectrogram(&calc.sg1)
+                                    .map_or(1.0, |s| s.save_interval());
+                                let dt2 = run_manager
+                                    .get_spectrogram(&calc.sg2)
+                                    .map_or(1.0, |s| s.save_interval());
                                 let dt = dt1.max(dt2);
                                 if let Some(rs) = render_state {
                                     let calc_key = calc.label.clone();
@@ -383,10 +410,18 @@ impl SpectrogramRoisTab {
                                                 .map(|(&a, &b)| match calc.op {
                                                     CalcOp::Add => a + b,
                                                     CalcOp::Sub => a - b,
-                                                    CalcOp::Div => if b != 0.0 { a / b } else { 0.0 },
+                                                    CalcOp::Div => {
+                                                        if b != 0.0 {
+                                                            a / b
+                                                        } else {
+                                                            0.0
+                                                        }
+                                                    }
                                                 })
                                                 .collect();
-                                            let x: Vec<f64> = (0..len).map(|i| ((len - 1 - i) as f64) * dt).collect();
+                                            let x: Vec<f64> = (0..len)
+                                                .map(|i| ((len - 1 - i) as f64) * dt)
+                                                .collect();
                                             plot.add_curve_with_legend_and_interpolation(
                                                 &x,
                                                 &y,
@@ -396,9 +431,12 @@ impl SpectrogramRoisTab {
                                             );
                                         }
                                     }
-                                    ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |ui| {
-                                        plot.show(ui);
-                                    });
+                                    ui.allocate_ui(
+                                        egui::vec2(ui.available_width(), plot_h),
+                                        |ui| {
+                                            plot.show(ui);
+                                        },
+                                    );
                                 }
                             }
                             if let Some(idx) = remove_calc_idx {
@@ -478,8 +516,8 @@ mod tests {
         use crate::clients::PollConfig;
         use crate::core::NewSpectrogramRoi;
         use crate::settings::{PathOverrides, Paths};
-        use egui_kittest::kittest::Queryable;
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
 
         let dir = std::env::temp_dir().join("luracs_test_sg_rois_ui");
         drop(std::fs::remove_dir_all(&dir));
@@ -508,7 +546,11 @@ mod tests {
 
         // 1. Empty state
         harness.run();
-        assert!(harness.query_by_label("No spectrogram ROIs defined.").is_some());
+        assert!(
+            harness
+                .query_by_label("No spectrogram ROIs defined.")
+                .is_some()
+        );
 
         // 2. Add ROI + counts + Calc ROI
         let tag = harness

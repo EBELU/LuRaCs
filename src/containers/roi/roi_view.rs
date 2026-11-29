@@ -134,12 +134,8 @@ pub fn draw_rois(
                         };
                     }
                 } else {
-                    let start_hit = hit_test_rois(
-                        roi_manager.registry(),
-                        &is_visible,
-                        &x_to_px,
-                        press_pos.x,
-                    );
+                    let start_hit =
+                        hit_test_rois(roi_manager.registry(), &is_visible, &x_to_px, press_pos.x);
                     match start_hit {
                         Some((tag, Some(edge), true)) => {
                             view.interaction = RoiInteraction::DraggingEdge { tag, edge };
@@ -278,8 +274,14 @@ pub fn draw_rois(
             preview_color.gamma_multiply(0.18),
         );
         let preview_stroke = Stroke::new(1.5, preview_color);
-        painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], preview_stroke);
-        painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], preview_stroke);
+        painter.line_segment(
+            [egui::pos2(lo_px, top), egui::pos2(lo_px, bot)],
+            preview_stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(hi_px, top), egui::pos2(hi_px, bot)],
+            preview_stroke,
+        );
     }
 
     // --- 4. Hover tooltip (suppressed while actively dragging) -----------
@@ -422,8 +424,14 @@ mod tests {
     #[test]
     fn test_hit_test_rois_and_apply_drag() {
         let mut reg = HashMap::new();
-        reg.insert("r1".to_string(), make_roi("r1", 100.0, 200.0, true, Some("s1")));
-        reg.insert("r2".to_string(), make_roi("r2", 300.0, 400.0, false, Some("s2")));
+        reg.insert(
+            "r1".to_string(),
+            make_roi("r1", 100.0, 200.0, true, Some("s1")),
+        );
+        reg.insert(
+            "r2".to_string(),
+            make_roi("r2", 300.0, 400.0, false, Some("s2")),
+        );
 
         let visible_s1 = |r: &Roi| r.owner_spectrum.as_deref() == Some("s1");
         let x_to_px = |x: f64| x as f32;
@@ -500,9 +508,15 @@ mod tests {
 
         // Clamping to MIN_ROI_WIDTH (1e-3) on both edges
         apply_drag(&mut mgr, &view_lo, 500.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (270.0 - MIN_ROI_WIDTH, 270.0));
+        assert_eq!(
+            mgr.get_roi(&tag).unwrap().roi_bound,
+            (270.0 - MIN_ROI_WIDTH, 270.0)
+        );
         apply_drag(&mut mgr, &view_hi, 10.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (270.0 - MIN_ROI_WIDTH, 270.0));
+        assert_eq!(
+            mgr.get_roi(&tag).unwrap().roi_bound,
+            (270.0 - MIN_ROI_WIDTH, 270.0)
+        );
     }
 
     fn run_draw_frame(
@@ -591,7 +605,10 @@ mod tests {
         let mut view = RoiViewState::default();
         let ctx = egui::Context::default();
         ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
-        let screen = Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0)));
+        let screen = Some(Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(500.0, 300.0),
+        ));
 
         // Warm-up frame so egui registers `plot_area` for hover/click hit-testing
         drop(run_draw_frame(
@@ -641,7 +658,10 @@ mod tests {
             true,
         );
         let texts = collect_shape_texts(&out_tt.shapes);
-        assert!(texts.iter().any(|t| t.contains("Nuclide:")), "texts={texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("Nuclide:")),
+            "texts={texts:?}"
+        );
 
         // 2. Hover lower edge -> ResizeHorizontal cursor & highlighted lower stroke
         let (_, out) = run_draw_frame(
@@ -656,7 +676,10 @@ mod tests {
             &mut view,
             true,
         );
-        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
+        assert_eq!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeHorizontal
+        );
         assert!(has_line_stroke(&out.shapes, hl_stroke));
 
         // 3. Hover upper edge -> highlighted upper stroke
@@ -805,10 +828,20 @@ mod tests {
             &mut view,
             true,
         );
-        assert!(matches!(view.interaction, RoiInteraction::DraggingEdge { .. }));
-        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
+        assert!(matches!(
+            view.interaction,
+            RoiInteraction::DraggingEdge { .. }
+        ));
+        assert_eq!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeHorizontal
+        );
         assert!(has_line_stroke(&out.shapes, hl_stroke));
-        assert!(!collect_shape_texts(&out.shapes).iter().any(|t| t.contains("Nuclide:")));
+        assert!(
+            !collect_shape_texts(&out.shapes)
+                .iter()
+                .any(|t| t.contains("Nuclide:"))
+        );
 
         // With editable=false, active drag must NOT mutate bounds or stop interaction
         let bound_before = mgr.get_roi(&tag1).unwrap().roi_bound;
@@ -881,7 +914,10 @@ mod tests {
             &mut view,
             true,
         );
-        assert!(matches!(view.interaction, RoiInteraction::DraggingRegion { .. }));
+        assert!(matches!(
+            view.interaction,
+            RoiInteraction::DraggingRegion { .. }
+        ));
         let (_, out) = run_draw_frame(
             &ctx,
             egui::RawInput {
@@ -938,7 +974,10 @@ mod tests {
     #[test]
     fn test_draw_rois_active_edge_and_locked_roi() {
         let hl_stroke = Stroke::new(2.5, Color32::from_rgb(100, 220, 255));
-        let screen = Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0)));
+        let screen = Some(Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(500.0, 300.0),
+        ));
 
         // 1. Locked ROI (movable = false): hovering lower or upper edge must NOT highlight
         let mut mgr_locked = RoiManager::default();
@@ -1009,7 +1048,10 @@ mod tests {
                 &mut view,
                 true,
             );
-            assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
+            assert_eq!(
+                out.platform_output.cursor_icon,
+                egui::CursorIcon::ResizeHorizontal
+            );
             assert_eq!(count_line_strokes(&out.shapes, hl_stroke), 1);
         }
         // 3. Fast outward edge drag (> GRAB_PX in one step) still catches edge via press_origin
@@ -1068,7 +1110,10 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(mgr_fast.get_roi(&tag_fast).unwrap().roi_bound, (80.0, 200.0));
+        assert_eq!(
+            mgr_fast.get_roi(&tag_fast).unwrap().roi_bound,
+            (80.0, 200.0)
+        );
 
         // 4. Shift+drag state (`Creating`) renders preview and emits `CreateRequested` on release
         let mut mgr_shift = RoiManager::default();
@@ -1121,7 +1166,10 @@ mod tests {
             &mut view_shift,
             true,
         );
-        assert_eq!(out_creating.platform_output.cursor_icon, egui::CursorIcon::Crosshair);
+        assert_eq!(
+            out_creating.platform_output.cursor_icon,
+            egui::CursorIcon::Crosshair
+        );
         let (ev_shift, _) = run_draw_frame(
             &ctx_shift,
             egui::RawInput {
