@@ -141,7 +141,6 @@ impl NuclideLibrary {
         }
         Ok(lib)
     }
-
     /// Create an empty library. Useful for tests and dynamic building.
     pub fn empty() -> Self {
         Self {
@@ -150,33 +149,18 @@ impl NuclideLibrary {
             events: VecDeque::new(),
         }
     }
-
-    fn insert_internal(&mut self, nuclide: Nuclide) -> Result<()> {
-        let id = nuclide.nuclide;
-        if self.nuclides.contains_key(&id) {
-            return Err(NuclideLibraryError::DuplicateNuclide(id.to_name()));
-        }
-        self.nuclides.insert(id, nuclide);
-        Ok(())
-    }
-
     /// Public insertion. Errors if `nuclide.nuclide` is already present.
     pub fn add_nuclide(&mut self, nuclide: Nuclide) -> Result<()> {
         self.insert_internal(nuclide)
     }
-
-    // ---- Queries --------------------------------------------------------
-
     pub fn get_nuclide(&self, id: NuclideId) -> Option<&Nuclide> {
         self.nuclides.get(&id)
     }
-
     /// Look up by any accepted spelling (`"U-238"`, `"U238"`, `"Am242m"`, …).
     pub fn get_nuclide_by_name(&self, name: &str) -> Option<&Nuclide> {
         let id = NuclideId::from_name(name).ok()?;
         self.nuclides.get(&id)
     }
-
     /// Sort nuclide IDs by mass number. If `require_photon_emissions` is
     /// true, only nuclides with at least one emission are returned.
     pub fn sorted_nuclide_ids(&self, require_photon_emissions: bool) -> Vec<NuclideId> {
@@ -189,7 +173,6 @@ impl NuclideLibrary {
         ids.sort_by_key(|id| id.a());
         ids
     }
-
     /// Convenience wrapper that returns the display names (canonical form,
     /// e.g. `"U238"`, `"Tc99m"`).
     pub fn sorted_nuclide_names(&self, require_photon_emissions: bool) -> Vec<String> {
@@ -198,21 +181,15 @@ impl NuclideLibrary {
             .map(|id| id.to_name())
             .collect()
     }
-
     pub fn all_emissions(&self) -> impl Iterator<Item = &Emission> {
         self.nuclides.values().flat_map(|n| n.emissions.iter())
     }
-
     pub const fn selected(&self) -> &HashSet<NuclideId> {
         &self.selected
     }
-
-    // ---- Decay chains ---------------------------------------------------
-
     pub const fn decay_chains(&self) -> &'static [(&'static str, &'static [&'static str])] {
         DECAY_CHAINS
     }
-
     /// Resolve a chain name to `NuclideId`s, skipping entries that aren't in
     /// the loaded library.
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
@@ -224,9 +201,6 @@ impl NuclideLibrary {
                 .collect(),
         )
     }
-
-    // ---- Energy matching ------------------------------------------------
-
     /// Return the single best matching emission within `opts.window` keV of
     /// `energy`, or `None` if there are no eligible candidates.
     ///
@@ -236,7 +210,6 @@ impl NuclideLibrary {
     pub fn match_energy_to_nuclide(&self, energy: f64) -> Option<Emission> {
         self.match_energy_with(energy, MatchOptions::default())
     }
-
     pub fn match_energy_with(&self, energy: f64, opts: MatchOptions) -> Option<Emission> {
         let candidates = self.collect_matching_emissions(energy, &opts);
 
@@ -269,24 +242,6 @@ impl NuclideLibrary {
         }
         Some(closest)
     }
-
-    fn collect_matching_emissions(&self, energy: f64, opts: &MatchOptions) -> Vec<&Emission> {
-        if !opts.match_only_shown || self.selected.is_empty() {
-            self.all_emissions()
-                .filter(|e| is_eligible(e, energy, opts))
-                .collect()
-        } else {
-            self.selected
-                .iter()
-                .filter_map(|id| self.nuclides.get(id))
-                .flat_map(|n| n.emissions.iter())
-                .filter(|e| is_eligible(e, energy, opts))
-                .collect()
-        }
-    }
-
-    // ---- ROI matching ---------------------------------------------------
-
     /// Match a group of ROIs to the most common emission across their fit
     /// centroids. Callers supply the ROIs (rather than the library reaching
     /// into a `ROIManager`), which decouples this from the UI layer.
@@ -326,9 +281,6 @@ impl NuclideLibrary {
             .max_by(|(_, ac, ai), (_, bc, bi)| ac.cmp(bc).then_with(|| bi.cmp(ai)))
             .map(|(e, _, _)| e)
     }
-
-    // ---- Selection tracking --------------------------------------------
-
     /// Add or remove a nuclide from the visible set and emit
     /// `ViewCheckChanged`. `color` is forwarded to the event without being
     /// stored — the receiver decides how to use it.
@@ -345,9 +297,30 @@ impl NuclideLibrary {
                 color,
             });
     }
-
     pub fn drain_events(&mut self) -> Vec<NuclideLibraryEvent> {
         self.events.drain(..).collect()
+    }
+    fn insert_internal(&mut self, nuclide: Nuclide) -> Result<()> {
+        let id = nuclide.nuclide;
+        if self.nuclides.contains_key(&id) {
+            return Err(NuclideLibraryError::DuplicateNuclide(id.to_name()));
+        }
+        self.nuclides.insert(id, nuclide);
+        Ok(())
+    }
+    fn collect_matching_emissions(&self, energy: f64, opts: &MatchOptions) -> Vec<&Emission> {
+        if !opts.match_only_shown || self.selected.is_empty() {
+            self.all_emissions()
+                .filter(|e| is_eligible(e, energy, opts))
+                .collect()
+        } else {
+            self.selected
+                .iter()
+                .filter_map(|id| self.nuclides.get(id))
+                .flat_map(|n| n.emissions.iter())
+                .filter(|e| is_eligible(e, energy, opts))
+                .collect()
+        }
     }
 }
 

@@ -57,33 +57,16 @@ impl RaysidDriver {
             ping_task: Mutex::new(None),
         }
     }
-
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    fn unix_secs() -> u32 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as u32
-    }
-
     /// Send a raw RaySID command wrapped in TX2 framing.
     pub async fn send_command(&self, payload: &[u8]) -> Result<(), DeviceError> {
         let pkt = protocol::build_tx2_packet(payload);
         self.link.send(&pkt).await?;
         Ok(())
     }
-
     /// Switch RaySID energy range and reset the accumulated spectrum.
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
         let cmd = protocol::build_reset_packet(range);
@@ -93,14 +76,12 @@ impl RaysidDriver {
         drop(acc);
         Ok(())
     }
-
     /// Notify the device of the active UI tab (affects streaming priority on RaySID).
     pub async fn set_active_tab(&self, tab: u8) -> Result<(), DeviceError> {
         self.active_tab.store(tab, Ordering::Relaxed);
         let ping = protocol::build_ping_packet(tab, Self::unix_secs());
         self.send_command(&ping).await
     }
-
     /// Spawn background RX frame decoder and keepalive ping workers.
     pub fn start_workers(&self) {
         self.stop_workers();
@@ -157,7 +138,6 @@ impl RaysidDriver {
         *self.rx_task.lock().unwrap() = Some(rx_handle);
         *self.ping_task.lock().unwrap() = Some(ping_handle);
     }
-
     pub fn stop_workers(&self) {
         if let Ok(mut guard) = self.rx_task.lock()
             && let Some(h) = guard.take()
@@ -169,6 +149,18 @@ impl RaysidDriver {
         {
             h.abort();
         }
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    fn unix_secs() -> u32 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as u32
     }
 }
 

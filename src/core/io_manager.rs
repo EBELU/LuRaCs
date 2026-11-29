@@ -194,16 +194,13 @@ impl Indexer {
             events: VecDeque::new(),
         }
     }
-
     pub fn with_save_fn(mut self, f: SaveFn) -> Self {
         self.save_fn = Some(f);
         self
     }
-
     pub fn drain_events(&mut self) -> Vec<IndexerEvent> {
         self.events.drain(..).collect()
     }
-
     pub fn get(&self, path: &Path) -> Option<&IndexedFile> {
         self.registry.get(path)
     }
@@ -216,7 +213,6 @@ impl Indexer {
     pub fn len(&self) -> usize {
         self.registry.len()
     }
-
     /// Scan the glob and load any new files. Emits `ItemAdded` per new file
     /// and `IndexUpdated` once at the end if anything changed.
     pub fn run_index(&mut self) {
@@ -246,16 +242,6 @@ impl Indexer {
             self.events.push_back(IndexerEvent::IndexUpdated);
         }
     }
-
-    fn load(&self, path: &Path) -> Result<IndexedFile> {
-        Ok(match &self.parser_kind {
-            ParserKind::Xml { meta_only } => {
-                IndexedFile::Xml(Box::new(XmlParser::open(path, *meta_only)?))
-            }
-            ParserKind::Db => IndexedFile::Db(DbParser::open(path)?),
-        })
-    }
-
     /// Persist a new or updated item. Updates the registry, then re-runs the
     /// index. Returns the new path.
     pub fn save_file(&mut self, input: SaveInput<'_>) -> Result<PathBuf> {
@@ -267,7 +253,6 @@ impl Indexer {
         self.run_index();
         Ok(new_path)
     }
-
     /// Rename on disk. Removes both the old key and, if present, the target
     /// key (matching Python, which overwrites).
     pub fn rename_file(&mut self, old_name: &Path, new_name: &Path) -> Result<()> {
@@ -282,7 +267,6 @@ impl Indexer {
         self.run_index();
         Ok(())
     }
-
     /// Update an existing item: save it, then remove the old on-disk file
     /// if the save wrote somewhere else.
     ///
@@ -298,7 +282,6 @@ impl Indexer {
         self.events.push_back(IndexerEvent::IndexUpdated);
         Ok(new_path)
     }
-
     /// Delete a file by key. Closes any open handle first.
     pub fn delete_file(&mut self, key: &Path) -> Result<()> {
         if let Some(mut item) = self.registry.remove(key) {
@@ -310,7 +293,6 @@ impl Indexer {
         self.events.push_back(IndexerEvent::IndexUpdated);
         Ok(())
     }
-
     /// Return the key of the first file whose `metadata()[attr] == value`.
     /// Skips entries that don't expose metadata (DBs), matching Python's
     /// effective behaviour of only working on XMLs.
@@ -322,11 +304,18 @@ impl Indexer {
             })
             .map(|(k, _)| k)
     }
-
     pub fn get_item_from_attr(&self, attr: &str, value: &Value) -> Option<&IndexedFile> {
         self.registry
             .values()
             .find(|item| item.metadata().and_then(|m| m.get(attr).cloned()).as_ref() == Some(value))
+    }
+    fn load(&self, path: &Path) -> Result<IndexedFile> {
+        Ok(match &self.parser_kind {
+            ParserKind::Xml { meta_only } => {
+                IndexedFile::Xml(Box::new(XmlParser::open(path, *meta_only)?))
+            }
+            ParserKind::Db => IndexedFile::Db(DbParser::open(path)?),
+        })
     }
 }
 
@@ -534,7 +523,6 @@ impl Importer {
             tabbed_spectrum_view,
         }
     }
-
     /// Build a `FileDialog` pre-configured for `filter` and `last_opened_dir`.
     pub fn build_pick_files_dialog(&self, filter: ImportFilter) -> FileDialog {
         let mut dlg = FileDialog::new()
@@ -552,11 +540,9 @@ impl Importer {
         }
         dlg
     }
-
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
     }
-
     /// Open a file dialog and return the picked paths + filter.
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn pick_files(&mut self, filter: ImportFilter) -> Option<(Vec<PathBuf>, ImportFilter)> {
@@ -571,7 +557,6 @@ impl Importer {
             .to_path_buf();
         Some((paths, filter))
     }
-
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn pick_file(&mut self, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
         let dlg = FileDialog::new()
@@ -584,7 +569,6 @@ impl Importer {
             .to_path_buf();
         Some((path, filter))
     }
-
     /// Dispatch a set of already-picked paths into `ImportOutcome`s.
     /// The app drains the returned list and calls `SpectrumManager` etc.
     pub fn import_paths(
@@ -636,7 +620,6 @@ impl Importer {
         }
         out
     }
-
     pub fn parse_spectrum(&self, path: &Path) -> Option<ParsedData> {
         let ext = path
             .extension()
@@ -649,7 +632,35 @@ impl Importer {
             _ => None,
         }
     }
-
+    /// Convenience: dialog → outcomes in one step.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub fn import_generic(
+        &mut self,
+        filter: ImportFilter,
+        appdata_spectrogram_library: &Path,
+    ) -> Vec<ImportOutcome> {
+        let Some((paths, filter)) = self.pick_files(filter) else {
+            return Vec::new();
+        };
+        self.import_paths(&paths, filter, appdata_spectrogram_library)
+    }
+    pub fn build_import_library_dialog(&self) -> FileDialog {
+        FileDialog::new()
+            .set_directory(initial_dialog_dir(&self.last_opened_dir))
+            .set_title("Import zipped data library")
+            .add_filter("Zip file", &["zip"])
+    }
+    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
+        unzip_library(zip_path, appdata)?;
+        Ok(())
+    }
+    pub fn import_library(&self, appdata: &Path) -> Result<()> {
+        let Some(zip_path) = self.build_import_library_dialog().pick_file() else {
+            return Ok(());
+        };
+        unzip_library(&zip_path, appdata)?;
+        Ok(())
+    }
     fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
         std::fs::create_dir_all(library_dir).ok()?;
         let name = path.file_name()?.to_string_lossy().into_owned();
@@ -657,7 +668,6 @@ impl Importer {
         std::fs::copy(path, &dest).ok()?;
         Some(dest.file_stem()?.to_string_lossy().into_owned())
     }
-
     fn import_rois(&self, path: &Path) -> Option<Vec<Roi>> {
         let parser = XmlParser::open(path, false).ok()?;
         let name = parser.get_header().name;
@@ -671,42 +681,8 @@ impl Importer {
         }
         Some(out)
     }
-
     fn import_instrument(&self, path: &Path) -> Option<InstrumentData> {
         XmlParser::open(path, true).ok()?.get_instrument_owned()
-    }
-
-    /// Convenience: dialog → outcomes in one step.
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn import_generic(
-        &mut self,
-        filter: ImportFilter,
-        appdata_spectrogram_library: &Path,
-    ) -> Vec<ImportOutcome> {
-        let Some((paths, filter)) = self.pick_files(filter) else {
-            return Vec::new();
-        };
-        self.import_paths(&paths, filter, appdata_spectrogram_library)
-    }
-
-    pub fn build_import_library_dialog(&self) -> FileDialog {
-        FileDialog::new()
-            .set_directory(initial_dialog_dir(&self.last_opened_dir))
-            .set_title("Import zipped data library")
-            .add_filter("Zip file", &["zip"])
-    }
-
-    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
-        unzip_library(zip_path, appdata)?;
-        Ok(())
-    }
-
-    pub fn import_library(&self, appdata: &Path) -> Result<()> {
-        let Some(zip_path) = self.build_import_library_dialog().pick_file() else {
-            return Ok(());
-        };
-        unzip_library(&zip_path, appdata)?;
-        Ok(())
     }
 }
 

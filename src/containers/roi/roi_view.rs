@@ -29,182 +29,275 @@ pub fn draw_rois(
 ) -> Vec<RoiEvent> {
     let mut events = Vec::new();
     let painter = ui.painter_at(plot_area);
-
     let is_visible = |roi: &Roi| -> bool {
         owned_spectrum.is_none_or(|owned| roi.owner_spectrum.as_deref() == Some(owned))
     };
 
-    // --- 1. Active drag update & completion (independent of hover_pos) ---
     if editable && view.interaction.is_active() {
-        if plot_response.dragged_by(egui::PointerButton::Primary)
-            && let Some(pointer) = plot_response.interact_pointer_pos()
-        {
-            let data_x = px_to_x(pointer.x);
-            if data_x.is_finite() {
-                if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
-                    *current_x = data_x;
+        update_active_drag(plot_response, roi_manager, view, &px_to_x, &mut events);
+    }
+
+    let (hovered_tag, hovered_edge) = handle_roi_pointer(
+        ui,
+        plot_response,
+        plot_area,
+        roi_manager,
+        &is_visible,
+        view,
+        &x_to_px,
+        &px_to_x,
+        editable,
+        &mut events,
+    );
+
+    render_roi_bands(
+        &painter,
+        plot_area,
+        roi_manager,
+        &is_visible,
+        view,
+        hovered_edge.as_ref(),
+        &x_to_px,
+    );
+
+    if !view.interaction.is_active()
+        && let Some(tag) = hovered_tag
+        && let Some(roi) = roi_manager.get_roi(&tag)
+    {
+        render_roi_tooltip(plot_response, roi, editable);
+    }
+
+    events
+}
+
+fn update_active_drag(
+    plot_response: &egui::Response,
+    roi_manager: &mut RoiManager,
+    view: &mut RoiViewState,
+    px_to_x: &impl Fn(f32) -> f64,
+    events: &mut Vec<RoiEvent>,
+) {
+    if plot_response.dragged_by(egui::PointerButton::Primary)
+        && let Some(pointer) = plot_response.interact_pointer_pos()
+    {
+        let data_x = px_to_x(pointer.x);
+        if data_x.is_finite() {
+            if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
+                *current_x = data_x;
+            } else {
+                apply_drag(roi_manager, view, data_x);
+            }
+        }
+    }
+
+    if plot_response.drag_stopped() {
+        match &view.interaction {
+            RoiInteraction::DraggingEdge { tag, .. }
+            | RoiInteraction::DraggingRegion { tag, .. } => {
+                events.push(RoiEvent::SettingsUpdated(tag.clone()));
+            }
+            RoiInteraction::Creating { start_x, current_x } => {
+                let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
+                if hi - lo >= MIN_ROI_WIDTH {
+                    events.push(RoiEvent::CreateRequested { lo, hi });
+                }
+            }
+            RoiInteraction::Idle | RoiInteraction::Editing { .. } => {}
+        }
+        view.interaction = RoiInteraction::Idle;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_roi_pointer(
+    ui: &Ui,
+    plot_response: &egui::Response,
+    plot_area: Rect,
+    roi_manager: &mut RoiManager,
+    is_visible: &impl Fn(&Roi) -> bool,
+    view: &mut RoiViewState,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_to_x: &impl Fn(f32) -> f64,
+    editable: bool,
+    events: &mut Vec<RoiEvent>,
+) -> (Option<String>, Option<(String, Edge)>) {
+    let mut hovered_tag: Option<String> = None;
+    let mut hovered_edge: Option<(String, Edge)> = None;
+
+    let Some(pointer) = plot_response.hover_pos() else {
+        return (hovered_tag, hovered_edge);
+    };
+    if !plot_area.contains(pointer) {
+        return (hovered_tag, hovered_edge);
+    }
+
+    let hit = hit_test_rois(roi_manager.registry(), is_visible, x_to_px, pointer.x);
+    if let Some((ref tag, edge_opt, _)) = hit {
+        hovered_tag = Some(tag.clone());
+        if let Some(edge) = edge_opt {
+            hovered_edge = Some((tag.clone(), edge));
+        }
+    }
+
+    if !editable {
+        return (hovered_tag, hovered_edge);
+    }
+
+    update_cursor_icon(ui, &view.interaction, &hit);
+
+    // Use `press_origin` rather than `interact_pointer_pos`: by the time egui
+    // crosses its ~6px drag threshold, the current pointer has often already
+    // moved beyond `GRAB_PX` (6px) from the edge.
+    if plot_response.drag_started_by(egui::PointerButton::Primary)
+        && !view.interaction.is_active()
+        && let Some(press_pos) = ui
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| plot_response.interact_pointer_pos())
+        && plot_area.contains(press_pos)
+    {
+        start_roi_drag(
+            ui,
+            plot_response,
+            press_pos,
+            roi_manager,
+            is_visible,
+            view,
+            x_to_px,
+            px_to_x,
+            events,
+        );
+    }
+
+    if plot_response.clicked_by(egui::PointerButton::Primary) && !view.interaction.is_active() {
+        match &hit {
+            Some((tag, _, _)) => {
+                roi_manager.select_roi(tag);
+                events.push(RoiEvent::Selected(tag.clone()));
+            }
+            None => {
+                if roi_manager.selected_roi().is_some() {
+                    roi_manager.clear_selection();
+                    events.push(RoiEvent::Deselected);
+                }
+            }
+        }
+    }
+
+    if plot_response.secondary_clicked()
+        && let Some((tag, _, _)) = &hit
+        && let Some(roi) = roi_manager.get_roi(tag)
+    {
+        view.interaction = RoiInteraction::Editing { tag: tag.clone() };
+        view.edit_draft = Some(RoiEditDraft::from_roi(roi));
+    }
+
+    (hovered_tag, hovered_edge)
+}
+
+fn update_cursor_icon(
+    ui: &Ui,
+    interaction: &RoiInteraction,
+    hit: &Option<(String, Option<Edge>, bool)>,
+) {
+    match interaction {
+        RoiInteraction::DraggingEdge { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        RoiInteraction::DraggingRegion { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        RoiInteraction::Creating { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        _ => match hit {
+            Some((_, Some(_), true)) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            Some((_, None, true)) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            _ => {}
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_roi_drag(
+    ui: &Ui,
+    plot_response: &egui::Response,
+    press_pos: egui::Pos2,
+    roi_manager: &mut RoiManager,
+    is_visible: &impl Fn(&Roi) -> bool,
+    view: &mut RoiViewState,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_to_x: &impl Fn(f32) -> f64,
+    events: &mut Vec<RoiEvent>,
+) {
+    if ui.input(|i| i.modifiers.shift) {
+        let start_x = px_to_x(press_pos.x);
+        if start_x.is_finite() {
+            let current_x = plot_response
+                .interact_pointer_pos()
+                .map_or(start_x, |p| px_to_x(p.x))
+                .clamp(0.0, f64::MAX);
+            view.interaction = RoiInteraction::Creating {
+                start_x: start_x.max(0.0),
+                current_x: if current_x.is_finite() {
+                    current_x
                 } else {
+                    start_x.max(0.0)
+                },
+            };
+        }
+        return;
+    }
+
+    let start_hit = hit_test_rois(roi_manager.registry(), is_visible, x_to_px, press_pos.x);
+    match start_hit {
+        Some((tag, Some(edge), true)) => {
+            view.interaction = RoiInteraction::DraggingEdge { tag, edge };
+            if let Some(cur_pos) = plot_response.interact_pointer_pos() {
+                let data_x = px_to_x(cur_pos.x);
+                if data_x.is_finite() {
                     apply_drag(roi_manager, view, data_x);
                 }
             }
         }
-
-        if plot_response.drag_stopped() {
-            match &view.interaction {
-                RoiInteraction::DraggingEdge { tag, .. }
-                | RoiInteraction::DraggingRegion { tag, .. } => {
-                    events.push(RoiEvent::SettingsUpdated(tag.clone()));
-                }
-                RoiInteraction::Creating { start_x, current_x } => {
-                    let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
-                    if hi - lo >= MIN_ROI_WIDTH {
-                        events.push(RoiEvent::CreateRequested { lo, hi });
+        Some((tag, None, true)) => {
+            let grab_x = px_to_x(press_pos.x);
+            if let (true, Some(roi)) = (grab_x.is_finite(), roi_manager.get_roi(&tag)) {
+                view.interaction = RoiInteraction::DraggingRegion {
+                    tag,
+                    grab_x,
+                    initial_bound: roi.roi_bound,
+                };
+                if let Some(cur_pos) = plot_response.interact_pointer_pos() {
+                    let data_x = px_to_x(cur_pos.x);
+                    if data_x.is_finite() {
+                        apply_drag(roi_manager, view, data_x);
                     }
                 }
-                RoiInteraction::Idle | RoiInteraction::Editing { .. } => {}
-            }
-            view.interaction = RoiInteraction::Idle;
-        }
-    }
-
-    // --- 2. Hover hit-testing, cursor icon, click & drag start -----------
-    let mut hovered_tag: Option<String> = None;
-    let mut hovered_edge: Option<(String, Edge)> = None;
-
-    if let Some(pointer) = plot_response.hover_pos()
-        && plot_area.contains(pointer)
-    {
-        let hit = hit_test_rois(roi_manager.registry(), &is_visible, &x_to_px, pointer.x);
-
-        if let Some((ref tag, edge_opt, _)) = hit {
-            hovered_tag = Some(tag.clone());
-            if let Some(edge) = edge_opt {
-                hovered_edge = Some((tag.clone(), edge));
             }
         }
-
-        if editable {
-            // Cursor icon feedback
-            match &view.interaction {
-                RoiInteraction::DraggingEdge { .. } => {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                }
-                RoiInteraction::DraggingRegion { .. } => {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                }
-                RoiInteraction::Creating { .. } => {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-                }
-                _ => match &hit {
-                    Some((_, Some(_), true)) => {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                    }
-                    Some((_, None, true)) => {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                    }
-                    _ => {}
-                },
-            }
-
-            // Start a new drag (only if `roi.movable` is true).
-            // Use `press_origin` rather than `interact_pointer_pos`: by the time
-            // egui crosses its ~6px drag threshold, the current pointer has often
-            // already moved beyond `GRAB_PX` (6px) from the edge.
-            if plot_response.drag_started_by(egui::PointerButton::Primary)
-                && !view.interaction.is_active()
-                && let Some(press_pos) = ui
-                    .input(|i| i.pointer.press_origin())
-                    .or_else(|| plot_response.interact_pointer_pos())
-                && plot_area.contains(press_pos)
-            {
-                if ui.input(|i| i.modifiers.shift) {
-                    let start_x = px_to_x(press_pos.x);
-                    if start_x.is_finite() {
-                        let current_x = plot_response
-                            .interact_pointer_pos()
-                            .map_or(start_x, |p| px_to_x(p.x))
-                            .clamp(0.0, f64::MAX);
-                        view.interaction = RoiInteraction::Creating {
-                            start_x: start_x.max(0.0),
-                            current_x: if current_x.is_finite() {
-                                current_x
-                            } else {
-                                start_x.max(0.0)
-                            },
-                        };
-                    }
-                } else {
-                    let start_hit =
-                        hit_test_rois(roi_manager.registry(), &is_visible, &x_to_px, press_pos.x);
-                    match start_hit {
-                        Some((tag, Some(edge), true)) => {
-                            view.interaction = RoiInteraction::DraggingEdge { tag, edge };
-                            if let Some(cur_pos) = plot_response.interact_pointer_pos() {
-                                let data_x = px_to_x(cur_pos.x);
-                                if data_x.is_finite() {
-                                    apply_drag(roi_manager, view, data_x);
-                                }
-                            }
-                        }
-                        Some((tag, None, true)) => {
-                            let grab_x = px_to_x(press_pos.x);
-                            if let (true, Some(roi)) =
-                                (grab_x.is_finite(), roi_manager.get_roi(&tag))
-                            {
-                                view.interaction = RoiInteraction::DraggingRegion {
-                                    tag,
-                                    grab_x,
-                                    initial_bound: roi.roi_bound,
-                                };
-                                if let Some(cur_pos) = plot_response.interact_pointer_pos() {
-                                    let data_x = px_to_x(cur_pos.x);
-                                    if data_x.is_finite() {
-                                        apply_drag(roi_manager, view, data_x);
-                                    }
-                                }
-                            }
-                        }
-                        Some(_) => {} // ROI is locked (`movable == false`)
-                        None => {
-                            if roi_manager.selected_roi().is_some() {
-                                roi_manager.clear_selection();
-                                events.push(RoiEvent::Deselected);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Click (without drag) selects or clears selection
-            if plot_response.clicked_by(egui::PointerButton::Primary)
-                && !view.interaction.is_active()
-            {
-                match &hit {
-                    Some((tag, _, _)) => {
-                        roi_manager.select_roi(tag);
-                        events.push(RoiEvent::Selected(tag.clone()));
-                    }
-                    None => {
-                        if roi_manager.selected_roi().is_some() {
-                            roi_manager.clear_selection();
-                            events.push(RoiEvent::Deselected);
-                        }
-                    }
-                }
-            }
-
-            // Right-click opens modal draft editor
-            if plot_response.secondary_clicked()
-                && let Some((tag, _, _)) = &hit
-                && let Some(roi) = roi_manager.get_roi(tag)
-            {
-                view.interaction = RoiInteraction::Editing { tag: tag.clone() };
-                view.edit_draft = Some(RoiEditDraft::from_roi(roi));
+        Some(_) => {} // ROI is locked (`movable == false`)
+        None => {
+            if roi_manager.selected_roi().is_some() {
+                roi_manager.clear_selection();
+                events.push(RoiEvent::Deselected);
             }
         }
     }
+}
 
-    // --- 3. Render ROI bands & edges -------------------------------------
+fn render_roi_bands(
+    painter: &egui::Painter,
+    plot_area: Rect,
+    roi_manager: &RoiManager,
+    is_visible: &impl Fn(&Roi) -> bool,
+    view: &RoiViewState,
+    hovered_edge: Option<&(String, Edge)>,
+    x_to_px: &impl Fn(f64) -> f32,
+) {
     let top = plot_area.top();
     let bot = plot_area.bottom();
     let selected_tag = roi_manager.selected_roi();
@@ -226,7 +319,6 @@ pub fn draw_rois(
         };
         let base_width = if is_selected { 1.5 } else { 1.0 };
 
-        // Use group color if grouped, falling back to amber/yellow tint
         let group_fill = roi_manager.get_roi_color(&roi.tag);
         let fill_color = if is_selected || group_fill == Color32::TRANSPARENT {
             line_color.gamma_multiply(if is_selected { 0.14 } else { 0.07 })
@@ -240,24 +332,30 @@ pub fn draw_rois(
             fill_color,
         );
 
+        let highlight_color = Color32::from_rgb(100, 220, 255);
         let lo_highlighted = roi.movable
             && (active_edge == Some((roi.tag.as_str(), Edge::Lower))
-                || hovered_edge.as_ref() == Some(&(roi.tag.clone(), Edge::Lower)));
+                || hovered_edge == Some(&(roi.tag.clone(), Edge::Lower)));
         let hi_highlighted = roi.movable
             && (active_edge == Some((roi.tag.as_str(), Edge::Upper))
-                || hovered_edge.as_ref() == Some(&(roi.tag.clone(), Edge::Upper)));
+                || hovered_edge == Some(&(roi.tag.clone(), Edge::Upper)));
 
-        let highlight_color = Color32::from_rgb(100, 220, 255);
-        let lo_stroke = if lo_highlighted {
-            Stroke::new(2.5, highlight_color)
-        } else {
-            Stroke::new(base_width, line_color)
-        };
-        let hi_stroke = if hi_highlighted {
-            Stroke::new(2.5, highlight_color)
-        } else {
-            Stroke::new(base_width, line_color)
-        };
+        let lo_stroke = Stroke::new(
+            if lo_highlighted { 2.5 } else { base_width },
+            if lo_highlighted {
+                highlight_color
+            } else {
+                line_color
+            },
+        );
+        let hi_stroke = Stroke::new(
+            if hi_highlighted { 2.5 } else { base_width },
+            if hi_highlighted {
+                highlight_color
+            } else {
+                line_color
+            },
+        );
 
         painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], lo_stroke);
         painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], hi_stroke);
@@ -283,56 +381,50 @@ pub fn draw_rois(
             preview_stroke,
         );
     }
+}
 
-    // --- 4. Hover tooltip (suppressed while actively dragging) -----------
-    if !view.interaction.is_active()
-        && let Some(tag) = hovered_tag
-        && let Some(roi) = roi_manager.get_roi(&tag)
-    {
-        let emission_line = roi
-            .emission
-            .as_ref()
-            .map(|e| {
-                let nuclide = e
-                    .parent_nuclide
-                    .as_ref()
-                    .map(|n| n.to_name())
-                    .unwrap_or_default();
-                let energy = e
-                    .energy_kev
-                    .as_ref()
-                    .map(|q| format!("{:.1} keV", q.value.mean()))
-                    .unwrap_or_default();
-                format!("Nuclide: {nuclide} {energy}").trim().to_string()
-            })
-            .unwrap_or_default();
+fn render_roi_tooltip(plot_response: &egui::Response, roi: &Roi, editable: bool) {
+    let emission_line = roi
+        .emission
+        .as_ref()
+        .map(|e| {
+            let nuclide = e
+                .parent_nuclide
+                .as_ref()
+                .map(|n| n.to_name())
+                .unwrap_or_default();
+            let energy = e
+                .energy_kev
+                .as_ref()
+                .map(|q| format!("{:.1} keV", q.value.mean()))
+                .unwrap_or_default();
+            format!("Nuclide: {nuclide} {energy}").trim().to_string()
+        })
+        .unwrap_or_default();
 
-        egui::Tooltip::for_widget(plot_response)
-            .at_pointer()
-            .show(|ui| {
-                let header = if roi.alias.is_empty() {
-                    format!("ROI: {:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
+    egui::Tooltip::for_widget(plot_response)
+        .at_pointer()
+        .show(|ui| {
+            let header = if roi.alias.is_empty() {
+                format!("ROI: {:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
+            } else {
+                format!(
+                    "ROI: {} ({:.1} - {:.1} keV)",
+                    roi.alias, roi.roi_bound.0, roi.roi_bound.1
+                )
+            };
+            ui.label(header);
+            if !emission_line.is_empty() {
+                ui.label(emission_line);
+            }
+            if editable {
+                if roi.movable {
+                    ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
                 } else {
-                    format!(
-                        "ROI: {} ({:.1} - {:.1} keV)",
-                        roi.alias, roi.roi_bound.0, roi.roi_bound.1
-                    )
-                };
-                ui.label(header);
-                if !emission_line.is_empty() {
-                    ui.label(emission_line);
+                    ui.weak("Position locked • Right-click to edit");
                 }
-                if editable {
-                    if roi.movable {
-                        ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
-                    } else {
-                        ui.weak("Position locked • Right-click to edit");
-                    }
-                }
-            });
-    }
-
-    events
+            }
+        });
 }
 
 /// Returns `(tag, edge_if_near_border, movable)`.

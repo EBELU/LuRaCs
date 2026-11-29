@@ -528,7 +528,6 @@ impl Paths {
     pub fn new() -> SettingsResult<Self> {
         Self::with_overrides(PathOverrides::default())
     }
-
     pub fn with_overrides(ov: PathOverrides) -> SettingsResult<Self> {
         let base = ov.base.unwrap_or_else(runtime_base);
         let config = match ov.config {
@@ -555,7 +554,14 @@ impl Paths {
         };
         Ok(paths)
     }
-
+    pub fn set_config(&mut self, path: impl Into<PathBuf>) {
+        self.config = path.into();
+        self.settings_file = self.config.join("settings.json");
+    }
+    pub fn set_appdata(&mut self, path: impl Into<PathBuf>) {
+        self.appdata = path.into();
+        self.refresh_appdata_derived();
+    }
     fn from_base_and_appdata(base: PathBuf, config: PathBuf, appdata: PathBuf) -> Self {
         let resources = base.join("resources");
         let mut p = Self {
@@ -582,7 +588,6 @@ impl Paths {
         p.refresh_appdata_derived();
         p
     }
-
     fn refresh_appdata_derived(&mut self) {
         self.spectrum_library = self.appdata.join("spectrum_library");
         self.spectrogram_library = self.appdata.join("spectrogram_library");
@@ -594,16 +599,6 @@ impl Paths {
         self.generic_instrument_library = self.appdata.join("generic_instrument_library");
         self.third_party_drivers_library = self.appdata.join("third_party_drivers_library");
         self.settings_file = self.config.join("settings.json");
-    }
-
-    pub fn set_config(&mut self, path: impl Into<PathBuf>) {
-        self.config = path.into();
-        self.settings_file = self.config.join("settings.json");
-    }
-
-    pub fn set_appdata(&mut self, path: impl Into<PathBuf>) {
-        self.appdata = path.into();
-        self.refresh_appdata_derived();
     }
 }
 
@@ -735,7 +730,6 @@ impl Settings {
     pub fn new() -> SettingsResult<Self> {
         Ok(Self::with_paths(Paths::new()?))
     }
-
     /// Build defaults around caller-supplied paths (tests, embedding).
     pub fn with_paths(paths: Paths) -> Self {
         Self {
@@ -759,39 +753,20 @@ impl Settings {
             events: VecDeque::new(),
         }
     }
-
     pub fn builder() -> SettingsBuilder {
         SettingsBuilder::new()
     }
-
-    // ---- Event queue -----------------------------------------------------
-
     pub fn drain_events(&mut self) -> Vec<SettingsEvent> {
         self.events.drain(..).collect()
     }
-
     pub fn drain_events_into(&mut self, out: &mut Vec<SettingsEvent>) {
         out.extend(self.events.drain(..));
     }
-
-    fn emit(&mut self, event: SettingsEvent) {
-        self.events.push_back(event);
-    }
-
-    fn emit_latest_connections(&mut self) {
-        self.emit(SettingsEvent::LatestConnectionUpdated(
-            self.connections.recent.iter().cloned().collect(),
-        ));
-    }
-
-    // ---- Persistence -----------------------------------------------------
-
     /// Load from `paths.settings_file`. Missing file is OK (first run).
     pub fn load(&mut self) -> SettingsResult<()> {
         let path = self.paths.settings_file.clone();
         self.load_from(path)
     }
-
     /// Load from an explicit file. Missing file is OK.
     pub fn load_from(&mut self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let path = path.as_ref();
@@ -801,7 +776,6 @@ impl Settings {
         let text = fs::read_to_string(path)?;
         self.load_from_str(&text)
     }
-
     /// Load from a JSON string.
     pub fn load_from_str(&mut self, text: &str) -> SettingsResult<()> {
         let file: SettingsFile = serde_json::from_str(text)?;
@@ -821,12 +795,10 @@ impl Settings {
         self.emit_latest_connections();
         Ok(())
     }
-
     /// Write to `paths.settings_file`.
     pub fn save(&self) -> SettingsResult<()> {
         self.save_to(&self.paths.settings_file)
     }
-
     /// Write to an explicit file. Pretty-printed.
     pub fn save_to(&self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let file = self.to_file();
@@ -834,7 +806,6 @@ impl Settings {
         fs::write(path, text)?;
         Ok(())
     }
-
     /// Current on-disk representation.
     pub fn to_file(&self) -> SettingsFile {
         SettingsFile {
@@ -852,9 +823,6 @@ impl Settings {
             session: self.session.clone(),
         }
     }
-
-    // ---- Category-based update ------------------------------------------
-
     /// Update a single field within a category.
     ///
     /// Type-checks the value via a JSON round-trip and emits a
@@ -892,7 +860,6 @@ impl Settings {
         }));
         Ok(())
     }
-
     /// Snapshot every field+value in a category as a JSON object.
     pub fn category_snapshot(&self, category: Category) -> Value {
         match category {
@@ -911,14 +878,10 @@ impl Settings {
         }
         .unwrap_or(Value::Null)
     }
-
     /// Read a single field value.
     pub fn get_field(&self, category: Category, field: &str) -> Option<Value> {
         self.category_snapshot(category).get(field).cloned()
     }
-
-    // ---- Connection tracking --------------------------------------------
-
     /// Register a new BLE connection name.
     pub fn add_new_connection(&mut self, wrapper_name: &str, connection_name: &str) {
         if connection_name != "BLE" {
@@ -926,6 +889,14 @@ impl Settings {
         }
         self.connections.push(wrapper_name.to_string());
         self.emit_latest_connections();
+    }
+    fn emit(&mut self, event: SettingsEvent) {
+        self.events.push_back(event);
+    }
+    fn emit_latest_connections(&mut self) {
+        self.emit(SettingsEvent::LatestConnectionUpdated(
+            self.connections.recent.iter().cloned().collect(),
+        ));
     }
 }
 

@@ -572,46 +572,30 @@ impl ThemeManager {
             events: VecDeque::new(),
         }
     }
-
-    // ---- Accessors ------------------------------------------------------
-
     pub const fn current(&self) -> &ThemeDefinition {
         &self.current
     }
-
     pub fn current_name(&self) -> &str {
         &self.current.meta.name
     }
-
     /// Monotonic counter, bumped on every successful [`Self::apply`].
     /// Retained widgets (rsplot `Plot1D`, custom caches) compare a local
     /// copy against this to know when to re-theme.
     pub const fn version(&self) -> u64 {
         self.version
     }
-
     pub const fn registry(&self) -> &ThemeRegistry {
         &self.registry
     }
-
     pub fn builtin_dir(&self) -> &Path {
         &self.builtin_dir
     }
-
     pub fn user_dir(&self) -> &Path {
         &self.user_dir
     }
-
-    // ---- Events ---------------------------------------------------------
-
     pub fn drain_events(&mut self) -> Vec<ThemeManagerEvent> {
         self.events.drain(..).collect()
     }
-
-    fn emit(&mut self, ev: ThemeManagerEvent) {
-        self.events.push_back(ev);
-    }
-
     /// Update the active theme without an `egui::Context` (used by headless/command dispatch).
     pub fn set_theme_by_name(&mut self, name: &str) -> ThemeResult<()> {
         let theme = self
@@ -626,9 +610,6 @@ impl ThemeManager {
         });
         Ok(())
     }
-
-    // ---- Applying -------------------------------------------------------
-
     /// Switch to `name`, apply it to `ctx`, bump the version, and emit a
     /// [`ThemeManagerEvent::ThemeChanged`]. Errors if the name is unknown.
     pub fn apply(&mut self, ui: &egui::Ui, name: &str) -> ThemeResult<()> {
@@ -640,7 +621,6 @@ impl ThemeManager {
         self.apply_definition(ui, theme);
         Ok(())
     }
-
     /// Re-apply the current theme to `ctx`. Useful after registry reload if
     /// the current theme's file changed.
     pub fn apply_current(&mut self, ctx: &egui::Context) -> ThemeResult<()> {
@@ -653,7 +633,6 @@ impl ThemeManager {
         self.apply_definition(ctx, current);
         Ok(())
     }
-
     /// Apply the active theme's visuals to `ctx` without bumping `version` or emitting `ThemeChanged`.
     pub fn apply_visuals(&self, ctx: &egui::Context) {
         let visuals = build_visuals(&self.current);
@@ -668,7 +647,19 @@ impl ThemeManager {
             egui::Theme::Light => egui::ThemePreference::Light,
         });
     }
-
+    /// Rescan both theme directories. Built-in themes stay registered
+    /// unconditionally; user themes are re-discovered. Returns per-file
+    /// errors without aborting on any single failure.
+    pub fn reload(&mut self) -> Vec<ThemeError> {
+        let mut registry = ThemeRegistry::with_builtins();
+        let mut errors = registry.load_dir(&self.builtin_dir);
+        errors.extend(registry.load_dir(&self.user_dir));
+        self.registry = registry;
+        errors
+    }
+    fn emit(&mut self, ev: ThemeManagerEvent) {
+        self.events.push_back(ev);
+    }
     fn apply_definition(&mut self, ctx: &egui::Context, theme: ThemeDefinition) {
         let visuals = build_visuals(&theme);
         let egui_theme = match theme.meta.variant {
@@ -693,19 +684,6 @@ impl ThemeManager {
         self.emit(ThemeManagerEvent::ThemeChanged {
             name: self.current.meta.name.clone(),
         });
-    }
-
-    // ---- Registry reload ------------------------------------------------
-
-    /// Rescan both theme directories. Built-in themes stay registered
-    /// unconditionally; user themes are re-discovered. Returns per-file
-    /// errors without aborting on any single failure.
-    pub fn reload(&mut self) -> Vec<ThemeError> {
-        let mut registry = ThemeRegistry::with_builtins();
-        let mut errors = registry.load_dir(&self.builtin_dir);
-        errors.extend(registry.load_dir(&self.user_dir));
-        self.registry = registry;
-        errors
     }
 }
 

@@ -129,7 +129,6 @@ impl DbParser {
         let conn = Connection::open(path)?;
         Self::from_connection(conn)
     }
-
     /// Wrap an existing `rusqlite::Connection`.
     pub fn from_connection(conn: Connection) -> DbResult<Self> {
         let mut parser = Self {
@@ -140,19 +139,9 @@ impl DbParser {
         parser.channels = header.channels;
         Ok(parser)
     }
-
     pub fn close(&mut self) {
         self.connection = None; // Drop closes the underlying handle.
     }
-
-    fn conn(&self) -> DbResult<&Connection> {
-        self.connection.as_ref().ok_or(DbParseError::Closed)
-    }
-
-    // -----------------------------------------------------------------------
-    // Header
-    // -----------------------------------------------------------------------
-
     pub fn get_header(&self) -> DbResult<DbHeader> {
         let mut stmt = self.conn()?.prepare(
             "SELECT created, device_id, channels, calibration,
@@ -191,11 +180,6 @@ impl DbParser {
             meta,
         })
     }
-
-    // -----------------------------------------------------------------------
-    // Summary
-    // -----------------------------------------------------------------------
-
     pub fn get_summary(&self) -> DbResult<DbSummary> {
         let mut stmt = self.conn()?.prepare(
             "SELECT accumulated_spectrum, total_duration, total_dose, last_update
@@ -230,11 +214,6 @@ impl DbParser {
             total_spectrum,
         })
     }
-
-    // -----------------------------------------------------------------------
-    // Spectrogram queries
-    // -----------------------------------------------------------------------
-
     /// All spectrogram rows whose timestamp falls within the range, ordered
     /// oldest to newest. `start_date` / `end_date` are inclusive.
     pub fn get_spectrogram_by_date(
@@ -274,7 +253,6 @@ impl DbParser {
         }
         self.rows_to_datacolumns(rows)
     }
-
     /// The `nr_of_rows` most recent spectrogram rows, ordered oldest to
     /// newest (matches Python's `list(reversed(...))`).
     ///
@@ -299,11 +277,9 @@ impl DbParser {
         rows.reverse();
         self.rows_to_datacolumns(rows)
     }
-
-    // -----------------------------------------------------------------------
-    // Column builder
-    // -----------------------------------------------------------------------
-
+    fn conn(&self) -> DbResult<&Connection> {
+        self.connection.as_ref().ok_or(DbParseError::Closed)
+    }
     fn rows_to_datacolumns(&self, rows: Vec<SpectrogramRow>) -> DbResult<DbDataColumns> {
         let n = rows.len();
         let ch = self.channels;

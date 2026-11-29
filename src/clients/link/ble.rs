@@ -211,7 +211,20 @@ impl BleLink {
             Arc::new(BtleplugBackend),
         )
     }
-
+    /// Construct a BLE link with default composable policy (exponential backoff, 10 retries, 2m max).
+    #[must_use]
+    pub fn with_default_policy(
+        target_name: impl Into<String>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+    ) -> Self {
+        Self::new(
+            target_name,
+            write_uuid,
+            notify_uuid,
+            ReconnectPolicy::ble_default(),
+        )
+    }
     fn with_backend(
         target_name: impl Into<String>,
         write_uuid: Uuid,
@@ -230,22 +243,6 @@ impl BleLink {
             inner: Arc::new(Mutex::new(None)),
         }
     }
-
-    /// Construct a BLE link with default composable policy (exponential backoff, 10 retries, 2m max).
-    #[must_use]
-    pub fn with_default_policy(
-        target_name: impl Into<String>,
-        write_uuid: Uuid,
-        notify_uuid: Uuid,
-    ) -> Self {
-        Self::new(
-            target_name,
-            write_uuid,
-            notify_uuid,
-            ReconnectPolicy::ble_default(),
-        )
-    }
-
     async fn connect_internal(&self) -> Result<BleLinkInner, LinkError> {
         let connected = self
             .backend

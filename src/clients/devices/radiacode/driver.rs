@@ -48,24 +48,11 @@ impl RadiacodeDriver {
             calib_coeff: Mutex::new([0.0, 1.0, 0.0]),
         }
     }
-
     /// Link reference.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
-
-    fn next_seq(&self) -> u8 {
-        self.seq.fetch_add(1, Ordering::SeqCst) % 32
-    }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
     /// Read raw string configuration (CP1251 / UTF-8) from instrument.
     pub async fn read_configuration(&self) -> Result<String, DeviceError> {
         let seq = self.next_seq();
@@ -78,7 +65,6 @@ impl RadiacodeDriver {
         .await?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
     }
-
     /// Read hardware serial number string.
     pub async fn read_serial_number(&self) -> Result<String, DeviceError> {
         let seq = self.next_seq();
@@ -92,6 +78,15 @@ impl RadiacodeDriver {
         Ok(String::from_utf8_lossy(&bytes)
             .trim_end_matches('\0')
             .to_string())
+    }
+    fn next_seq(&self) -> u8 {
+        self.seq.fetch_add(1, Ordering::SeqCst) % 32
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
     }
 }
 

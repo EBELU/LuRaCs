@@ -152,38 +152,24 @@ impl SpectrogramManager {
             events: VecDeque::new(),
         }
     }
-
-    // ---- Event queue ----------------------------------------------------
-
     pub fn drain_events(&mut self) -> Vec<SpectrogramManagerEvent> {
         self.events.drain(..).collect()
     }
-
-    fn emit(&mut self, ev: SpectrogramManagerEvent) {
-        self.events.push_back(ev);
-    }
-
-    // ---- Registration / config ------------------------------------------
-
     /// Register a logger by name. Does not create the `Spectrogram`; the
     /// caller owns it. Purely bookkeeping so external code can enumerate.
     pub fn register_logger(&mut self, name: impl Into<String>) {
         self.spectrogram_registry.insert(name.into());
     }
-
     pub fn unregister_logger(&mut self, name: &str) {
         self.spectrogram_registry.remove(name);
         self.energy_axes_buffer.remove(name);
     }
-
     pub const fn set_roi_edit_mode(&mut self, state: bool) {
         self.roi_edit_mode = state;
     }
-
     pub const fn roi_edit_mode(&self) -> bool {
         self.roi_edit_mode
     }
-
     /// Cache the calibrated energy axis for a logger. Required before
     /// `receive_buffer` can compute ROI counts for that logger.
     ///
@@ -192,13 +178,9 @@ impl SpectrogramManager {
     pub fn set_energy_axis(&mut self, logger_name: impl Into<String>, axis: Array1<f64>) {
         self.energy_axes_buffer.insert(logger_name.into(), axis);
     }
-
     pub fn remove_energy_axis(&mut self, logger_name: &str) {
         self.energy_axes_buffer.remove(logger_name);
     }
-
-    // ---- ROI CRUD -------------------------------------------------------
-
     /// Create a new energy-space ROI. Returns the generated tag.
     pub fn add_roi(&mut self, spec: NewSpectrogramRoi) -> String {
         let tag = format!("SG_ROI_{}", self.roi_counter);
@@ -216,7 +198,6 @@ impl SpectrogramManager {
         self.emit(SpectrogramManagerEvent::RoiAdded { roi });
         tag
     }
-
     /// Update the energy bounds of an existing ROI. Returns `false` if the
     /// tag was unknown.
     pub fn update_roi_bounds(&mut self, tag: &str, e_region: (f64, f64)) -> bool {
@@ -227,14 +208,12 @@ impl SpectrogramManager {
             false
         }
     }
-
     /// Remove a single ROI by tag. No-op if unknown.
     pub fn remove_roi(&mut self, tag: &str) {
         if let Some(roi) = self.roi_registry.remove(tag) {
             self.emit(SpectrogramManagerEvent::RoiRemoved { roi });
         }
     }
-
     /// Remove every ROI, emitting one `RoiRemoved` per tag.
     pub fn clear_rois(&mut self) {
         let tags: Vec<String> = self.roi_registry.keys().cloned().collect();
@@ -242,7 +221,6 @@ impl SpectrogramManager {
             self.remove_roi(&tag);
         }
     }
-
     /// Populate the ROI registry from parsed N42 ROIs. Each input's
     /// `roi_bound` becomes the new ROI's `e_region`; `alias` and
     /// `emission` are carried over. `Roi::tag` is discarded (matching
@@ -256,17 +234,12 @@ impl SpectrogramManager {
             });
         }
     }
-
     pub fn get_roi_alias_from_tag(&self, tag: &str) -> Option<&str> {
         self.roi_registry.get(tag).map(|r| r.alias.as_str())
     }
-
     pub fn get_roi(&self, tag: &str) -> Option<&SpectrogramRoi> {
         self.roi_registry.get(tag)
     }
-
-    // ---- Data extraction ------------------------------------------------
-
     /// Consume one spectrogram snapshot:
     /// - compute per-ROI count-rate histories from the spectra window,
     /// - build the map buffer with GPS / rate / ROI series.
@@ -348,6 +321,9 @@ impl SpectrogramManager {
         });
 
         Ok(())
+    }
+    fn emit(&mut self, ev: SpectrogramManagerEvent) {
+        self.events.push_back(ev);
     }
 }
 

@@ -95,173 +95,23 @@ impl SpeParser {
                     })?;
                 meas_date = Some(parse_spe_date(raw.trim(), &name)?);
                 i += 2;
-                continue;
-            }
-
-            if line.starts_with("$MEAS_TIM") {
-                let raw = lines
-                    .get(i + 1)
-                    .copied()
-                    .ok_or_else(|| SpeParseError::MissingLine {
-                        section: "$MEAS_TIM",
-                        file: name.clone(),
-                    })?;
-                let parts: Vec<&str> = raw.split_whitespace().collect();
-                if parts.len() == 2
-                    && let (Ok(l), Ok(r)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
-                {
-                    live_time = Some(l);
-                    real_time = Some(r);
-                }
+            } else if line.starts_with("$MEAS_TIM") {
+                (live_time, real_time) = parse_spe_meas_time(&lines, i, &name)?;
                 i += 2;
-                continue;
-            }
-
-            if line.starts_with("$DATA") {
-                let range =
-                    lines
-                        .get(i + 1)
-                        .copied()
-                        .ok_or_else(|| SpeParseError::MissingLine {
-                            section: "$DATA",
-                            file: name.clone(),
-                        })?;
-                let parts: Vec<&str> = range.split_whitespace().collect();
-                if parts.len() != 2 {
-                    return Err(SpeParseError::InvalidHeader {
-                        section: "$DATA",
-                        file: name.clone(),
-                        reason: format!("expected 2 integers, got {:?}", range),
-                    });
-                }
-                let start: i64 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-                    section: "$DATA",
-                    file: name.clone(),
-                    reason: format!("bad start: {:?}", parts[0]),
-                })?;
-                let end: i64 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-                    section: "$DATA",
-                    file: name.clone(),
-                    reason: format!("bad end: {:?}", parts[1]),
-                })?;
-                let count = (end - start + 1).max(0) as usize;
-
+            } else if line.starts_with("$DATA") {
+                data = parse_spe_data_section(&lines, &mut i, &name)?;
+            } else if line.starts_with("$ENER_FIT") {
+                calib = Some(parse_spe_ener_fit(&lines, i, &name)?);
                 i += 2;
-                while data.len() < count && i < lines.len() {
-                    for token in lines[i].split_whitespace() {
-                        if let Ok(v) = token.parse::<u64>() {
-                            data.push(v);
-                        }
-                    }
-                    i += 1;
-                }
-                continue;
+            } else if line.starts_with("$ROI") {
+                roi_bounds = parse_spe_roi_section(&lines, &mut i, &name)?;
+            } else {
+                i += 1;
             }
-
-            if line.starts_with("$ENER_FIT") {
-                let raw = lines
-                    .get(i + 1)
-                    .copied()
-                    .ok_or_else(|| SpeParseError::MissingLine {
-                        section: "$ENER_FIT",
-                        file: name.clone(),
-                    })?;
-                let mut coeffs: Vec<f64> = Vec::new();
-                for token in raw.split_whitespace() {
-                    let v: f64 = token.parse().map_err(|_| SpeParseError::InvalidHeader {
-                        section: "$ENER_FIT",
-                        file: name.clone(),
-                        reason: format!("bad coefficient: {:?}", token),
-                    })?;
-                    coeffs.push(v);
-                }
-                // Ortec writes [a0, a1, …] (constant first); reverse for
-                // the polyval convention [a_n, …, a0] used by Spectrum.
-                coeffs.reverse();
-                calib = Some(coeffs);
-                i += 2;
-                continue;
-            }
-
-            if line.starts_with("$ROI") {
-                let count_raw =
-                    lines
-                        .get(i + 1)
-                        .copied()
-                        .ok_or_else(|| SpeParseError::MissingLine {
-                            section: "$ROI",
-                            file: name.clone(),
-                        })?;
-                let n: usize =
-                    count_raw
-                        .trim()
-                        .parse()
-                        .map_err(|_| SpeParseError::InvalidHeader {
-                            section: "$ROI",
-                            file: name.clone(),
-                            reason: format!("bad ROI count: {:?}", count_raw),
-                        })?;
-
-                for j in 0..n {
-                    let roi_line = lines.get(i + 2 + j).copied().ok_or_else(|| {
-                        SpeParseError::MissingLine {
-                            section: "$ROI",
-                            file: name.clone(),
-                        }
-                    })?;
-                    let parts: Vec<&str> = roi_line.split_whitespace().collect();
-                    if parts.len() < 2 {
-                        return Err(SpeParseError::InvalidHeader {
-                            section: "$ROI",
-                            file: name.clone(),
-                            reason: format!("expected 2 ints, got {:?}", roi_line),
-                        });
-                    }
-                    let lo: u32 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-                        section: "$ROI",
-                        file: name.clone(),
-                        reason: format!("bad lower bound: {:?}", parts[0]),
-                    })?;
-                    let hi: u32 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-                        section: "$ROI",
-                        file: name.clone(),
-                        reason: format!("bad upper bound: {:?}", parts[1]),
-                    })?;
-                    roi_bounds.push((lo, hi));
-                }
-                i += 2 + n;
-                continue;
-            }
-
-            i += 1;
         }
 
-        let channels = data.len();
-        let total_counts: u64 = data.iter().sum();
-        let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
-
-        let foreground = SpectrumData {
-            y_axis,
-            channels,
-            total_counts,
-            // Python would store None here; we use 0.0, which the cps path
-            // in Spectrum treats identically ("unavailable").
-            live_time: live_time.unwrap_or(0.0),
-            real_time,
-            avg_dose_rate: None,
-            avg_cps: None,
-            // SpectrumData currently stores UTC timestamps.
-            start_date: meas_date.map(|dt| dt.with_timezone(&Utc)),
-            end_date: None,
-            spectrum_name: Some(name.clone()),
-            instrument: None,
-        };
-
-        let mut spectrum = Spectrum::new(channels, name);
-        spectrum.set_foreground(foreground, None);
-        if let Some(cal) = calib {
-            spectrum.apply_calibration(cal);
-        }
+        let spectrum =
+            build_spe_spectrum(name, data, live_time, real_time, meas_date, calib);
 
         Ok(Self {
             spectrum,
@@ -317,6 +167,187 @@ fn parse_spe_date(s: &str, file: &str) -> Result<DateTime<Local>, SpeParseError>
             file: file.to_string(),
             value: s.to_string(),
         })
+}
+
+fn parse_spe_meas_time(
+    lines: &[&str],
+    i: usize,
+    name: &str,
+) -> Result<(Option<f64>, Option<f64>), SpeParseError> {
+    let raw = lines
+        .get(i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$MEAS_TIM",
+            file: name.to_string(),
+        })?;
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() == 2
+        && let (Ok(l), Ok(r)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
+    {
+        return Ok((Some(l), Some(r)));
+    }
+    Ok((None, None))
+}
+
+fn parse_spe_data_section(
+    lines: &[&str],
+    i: &mut usize,
+    name: &str,
+) -> Result<Vec<u64>, SpeParseError> {
+    let range = lines
+        .get(*i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$DATA",
+            file: name.to_string(),
+        })?;
+    let parts: Vec<&str> = range.split_whitespace().collect();
+    if parts.len() != 2 {
+        return Err(SpeParseError::InvalidHeader {
+            section: "$DATA",
+            file: name.to_string(),
+            reason: format!("expected 2 integers, got {:?}", range),
+        });
+    }
+    let start: i64 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
+        section: "$DATA",
+        file: name.to_string(),
+        reason: format!("bad start: {:?}", parts[0]),
+    })?;
+    let end: i64 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
+        section: "$DATA",
+        file: name.to_string(),
+        reason: format!("bad end: {:?}", parts[1]),
+    })?;
+    let count = (end - start + 1).max(0) as usize;
+
+    let mut data = Vec::new();
+    *i += 2;
+    while data.len() < count && *i < lines.len() {
+        for token in lines[*i].split_whitespace() {
+            if let Ok(v) = token.parse::<u64>() {
+                data.push(v);
+            }
+        }
+        *i += 1;
+    }
+    Ok(data)
+}
+
+fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, SpeParseError> {
+    let raw = lines
+        .get(i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ENER_FIT",
+            file: name.to_string(),
+        })?;
+    let mut coeffs: Vec<f64> = Vec::new();
+    for token in raw.split_whitespace() {
+        let v: f64 = token.parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ENER_FIT",
+            file: name.to_string(),
+            reason: format!("bad coefficient: {:?}", token),
+        })?;
+        coeffs.push(v);
+    }
+    // Ortec writes [a0, a1, …] (constant first); reverse for
+    // the polyval convention [a_n, …, a0] used by Spectrum.
+    coeffs.reverse();
+    Ok(coeffs)
+}
+
+fn parse_spe_roi_section(
+    lines: &[&str],
+    i: &mut usize,
+    name: &str,
+) -> Result<Vec<(u32, u32)>, SpeParseError> {
+    let count_raw = lines
+        .get(*i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ROI",
+            file: name.to_string(),
+        })?;
+    let n: usize = count_raw
+        .trim()
+        .parse()
+        .map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad ROI count: {:?}", count_raw),
+        })?;
+
+    let mut roi_bounds = Vec::with_capacity(n);
+    for j in 0..n {
+        let roi_line =
+            lines
+                .get(*i + 2 + j)
+                .copied()
+                .ok_or_else(|| SpeParseError::MissingLine {
+                    section: "$ROI",
+                    file: name.to_string(),
+                })?;
+        let parts: Vec<&str> = roi_line.split_whitespace().collect();
+        if parts.len() < 2 {
+            return Err(SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_string(),
+                reason: format!("expected 2 ints, got {:?}", roi_line),
+            });
+        }
+        let lo: u32 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad lower bound: {:?}", parts[0]),
+        })?;
+        let hi: u32 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad upper bound: {:?}", parts[1]),
+        })?;
+        roi_bounds.push((lo, hi));
+    }
+    *i += 2 + n;
+    Ok(roi_bounds)
+}
+
+fn build_spe_spectrum(
+    name: String,
+    data: Vec<u64>,
+    live_time: Option<f64>,
+    real_time: Option<f64>,
+    meas_date: Option<DateTime<Local>>,
+    calib: Option<Vec<f64>>,
+) -> Spectrum {
+    let channels = data.len();
+    let total_counts: u64 = data.iter().sum();
+    let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
+
+    let foreground = SpectrumData {
+        y_axis,
+        channels,
+        total_counts,
+        // Python would store None here; we use 0.0, which the cps path
+        // in Spectrum treats identically ("unavailable").
+        live_time: live_time.unwrap_or(0.0),
+        real_time,
+        avg_dose_rate: None,
+        avg_cps: None,
+        // SpectrumData currently stores UTC timestamps.
+        start_date: meas_date.map(|dt| dt.with_timezone(&Utc)),
+        end_date: None,
+        spectrum_name: Some(name.clone()),
+        instrument: None,
+    };
+
+    let mut spectrum = Spectrum::new(channels, name);
+    spectrum.set_foreground(foreground, None);
+    if let Some(cal) = calib {
+        spectrum.apply_calibration(cal);
+    }
+    spectrum
 }
 
 #[cfg(test)]

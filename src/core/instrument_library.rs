@@ -167,7 +167,6 @@ impl InstrumentLibrary {
             events: VecDeque::new(),
         }
     }
-
     /// Insert directly without emitting. Useful for event handlers that react to
     /// `NewInstrumentAdded` / `InstrumentRenamed` and must complete the insert
     /// the notification methods only announced.
@@ -180,57 +179,29 @@ impl InstrumentLibrary {
         self.registry.insert(key.into(), instrument);
         Ok(())
     }
-
-    // ---- Accessors ------------------------------------------------------
-
     pub const fn kind(&self) -> LibraryKind {
         self.kind
     }
-
     pub fn len(&self) -> usize {
         self.registry.len()
     }
-
     pub fn is_empty(&self) -> bool {
         self.registry.is_empty()
     }
-
     pub fn contains(&self, key: &str) -> bool {
         self.registry.contains_key(key)
     }
-
     pub fn get(&self, key: &str) -> Option<&Instrument> {
         self.registry.get(key)
     }
-
     /// Iteration in registry order (unordered; matches Python dict iteration
     /// which is insertion-ordered only in 3.7+ — we don't replicate that).
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Instrument)> {
         self.registry.iter()
     }
-
-    // ---- Event queue ----------------------------------------------------
-
     pub fn drain_events(&mut self) -> Vec<InstrumentLibraryEvent> {
         self.events.drain(..).collect()
     }
-
-    fn emit(&mut self, ev: InstrumentLibraryEvent) {
-        self.events.push_back(ev);
-    }
-
-    fn check_kind(&self, inst: &Instrument) -> InstrumentLibraryResult<()> {
-        if inst.kind() != self.kind {
-            return Err(InstrumentLibraryError::WrongKind {
-                expected: self.kind,
-                got: inst.kind(),
-            });
-        }
-        Ok(())
-    }
-
-    // ---- Mutating / notification methods --------------------------------
-
     /// Insert an instrument parsed from an N42 XML file. Replaces Python's
     /// `assert isinstance(instrument, self._instrument_class)` with a
     /// returned error.
@@ -258,7 +229,6 @@ impl InstrumentLibrary {
         self.registry.insert(key.to_string(), instrument);
         Ok(())
     }
-
     /// Remove a key. Emits `InstrumentRemoved` then `RemoveInstrument`.
     /// Returns the removed instrument, or `None` if the key was unknown.
     pub fn remove_instrument(&mut self, key: &str) -> Option<Instrument> {
@@ -271,7 +241,6 @@ impl InstrumentLibrary {
         });
         Some(removed)
     }
-
     /// Notification-only: emit `NewInstrumentAdded` without inserting.
     /// The caller's event handler is expected to do the insert. Matches
     /// the Python behaviour exactly.
@@ -282,7 +251,6 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-
     /// Rename: removes the old key and emits `InstrumentRenamed`. The
     /// caller's handler is expected to re-insert `new_instrument` under the
     /// new key. Matches the Python behaviour (the docstring says "removes
@@ -300,16 +268,12 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-
-    // ---- Getters --------------------------------------------------------
-
     /// Look up by `name` (Unique) or `model` (Generic).
     pub fn get_instrument_by_name(&self, name: &str) -> Option<&Instrument> {
         self.registry
             .values()
             .find(|inst| inst.name_or_model() == name)
     }
-
     /// Names in registry order. `name` for Unique, `model` for Generic.
     pub fn get_instrument_names(&self) -> Vec<String> {
         self.registry
@@ -317,7 +281,6 @@ impl InstrumentLibrary {
             .map(|inst| inst.name_or_model().to_string())
             .collect()
     }
-
     /// Match by attribute name via serde JSON. Mirrors Python's
     /// `getattr(item, attr) == value` — including its behaviour of matching
     /// **any** serialised field (not just `name` / `model`). Slower than a
@@ -333,7 +296,6 @@ impl InstrumentLibrary {
         }
         None
     }
-
     /// Ergonomic Rust alternative to `get_key_from_attr` for the common
     /// "match by name or model" case:
     pub fn get_key_by_name(&self, name: &str) -> Option<&String> {
@@ -342,9 +304,6 @@ impl InstrumentLibrary {
             .find(|(_, inst)| inst.name_or_model() == name)
             .map(|(k, _)| k)
     }
-
-    // ---- Updates --------------------------------------------------------
-
     /// Update an instrument in place by JSON round-trip.
     ///
     /// All keys are validated *before* any change is applied (atomic),
@@ -390,7 +349,6 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-
     /// Assign an exponential-polynomial intrinsic efficiency curve and measured
     /// points to `key`, emitting `InstrumentUpdated`.
     pub fn set_efficiency(
@@ -443,7 +401,6 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-
     /// Assign polynomial energy calibration to a unique instrument, emitting `InstrumentUpdated`.
     pub fn set_calibration(
         &mut self,
@@ -486,7 +443,6 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-
     /// Assign energy-resolution curve `k / sqrt(E)` and measured FWHM points to `key`.
     pub fn set_resolution(
         &mut self,
@@ -536,6 +492,18 @@ impl InstrumentLibrary {
             instrument: instrument_clone,
             changes: vec!["resolution_fn=KOverSqrtE".to_string()],
         });
+        Ok(())
+    }
+    fn emit(&mut self, ev: InstrumentLibraryEvent) {
+        self.events.push_back(ev);
+    }
+    fn check_kind(&self, inst: &Instrument) -> InstrumentLibraryResult<()> {
+        if inst.kind() != self.kind {
+            return Err(InstrumentLibraryError::WrongKind {
+                expected: self.kind,
+                got: inst.kind(),
+            });
+        }
         Ok(())
     }
 }

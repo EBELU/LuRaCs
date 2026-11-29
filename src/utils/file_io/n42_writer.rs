@@ -80,27 +80,23 @@ impl XmlNode {
             children: Vec::new(),
         }
     }
-
     pub fn attr(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         if let Self::Element { attrs, .. } = &mut self {
             attrs.push((key.into(), value.into()));
         }
         self
     }
-
+    pub fn push(&mut self, child: Self) {
+        if let Self::Element { children, .. } = self {
+            children.push(child);
+        }
+    }
     fn text(mut self, text: impl Into<String>) -> Self {
         if let Self::Element { text: t, .. } = &mut self {
             *t = Some(text.into());
         }
         self
     }
-
-    pub fn push(&mut self, child: Self) {
-        if let Self::Element { children, .. } = self {
-            children.push(child);
-        }
-    }
-
     fn write_to<W: Write>(&self, writer: &mut Writer<W>) -> N42Result<()> {
         match self {
             Self::Element {
@@ -153,6 +149,9 @@ impl XmlValue {
     pub fn float(v: f64) -> Self {
         Self::Scalar(v.to_string())
     }
+    pub fn strings(v: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::List(v.into_iter().map(|x| x.into()).collect())
+    }
     fn int(v: i64) -> Self {
         Self::Scalar(v.to_string())
     }
@@ -161,9 +160,6 @@ impl XmlValue {
     }
     fn ints(v: impl IntoIterator<Item = i64>) -> Self {
         Self::List(v.into_iter().map(|x| x.to_string()).collect())
-    }
-    pub fn strings(v: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::List(v.into_iter().map(|x| x.into()).collect())
     }
     fn text(&self) -> String {
         match self {
@@ -728,126 +724,140 @@ fn write_generic_instrument_fields(
         );
     }
 
-    // --- Resolution ---
-    if let Some(fn_name) = &instrument.resolution_fn {
-        let mut res = XmlNode::new("Resolution").attr("type", "energy");
+    write_instrument_resolution(instrument, section);
+    write_instrument_efficiency(instrument, section);
+    write_instrument_response_matrix(instrument, section)?;
 
-        if let Some(dt) = &instrument.resolution_created {
-            append_text(&mut res, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
-        }
+    Ok(())
+}
+
+fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut XmlNode) {
+    let Some(fn_name) = &instrument.resolution_fn else {
+        return;
+    };
+    let mut res = XmlNode::new("Resolution").attr("type", "energy");
+
+    if let Some(dt) = &instrument.resolution_created {
+        append_text(&mut res, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+    }
+    append_text(
+        &mut res,
+        "Function",
+        XmlValue::scalar(format!("{fn_name:?}")),
+    );
+    if let Some(params) = &instrument.resolution_params {
         append_text(
             &mut res,
-            "Function",
-            XmlValue::scalar(format!("{fn_name:?}")),
+            "Parameters",
+            XmlValue::floats(params.iter().copied()),
         );
-        if let Some(params) = &instrument.resolution_params {
-            append_text(
-                &mut res,
-                "Parameters",
-                XmlValue::floats(params.iter().copied()),
-            );
-        }
-
-        let mut points = XmlNode::new("ResolutionPoints")
-            .attr("energy_unit", "keV")
-            .attr("FWHM_unit", "keV");
-        if let (Some(fwhm), Some(e_pts)) = (
-            &instrument.resolution_fwhm_points,
-            &instrument.resolution_e_points,
-        ) {
-            let cols = vec![
-                fwhm.iter().map(|q| q.value.mean().to_string()).collect(),
-                fwhm.iter().map(|q| q.value.std_dev().to_string()).collect(),
-                e_pts.iter().map(|v| v.to_string()).collect(),
-            ];
-            write_coupled_points(
-                &mut points,
-                "DataPoint",
-                &["FWHM", "FWHMUncertainty", "Energy"],
-                &cols,
-            );
-        }
-        res.push(points);
-        section.push(res);
     }
 
-    // --- Efficiency ---
-    if let Some(fn_name) = &instrument.int_efficiency_fn {
-        let mut eff = XmlNode::new("Efficiency").attr("type", "intrinsic");
+    let mut points = XmlNode::new("ResolutionPoints")
+        .attr("energy_unit", "keV")
+        .attr("FWHM_unit", "keV");
+    if let (Some(fwhm), Some(e_pts)) = (
+        &instrument.resolution_fwhm_points,
+        &instrument.resolution_e_points,
+    ) {
+        let cols = vec![
+            fwhm.iter().map(|q| q.value.mean().to_string()).collect(),
+            fwhm.iter().map(|q| q.value.std_dev().to_string()).collect(),
+            e_pts.iter().map(|v| v.to_string()).collect(),
+        ];
+        write_coupled_points(
+            &mut points,
+            "DataPoint",
+            &["FWHM", "FWHMUncertainty", "Energy"],
+            &cols,
+        );
+    }
+    res.push(points);
+    section.push(res);
+}
 
-        if let Some(dt) = &instrument.int_efficiency_created {
-            append_text(&mut eff, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
-        }
+fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut XmlNode) {
+    let Some(fn_name) = &instrument.int_efficiency_fn else {
+        return;
+    };
+    let mut eff = XmlNode::new("Efficiency").attr("type", "intrinsic");
+
+    if let Some(dt) = &instrument.int_efficiency_created {
+        append_text(&mut eff, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+    }
+    append_text(
+        &mut eff,
+        "Function",
+        XmlValue::scalar(format!("{fn_name:?}")),
+    );
+
+    if let Some(params) = &instrument.int_efficiency_params {
         append_text(
             &mut eff,
-            "Function",
-            XmlValue::scalar(format!("{fn_name:?}")),
+            "Parameters",
+            XmlValue::floats(params.iter().map(|q| q.value.mean())),
         );
-
-        if let Some(params) = &instrument.int_efficiency_params {
-            append_text(
-                &mut eff,
-                "Parameters",
-                XmlValue::floats(params.iter().map(|q| q.value.mean())),
-            );
-            append_text(
-                &mut eff,
-                "ParametersUncertainty",
-                XmlValue::floats(params.iter().map(|q| q.value.std_dev())),
-            );
-        }
-
-        let mut points = XmlNode::new("EfficiencyPoints")
-            .attr("energy_unit", "keV")
-            .attr("efficiency_unit", "unitless");
-        if let (Some(eff_pts), Some(e_pts)) = (
-            &instrument.int_efficiency_eff_points,
-            &instrument.int_efficiency_e_points,
-        ) {
-            let cols = vec![
-                eff_pts.iter().map(|q| q.value.mean().to_string()).collect(),
-                eff_pts
-                    .iter()
-                    .map(|q| q.value.std_dev().to_string())
-                    .collect(),
-                e_pts.iter().map(|v| v.to_string()).collect(),
-            ];
-            write_coupled_points(
-                &mut points,
-                "DataPoint",
-                &["Efficiency", "EfficiencyUncertainty", "Energy"],
-                &cols,
-            );
-        }
-        eff.push(points);
-
-        if let Some(dt) = &instrument.int_efficiency_created {
-            append_text(&mut eff, "Created", XmlValue::scalar(dt.to_rfc3339()));
-        }
-        if let Some(desc) = &instrument.int_efficiency_description {
-            append_text(&mut eff, "Description", XmlValue::scalar(desc.clone()));
-        }
-        section.push(eff);
-    }
-
-    // --- Response matrix ---
-    if let Some(matrix) = &instrument.response_matrix {
-        let encoded = encode_response_matrix(matrix)?;
-        let shape = instrument.response_matrix_shape.as_ref().map_or_else(
-            || format!("{} {}", matrix.nrows(), matrix.ncols()),
-            |s| format!("{} {}", s[0], s[1]),
-        );
-        append_text_attrs(
-            section,
-            "ResponseMatrix",
-            XmlValue::scalar(encoded),
-            &[
-                ("matrix_shape", shape.as_str()),
-                ("compression", "Base64-zLib"),
-            ],
+        append_text(
+            &mut eff,
+            "ParametersUncertainty",
+            XmlValue::floats(params.iter().map(|q| q.value.std_dev())),
         );
     }
 
+    let mut points = XmlNode::new("EfficiencyPoints")
+        .attr("energy_unit", "keV")
+        .attr("efficiency_unit", "unitless");
+    if let (Some(eff_pts), Some(e_pts)) = (
+        &instrument.int_efficiency_eff_points,
+        &instrument.int_efficiency_e_points,
+    ) {
+        let cols = vec![
+            eff_pts.iter().map(|q| q.value.mean().to_string()).collect(),
+            eff_pts
+                .iter()
+                .map(|q| q.value.std_dev().to_string())
+                .collect(),
+            e_pts.iter().map(|v| v.to_string()).collect(),
+        ];
+        write_coupled_points(
+            &mut points,
+            "DataPoint",
+            &["Efficiency", "EfficiencyUncertainty", "Energy"],
+            &cols,
+        );
+    }
+    eff.push(points);
+
+    if let Some(dt) = &instrument.int_efficiency_created {
+        append_text(&mut eff, "Created", XmlValue::scalar(dt.to_rfc3339()));
+    }
+    if let Some(desc) = &instrument.int_efficiency_description {
+        append_text(&mut eff, "Description", XmlValue::scalar(desc.clone()));
+    }
+    section.push(eff);
+}
+
+fn write_instrument_response_matrix(
+    instrument: &GenericInstrument,
+    section: &mut XmlNode,
+) -> N42Result<()> {
+    let Some(matrix) = &instrument.response_matrix else {
+        return Ok(());
+    };
+    let encoded = encode_response_matrix(matrix)?;
+    let shape = instrument.response_matrix_shape.as_ref().map_or_else(
+        || format!("{} {}", matrix.nrows(), matrix.ncols()),
+        |s| format!("{} {}", s[0], s[1]),
+    );
+    append_text_attrs(
+        section,
+        "ResponseMatrix",
+        XmlValue::scalar(encoded),
+        &[
+            ("matrix_shape", shape.as_str()),
+            ("compression", "Base64-zLib"),
+        ],
+    );
     Ok(())
 }
 

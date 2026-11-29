@@ -189,56 +189,14 @@ impl EventDispatcher {
             inbox: VecDeque::new(),
         }
     }
-
     /// Enqueue a single event or command.
     pub fn send(&mut self, event: impl Into<AppEvent>) {
         self.inbox.push_back(event.into());
     }
-
     /// Enqueue a batch of events.
     pub fn send_batch<I: IntoIterator<Item = AppEvent>>(&mut self, events: I) {
         self.inbox.extend(events);
     }
-
-    fn collect_manager_events(
-        spectrum_mgr: &mut SpectrumManager,
-        io_mgr: &mut IoManager,
-        theme_mgr: Option<&mut ThemeManager>,
-        settings: &SharedSettings,
-        widget_events: impl IntoIterator<Item = AppEvent>,
-    ) -> Vec<AppEvent> {
-        let mut collected = Vec::new();
-        for ev in io_mgr.file_index.drain_events() {
-            collected.push(AppEvent::FileIndex(ev));
-        }
-        for ev in spectrum_mgr.drain_events() {
-            collected.push(AppEvent::Spectrum(ev));
-        }
-        for ev in spectrum_mgr.roi_manager.drain_events() {
-            collected.push(AppEvent::Roi(ev));
-        }
-        for ev in io_mgr.unique_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
-        }
-        for ev in io_mgr.generic_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
-        }
-        for ev in spectrum_mgr.nuclide_library.drain_events() {
-            collected.push(AppEvent::Nuclide(ev));
-        }
-        let settings_events = settings.write_settings().drain_events();
-        for ev in settings_events {
-            collected.push(AppEvent::Settings(ev));
-        }
-        if let Some(tm) = theme_mgr {
-            for ev in tm.drain_events() {
-                collected.push(AppEvent::Theme(ev));
-            }
-        }
-        collected.extend(widget_events);
-        collected
-    }
-
     /// Run a single-frame dispatch cycle without extra widget events (used by headless mode).
     pub fn dispatch(
         &mut self,
@@ -257,7 +215,6 @@ impl EventDispatcher {
             std::iter::empty(),
         )
     }
-
     /// Run a single-frame dispatch cycle: collect pending events from background
     /// services, manager outboxes, and widget queues, dispatch the current frame's
     /// batch once, queue any newly emitted manager events for the next frame, and
@@ -365,6 +322,44 @@ impl EventDispatcher {
         ));
 
         current_batch
+    }
+    fn collect_manager_events(
+        spectrum_mgr: &mut SpectrumManager,
+        io_mgr: &mut IoManager,
+        theme_mgr: Option<&mut ThemeManager>,
+        settings: &SharedSettings,
+        widget_events: impl IntoIterator<Item = AppEvent>,
+    ) -> Vec<AppEvent> {
+        let mut collected = Vec::new();
+        for ev in io_mgr.file_index.drain_events() {
+            collected.push(AppEvent::FileIndex(ev));
+        }
+        for ev in spectrum_mgr.drain_events() {
+            collected.push(AppEvent::Spectrum(ev));
+        }
+        for ev in spectrum_mgr.roi_manager.drain_events() {
+            collected.push(AppEvent::Roi(ev));
+        }
+        for ev in io_mgr.unique_instrument_library.drain_events() {
+            collected.push(AppEvent::Instrument(ev));
+        }
+        for ev in io_mgr.generic_instrument_library.drain_events() {
+            collected.push(AppEvent::Instrument(ev));
+        }
+        for ev in spectrum_mgr.nuclide_library.drain_events() {
+            collected.push(AppEvent::Nuclide(ev));
+        }
+        let settings_events = settings.write_settings().drain_events();
+        for ev in settings_events {
+            collected.push(AppEvent::Settings(ev));
+        }
+        if let Some(tm) = theme_mgr {
+            for ev in tm.drain_events() {
+                collected.push(AppEvent::Theme(ev));
+            }
+        }
+        collected.extend(widget_events);
+        collected
     }
 }
 

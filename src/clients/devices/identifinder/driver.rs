@@ -47,6 +47,7 @@ impl IdentifinderDriver {
         base_url: impl Into<String>,
         device_name: impl Into<String>,
     ) -> Result<Self, DeviceError> {
+        drop(rustls::crypto::ring::default_provider().install_default());
         let client = reqwest::Client::builder()
             .timeout(COMMAND_TIMEOUT)
             .build()
@@ -83,33 +84,10 @@ impl IdentifinderDriver {
             stream_task: Mutex::new(None),
         })
     }
-
     #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
-        if err.is_timeout() {
-            DeviceError::Link(LinkError::Timeout(COMMAND_TIMEOUT))
-        } else if err.is_connect() {
-            DeviceError::Link(LinkError::Disconnected(err.to_string()))
-        } else if let Some(status) = err.status() {
-            DeviceError::Hardware(format!("HTTP {status}: {err}"))
-        } else if err.is_decode() {
-            DeviceError::Protocol(format!("JSON decode error: {err}"))
-        } else {
-            DeviceError::Link(LinkError::Transient(err.to_string()))
-        }
-    }
-
     /// Execute a `/virtualPha/api/?action=<action>` command.
     pub async fn command(&self, action: &str) -> Result<serde_json::Value, DeviceError> {
         let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, endpoints::API))
@@ -129,15 +107,12 @@ impl IdentifinderDriver {
             .await
             .map_err(Self::map_reqwest_err)
     }
-
     pub async fn identify_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Identify").await
     }
-
     pub async fn save_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Save").await
     }
-
     /// Start the background SSE/SignalR stream task if not already running.
     pub fn start_stream(&self) {
         let mut guard = self.stream_task.lock().unwrap();
@@ -187,7 +162,6 @@ impl IdentifinderDriver {
         *guard = Some(handle);
         drop(guard);
     }
-
     /// Stop the background SSE/SignalR stream task.
     pub fn stop_stream(&self) {
         let mut guard = self.stream_task.lock().unwrap();
@@ -195,6 +169,25 @@ impl IdentifinderDriver {
             handle.abort();
         }
         drop(guard);
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
+        if err.is_timeout() {
+            DeviceError::Link(LinkError::Timeout(COMMAND_TIMEOUT))
+        } else if err.is_connect() {
+            DeviceError::Link(LinkError::Disconnected(err.to_string()))
+        } else if let Some(status) = err.status() {
+            DeviceError::Hardware(format!("HTTP {status}: {err}"))
+        } else if err.is_decode() {
+            DeviceError::Protocol(format!("JSON decode error: {err}"))
+        } else {
+            DeviceError::Link(LinkError::Transient(err.to_string()))
+        }
     }
 }
 

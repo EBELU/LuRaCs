@@ -268,21 +268,15 @@ impl RunManager {
             spectrogram_manager: SpectrogramManager::new(),
         })
     }
-
-    // ---- Shared accessors ----------------------------------------------
-
     pub const fn shared(&self) -> &Arc<RunManagerShared> {
         &self.shared
     }
-
     pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
         &self.shared.handle
     }
-
     pub fn get_device(&self, name: &str) -> Option<Arc<dyn DeviceWrapper>> {
         self.shared.devices.read().unwrap().get(name).cloned()
     }
-
     pub fn list_devices(&self) -> Vec<String> {
         self.shared
             .devices
@@ -292,33 +286,24 @@ impl RunManager {
             .cloned()
             .collect()
     }
-
     pub fn get_spectrogram(&self, name: &str) -> Option<&Spectrogram> {
         self.spectrograms.get(name)
     }
-
     pub fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
         self.spectrograms.get_mut(name)
     }
-
     pub const fn spectrogram_manager(&self) -> &SpectrogramManager {
         &self.spectrogram_manager
     }
-
     pub const fn spectrogram_manager_mut(&mut self) -> &mut SpectrogramManager {
         &mut self.spectrogram_manager
     }
-
     pub fn set_poll_config(&self, cfg: PollConfig) {
         *self.shared.poll_config.write().unwrap() = cfg;
     }
-
     pub fn poll_config_get(&self) -> PollConfig {
         *self.shared.poll_config.read().unwrap()
     }
-
-    // ---- Polling --------------------------------------------------------
-
     /// Drain device and spectrogram events, update buffers, and return
     /// accumulated UI events. Call once per frame.
     pub fn poll(&mut self) -> Vec<RunManagerEvent> {
@@ -406,7 +391,232 @@ impl RunManager {
         }
         out
     }
+    /// Fire-and-forget device addition. Returns the JoinHandle the caller
+    /// may ignore.
+    pub fn add_device(
+        &self,
+        address: DeviceAddress,
+        device_type: String,
+        conn_type: ConnectionType,
+    ) -> tokio::task::JoinHandle<()> {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            add_device_async(shared, address, device_type, conn_type).await;
+        })
+    }
+    /// Fire-and-forget device removal.
+    pub fn remove_device(&self, name: String, remove_spectrum: bool) {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            remove_device_async(shared, name, remove_spectrum).await;
+        });
+    }
+    pub fn remove_all_devices(&self) {
+        for name in self.list_devices() {
+            self.remove_device(name, false);
+        }
+    }
+    pub fn reset_all_spectra(&self) {
+        let devices = self.shared.devices.read().unwrap();
+        for device in devices.values() {
+            device.reset_spectrum();
+        }
+    }
+    pub fn start_acquisition_all(&self) {
+        let devices = self.shared.devices.read().unwrap();
+        for device in devices.values() {
+            device.start_acquisition();
+        }
+    }
+    pub fn stop_acquisition_all(&self) {
+        let devices = self.shared.devices.read().unwrap();
+        for device in devices.values() {
+            device.stop_acquisition();
+        }
+    }
+    pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) -> Result<()> {
+        self.spectrogram_manager.register_logger(&name);
+        self.spectrogram_manager
+            .set_energy_axis(&name, energy_axis_for(&spectrogram));
 
+        self.spectrograms.insert(name.clone(), spectrogram);
+
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::SpectrogramStarted { name }),
+        );
+        Ok(())
+    }
+    pub fn close_spectrogram(&mut self, name: &str) {
+        if self.spectrograms.remove(name).is_some() {
+            self.spectrogram_manager.unregister_logger(name);
+            drop(
+                self.shared
+                    .event_tx
+                    .send(RunManagerEvent::SpectrogramClosed {
+                        name: name.to_string(),
+                    }),
+            );
+        }
+    }
+    pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
+        for sp in self.spectrograms.values_mut() {
+            sp.resize_deque(new_len);
+        }
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::SpectrogramDequeResized),
+        );
+    }
+    pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
+        // (Follow-up: iterate devices and clear any `use_gps` flag when the
+        // DeviceWrapper trait gains that method.)
+        if let Some(mut gps) = self.gps.take() {
+            gps.close();
+        }
+        let mut gps = Gps::new();
+        gps.open(port, baud_rate)?;
+        self.gps = Some(gps);
+        self.has_gps = true;
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::GpsConnection(true)),
+        );
+        Ok(())
+    }
+    pub fn connect_mock_gps(&mut self) -> Result<()> {
+        self.connect_serial_gps("Mock", 9600)
+    }
+    pub const fn has_gps(&self) -> bool {
+        self.has_gps
+    }
+    pub fn set_gps(&mut self, state: bool) {
+        if self.has_gps
+            && let Some(mut gps) = self.gps.take()
+        {
+            gps.close();
+        }
+        self.has_gps = state;
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::GpsConnection(state)),
+        );
+    }
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub fn find_bluetooth(&self, timeout: Duration) -> Result<()> {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
+                Ok(devices) => shared.emit(RunManagerEvent::BluetoothFound(devices)),
+                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
+            }
+        });
+        Ok(())
+    }
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub fn connect_bluetooth_list(&self, targets: &[String], timeout: Duration) -> Result<()> {
+        let shared = Arc::clone(&self.shared);
+        let targets = targets.to_vec();
+        self.shared.handle.spawn(async move {
+            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
+                Ok(devices) => {
+                    for target in targets {
+                        let lower_target = target.to_ascii_lowercase();
+                        let matched = devices.iter().find(|d| {
+                            d.address.eq_ignore_ascii_case(&target)
+                                || d.name
+                                    .as_deref()
+                                    .is_some_and(|n| n.to_ascii_lowercase().contains(&lower_target))
+                        });
+                        let Some(dev) = matched else {
+                            shared.emit(RunManagerEvent::BluetoothError(format!(
+                                "Bluetooth device {target:?} not found"
+                            )));
+                            continue;
+                        };
+                        let dev_name = dev.name.as_deref().unwrap_or(&dev.address);
+                        let lower = dev_name.to_ascii_lowercase();
+                        let kind = if lower.contains("raysid") {
+                            "raysid"
+                        } else {
+                            "radiacode"
+                        };
+                        add_device_async(
+                            Arc::clone(&shared),
+                            DeviceAddress::Other(dev.address.clone()),
+                            kind.to_string(),
+                            ConnectionType::Ble,
+                        )
+                        .await;
+                    }
+                }
+                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
+            }
+        });
+        Ok(())
+    }
+    pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
+        use rusb::{Context, UsbContext};
+        let Ok(ctx) = Context::new() else {
+            return Vec::new();
+        };
+        let Ok(devices) = ctx.devices() else {
+            return Vec::new();
+        };
+        devices
+            .iter()
+            .filter_map(|d| {
+                let desc = d.device_descriptor().ok()?;
+                Some(UsbDeviceInfo {
+                    vendor_id: desc.vendor_id(),
+                    product_id: desc.product_id(),
+                    bus: d.bus_number(),
+                    address: d.address(),
+                })
+            })
+            .collect()
+    }
+    pub fn shutdown(&mut self) {
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::ShutdownStarted),
+        );
+
+        // Remove all devices gracefully.
+        let shared = Arc::clone(&self.shared);
+        self._runtime.block_on(async move {
+            let device_names: Vec<String> =
+                shared.devices.read().unwrap().keys().cloned().collect();
+            let mut tasks = Vec::new();
+            for name in device_names {
+                let s = Arc::clone(&shared);
+                tasks.push(tokio::spawn(async move {
+                    remove_device_async(s, name, false).await;
+                }));
+            }
+            for t in tasks {
+                drop(t.await);
+            }
+        });
+
+        if let Some(mut gps) = self.gps.take() {
+            gps.close();
+        }
+
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::ShutdownFinished),
+        );
+    }
+    pub const fn poll_start_time(&self) -> Instant {
+        self.poll_start_time
+    }
     fn handle_device_event(&mut self, ev: DeviceEvent) {
         match ev {
             DeviceEvent::CurrentUpdated { name, data } => {
@@ -506,264 +716,6 @@ impl RunManager {
                 }));
             }
         }
-    }
-
-    // ---- Device management ---------------------------------------------
-
-    /// Fire-and-forget device addition. Returns the JoinHandle the caller
-    /// may ignore.
-    pub fn add_device(
-        &self,
-        address: DeviceAddress,
-        device_type: String,
-        conn_type: ConnectionType,
-    ) -> tokio::task::JoinHandle<()> {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            add_device_async(shared, address, device_type, conn_type).await;
-        })
-    }
-
-    /// Fire-and-forget device removal.
-    pub fn remove_device(&self, name: String, remove_spectrum: bool) {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            remove_device_async(shared, name, remove_spectrum).await;
-        });
-    }
-
-    pub fn remove_all_devices(&self) {
-        for name in self.list_devices() {
-            self.remove_device(name, false);
-        }
-    }
-
-    // ---- Global device actions -----------------------------------------
-
-    pub fn reset_all_spectra(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.reset_spectrum();
-        }
-    }
-
-    pub fn start_acquisition_all(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.start_acquisition();
-        }
-    }
-
-    pub fn stop_acquisition_all(&self) {
-        let devices = self.shared.devices.read().unwrap();
-        for device in devices.values() {
-            device.stop_acquisition();
-        }
-    }
-
-    // ---- Spectrogram management ----------------------------------------
-
-    pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) -> Result<()> {
-        self.spectrogram_manager.register_logger(&name);
-        self.spectrogram_manager
-            .set_energy_axis(&name, energy_axis_for(&spectrogram));
-
-        self.spectrograms.insert(name.clone(), spectrogram);
-
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::SpectrogramStarted { name }),
-        );
-        Ok(())
-    }
-
-    pub fn close_spectrogram(&mut self, name: &str) {
-        if self.spectrograms.remove(name).is_some() {
-            self.spectrogram_manager.unregister_logger(name);
-            drop(
-                self.shared
-                    .event_tx
-                    .send(RunManagerEvent::SpectrogramClosed {
-                        name: name.to_string(),
-                    }),
-            );
-        }
-    }
-
-    pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
-        for sp in self.spectrograms.values_mut() {
-            sp.resize_deque(new_len);
-        }
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::SpectrogramDequeResized),
-        );
-    }
-
-    // ---- GPS ------------------------------------------------------------
-
-    pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
-        // (Follow-up: iterate devices and clear any `use_gps` flag when the
-        // DeviceWrapper trait gains that method.)
-        if let Some(mut gps) = self.gps.take() {
-            gps.close();
-        }
-        let mut gps = Gps::new();
-        gps.open(port, baud_rate)?;
-        self.gps = Some(gps);
-        self.has_gps = true;
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::GpsConnection(true)),
-        );
-        Ok(())
-    }
-
-    pub fn connect_mock_gps(&mut self) -> Result<()> {
-        self.connect_serial_gps("Mock", 9600)
-    }
-
-    pub const fn has_gps(&self) -> bool {
-        self.has_gps
-    }
-
-    pub fn set_gps(&mut self, state: bool) {
-        if self.has_gps
-            && let Some(mut gps) = self.gps.take()
-        {
-            gps.close();
-        }
-        self.has_gps = state;
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::GpsConnection(state)),
-        );
-    }
-
-    // ---- Bluetooth ------------------------------------------------------
-
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn find_bluetooth(&self, timeout: Duration) -> Result<()> {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
-                Ok(devices) => shared.emit(RunManagerEvent::BluetoothFound(devices)),
-                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
-            }
-        });
-        Ok(())
-    }
-
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn connect_bluetooth_list(&self, targets: &[String], timeout: Duration) -> Result<()> {
-        let shared = Arc::clone(&self.shared);
-        let targets = targets.to_vec();
-        self.shared.handle.spawn(async move {
-            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
-                Ok(devices) => {
-                    for target in targets {
-                        let lower_target = target.to_ascii_lowercase();
-                        let matched = devices.iter().find(|d| {
-                            d.address.eq_ignore_ascii_case(&target)
-                                || d.name
-                                    .as_deref()
-                                    .is_some_and(|n| n.to_ascii_lowercase().contains(&lower_target))
-                        });
-                        let Some(dev) = matched else {
-                            shared.emit(RunManagerEvent::BluetoothError(format!(
-                                "Bluetooth device {target:?} not found"
-                            )));
-                            continue;
-                        };
-                        let dev_name = dev.name.as_deref().unwrap_or(&dev.address);
-                        let lower = dev_name.to_ascii_lowercase();
-                        let kind = if lower.contains("raysid") {
-                            "raysid"
-                        } else {
-                            "radiacode"
-                        };
-                        add_device_async(
-                            Arc::clone(&shared),
-                            DeviceAddress::Other(dev.address.clone()),
-                            kind.to_string(),
-                            ConnectionType::Ble,
-                        )
-                        .await;
-                    }
-                }
-                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
-            }
-        });
-        Ok(())
-    }
-
-    // ---- USB scanning ---------------------------------------------------
-
-    pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
-        use rusb::{Context, UsbContext};
-        let Ok(ctx) = Context::new() else {
-            return Vec::new();
-        };
-        let Ok(devices) = ctx.devices() else {
-            return Vec::new();
-        };
-        devices
-            .iter()
-            .filter_map(|d| {
-                let desc = d.device_descriptor().ok()?;
-                Some(UsbDeviceInfo {
-                    vendor_id: desc.vendor_id(),
-                    product_id: desc.product_id(),
-                    bus: d.bus_number(),
-                    address: d.address(),
-                })
-            })
-            .collect()
-    }
-
-    // ---- Shutdown -------------------------------------------------------
-
-    pub fn shutdown(&mut self) {
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::ShutdownStarted),
-        );
-
-        // Remove all devices gracefully.
-        let shared = Arc::clone(&self.shared);
-        self._runtime.block_on(async move {
-            let device_names: Vec<String> =
-                shared.devices.read().unwrap().keys().cloned().collect();
-            let mut tasks = Vec::new();
-            for name in device_names {
-                let s = Arc::clone(&shared);
-                tasks.push(tokio::spawn(async move {
-                    remove_device_async(s, name, false).await;
-                }));
-            }
-            for t in tasks {
-                drop(t.await);
-            }
-        });
-
-        if let Some(mut gps) = self.gps.take() {
-            gps.close();
-        }
-
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::ShutdownFinished),
-        );
-    }
-
-    pub const fn poll_start_time(&self) -> Instant {
-        self.poll_start_time
     }
 }
 

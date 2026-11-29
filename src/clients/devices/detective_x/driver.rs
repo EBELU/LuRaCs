@@ -86,6 +86,7 @@ impl DetectiveXDriver {
         device_name: impl Into<String>,
         use_gps: bool,
     ) -> Result<Self, DeviceError> {
+        drop(rustls::crypto::ring::default_provider().install_default());
         let client = reqwest::Client::builder()
             .timeout(DEFAULT_TIMEOUT)
             .build()
@@ -104,61 +105,11 @@ impl DetectiveXDriver {
             latest_gps: Mutex::new(None),
         })
     }
-
     /// Base URL of the instrument REST API.
     #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
-        if err.is_timeout() {
-            DeviceError::Link(LinkError::Timeout(DEFAULT_TIMEOUT))
-        } else if err.is_connect() {
-            DeviceError::Link(LinkError::Disconnected(err.to_string()))
-        } else if let Some(status) = err.status() {
-            DeviceError::Hardware(format!("HTTP {status}: {err}"))
-        } else if err.is_decode() {
-            DeviceError::Protocol(format!("JSON decode error: {err}"))
-        } else {
-            DeviceError::Link(LinkError::Transient(err.to_string()))
-        }
-    }
-
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
-        let url = format!("{}{}", self.base_url, path);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .map_err(Self::map_reqwest_err)?
-            .error_for_status()
-            .map_err(Self::map_reqwest_err)?;
-
-        resp.json::<T>().await.map_err(Self::map_reqwest_err)
-    }
-
-    async fn put(&self, path: &str) -> Result<(), DeviceError> {
-        let url = format!("{}{}", self.base_url, path);
-        let _resp = self
-            .client
-            .put(&url)
-            .send()
-            .await
-            .map_err(Self::map_reqwest_err)?
-            .error_for_status()
-            .map_err(Self::map_reqwest_err)?;
-        Ok(())
-    }
-
     /// Query and cache polynomial energy calibration coefficients (reversed to descending order).
     pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
         let resp: CalibrationResponse = self.get_json(endpoints::CALIBRATION).await?;
@@ -178,6 +129,50 @@ impl DetectiveXDriver {
         drop(guard);
 
         Ok(coeffs)
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
+        if err.is_timeout() {
+            DeviceError::Link(LinkError::Timeout(DEFAULT_TIMEOUT))
+        } else if err.is_connect() {
+            DeviceError::Link(LinkError::Disconnected(err.to_string()))
+        } else if let Some(status) = err.status() {
+            DeviceError::Hardware(format!("HTTP {status}: {err}"))
+        } else if err.is_decode() {
+            DeviceError::Protocol(format!("JSON decode error: {err}"))
+        } else {
+            DeviceError::Link(LinkError::Transient(err.to_string()))
+        }
+    }
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(Self::map_reqwest_err)?
+            .error_for_status()
+            .map_err(Self::map_reqwest_err)?;
+
+        resp.json::<T>().await.map_err(Self::map_reqwest_err)
+    }
+    async fn put(&self, path: &str) -> Result<(), DeviceError> {
+        let url = format!("{}{}", self.base_url, path);
+        let _resp = self
+            .client
+            .put(&url)
+            .send()
+            .await
+            .map_err(Self::map_reqwest_err)?
+            .error_for_status()
+            .map_err(Self::map_reqwest_err)?;
+        Ok(())
     }
 }
 

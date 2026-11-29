@@ -391,15 +391,9 @@ impl Spectrogram {
         });
         Ok(sp)
     }
-
-    // ---- Event queue ----------------------------------------------------
-
     pub fn drain_events(&mut self) -> Vec<SpectrogramEvent> {
         self.events.drain(..).collect()
     }
-
-    // ---- Accessors ------------------------------------------------------
-
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
@@ -418,9 +412,137 @@ impl Spectrogram {
     pub const fn start_date(&self) -> f64 {
         self.start_date
     }
+    /// Emit a snapshot for the UI. Mirrors `request_data()`.
+    pub fn request_data(&mut self) {
+        let snapshot = self.build_snapshot(None, None);
+        self.events.push_back(SpectrogramEvent::DataUpdated {
+            db_name: self.db_name.clone(),
+            data: snapshot,
+        });
+    }
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if paused {
+            self.state = SpectrogramState::Paused;
+        } else {
+            self.state = SpectrogramState::Active;
+            // Force the next received spectrum to be treated as the first
+            // diff baseline (avoids a huge bogus diff after a pause).
+            self.buffers.latest_spectrum = None;
+        }
+    }
+    pub fn close(self) {
+        // Drop closes the SQLite handle.
+    }
+    pub fn receive_current(&mut self, name: &str, current: &WrappedRealTimePackage) {
+        if name != self.device_id || self.paused {
+            return;
+        }
+        self.buffers.cps += current.cps;
+        self.buffers.dose_rate += current.dr;
+        self.buffers.received_values += 1;
+    }
+    pub fn receive_status(&mut self, name: &str, status: &WrappedStatusPackage) {
+        if name != self.device_id || self.paused {
+            return;
+        }
+        self.buffers.temperature = status.temperature;
+    }
+    pub fn receive_gps(&mut self, data: &GpsData) {
+        // BUG FIX vs Python: the original checked `longitude is not None`
+        // twice and never checked `latitude`.
+        if data.valid && data.latitude.is_some() && data.longitude.is_some() {
+            self.buffers.latest_gps = Some(data.clone());
+        }
+    }
+    pub fn receive_spectrum(&mut self, name: &str, package: &WrappedSpectrumPackage) -> Result<()> {
+        if name != self.device_id || self.paused {
+            return Ok(());
+        }
 
-    // ---- Snapshot -------------------------------------------------------
+        let spectrum = package.y_axis.clone();
 
+        // First sample establishes the diff baseline.
+        if self.buffers.latest_spectrum.is_none() {
+            self.buffers.latest_spectrum = Some(spectrum);
+            self.buffers.latest_timestamp = package.timestamp;
+            return Ok(());
+        }
+
+        let new_ts = package.timestamp;
+
+        // Gate on rounded timestamp difference (Python's banker's rounding).
+        let gate = (self.buffers.latest_timestamp + self.save_interval).round_ties_even();
+        if new_ts.round_ties_even() < gate {
+            return Ok(());
+        }
+
+        let dt = new_ts - self.buffers.latest_timestamp;
+        self.buffers.latest_timestamp = new_ts;
+        self.buffers.timestamp_queue.push(new_ts);
+
+        let processed = self.process_spectrum(&spectrum)?;
+
+        // Accumulate.
+        match &mut self.buffers.accumulated_spectrum {
+            Some(acc) => {
+                if acc.len() != processed.len() {
+                    return Err(SpectrogramError::ChannelMismatch {
+                        expected: acc.len(),
+                        got: processed.len(),
+                    });
+                }
+                *acc += &processed;
+            }
+            None => {
+                self.buffers.accumulated_spectrum = Some(processed.clone());
+            }
+        }
+
+        self.buffers.spectrum_view_queue.push(processed.clone());
+
+        let avg_cps = self.buffers.cps / self.buffers.received_values.max(1) as f64;
+        let avg_dr = self.buffers.dose_rate / self.buffers.received_values.max(1) as f64;
+
+        self.buffers.timedelta_queue.push(dt);
+        self.buffers.gps_queue.push(self.buffers.latest_gps.clone());
+        self.buffers.count_rate_queue.push(avg_cps);
+        self.buffers.dose_rate_queue.push(avg_dr);
+        self.buffers.duration += dt;
+        if self.buffers.dose_rate != 0.0 {
+            self.buffers.accumulated_dose_estimate =
+                (avg_dr / 3600.0).mul_add(dt, self.buffers.accumulated_dose_estimate);
+        }
+
+        // Emit snapshot BEFORE persistence so the UI updates promptly.
+        let snapshot = self.build_snapshot(Some(processed.clone()), Some(dt));
+        self.events.push_back(SpectrogramEvent::DataUpdated {
+            db_name: self.db_name.clone(),
+            data: snapshot,
+        });
+
+        // Persist row + refresh summary.
+        let meta = self.build_meta(package);
+        self.insert_spectrogram(new_ts, avg_cps, avg_dr, &processed, meta)?;
+        self.update_summary(new_ts)?;
+
+        // Reset per-interval accumulators.
+        self.buffers.received_values = 0;
+        self.buffers.cps = 0.0;
+        self.buffers.dose_rate = 0.0;
+
+        Ok(())
+    }
+    /// Resize the rolling buffers. Python's `resize_deque` also had a bug
+    /// (used `timestamp_queue` for the `timedelta_queue` source) — fixed.
+    pub fn resize_deque(&mut self, new_len: usize) {
+        self.buffers.spectrum_view_queue.resize(new_len);
+        self.buffers.timestamp_queue.resize(new_len);
+        self.buffers.timedelta_queue.resize(new_len);
+        self.buffers.gps_queue.resize(new_len);
+        self.buffers.count_rate_queue.resize(new_len);
+        self.buffers.dose_rate_queue.resize(new_len);
+    }
     fn build_snapshot(
         &self,
         latest_spectrum: Option<Array1<f64>>,
@@ -449,36 +571,6 @@ impl Spectrogram {
             dose_rate_queue: self.buffers.dose_rate_queue.to_vec(),
         })
     }
-
-    /// Emit a snapshot for the UI. Mirrors `request_data()`.
-    pub fn request_data(&mut self) {
-        let snapshot = self.build_snapshot(None, None);
-        self.events.push_back(SpectrogramEvent::DataUpdated {
-            db_name: self.db_name.clone(),
-            data: snapshot,
-        });
-    }
-
-    // ---- Pause / close --------------------------------------------------
-
-    pub fn set_paused(&mut self, paused: bool) {
-        self.paused = paused;
-        if paused {
-            self.state = SpectrogramState::Paused;
-        } else {
-            self.state = SpectrogramState::Active;
-            // Force the next received spectrum to be treated as the first
-            // diff baseline (avoids a huge bogus diff after a pause).
-            self.buffers.latest_spectrum = None;
-        }
-    }
-
-    pub fn close(self) {
-        // Drop closes the SQLite handle.
-    }
-
-    // ---- Database setup -------------------------------------------------
-
     fn init_database(&self) -> Result<()> {
         self.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS header (
@@ -539,7 +631,6 @@ impl Spectrogram {
 
         Ok(())
     }
-
     fn clean_db(&self) -> Result<()> {
         let mut stmt = self
             .connection
@@ -558,9 +649,6 @@ impl Spectrogram {
         }
         self.init_database()
     }
-
-    // ---- Load -----------------------------------------------------------
-
     fn load_from_db(&mut self) -> Result<()> {
         // Header
         let (created, device_id, channels, calibration, concat, save_interval, _meta): (
@@ -673,114 +761,6 @@ impl Spectrogram {
 
         Ok(())
     }
-
-    // ---- Receive methods ------------------------------------------------
-
-    pub fn receive_current(&mut self, name: &str, current: &WrappedRealTimePackage) {
-        if name != self.device_id || self.paused {
-            return;
-        }
-        self.buffers.cps += current.cps;
-        self.buffers.dose_rate += current.dr;
-        self.buffers.received_values += 1;
-    }
-
-    pub fn receive_status(&mut self, name: &str, status: &WrappedStatusPackage) {
-        if name != self.device_id || self.paused {
-            return;
-        }
-        self.buffers.temperature = status.temperature;
-    }
-
-    pub fn receive_gps(&mut self, data: &GpsData) {
-        // BUG FIX vs Python: the original checked `longitude is not None`
-        // twice and never checked `latitude`.
-        if data.valid && data.latitude.is_some() && data.longitude.is_some() {
-            self.buffers.latest_gps = Some(data.clone());
-        }
-    }
-
-    pub fn receive_spectrum(&mut self, name: &str, package: &WrappedSpectrumPackage) -> Result<()> {
-        if name != self.device_id || self.paused {
-            return Ok(());
-        }
-
-        let spectrum = package.y_axis.clone();
-
-        // First sample establishes the diff baseline.
-        if self.buffers.latest_spectrum.is_none() {
-            self.buffers.latest_spectrum = Some(spectrum);
-            self.buffers.latest_timestamp = package.timestamp;
-            return Ok(());
-        }
-
-        let new_ts = package.timestamp;
-
-        // Gate on rounded timestamp difference (Python's banker's rounding).
-        let gate = (self.buffers.latest_timestamp + self.save_interval).round_ties_even();
-        if new_ts.round_ties_even() < gate {
-            return Ok(());
-        }
-
-        let dt = new_ts - self.buffers.latest_timestamp;
-        self.buffers.latest_timestamp = new_ts;
-        self.buffers.timestamp_queue.push(new_ts);
-
-        let processed = self.process_spectrum(&spectrum)?;
-
-        // Accumulate.
-        match &mut self.buffers.accumulated_spectrum {
-            Some(acc) => {
-                if acc.len() != processed.len() {
-                    return Err(SpectrogramError::ChannelMismatch {
-                        expected: acc.len(),
-                        got: processed.len(),
-                    });
-                }
-                *acc += &processed;
-            }
-            None => {
-                self.buffers.accumulated_spectrum = Some(processed.clone());
-            }
-        }
-
-        self.buffers.spectrum_view_queue.push(processed.clone());
-
-        let avg_cps = self.buffers.cps / self.buffers.received_values.max(1) as f64;
-        let avg_dr = self.buffers.dose_rate / self.buffers.received_values.max(1) as f64;
-
-        self.buffers.timedelta_queue.push(dt);
-        self.buffers.gps_queue.push(self.buffers.latest_gps.clone());
-        self.buffers.count_rate_queue.push(avg_cps);
-        self.buffers.dose_rate_queue.push(avg_dr);
-        self.buffers.duration += dt;
-        if self.buffers.dose_rate != 0.0 {
-            self.buffers.accumulated_dose_estimate =
-                (avg_dr / 3600.0).mul_add(dt, self.buffers.accumulated_dose_estimate);
-        }
-
-        // Emit snapshot BEFORE persistence so the UI updates promptly.
-        let snapshot = self.build_snapshot(Some(processed.clone()), Some(dt));
-        self.events.push_back(SpectrogramEvent::DataUpdated {
-            db_name: self.db_name.clone(),
-            data: snapshot,
-        });
-
-        // Persist row + refresh summary.
-        let meta = self.build_meta(package);
-        self.insert_spectrogram(new_ts, avg_cps, avg_dr, &processed, meta)?;
-        self.update_summary(new_ts)?;
-
-        // Reset per-interval accumulators.
-        self.buffers.received_values = 0;
-        self.buffers.cps = 0.0;
-        self.buffers.dose_rate = 0.0;
-
-        Ok(())
-    }
-
-    // ---- Spectrum processing -------------------------------------------
-
     fn process_spectrum(&mut self, spectrum: &Array1<f64>) -> Result<Array1<f64>> {
         let prev =
             self.buffers
@@ -830,9 +810,6 @@ impl Spectrogram {
         }
         Ok(result)
     }
-
-    // ---- Persistence ---------------------------------------------------
-
     fn build_meta(&self, package: &WrappedSpectrumPackage) -> Value {
         let mut map = Map::new();
         if let Some(gps) = &self.buffers.latest_gps
@@ -861,7 +838,6 @@ impl Spectrogram {
         }
         Value::Object(map)
     }
-
     fn insert_spectrogram(
         &self,
         timestamp: f64,
@@ -918,7 +894,6 @@ impl Spectrogram {
         )?;
         Ok(())
     }
-
     fn update_summary(&self, ts: f64) -> Result<()> {
         let acc_bytes = match &self.buffers.accumulated_spectrum {
             Some(acc) => compress_spectrum_f64(&acc.to_vec())?,
@@ -939,19 +914,6 @@ impl Spectrogram {
             params![self.buffers.duration, dose, acc_bytes, ts],
         )?;
         Ok(())
-    }
-
-    // ---- Deque management ----------------------------------------------
-
-    /// Resize the rolling buffers. Python's `resize_deque` also had a bug
-    /// (used `timestamp_queue` for the `timedelta_queue` source) — fixed.
-    pub fn resize_deque(&mut self, new_len: usize) {
-        self.buffers.spectrum_view_queue.resize(new_len);
-        self.buffers.timestamp_queue.resize(new_len);
-        self.buffers.timedelta_queue.resize(new_len);
-        self.buffers.gps_queue.resize(new_len);
-        self.buffers.count_rate_queue.resize(new_len);
-        self.buffers.dose_rate_queue.resize(new_len);
     }
 }
 

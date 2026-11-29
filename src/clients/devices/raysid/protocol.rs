@@ -278,31 +278,25 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     };
 
     let start_ch = usize::from(u16::from_le_bytes([pkt[2], pkt[3]]));
-    let mut x = start_ch;
-    let mut current_value: i32 =
+    let initial_value: i32 =
         i32::from(pkt[4]) | (i32::from(pkt[5]) << 8) | (i32::from(pkt[6]) << 16);
 
     let mut values = Vec::new();
-    let push_div = |val: i32, x_pos: &mut usize, out: &mut Vec<f64>| -> bool {
-        let scaled = f64::from(val) / (channel_div as f64);
-        for _ in 0..channel_div {
-            if *x_pos >= NUM_CHANNELS {
-                return false;
-            }
-            out.push(scaled);
-            *x_pos += 1;
-        }
-        true
+    let mut state = SpectrumDecodeState {
+        pos: 7,
+        x: start_ch,
+        current_value: initial_value,
+        channel_div,
+        values: &mut values,
     };
 
-    if !push_div(current_value, &mut x, &mut values) {
+    if !state.push_div() {
         return None;
     }
 
-    let mut pos = 7usize;
-    while pos + 4 < pkt.len() {
-        let header = pkt[pos];
-        pos += 1;
+    while state.pos + 4 < pkt.len() {
+        let header = pkt[state.pos];
+        state.pos += 1;
 
         let (point_type, point_amount) = if header == 0 {
             (4u8, 1usize)
@@ -310,133 +304,149 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
             (header >> 6, usize::from(header & 0x3F))
         };
 
-        match point_type {
-            // Two 4-bit signed deltas per byte
-            0 => {
-                let mut count = 0;
-                while count < point_amount {
-                    if pos >= pkt.len() {
-                        return None;
-                    }
-                    let byte = pkt[pos];
-                    let hi_nibble = i32::from(byte >> 4);
-                    let diff1 = if hi_nibble > 7 {
-                        hi_nibble - 16
-                    } else {
-                        hi_nibble
-                    };
-                    current_value += diff1;
-                    if !push_div(current_value, &mut x, &mut values) {
-                        return None;
-                    }
-                    count += 1;
+        state.decode_delta_block(pkt, point_type, point_amount)?;
+    }
 
-                    if count < point_amount {
-                        let lo_nibble = i32::from(byte & 0x0F);
-                        let diff2 = if lo_nibble > 7 {
-                            lo_nibble - 16
-                        } else {
-                            lo_nibble
-                        };
-                        current_value += diff2;
-                        if !push_div(current_value, &mut x, &mut values) {
-                            return None;
-                        }
-                        count += 1;
-                    }
-                    pos += 1;
-                }
-            }
-            // One 8-bit signed delta per byte
-            1 => {
-                for _ in 0..point_amount {
-                    if pos >= pkt.len() {
-                        return None;
-                    }
-                    let diff = i32::from(pkt[pos] as i8);
-                    current_value += diff;
-                    if !push_div(current_value, &mut x, &mut values) {
-                        return None;
-                    }
-                    pos += 1;
-                }
-            }
-            // Two 12-bit signed deltas in 3 bytes
-            2 => {
-                let mut count = 0;
-                while count < point_amount {
-                    if pos + 1 >= pkt.len() {
-                        return None;
-                    }
-                    let mut diff1 = (i32::from(pkt[pos]) << 4) | (i32::from(pkt[pos + 1]) >> 4);
-                    if diff1 >= 0x800 {
-                        diff1 -= 0x1000;
-                    }
-                    current_value += diff1;
-                    if !push_div(current_value, &mut x, &mut values) {
-                        return None;
-                    }
-                    count += 1;
-                    pos += 2;
+    let end_ch = state.x;
+    Some(DecodedSpectrumChunk {
+        start_ch,
+        end_ch,
+        values,
+    })
+}
 
-                    if count < point_amount {
-                        if pos >= pkt.len() {
-                            return None;
-                        }
-                        let mut diff2 =
-                            ((i32::from(pkt[pos - 1]) & 0x0F) << 8) | i32::from(pkt[pos]);
-                        if diff2 >= 0x800 {
-                            diff2 -= 0x1000;
-                        }
-                        current_value += diff2;
-                        if !push_div(current_value, &mut x, &mut values) {
-                            return None;
-                        }
-                        count += 1;
-                        pos += 1;
-                    }
-                }
+struct SpectrumDecodeState<'a> {
+    pos: usize,
+    x: usize,
+    current_value: i32,
+    channel_div: usize,
+    values: &'a mut Vec<f64>,
+}
+
+impl SpectrumDecodeState<'_> {
+    fn push_div(&mut self) -> bool {
+        let scaled = f64::from(self.current_value) / (self.channel_div as f64);
+        for _ in 0..self.channel_div {
+            if self.x >= NUM_CHANNELS {
+                return false;
             }
-            // One 16-bit signed LE delta per 2 bytes
-            3 => {
-                for _ in 0..point_amount {
-                    if pos + 1 >= pkt.len() {
-                        return None;
-                    }
-                    let diff = i32::from(i16::from_le_bytes([pkt[pos], pkt[pos + 1]]));
-                    current_value += diff;
-                    if !push_div(current_value, &mut x, &mut values) {
-                        return None;
-                    }
-                    pos += 2;
-                }
-            }
-            // One 24-bit signed delta per 3 bytes
-            4 => {
-                if pos + 2 >= pkt.len() {
-                    return None;
-                }
-                let mut diff = i32::from(pkt[pos + 2])
-                    | (i32::from(pkt[pos + 1]) << 8)
-                    | (i32::from(pkt[pos]) << 16);
-                if diff > 0x7F_FFFF {
-                    diff -= 0x100_0000;
-                }
-                current_value += diff;
-                if !push_div(current_value, &mut x, &mut values) {
-                    return None;
-                }
-                pos += 3;
-            }
-            _ => return None,
+            self.values.push(scaled);
+            self.x += 1;
+        }
+        true
+    }
+
+    fn push_delta(&mut self, diff: i32) -> Option<()> {
+        self.current_value += diff;
+        if self.push_div() {
+            Some(())
+        } else {
+            None
         }
     }
 
-    Some(DecodedSpectrumChunk {
-        start_ch,
-        end_ch: x,
-        values,
-    })
+    fn decode_delta_block(
+        &mut self,
+        pkt: &[u8],
+        point_type: u8,
+        point_amount: usize,
+    ) -> Option<()> {
+        match point_type {
+            0 => self.decode_nibble_deltas(pkt, point_amount),
+            1 => {
+                for _ in 0..point_amount {
+                    let byte = *pkt.get(self.pos)?;
+                    self.push_delta(i32::from(byte as i8))?;
+                    self.pos += 1;
+                }
+                Some(())
+            }
+            2 => self.decode_12bit_deltas(pkt, point_amount),
+            3 => {
+                for _ in 0..point_amount {
+                    if self.pos + 1 >= pkt.len() {
+                        return None;
+                    }
+                    let diff = i32::from(i16::from_le_bytes([pkt[self.pos], pkt[self.pos + 1]]));
+                    self.push_delta(diff)?;
+                    self.pos += 2;
+                }
+                Some(())
+            }
+            4 => {
+                if self.pos + 2 >= pkt.len() {
+                    return None;
+                }
+                let mut diff = i32::from(pkt[self.pos + 2])
+                    | (i32::from(pkt[self.pos + 1]) << 8)
+                    | (i32::from(pkt[self.pos]) << 16);
+                if diff > 0x7F_FFFF {
+                    diff -= 0x100_0000;
+                }
+                self.push_delta(diff)?;
+                self.pos += 3;
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    fn decode_nibble_deltas(&mut self, pkt: &[u8], point_amount: usize) -> Option<()> {
+        let mut count = 0;
+        while count < point_amount {
+            let byte = *pkt.get(self.pos)?;
+            let hi_nibble = i32::from(byte >> 4);
+            let diff1 = if hi_nibble > 7 {
+                hi_nibble - 16
+            } else {
+                hi_nibble
+            };
+            self.push_delta(diff1)?;
+            count += 1;
+
+            if count < point_amount {
+                let lo_nibble = i32::from(byte & 0x0F);
+                let diff2 = if lo_nibble > 7 {
+                    lo_nibble - 16
+                } else {
+                    lo_nibble
+                };
+                self.push_delta(diff2)?;
+                count += 1;
+            }
+            self.pos += 1;
+        }
+        Some(())
+    }
+
+    fn decode_12bit_deltas(&mut self, pkt: &[u8], point_amount: usize) -> Option<()> {
+        let mut count = 0;
+        while count < point_amount {
+            if self.pos + 1 >= pkt.len() {
+                return None;
+            }
+            let mut diff1 =
+                (i32::from(pkt[self.pos]) << 4) | (i32::from(pkt[self.pos + 1]) >> 4);
+            if diff1 >= 0x800 {
+                diff1 -= 0x1000;
+            }
+            self.push_delta(diff1)?;
+            count += 1;
+            self.pos += 2;
+
+            if count < point_amount {
+                let byte = *pkt.get(self.pos)?;
+                let mut diff2 = ((i32::from(pkt[self.pos - 1]) & 0x0F) << 8) | i32::from(byte);
+                if diff2 >= 0x800 {
+                    diff2 -= 0x1000;
+                }
+                self.push_delta(diff2)?;
+                count += 1;
+                self.pos += 1;
+            }
+        }
+        Some(())
+    }
 }
 
 /// Accumulates 1,800-channel spectrum chunks and metadata from RaySID.
