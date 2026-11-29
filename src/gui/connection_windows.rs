@@ -157,6 +157,61 @@ pub enum ConnectionRequest {
     DisconnectGps,
 }
 
+fn show_connection_viewport<R: Default>(
+    ui: &egui::Ui,
+    id: &str,
+    title: &str,
+    size: [f32; 2],
+    resizable: bool,
+    mut body: impl FnMut(&mut egui::Ui) -> (R, bool),
+) -> (R, bool) {
+    let mut result = R::default();
+    let mut close_requested = false;
+    let viewport_id = egui::ViewportId::from_hash_of(id);
+    let builder = egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_resizable(resizable);
+
+    ui.ctx()
+        .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+            if ui.input(|i| i.viewport().close_requested()) {
+                close_requested = true;
+            }
+            egui::CentralPanel::default().show(ui, |ui| {
+                let (res, close) = body(ui);
+                result = res;
+                close_requested |= close;
+            });
+        });
+
+    (result, close_requested)
+}
+
+fn render_scan_footer(ui: &mut egui::Ui, scanning: bool, can_connect: bool) -> (bool, bool, bool) {
+    let mut rescan = false;
+    let mut cancel = false;
+    let mut connect = false;
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!scanning, egui::Button::new("Rescan"))
+            .clicked()
+        {
+            rescan = true;
+        }
+        if ui.button("Cancel").clicked() {
+            cancel = true;
+        }
+        if ui
+            .add_enabled(can_connect, egui::Button::new("Connect"))
+            .clicked()
+        {
+            connect = true;
+        }
+    });
+    (rescan, cancel, connect)
+}
+
 // ---------------------------------------------------------------------------
 // Bluetooth (BLE) Connection Window
 // ---------------------------------------------------------------------------
@@ -253,31 +308,17 @@ impl BluetoothWindow {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
 
-        let mut request = None;
-        let mut close_requested = false;
-        let mut rescan_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("connection_window_bluetooth");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Select Bluetooth Device")
-            .with_inner_size([440.0, 360.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (req, rescan, close) = self.render_contents(ui);
-                    if req.is_some() {
-                        request = req;
-                    }
-                    rescan_requested |= rescan;
-                    close_requested |= close;
-                });
-            });
+        let ((request, rescan_requested), close_requested) = show_connection_viewport(
+            ui,
+            "connection_window_bluetooth",
+            "Select Bluetooth Device",
+            [440.0, 360.0],
+            false,
+            |ui| {
+                let (req, rescan, close) = self.render_contents(ui);
+                ((req, rescan), close)
+            },
+        );
 
         if rescan_requested {
             self.start_scan(handle, ui.ctx());
@@ -356,33 +397,22 @@ impl BluetoothWindow {
 
         ui.separator();
 
-        ui.horizontal(|ui| {
-            let rescan_btn = ui.add_enabled(!self.scanning, egui::Button::new("Rescan"));
-            if rescan_btn.clicked() {
-                rescan_requested = true;
-            }
-
-            if ui.button("Cancel").clicked() {
-                close_requested = true;
-            }
-
-            let can_connect = self
-                .selected_idx
-                .and_then(|i| self.devices.get(i))
-                .is_some();
-            if ui
-                .add_enabled(can_connect, egui::Button::new("Connect"))
-                .clicked()
-                && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i))
-            {
-                request = Some(ConnectionRequest::Ble {
-                    name: dev.name.clone(),
-                    address: dev.address.clone(),
-                    kind: self.selected_kind,
-                });
-                close_requested = true;
-            }
-        });
+        let can_connect = self
+            .selected_idx
+            .and_then(|i| self.devices.get(i))
+            .is_some();
+        let (rescan_clicked, cancel_clicked, connect_clicked) =
+            render_scan_footer(ui, self.scanning, can_connect);
+        rescan_requested |= rescan_clicked;
+        close_requested |= cancel_clicked;
+        if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
+            request = Some(ConnectionRequest::Ble {
+                name: dev.name.clone(),
+                address: dev.address.clone(),
+                kind: self.selected_kind,
+            });
+            close_requested = true;
+        }
 
         (request, rescan_requested, close_requested)
     }
@@ -509,31 +539,17 @@ impl UsbWindow {
 
         self.poll_scan();
 
-        let mut request = None;
-        let mut close_requested = false;
-        let mut rescan_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("connection_window_usb");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Select USB Device")
-            .with_inner_size([460.0, 360.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (req, rescan, close) = self.render_contents(ui);
-                    if req.is_some() {
-                        request = req;
-                    }
-                    rescan_requested |= rescan;
-                    close_requested |= close;
-                });
-            });
+        let ((request, rescan_requested), close_requested) = show_connection_viewport(
+            ui,
+            "connection_window_usb",
+            "Select USB Device",
+            [460.0, 360.0],
+            false,
+            |ui| {
+                let (req, rescan, close) = self.render_contents(ui);
+                ((req, rescan), close)
+            },
+        );
 
         if rescan_requested {
             self.start_scan(handle, ui.ctx());
@@ -606,37 +622,24 @@ impl UsbWindow {
 
         ui.separator();
 
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.scanning, egui::Button::new("Rescan"))
-                .clicked()
-            {
-                rescan_requested = true;
-            }
-
-            if ui.button("Cancel").clicked() {
-                close_requested = true;
-            }
-
-            let can_connect = self
-                .selected_idx
-                .and_then(|i| self.devices.get(i))
-                .is_some();
-            if ui
-                .add_enabled(can_connect, egui::Button::new("Connect"))
-                .clicked()
-                && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i))
-            {
-                request = Some(ConnectionRequest::Usb {
-                    vendor_id: dev.vendor_id,
-                    product_id: dev.product_id,
-                    serial: dev.serial.clone(),
-                    product: dev.product.clone(),
-                    kind: self.selected_kind,
-                });
-                close_requested = true;
-            }
-        });
+        let can_connect = self
+            .selected_idx
+            .and_then(|i| self.devices.get(i))
+            .is_some();
+        let (rescan_clicked, cancel_clicked, connect_clicked) =
+            render_scan_footer(ui, self.scanning, can_connect);
+        rescan_requested |= rescan_clicked;
+        close_requested |= cancel_clicked;
+        if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
+            request = Some(ConnectionRequest::Usb {
+                vendor_id: dev.vendor_id,
+                product_id: dev.product_id,
+                serial: dev.serial.clone(),
+                product: dev.product.clone(),
+                kind: self.selected_kind,
+            });
+            close_requested = true;
+        }
 
         (request, rescan_requested, close_requested)
     }
@@ -737,29 +740,14 @@ impl NetworkWindow {
             return None;
         }
 
-        let mut request = None;
-        let mut close_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("connection_window_network");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Connect Network Device")
-            .with_inner_size([380.0, 190.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (req, close) = self.render_contents(ui);
-                    if req.is_some() {
-                        request = req;
-                    }
-                    close_requested |= close;
-                });
-            });
+        let (request, close_requested) = show_connection_viewport(
+            ui,
+            "connection_window_network",
+            "Connect Network Device",
+            [380.0, 190.0],
+            false,
+            |ui| self.render_contents(ui),
+        );
 
         if close_requested {
             self.open = false;
@@ -903,29 +891,14 @@ impl SerialGpsWindow {
             return None;
         }
 
-        let mut request = None;
-        let mut close_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("connection_window_serial_gps");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Connect USB Serial GPS")
-            .with_inner_size([440.0, 320.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (req, close) = self.render_contents(ui, gps_connected);
-                    if req.is_some() {
-                        request = req;
-                    }
-                    close_requested |= close;
-                });
-            });
+        let (request, close_requested) = show_connection_viewport(
+            ui,
+            "connection_window_serial_gps",
+            "Connect USB Serial GPS",
+            [440.0, 320.0],
+            false,
+            |ui| self.render_contents(ui, gps_connected),
+        );
 
         if close_requested {
             self.open = false;
@@ -1069,25 +1042,14 @@ impl DriverLibraryDialog {
             self.reload(drivers_dir);
         }
 
-        let viewport_id = egui::ViewportId::from_hash_of("driver_library_dialog");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Driver Library")
-            .with_inner_size([400.0, 300.0]);
-
-        let mut close_requested = false;
-        let mut delete_selected = false;
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (del, close) = self.render_contents(ui);
-                    delete_selected |= del;
-                    close_requested |= close;
-                });
-            });
+        let (delete_selected, close_requested) = show_connection_viewport(
+            ui,
+            "driver_library_dialog",
+            "Driver Library",
+            [400.0, 300.0],
+            true,
+            |ui| self.render_contents(ui),
+        );
 
         if delete_selected
             && let Some(idx) = self.selected.take()
