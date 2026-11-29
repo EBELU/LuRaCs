@@ -1309,7 +1309,10 @@ fn draw_live_drag_readout(
         true,
     );
 
-    let Some(roi) = spectrum_manager.roi_manager.get_roi(&dragged_tag) else {
+    let evaluated_roi = primary_spectrum_for_view(state, spectrum_manager)
+        .and_then(|s| s.rois.get(&dragged_tag));
+    let Some(roi) = evaluated_roi.or_else(|| spectrum_manager.roi_manager.get_roi(&dragged_tag))
+    else {
         return;
     };
 
