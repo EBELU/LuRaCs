@@ -120,10 +120,10 @@ pub struct SpectrumPlotState {
     pub cursor_nuclide: Option<NuclideId>,
     pub cursor_info: String,
     /// Matched nuclide's significant emissions, refreshed each frame while
-    /// the cursor is enabled and the setting is on. `(energy_keV, is_xray)`.
+    /// the cursor is enabled and the setting is on. `(energy_keV, is_xray, height_fraction)`.
     /// Drawn as amber vlines so the cursor shows *all* of the matched
     /// nuclide's peaks, not just the one under the pointer.
-    pub cursor_emission_lines: Vec<(f64, bool)>,
+    pub cursor_emission_lines: Vec<(f64, bool, Option<f32>)>,
 
     // Feature lines
     pub feature_lines: HashMap<String, FeatureLine>,
@@ -263,6 +263,19 @@ pub fn render(
     // --- One-shot auto-fit if we've requested a reset ---
     plot.set_auto_reset_zoom(state.reset_pending);
 
+    let spectrum_max_y = primary_curves
+        .iter()
+        .chain(bg_curves.iter())
+        .flat_map(|c| c.y.iter().copied())
+        .filter(|y| y.is_finite())
+        .reduce(f64::max)
+        .filter(|&y| y > 0.0);
+    let y_bottom = if state.log {
+        state.y_range.0.max(1e-6)
+    } else {
+        0.0
+    };
+
     // --- Rebuild every frame ---
     plot.clear();
 
@@ -281,12 +294,23 @@ pub fn render(
 
     // --- Markers: nuclide lines, feature lines, cursor ---
     for m in markers {
-        let mut marker = Marker::vline(m.x)
-            .with_line_style(m.line_style)
-            .with_line_width(m.width)
-            .with_draggable(false);
-        marker.color = m.color;
-        plot.add_marker_data(&marker);
+        if let (Some(frac), Some(max_y)) = (m.line_height, spectrum_max_y) {
+            let y_top = (max_y * f64::from(frac)).max(y_bottom);
+            let xs = [m.x, m.x];
+            let ys = [y_bottom, y_top];
+            let handle = plot.add_curve(&xs, &ys, m.color);
+            let mut spec = CurveSpec::new(&xs, &ys, m.color);
+            spec.line_style = m.line_style;
+            spec.line_width = m.width;
+            plot.update_curve_spec(handle, spec);
+        } else {
+            let mut marker = Marker::vline(m.x)
+                .with_line_style(m.line_style)
+                .with_line_width(m.width)
+                .with_draggable(false);
+            marker.color = m.color;
+            plot.add_marker_data(&marker);
+        }
     }
 
     // --- Show ---
@@ -896,6 +920,7 @@ struct MarkerData {
     color: Color32,
     width: f32,
     line_style: LineStyle,
+    line_height: Option<f32>, // None = full height; Some(h) = fraction of plot height
 }
 
 fn collect_markers(
@@ -913,6 +938,10 @@ fn collect_markers(
                 continue;
             };
             let dashed = matches!(em.r#type, Some(EmissionType::XRay));
+            let line_height = em
+                .intensity_percent
+                .as_ref()
+                .map(|q| (q.value.mean() as f32 / 100.0).clamp(0.0, 1.0));
             markers.push(MarkerData {
                 x: energy,
                 color: Color32::LIGHT_BLUE,
@@ -922,13 +951,14 @@ fn collect_markers(
                 } else {
                     LineStyle::Solid
                 },
+                line_height,
             });
         }
     }
 
     // Cursor emission lines — the matched nuclide's emissions, amber.
     // X-rays dashed; everything else solid (mirrors Python's `update_cursor_lines`).
-    for &(energy, is_xray) in &state.cursor_emission_lines {
+    for &(energy, is_xray, line_height) in &state.cursor_emission_lines {
         markers.push(MarkerData {
             x: energy,
             color: Color32::from_rgb(255, 200, 0),
@@ -938,6 +968,7 @@ fn collect_markers(
             } else {
                 LineStyle::Solid
             },
+            line_height,
         });
     }
 
@@ -947,6 +978,7 @@ fn collect_markers(
             color: fl.color,
             width: 2.0,
             line_style: LineStyle::Solid,
+            line_height: None,
         });
     }
 
@@ -956,6 +988,7 @@ fn collect_markers(
             color: Color32::GREEN,
             width: 2.0,
             line_style: LineStyle::Solid,
+            line_height: None,
         });
     }
 
@@ -1080,7 +1113,13 @@ fn update_cursor(
             continue;
         };
         let is_xray = matches!(em.r#type, Some(EmissionType::XRay));
-        state.cursor_emission_lines.push((energy, is_xray));
+        let line_height = em
+            .intensity_percent
+            .as_ref()
+            .map(|q| (q.value.mean() as f32 / 100.0).clamp(0.0, 1.0));
+        state
+            .cursor_emission_lines
+            .push((energy, is_xray, line_height));
     }
 }
 
