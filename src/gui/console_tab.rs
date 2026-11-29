@@ -35,12 +35,7 @@ impl ConsoleTab {
         }
     }
 
-    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
-        app.console_tab
-            .render_with(ui, &app.run_manager, &app.spectrum_manager);
-    }
-
-    pub fn render_with(
+    pub fn render(
         &mut self,
         ui: &mut egui::Ui,
         run_manager: &crate::core::RunManager,
@@ -216,7 +211,7 @@ mod tests {
 
         let mut harness = Harness::new_ui_state(
             |ui, (tab, rm, sm): &mut (ConsoleTab, RunManager, SpectrumManager)| {
-                tab.render_with(ui, rm, sm);
+                tab.render(ui, rm, sm);
             },
             (ConsoleTab::default(), rm, sm),
         );

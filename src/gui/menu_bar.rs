@@ -88,7 +88,7 @@ pub struct MenuBarViewState {
     pub recent_files: Vec<std::path::PathBuf>,
 }
 
-pub fn draw_menus(state: &mut MenuBarViewState, ui: &mut egui::Ui) -> Vec<MenuBarCommand> {
+pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
     let mut cmds = Vec::new();
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
@@ -293,7 +293,7 @@ pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
         }
     };
 
-    let cmds = draw_menus(&mut state, ui);
+    let cmds = draw_menus(ui, &mut state);
 
     app.map_screen.track_current_location = state.track_current_location;
     app.view_realtime_avg_line = state.view_realtime_avg_line;
@@ -644,7 +644,7 @@ mod tests {
             .with_size(egui::vec2(900.0, 400.0))
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let c = draw_menus(&mut st.ui_state, ui);
+                    let c = draw_menus(ui, &mut st.ui_state);
                     st.cmds.extend(c);
                 },
                 State {

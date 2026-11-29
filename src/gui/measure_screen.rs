@@ -12,13 +12,10 @@ use ndarray::Array1;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use crate::app::LuRaCsApp;
 use crate::clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
 use crate::containers::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use crate::core::SpectrumManager;
 use crate::gui::color_rotator::{ColorRotator, ColorScheme};
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
-use crate::settings::SharedSettingsExt;
 use crate::utils::N42ReportWriter;
 
 // ---------------------------------------------------------------------------
@@ -833,87 +830,125 @@ impl MeasureScreen {
             });
     }
 
-    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
-        let spectrum_update_delay = app
-            .settings
-            .read_settings()
-            .scanning
-            .spectrum_update_delay_s
-            .max(0.05);
+    pub const fn has_recorded_data(&self) -> bool {
+        self.fg.measurement_time > 0.0 || self.bg.measurement_time > 0.0
+    }
 
-        let (pending_detector_change, request_start, request_clear, request_report) =
-            app.measure_screen.render_screen(ui, spectrum_update_delay);
+    pub fn set_detector(&mut self, det: String) {
+        self.selected_detector = det;
+    }
 
-        // --- Deferred Actions & Modals ---
-        if let Some(new_det) = pending_detector_change {
-            if app.measure_screen.fg.measurement_time > 0.0
-                || app.measure_screen.bg.measurement_time > 0.0
-            {
-                app.modal_stack.push(Modal::root(ModalKind::Confirm(
-                    ConfirmModal::new(
-                        "Change Detector",
-                        "Changing detector will reset all previous measurements and all unsaved data will be lost!",
-                        ConfirmAction::Custom(Box::new(move |app| {
-                            app.measure_screen.reset_all_measurements();
-                            app.measure_screen.selected_detector = new_det;
-                        })),
-                    ),
-                )));
-            } else {
-                app.measure_screen.selected_detector = new_det;
-            }
+    pub const fn is_detector_empty(&self) -> bool {
+        self.selected_detector.is_empty()
+    }
+
+    pub const fn has_time_limit(&self) -> bool {
+        self.time_limit_seconds > 0.0
+    }
+
+    pub const fn start_measuring(&mut self) {
+        self.completed_notified = false;
+        self.measuring = true;
+    }
+
+    pub const fn has_active_measurement(&self) -> bool {
+        self.active_measurement().measurement_time > 0.0
+    }
+
+    pub const fn open_report_dialog(&mut self) {
+        self.report_dialog.open();
+    }
+
+    pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
+        self.report_dialog.render(ui)
+    }
+
+    pub fn export_report_to_path(&self, path: &std::path::Path) -> Result<(), String> {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("MeasurementReport")
+            .to_string();
+
+        let fg_y = self.fg.spectrum.clone().unwrap_or_default();
+        let channels = fg_y
+            .len()
+            .max(self.bg.spectrum.as_ref().map_or(0, Vec::len));
+        if channels == 0 {
+            return Err("No spectrum channels recorded to export.".to_string());
         }
 
-        if request_start {
-            if app.measure_screen.selected_detector.is_empty() {
-                app.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Detector",
-                        "The measurement could not be started because no detector is connected.",
-                    ))));
-            } else if app.measure_screen.time_limit_seconds == 0.0 {
-                app.modal_stack.push(Modal::root(ModalKind::Confirm(
-                    ConfirmModal::new(
-                        "Confirm",
-                        "No time limit for the measurement has been set. Are you sure you want to continue?",
-                        ConfirmAction::Custom(Box::new(|app| {
-                            app.measure_screen.completed_notified = false;
-                            app.measure_screen.measuring = true;
-                        })),
-                    ),
-                )));
-            } else {
-                app.measure_screen.completed_notified = false;
-                app.measure_screen.measuring = true;
-            }
+        let mut spec = Spectrum::new(channels, &stem);
+        spec.instrument_id = Some(self.fg.detector_name.clone());
+
+        if !fg_y.is_empty() {
+            spec.set_foreground(
+                SpectrumData {
+                    y_axis: Array1::from_vec(fg_y),
+                    channels,
+                    total_counts: self.fg.accumulated_counts.round() as u64,
+                    live_time: self.fg.measurement_time,
+                    real_time: None,
+                    avg_dose_rate: Some(self.fg.mean_dose_rate),
+                    avg_cps: Some(self.fg.mean_count_rate),
+                    start_date: self.fg.start_time,
+                    end_date: None,
+                    spectrum_name: Some(stem.clone()),
+                    instrument: None,
+                },
+                None,
+            );
         }
 
-        if request_clear {
-            app.modal_stack
-                .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                    "Confirm",
-                    "Do you want to clear the current measurement? All acquired data will be lost.",
-                    ConfirmAction::Custom(Box::new(|app| {
-                        app.measure_screen.clear_active_measurement();
-                    })),
-                ))));
+        if self.bg.measurement_time > 0.0
+            && let Some(bg_y) = self.bg.spectrum.clone()
+        {
+            spec.set_background(
+                SpectrumData {
+                    y_axis: Array1::from_vec(bg_y),
+                    channels,
+                    total_counts: self.bg.accumulated_counts.round() as u64,
+                    live_time: self.bg.measurement_time,
+                    real_time: None,
+                    avg_dose_rate: Some(self.bg.mean_dose_rate),
+                    avg_cps: Some(self.bg.mean_count_rate),
+                    start_date: self.bg.start_time,
+                    end_date: None,
+                    spectrum_name: Some(stem),
+                    instrument: None,
+                },
+                None,
+            );
         }
 
-        if request_report {
-            if app.measure_screen.active_measurement().measurement_time <= 0.0 {
-                app.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Measurement",
-                        "No measurement to report on.",
-                    ))));
-            } else {
-                app.measure_screen.report_dialog.open();
-            }
+        if let Some(cal) = self
+            .fg
+            .calibration_coefficients
+            .clone()
+            .or_else(|| self.bg.calibration_coefficients.clone())
+        {
+            spec.apply_calibration(cal);
         }
 
-        if app.measure_screen.report_dialog.render(ui) {
-            export_measurement_report(app, ui.ctx());
-        }
+        let form = &self.report_dialog;
+        let report = MeasurementReport {
+            date: Utc::now(),
+            author_name: form.author_name.clone(),
+            location: form.location.clone(),
+            longitude: form.longitude,
+            latitude: form.latitude,
+            weather: form.weather.clone(),
+            wind_direction: WIND_DIRECTIONS[form.wind_direction_idx].to_string(),
+            wind_speed: form.wind_speed,
+            air_temperature: form.air_temperature,
+            remark: form.remark.replace('\n', "; ").trim().to_string(),
+            fg_measurement: self.fg.to_ground_measurement(),
+            bg_measurement: self.bg.to_ground_measurement(),
+        };
+
+        N42ReportWriter::new(&spec, path, &report)
+            .and_then(|w| w.write_out())
+            .map_err(|e| format!("Failed to write report: {e}"))
     }
 }
 
@@ -1047,136 +1082,6 @@ pub fn format_summary(fg: &Measurement, bg: &Measurement, spectrum_update_delay:
         bg.accumulated_dose,
         bg.mean_dose_rate,
     )
-}
-
-fn export_measurement_report(app: &mut LuRaCsApp, ctx: &egui::Context) {
-    let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let default_name = format!("MeasurementReport_{timestamp}.xml");
-
-    let mut dialog = rfd::FileDialog::new()
-        .add_filter("XML Report", &["xml"])
-        .set_file_name(&default_name);
-
-    let last_dir = app.settings.read_settings().paths.last_opened_dir.clone();
-    dialog = dialog.set_directory(crate::core::initial_dialog_dir(&last_dir));
-
-    app.file_dialogs.save_file(ctx, dialog, |app, path| {
-        let Some(path) = path else {
-            return;
-        };
-        finish_export_measurement_report(app, path);
-    });
-}
-
-fn finish_export_measurement_report(app: &mut LuRaCsApp, path: std::path::PathBuf) {
-    if let Some(parent) = path.parent() {
-        app.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
-    }
-
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("MeasurementReport")
-        .to_string();
-
-    let fg_y = app.measure_screen.fg.spectrum.clone().unwrap_or_default();
-    let channels = fg_y
-        .len()
-        .max(app.measure_screen.bg.spectrum.as_ref().map_or(0, Vec::len));
-    if channels == 0 {
-        app.modal_stack
-            .push(Modal::root(ModalKind::Info(InfoModal::new(
-                "Report Error",
-                "No spectrum channels recorded to export.",
-            ))));
-        return;
-    }
-
-    let mut spec = Spectrum::new(channels, &stem);
-    spec.instrument_id = Some(app.measure_screen.fg.detector_name.clone());
-
-    if !fg_y.is_empty() {
-        spec.set_foreground(
-            SpectrumData {
-                y_axis: Array1::from_vec(fg_y),
-                channels,
-                total_counts: app.measure_screen.fg.accumulated_counts.round() as u64,
-                live_time: app.measure_screen.fg.measurement_time,
-                real_time: None,
-                avg_dose_rate: Some(app.measure_screen.fg.mean_dose_rate),
-                avg_cps: Some(app.measure_screen.fg.mean_count_rate),
-                start_date: app.measure_screen.fg.start_time,
-                end_date: None,
-                spectrum_name: Some(stem.clone()),
-                instrument: None,
-            },
-            None,
-        );
-    }
-
-    if app.measure_screen.bg.measurement_time > 0.0
-        && let Some(bg_y) = app.measure_screen.bg.spectrum.clone()
-    {
-        spec.set_background(
-            SpectrumData {
-                y_axis: Array1::from_vec(bg_y),
-                channels,
-                total_counts: app.measure_screen.bg.accumulated_counts.round() as u64,
-                live_time: app.measure_screen.bg.measurement_time,
-                real_time: None,
-                avg_dose_rate: Some(app.measure_screen.bg.mean_dose_rate),
-                avg_cps: Some(app.measure_screen.bg.mean_count_rate),
-                start_date: app.measure_screen.bg.start_time,
-                end_date: None,
-                spectrum_name: Some(stem),
-                instrument: None,
-            },
-            None,
-        );
-    }
-
-    if let Some(cal) = app
-        .measure_screen
-        .fg
-        .calibration_coefficients
-        .clone()
-        .or_else(|| app.measure_screen.bg.calibration_coefficients.clone())
-    {
-        spec.apply_calibration(cal);
-    }
-
-    let form = &app.measure_screen.report_dialog;
-    let report = MeasurementReport {
-        date: Utc::now(),
-        author_name: form.author_name.clone(),
-        location: form.location.clone(),
-        longitude: form.longitude,
-        latitude: form.latitude,
-        weather: form.weather.clone(),
-        wind_direction: WIND_DIRECTIONS[form.wind_direction_idx].to_string(),
-        wind_speed: form.wind_speed,
-        air_temperature: form.air_temperature,
-        remark: form.remark.replace('\n', "; ").trim().to_string(),
-        fg_measurement: app.measure_screen.fg.to_ground_measurement(),
-        bg_measurement: app.measure_screen.bg.to_ground_measurement(),
-    };
-
-    match N42ReportWriter::new(&spec, &path, &report).and_then(|w| w.write_out()) {
-        Ok(()) => {
-            app.modal_stack
-                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "Report Exported",
-                    format!("Saved measurement report to {}", path.display()),
-                ))));
-        }
-        Err(e) => {
-            app.modal_stack
-                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "Report Export Failed",
-                    format!("Failed to write report: {e}"),
-                ))));
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

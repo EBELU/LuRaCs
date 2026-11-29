@@ -19,9 +19,15 @@
 use eframe::egui;
 use serde_json::Value;
 
-use crate::app::LuRaCsApp;
 use crate::gui::{ColorScheme, ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
-use crate::settings::{Category, Settings, SharedSettingsExt};
+use crate::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
+use crate::theme_manager::ThemeManager;
+
+#[derive(Debug, Default)]
+pub struct SettingsSideEffects {
+    pub color_scheme: Option<ColorScheme>,
+    pub spectrogram_history_len: Option<usize>,
+}
 
 // ===========================================================================
 // Draw-mode helper
@@ -235,20 +241,26 @@ impl SettingsDialog {
     // Render
     // -----------------------------------------------------------------------
 
-    /// Render the window. No-ops when `open` is `false`. Mirrors the
-    /// `DeconvolutionWindow::render(&mut self, ui, app)` shape, so call it
-    /// from `LuRaCsApp::render_windows` using the swap-out pattern.
-    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
+    /// Render the window. No-ops when `open` is `false`.
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        settings: &SharedSettings,
+        theme_manager: &mut ThemeManager,
+        modal_stack: &mut Vec<Modal>,
+    ) -> SettingsSideEffects {
+        let mut effects = SettingsSideEffects::default();
         if !self.open {
-            return;
+            return effects;
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
 
-        if self.close_after_modal && !crate::gui::modals::has_modal_for(app, viewport_id) {
+        if self.close_after_modal && !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id)
+        {
             self.open = false;
             self.close_after_modal = false;
-            return;
+            return effects;
         }
 
         let builder = egui::ViewportBuilder::default()
@@ -260,7 +272,7 @@ impl SettingsDialog {
         ui.ctx()
             .show_viewport_immediate(viewport_id, builder, |ui, _class| {
                 if ui.input(|i| i.viewport().close_requested()) {
-                    if self.request_cancel(app) {
+                    if self.request_cancel(settings, modal_stack) {
                         self.open = false;
                     } else {
                         ui.ctx()
@@ -268,24 +280,27 @@ impl SettingsDialog {
                     }
                 }
 
-                let modal_open = crate::gui::modals::has_modal_for(app, viewport_id);
+                let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
 
                 egui::Panel::bottom("settings_buttons").show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
-                        close_from_buttons = self.render_buttons(app, ui);
+                        close_from_buttons =
+                            self.render_buttons(ui, settings, theme_manager, modal_stack, &mut effects);
                     });
                 });
 
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| {
-                            self.render_sections(app, ui);
+                            self.render_sections_with_registry(theme_manager.registry(), ui);
                         });
                     });
                 });
 
-                crate::gui::modals::render_modals_for(ui, app, viewport_id);
-                if !app.settings_dialog.open {
+                if matches!(
+                    crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
+                    Some(ConfirmAction::DiscardSettingsChanges)
+                ) {
                     self.open = false;
                 }
             });
@@ -293,10 +308,7 @@ impl SettingsDialog {
         if close_from_buttons {
             self.open = false;
         }
-    }
-
-    fn render_sections(&mut self, app: &LuRaCsApp, ui: &mut egui::Ui) {
-        self.render_sections_with_registry(app.theme_manager.registry(), ui);
+        effects
     }
 
     fn render_sections_with_registry(
@@ -535,23 +547,30 @@ impl SettingsDialog {
         );
     }
 
-    fn render_buttons(&self, app: &mut LuRaCsApp, ui: &mut egui::Ui) -> bool {
+    fn render_buttons(
+        &self,
+        ui: &mut egui::Ui,
+        settings: &SharedSettings,
+        theme_manager: &mut ThemeManager,
+        modal_stack: &mut Vec<Modal>,
+        effects: &mut SettingsSideEffects,
+    ) -> bool {
         let mut close_requested = false;
-        let dirty = self.draft.has_changes(&app.settings.read_settings());
+        let dirty = self.draft.has_changes(&settings.read_settings());
         let cancel_label = if dirty { "Cancel" } else { "Close" };
         ui.horizontal(|ui| {
             if ui.button("Apply").clicked() {
-                self.apply(app, ui);
+                *effects = self.apply(ui, settings, theme_manager, modal_stack);
             }
             if ui.button(cancel_label).clicked() {
-                close_requested = self.request_cancel(app);
+                close_requested = self.request_cancel(settings, modal_stack);
             }
         });
         close_requested
     }
 
-    fn request_cancel(&self, app: &mut LuRaCsApp) -> bool {
-        let settings_guard = app.settings.read_settings();
+    fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
+        let settings_guard = settings.read_settings();
         let dirty = self.draft.has_changes(&settings_guard);
         drop(settings_guard);
 
@@ -560,7 +579,7 @@ impl SettingsDialog {
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        app.modal_stack.push(Modal::new(
+        modal_stack.push(Modal::new(
             viewport_id,
             ModalKind::Confirm(ConfirmModal::new(
                 "Discard changes?",
@@ -578,17 +597,24 @@ impl SettingsDialog {
     /// Commit every changed draft field through `Settings::update` and
     /// trigger the side-effects the old Python `edit_settings` /
     /// `edit_advanced_settings` performed on each change.
-    fn apply(&self, app: &mut LuRaCsApp, ui: &egui::Ui) {
+    fn apply(
+        &self,
+        ui: &egui::Ui,
+        settings: &SharedSettings,
+        theme_manager: &mut ThemeManager,
+        modal_stack: &mut Vec<Modal>,
+    ) -> SettingsSideEffects {
+        let mut effects = SettingsSideEffects::default();
         // ---- 1. Theme (outside settings lock: ThemeManager::apply emits
         //         ThemeChanged, and the app's event loop persists it) ----
-        let current_theme_name = app.settings.read_settings().theme.name.clone();
+        let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
-            if let Err(e) = app.theme_manager.apply(ui, &self.draft.theme_name) {
+            if let Err(e) = theme_manager.apply(ui, &self.draft.theme_name) {
                 tracing::warn!(theme = %self.draft.theme_name, "apply theme: {e}");
             }
             // Belt-and-braces: also persist here so `settings.theme.name`
             // is correct on this frame even before the event queue drains.
-            let mut s = app.settings.write_settings();
+            let mut s = settings.write_settings();
             drop(s.update(
                 Category::Theme,
                 "name",
@@ -607,7 +633,7 @@ impl SettingsDialog {
         let mut restart_fields: Vec<&'static str> = Vec::new();
 
         {
-            let mut s = app.settings.write_settings();
+            let mut s = settings.write_settings();
 
             macro_rules! put {
                 ($cat:expr, $field:literal, $val:expr) => {
@@ -831,17 +857,14 @@ impl SettingsDialog {
             apply_font_size_to_ctx(ui.ctx(), self.draft.font_size);
         }
         if color_scheme_changed {
-            app.real_time_values_tab
-                .set_color_scheme(self.draft.color_rotator_scheme);
-            app.spectrogram_roi_tab
-                .set_color_scheme(self.draft.color_rotator_scheme);
+            effects.color_scheme = Some(self.draft.color_rotator_scheme);
             tracing::info!(
                 scheme = ?self.draft.color_rotator_scheme,
                 "colour scheme changed",
             );
         }
         if let Some(len) = spectrogram_history_changed {
-            app.run_manager.resize_spectrogram_deque(len);
+            effects.spectrogram_history_len = Some(len);
             tracing::info!(length = len, "spectrogram history length changed");
         }
         if let Some(on) = logging_catch_changed {
@@ -865,11 +888,12 @@ impl SettingsDialog {
                 restart_fields.join("\n")
             );
             let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-            app.modal_stack.push(Modal::new(
+            modal_stack.push(Modal::new(
                 viewport_id,
                 ModalKind::Info(InfoModal::new("Restart required", message)),
             ));
         }
+        effects
     }
 }
 

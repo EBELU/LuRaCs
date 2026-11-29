@@ -212,7 +212,11 @@ fn dispatch_action(app: &mut LuRaCsApp, action: ConfirmAction) {
 
 /// Whether there are any modals currently queued targeting `viewport`.
 pub fn has_modal_for(app: &LuRaCsApp, viewport: ViewportId) -> bool {
-    app.modal_stack.iter().any(|m| m.target == viewport)
+    has_modal_in_stack(&app.modal_stack, viewport)
+}
+
+pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
+    stack.iter().any(|m| m.target == viewport)
 }
 
 /// Render any modals targeted at `viewport`. Call this at the end of the
@@ -224,7 +228,7 @@ pub fn render_modals_for(ui: &egui::Ui, app: &mut LuRaCsApp, viewport: ViewportI
     }
 }
 
-fn render_modals_in_stack(
+pub fn render_modals_in_stack(
     ui: &egui::Ui,
     stack: &mut Vec<Modal>,
     viewport: ViewportId,

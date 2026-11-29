@@ -16,11 +16,8 @@ use walkers::{
     HttpTiles, Map, MapMemory, Plugin, PmTiles, Position, Projector, Style, TileId, Tiles, lat_lon,
 };
 
-use crate::app::LuRaCsApp;
 use crate::clients::{GpsData, format_gps};
 use crate::core::{MappingBuffer, SpectrogramRoi};
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
-use crate::settings::SharedSettingsExt;
 
 // ---------------------------------------------------------------------------
 // Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
@@ -1050,124 +1047,33 @@ impl MapScreen {
         )
     }
 
-    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
-        let point_alpha = app.settings.read_settings().gps.point_alpha;
-        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
-            app.map_screen.render_screen(ui, point_alpha);
+    pub fn open_online_dialog(&mut self, url: &str) {
+        self.online_dialog.open_with_url(url);
+    }
 
-        // --- 4. Actions & Modals ---
-        if action_load_online {
-            let last_url = app.settings.read_settings().session.last_map_url.clone();
-            app.map_screen.online_dialog.open_with_url(&last_url);
-        }
+    pub fn render_online_dialog(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
+        self.online_dialog.render(ui)
+    }
 
-        if let Some((url, mut is_vector, save_url)) = app.map_screen.online_dialog.render(ui) {
-            if save_url {
-                app.settings.write_settings().session.last_map_url = url.clone();
-            }
-            if is_vector
-                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
-            {
-                is_vector = false;
-                app.modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "Raster Detected",
-                    "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
-                ))));
-            }
-            if !url.contains("{z}/{x}/{y}") {
-                let url_clone = url;
-                let ctx_clone = ui.ctx().clone();
-                app.modal_stack
-                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Invalid Tile Pattern",
-                        "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
-                        ConfirmAction::Custom(Box::new(move |app| {
-                            app.map_screen
-                                .set_online_source(&url_clone, is_vector, &ctx_clone);
-                        })),
-                    ))));
-            } else {
-                app.map_screen.set_online_source(&url, is_vector, ui.ctx());
-            }
-        }
+    pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
+        let track = MapTrack::import_from_file(path)?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported Track")
+            .to_string();
+        self.on_spectrogram_added(&name);
+        self.tracks.insert(name.clone(), track);
+        self.selected_track = name;
+        self.recompute_auto_levels();
+        Ok(())
+    }
 
-        if action_load_offline {
-            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
-            let ctx = ui.ctx().clone();
-            app.file_dialogs.pick_file(ui.ctx(), dlg, move |app, path| {
-                if let Some(path) = path {
-                    app.map_screen.set_offline_pmtiles(&path, &ctx);
-                }
-            });
-        }
-
-        if action_import_track {
-            let last_dir = app.settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
-            app.file_dialogs.pick_file(ui.ctx(), dialog, |app, path| {
-                let Some(path) = path else { return };
-                match MapTrack::import_from_file(&path) {
-                    Ok(track) => {
-                        let name = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("Imported Track")
-                            .to_string();
-                        app.map_screen.on_spectrogram_added(&name);
-                        app.map_screen.tracks.insert(name.clone(), track);
-                        app.map_screen.selected_track = name;
-                        app.map_screen.recompute_auto_levels();
-                    }
-                    Err(e) => {
-                        app.modal_stack
-                            .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                "Import Track Failed",
-                                e,
-                            ))));
-                    }
-                }
-            });
-        }
-
-        if action_export_geojson {
-            let track_name = app.map_screen.selected_track.clone();
-            if let Some(track) = app.map_screen.tracks.get(&track_name).cloned() {
-                let dlg = rfd::FileDialog::new()
-                    .add_filter("GeoJSON", &["geojson"])
-                    .set_file_name(format!("{track_name}.geojson"));
-                app.file_dialogs.save_file(ui.ctx(), dlg, move |app, path| {
-                    let Some(path) = path else { return };
-                    let geojson = track.to_geojson();
-                    match serde_json::to_string_pretty(&geojson)
-                        .map_err(|e| e.to_string())
-                        .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
-                    {
-                        Ok(()) => {
-                            app.modal_stack
-                                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                    "GeoJSON Exported",
-                                    format!("Saved track to {}", path.display()),
-                                ))));
-                        }
-                        Err(e) => {
-                            app.modal_stack
-                                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                    "Export Failed",
-                                    e,
-                                ))));
-                        }
-                    }
-                });
-            } else {
-                app.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Track",
-                        "No track selected to export.",
-                    ))));
-            }
-        }
+    pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
+        let track_name = self.selected_track.clone();
+        self.tracks
+            .get(&track_name)
+            .map(|track| (track_name, track.to_geojson()))
     }
 }
 

@@ -41,8 +41,9 @@ use crate::core::IoManager;
 use crate::core::{EventDispatcher, ForegroundInput, SpectrumManager};
 use crate::core::{RunManager, RunManagerEvent};
 use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest,
-    ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow,
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
+    ConfirmModal, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
+    DetectorsTab, DocumentationWindow,
     DriverLibraryDialog, EfficiencyWindow, FileDialogQueue, InfoModal, IsotopicsTab, MapScreen,
     MeasureScreen, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramRoisTab,
@@ -595,8 +596,219 @@ impl LuRaCsApp {
                 drop(settings_guard);
                 self.handle_spectrogram_events(events);
             }
-            TopTab::Map => MapScreen::render(ui, self),
-            TopTab::Measure => MeasureScreen::render(ui, self),
+            TopTab::Map => self.render_map_tab(ui),
+            TopTab::Measure => self.render_measure_tab(ui),
+        }
+    }
+
+    fn render_measure_tab(&mut self, ui: &mut egui::Ui) {
+        let spectrum_update_delay = self
+            .settings
+            .read_settings()
+            .scanning
+            .spectrum_update_delay_s
+            .max(0.05);
+
+        let (pending_detector_change, request_start, request_clear, request_report) =
+            self.measure_screen.render_screen(ui, spectrum_update_delay);
+
+        if let Some(new_det) = pending_detector_change {
+            if self.measure_screen.has_recorded_data() {
+                self.modal_stack.push(Modal::root(ModalKind::Confirm(
+                    ConfirmModal::new(
+                        "Change Detector",
+                        "Changing detector will reset all previous measurements and all unsaved data will be lost!",
+                        ConfirmAction::Custom(Box::new(move |app| {
+                            app.measure_screen.reset_all_measurements();
+                            app.measure_screen.set_detector(new_det);
+                        })),
+                    ),
+                )));
+            } else {
+                self.measure_screen.set_detector(new_det);
+            }
+        }
+
+        if request_start {
+            if self.measure_screen.is_detector_empty() {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "No Detector",
+                        "The measurement could not be started because no detector is connected.",
+                    ))));
+            } else if !self.measure_screen.has_time_limit() {
+                self.modal_stack.push(Modal::root(ModalKind::Confirm(
+                    ConfirmModal::new(
+                        "Confirm",
+                        "No time limit for the measurement has been set. Are you sure you want to continue?",
+                        ConfirmAction::Custom(Box::new(|app| {
+                            app.measure_screen.start_measuring();
+                        })),
+                    ),
+                )));
+            } else {
+                self.measure_screen.start_measuring();
+            }
+        }
+
+        if request_clear {
+            self.modal_stack
+                .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                    "Confirm",
+                    "Do you want to clear the current measurement? All acquired data will be lost.",
+                    ConfirmAction::Custom(Box::new(|app| {
+                        app.measure_screen.clear_active_measurement();
+                    })),
+                ))));
+        }
+
+        if request_report {
+            if !self.measure_screen.has_active_measurement() {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "No Measurement",
+                        "No measurement to report on.",
+                    ))));
+            } else {
+                self.measure_screen.open_report_dialog();
+            }
+        }
+
+        if self.measure_screen.render_report_dialog(ui) {
+            let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+            let default_name = format!("MeasurementReport_{timestamp}.xml");
+            let last_dir = self.settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("XML Report", &["xml"])
+                .set_file_name(&default_name)
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+            self.file_dialogs.save_file(ui.ctx(), dialog, |app, path| {
+                let Some(path) = path else { return };
+                if let Some(parent) = path.parent() {
+                    app.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+                }
+                match app.measure_screen.export_report_to_path(&path) {
+                    Ok(()) => {
+                        app.modal_stack
+                            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                                "Report Exported",
+                                format!("Saved measurement report to {}", path.display()),
+                            ))));
+                    }
+                    Err(e) => {
+                        app.modal_stack
+                            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                                "Report Export Failed",
+                                e,
+                            ))));
+                    }
+                }
+            });
+        }
+    }
+
+    fn render_map_tab(&mut self, ui: &mut egui::Ui) {
+        let point_alpha = self.settings.read_settings().gps.point_alpha;
+        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
+            self.map_screen.render_screen(ui, point_alpha);
+
+        if action_load_online {
+            let last_url = self.settings.read_settings().session.last_map_url.clone();
+            self.map_screen.open_online_dialog(&last_url);
+        }
+
+        if let Some((url, mut is_vector, save_url)) = self.map_screen.render_online_dialog(ui) {
+            if save_url {
+                self.settings.write_settings().session.last_map_url = url.clone();
+            }
+            if is_vector
+                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
+            {
+                is_vector = false;
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Raster Detected",
+                        "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
+                    ))));
+            }
+            if !url.contains("{z}/{x}/{y}") {
+                let url_clone = url;
+                let ctx_clone = ui.ctx().clone();
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Invalid Tile Pattern",
+                        "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
+                        ConfirmAction::Custom(Box::new(move |app| {
+                            app.map_screen
+                                .set_online_source(&url_clone, is_vector, &ctx_clone);
+                        })),
+                    ))));
+            } else {
+                self.map_screen.set_online_source(&url, is_vector, ui.ctx());
+            }
+        }
+
+        if action_load_offline {
+            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
+            let ctx = ui.ctx().clone();
+            self.file_dialogs.pick_file(ui.ctx(), dlg, move |app, path| {
+                if let Some(path) = path {
+                    app.map_screen.set_offline_pmtiles(&path, &ctx);
+                }
+            });
+        }
+
+        if action_import_track {
+            let last_dir = self.settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+            self.file_dialogs.pick_file(ui.ctx(), dialog, |app, path| {
+                let Some(path) = path else { return };
+                if let Err(e) = app.map_screen.import_track_from_file(&path) {
+                    app.modal_stack
+                        .push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "Import Track Failed",
+                            e,
+                        ))));
+                }
+            });
+        }
+
+        if action_export_geojson {
+            if let Some((track_name, geojson)) = self.map_screen.selected_track_geojson() {
+                let dlg = rfd::FileDialog::new()
+                    .add_filter("GeoJSON", &["geojson"])
+                    .set_file_name(format!("{track_name}.geojson"));
+                self.file_dialogs.save_file(ui.ctx(), dlg, move |app, path| {
+                    let Some(path) = path else { return };
+                    match serde_json::to_string_pretty(&geojson)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
+                    {
+                        Ok(()) => {
+                            app.modal_stack
+                                .push(Modal::root(ModalKind::Info(InfoModal::new(
+                                    "GeoJSON Exported",
+                                    format!("Saved track to {}", path.display()),
+                                ))));
+                        }
+                        Err(e) => {
+                            app.modal_stack
+                                .push(Modal::root(ModalKind::Info(InfoModal::new(
+                                    "Export Failed",
+                                    e,
+                                ))));
+                        }
+                    }
+                });
+            } else {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "No Track",
+                        "No track selected to export.",
+                    ))));
+            }
         }
     }
 
@@ -802,7 +1014,10 @@ impl LuRaCsApp {
                 self.isotopics_tab
                     .render(ui, &mut self.spectrum_manager, &settings_guard)
             }
-            BottomTab::Console => ConsoleTab::render(ui, self),
+            BottomTab::Console => {
+                self.console_tab
+                    .render(ui, &self.run_manager, &self.spectrum_manager);
+            }
             BottomTab::SystemLog => self.log_tab.render(ui, &self.log_buffer),
         }
     }
@@ -810,9 +1025,20 @@ impl LuRaCsApp {
     fn render_windows(&mut self, ui: &egui::Ui) {
         // Each StubWindow no-ops when `.open == false`. Real windows keep
         // the same contract: `render` checks its own `open` flag.
-        let mut data_library = std::mem::take(&mut self.data_library);
-        data_library.render(ui, self);
-        self.data_library = data_library;
+        let dl_outcome = self.data_library.render(
+            ui,
+            &mut self.io_manager,
+            &mut self.spectrum_manager,
+            &mut self.run_manager,
+            &self.settings,
+        );
+        if dl_outcome.loaded_spectrum {
+            self.top_tab = TopTab::Spectrum;
+        }
+        if let Some(name) = dl_outcome.loaded_spectrogram {
+            self.spectrogram_screen.selected_spectrogram = Some(name);
+            self.top_tab = TopTab::Spectrogram;
+        }
         let drivers_dir = self
             .settings
             .read_settings()
@@ -821,13 +1047,19 @@ impl LuRaCsApp {
             .clone();
         self.driver_dialog.render(ui, &drivers_dir);
         if self.settings_dialog.open {
-            let mut settings_dialog = std::mem::take(&mut self.settings_dialog);
-            self.settings_dialog.open = true;
-            settings_dialog.render(ui, self);
-            if !self.settings_dialog.open {
-                settings_dialog.open = false;
+            let effects = self.settings_dialog.render(
+                ui,
+                &self.settings,
+                &mut self.theme_manager,
+                &mut self.modal_stack,
+            );
+            if let Some(scheme) = effects.color_scheme {
+                self.real_time_values_tab.set_color_scheme(scheme);
+                self.spectrogram_roi_tab.set_color_scheme(scheme);
             }
-            self.settings_dialog = settings_dialog;
+            if let Some(len) = effects.spectrogram_history_len {
+                self.run_manager.resize_spectrogram_deque(len);
+            }
             let tabbed = self.settings.read_settings().plotting.tabbed_spectrum_view;
             self.io_manager.importer.tabbed_spectrum_view = tabbed;
             let desired_mode = if tabbed {
@@ -867,11 +1099,12 @@ impl LuRaCsApp {
             .render(ui, &mut self.spectrum_manager, &mut self.io_manager);
         self.resolution_window
             .render(ui, &self.spectrum_manager, &mut self.io_manager);
-        // DeconvolutionWindow needs `&mut self` (the app) while rendering, so
-        // we briefly swap it out to avoid the double-borrow.
-        let mut deconv = std::mem::take(&mut self.deconvolution_window);
-        deconv.render(ui, self);
-        self.deconvolution_window = deconv;
+        self.deconvolution_window.render(
+            ui,
+            &mut self.spectrum_manager,
+            &self.io_manager,
+            &self.settings,
+        );
         self.peak_features_window
             .render(ui, &mut self.spectrum_screen);
     }

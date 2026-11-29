@@ -29,8 +29,8 @@ use eframe::egui::{Align2, Color32, Id, Vec2};
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
 
-use crate::app::LuRaCsApp;
-use crate::settings::SharedSettingsExt;
+use crate::core::{IoManager, SpectrumManager};
+use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::utils::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
 // ===========================================================================
@@ -152,8 +152,8 @@ impl DeconvolutionWindow {
 
     /// Pre-fill the last-used response-matrix path from persisted settings.
     /// Call once after `Settings::load`.
-    pub fn apply_settings(&mut self, app: &LuRaCsApp) {
-        let settings = app.settings.read_settings();
+    pub fn apply_settings(&mut self, settings: &SharedSettings) {
+        let settings = settings.read_settings();
         self.mlem_response_path = settings.session.last_deconv_response_file.clone();
     }
 
@@ -162,17 +162,23 @@ impl DeconvolutionWindow {
     // -----------------------------------------------------------------------
 
     /// Called every frame from `LuRaCsApp::render_windows`.
-    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &mut SpectrumManager,
+        io_manager: &IoManager,
+        settings: &SharedSettings,
+    ) {
         if !self.open {
             return;
         }
 
         if self.lists_dirty {
-            self.refresh_lists(app);
+            self.refresh_lists(io_manager, spectrum_manager);
             self.lists_dirty = false;
         }
 
-        self.poll_events(app);
+        self.poll_events(spectrum_manager);
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
         let builder = egui::ViewportBuilder::default()
@@ -190,17 +196,15 @@ impl DeconvolutionWindow {
                 // draw because egui's Grid closure captures `&mut self` exclusively).
                 if self.calculate_requested {
                     self.calculate_requested = false;
-                    self.on_calculate(app, ui.ctx());
+                    self.on_calculate(spectrum_manager, io_manager, settings, ui.ctx());
                 }
 
                 // Act on a confirmed large-spectrum calculation.
                 if let Some(algo) = self.confirmed_algorithm.take() {
-                    self.dispatch_calculation(app, ui.ctx(), algo);
+                    self.dispatch_calculation(spectrum_manager, io_manager, settings, ui.ctx(), algo);
                 }
 
-                let modal_open = self.pending_confirmation.is_some()
-                    || self.error_message.is_some()
-                    || crate::gui::modals::has_modal_for(app, viewport_id);
+                let modal_open = self.pending_confirmation.is_some() || self.error_message.is_some();
 
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
@@ -208,8 +212,6 @@ impl DeconvolutionWindow {
                     });
                     self.draw_modal(ui.ctx());
                 });
-
-                crate::gui::modals::render_modals_for(ui, app, viewport_id);
             });
 
         if self.is_calculating {
@@ -221,23 +223,21 @@ impl DeconvolutionWindow {
     // List refresh
     // -----------------------------------------------------------------------
 
-    fn refresh_lists(&mut self, app: &LuRaCsApp) {
-        let mut instruments: Vec<(String, String)> = app
-            .io_manager
+    fn refresh_lists(&mut self, io_manager: &IoManager, spectrum_manager: &SpectrumManager) {
+        let mut instruments: Vec<(String, String)> = io_manager
             .generic_instrument_library
             .iter()
             .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string()))
             .collect();
         instruments.extend(
-            app.io_manager
+            io_manager
                 .unique_instrument_library
                 .iter()
                 .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string())),
         );
         self.instruments = instruments;
 
-        let mut spectra: Vec<(String, String)> = app
-            .spectrum_manager
+        let mut spectra: Vec<(String, String)> = spectrum_manager
             .spectrum_registry
             .keys()
             .map(|k| (k.clone(), k.clone()))
@@ -257,7 +257,7 @@ impl DeconvolutionWindow {
     // Event polling
     // -----------------------------------------------------------------------
 
-    fn poll_events(&mut self, app: &mut LuRaCsApp) {
+    fn poll_events(&mut self, spectrum_manager: &mut SpectrumManager) {
         let Some(rx) = self.rx.take() else { return };
         let mut keep = true;
         while let Ok(ev) = rx.try_recv() {
@@ -271,7 +271,7 @@ impl DeconvolutionWindow {
                     self.is_calculating = false;
                     keep = false;
                     if let Some(key) = key {
-                        self.catch_result(app, &key, result);
+                        self.catch_result(spectrum_manager, &key, result);
                     }
                 }
                 Event::Error(msg) => {
@@ -290,7 +290,12 @@ impl DeconvolutionWindow {
     // Result handling
     // -----------------------------------------------------------------------
 
-    fn catch_result(&mut self, app: &mut LuRaCsApp, source_key: &str, data: Array1<f64>) {
+    fn catch_result(
+        &mut self,
+        spectrum_manager: &mut SpectrumManager,
+        source_key: &str,
+        data: Array1<f64>,
+    ) {
         use crate::containers::SpectrumData;
         use crate::core::ForegroundInput;
 
@@ -299,8 +304,7 @@ impl DeconvolutionWindow {
 
         let y_array: Array1<f64> = Array1::from_iter(data.iter().copied());
 
-        let (channels, x_axis) = app
-            .spectrum_manager
+        let (channels, x_axis) = spectrum_manager
             .spectrum_registry
             .get(source_key)
             .map(|s| (s.channels, s.x_axis.clone()))
@@ -321,18 +325,14 @@ impl DeconvolutionWindow {
         };
 
         // Create the spectrum slot, then set its foreground data and x-axis.
-        match app
-            .spectrum_manager
-            .create_spectrum(&deconv_name, channels, None, false)
-        {
+        match spectrum_manager.create_spectrum(&deconv_name, channels, None, false) {
             Ok(_) => {
                 // Overwrite the x-axis (create_spectrum uses channel indices).
-                if let Some(spec) = app.spectrum_manager.spectrum_registry.get_mut(&deconv_name) {
+                if let Some(spec) = spectrum_manager.spectrum_registry.get_mut(&deconv_name) {
                     spec.x_axis = x_axis;
                 }
-                if let Err(e) = app
-                    .spectrum_manager
-                    .set_foreground_spectrum(&deconv_name, ForegroundInput::Raw(sd))
+                if let Err(e) =
+                    spectrum_manager.set_foreground_spectrum(&deconv_name, ForegroundInput::Raw(sd))
                 {
                     self.set_error(format!("Could not set deconvolved foreground: {e}"));
                 }
@@ -357,13 +357,12 @@ impl DeconvolutionWindow {
     // Validation
     // -----------------------------------------------------------------------
 
-    fn validate_spectrum(&mut self, app: &LuRaCsApp) -> Option<(String, usize)> {
+    fn validate_spectrum(&mut self, spectrum_manager: &SpectrumManager) -> Option<(String, usize)> {
         let key = self.selected_spectrum.clone().or_else(|| {
             self.set_error("No spectrum selected");
             None
         })?;
-        let spec = app
-            .spectrum_manager
+        let spec = spectrum_manager
             .spectrum_registry
             .get(&key)
             .or_else(|| {
@@ -381,8 +380,14 @@ impl DeconvolutionWindow {
     // Calculate dispatch
     // -----------------------------------------------------------------------
 
-    fn on_calculate(&mut self, app: &LuRaCsApp, ctx: &egui::Context) {
-        let (_, channels) = match self.validate_spectrum(app) {
+    fn on_calculate(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        settings: &SharedSettings,
+        ctx: &egui::Context,
+    ) {
+        let (_, channels) = match self.validate_spectrum(spectrum_manager) {
             Some(v) => v,
             None => return,
         };
@@ -393,17 +398,29 @@ impl DeconvolutionWindow {
             });
             return;
         }
-        self.dispatch_calculation(app, ctx, self.algorithm);
+        self.dispatch_calculation(spectrum_manager, io_manager, settings, ctx, self.algorithm);
     }
 
-    fn dispatch_calculation(&mut self, app: &LuRaCsApp, ctx: &egui::Context, algo: Algorithm) {
+    fn dispatch_calculation(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        settings: &SharedSettings,
+        ctx: &egui::Context,
+        algo: Algorithm,
+    ) {
         match algo {
-            Algorithm::Rl => self.calculate_rl(app, ctx),
-            Algorithm::Mlem => self.calculate_mlem(app, ctx),
+            Algorithm::Rl => self.calculate_rl(spectrum_manager, io_manager, ctx),
+            Algorithm::Mlem => self.calculate_mlem(spectrum_manager, settings, ctx),
         }
     }
 
-    fn calculate_rl(&mut self, app: &LuRaCsApp, ctx: &egui::Context) {
+    fn calculate_rl(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        ctx: &egui::Context,
+    ) {
         let source_key = match self.selected_spectrum.clone() {
             Some(k) => k,
             None => return,
@@ -419,8 +436,7 @@ impl DeconvolutionWindow {
         // Extract the resolution k parameter (first element of resolution_params).
         // Try the unique library first, fall back to the generic one.
         let k = {
-            let from_unique = app
-                .io_manager
+            let from_unique = io_manager
                 .unique_instrument_library
                 .get(&instrument_key)
                 .and_then(|inst| inst.as_unique())
@@ -428,7 +444,7 @@ impl DeconvolutionWindow {
                 .and_then(|p| p.first().copied());
 
             from_unique.or_else(|| {
-                app.io_manager
+                io_manager
                     .generic_instrument_library
                     .get(&instrument_key)
                     .and_then(|inst| inst.as_generic())
@@ -445,7 +461,7 @@ impl DeconvolutionWindow {
             }
         };
 
-        let (y_axis, x_axis) = match app.spectrum_manager.spectrum_registry.get(&source_key) {
+        let (y_axis, x_axis) = match spectrum_manager.spectrum_registry.get(&source_key) {
             Some(spec) => (
                 effective_y_axis(spec, self.subtract_background),
                 spec.x_axis.clone(),
@@ -465,7 +481,12 @@ impl DeconvolutionWindow {
         ctx.request_repaint();
     }
 
-    fn calculate_mlem(&mut self, app: &LuRaCsApp, ctx: &egui::Context) {
+    fn calculate_mlem(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        settings: &SharedSettings,
+        ctx: &egui::Context,
+    ) {
         let path = self.mlem_response_path.trim().to_string();
         if path.is_empty() {
             self.set_error("No response matrix path set");
@@ -481,7 +502,7 @@ impl DeconvolutionWindow {
             None => return,
         };
 
-        let (y_axis, x_axis) = match app.spectrum_manager.spectrum_registry.get(&source_key) {
+        let (y_axis, x_axis) = match spectrum_manager.spectrum_registry.get(&source_key) {
             Some(spec) => (
                 effective_y_axis(spec, self.subtract_background),
                 spec.x_axis.clone(),
@@ -499,7 +520,7 @@ impl DeconvolutionWindow {
 
         // Persist the last-used path.
         {
-            let mut settings = app.settings.write_settings();
+            let mut settings = settings.write_settings();
             settings.session.last_deconv_response_file = path;
             drop(settings.save());
         }

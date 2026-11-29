@@ -19,14 +19,38 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, Vec2};
 
-use crate::app::{LuRaCsApp, TopTab};
 use crate::containers::{GenericInstrument, UniqueInstrument};
 use crate::core::{
-    FileIndex, ImportOptions, Instrument, SaveInput, SpectrumImportBundle, SpectrumManager,
+    FileIndex, ImportOptions, Instrument, IoManager, RunManager, SaveInput, SpectrumImportBundle,
+    SpectrumManager,
 };
-use crate::settings::SharedSettingsExt;
+use crate::gui::PendingFileSlot;
+use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::utils::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
+
+#[derive(Debug, Default)]
+pub struct DataLibraryOutcome {
+    pub loaded_spectrum: bool,
+    pub loaded_spectrogram: Option<String>,
+}
+
+enum PendingExport {
+    Copy {
+        selected: Vec<PathBuf>,
+        ext: String,
+    },
+    CsvSpectrum {
+        selected: Vec<PathBuf>,
+    },
+    XlsxSpectrum {
+        selected: Vec<PathBuf>,
+    },
+    XlsxSpectrogram {
+        selected: Vec<PathBuf>,
+        export_spectrum_data: bool,
+    },
+}
 
 pub const VIEWPORT_ID: &str = "data_library_window";
 
@@ -128,6 +152,8 @@ pub struct DataLibraryWindow {
     edit_spectrogram: Option<EditSpectrogramState>,
     edit_roi: Option<EditRoiState>,
     edit_instrument: Option<EditInstrumentState>,
+    export_slot: PendingFileSlot<Option<PathBuf>>,
+    pending_export: Option<PendingExport>,
     pub events: crate::core::WidgetEventQueue,
 }
 
@@ -138,7 +164,7 @@ impl Default for DataLibraryWindow {
 }
 
 impl DataLibraryWindow {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             open: false,
             active_tab: DataLibraryTab::Spectrum,
@@ -157,6 +183,8 @@ impl DataLibraryWindow {
             edit_spectrogram: None,
             edit_roi: None,
             edit_instrument: None,
+            export_slot: PendingFileSlot::default(),
+            pending_export: None,
             events: crate::core::WidgetEventQueue::new(),
         }
     }
@@ -182,13 +210,23 @@ impl DataLibraryWindow {
     // Main Render
     // -----------------------------------------------------------------------
 
-    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        io_manager: &mut IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+    ) -> DataLibraryOutcome {
+        let mut outcome = DataLibraryOutcome::default();
         if !self.open {
-            return;
+            return outcome;
         }
 
+        self.poll_export();
+
         if self.needs_refresh {
-            app.io_manager.file_index.run_index_all();
+            io_manager.file_index.run_index_all();
             self.needs_refresh = false;
         }
 
@@ -204,24 +242,36 @@ impl DataLibraryWindow {
                     self.open = false;
                 }
 
-                let modal_open =
-                    self.has_open_modal() || crate::gui::modals::has_modal_for(app, viewport_id);
+                let modal_open = self.has_open_modal();
 
                 egui::Panel::bottom("data_library_buttons").show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
-                        self.render_bottom_bar(app, ui);
+                        self.render_bottom_bar(
+                            ui,
+                            io_manager,
+                            spectrum_manager,
+                            run_manager,
+                            settings,
+                            &mut outcome,
+                        );
                     });
                 });
 
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
-                        self.render_content(app, ui);
+                        self.render_content(
+                            ui,
+                            io_manager,
+                            spectrum_manager,
+                            run_manager,
+                            settings,
+                            &mut outcome,
+                        );
                     });
-                    self.render_modals(app, ui.ctx());
+                    self.render_modals(ui.ctx(), io_manager, run_manager);
                 });
-
-                crate::gui::modals::render_modals_for(ui, app, viewport_id);
             });
+        outcome
     }
 
     const fn has_open_modal(&self) -> bool {
@@ -236,20 +286,32 @@ impl DataLibraryWindow {
     // Top Tabs & Tables
     // -----------------------------------------------------------------------
 
-    fn render_content(&mut self, app: &mut LuRaCsApp, ui: &mut egui::Ui) {
-        let quick = self.render_tabs_table(&app.io_manager, ui);
+    fn render_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        io_manager: &IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+        outcome: &mut DataLibraryOutcome,
+    ) {
+        let quick = self.render_tabs_table(ui, io_manager);
         match quick {
-            Some(QuickLoad::Spectrum(p)) => self.load_spectrums(app, &[p]),
-            Some(QuickLoad::Spectrogram(p)) => self.load_spectrograms(app, &[p]),
-            Some(QuickLoad::Roi(p)) => self.load_rois_to_spectrum(app, &[p]),
+            Some(QuickLoad::Spectrum(p)) => {
+                self.load_spectrums(io_manager, spectrum_manager, &[p], outcome);
+            }
+            Some(QuickLoad::Spectrogram(p)) => {
+                self.load_spectrograms(run_manager, settings, &[p], outcome);
+            }
+            Some(QuickLoad::Roi(p)) => self.load_rois_to_spectrum(spectrum_manager, &[p]),
             None => {}
         }
     }
 
     pub fn render_tabs_table(
         &mut self,
-        io_manager: &crate::core::IoManager,
         ui: &mut egui::Ui,
+        io_manager: &crate::core::IoManager,
     ) -> Option<QuickLoad> {
         let file_index = &io_manager.file_index;
         ui.horizontal(|ui| {
@@ -803,7 +865,15 @@ impl DataLibraryWindow {
     // Pinned Bottom Bar
     // -----------------------------------------------------------------------
 
-    fn render_bottom_bar(&mut self, app: &mut LuRaCsApp, ui: &mut egui::Ui) {
+    fn render_bottom_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        io_manager: &IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+        outcome: &mut DataLibraryOutcome,
+    ) {
         ui.horizontal(|ui| {
             let has_selection = match self.active_tab {
                 DataLibraryTab::Spectrum => !self.selected_spectrums.is_empty(),
@@ -826,38 +896,50 @@ impl DataLibraryWindow {
                 }
 
                 match self.active_tab {
-                    DataLibraryTab::Spectrum => self.render_spectrum_actions(ui, app),
-                    DataLibraryTab::Spectrogram => self.render_spectrogram_actions(ui, app),
-                    DataLibraryTab::Roi => self.render_roi_actions(ui, app),
+                    DataLibraryTab::Spectrum => {
+                        self.render_spectrum_actions(ui, io_manager, spectrum_manager, outcome);
+                    }
+                    DataLibraryTab::Spectrogram => {
+                        self.render_spectrogram_actions(ui, run_manager, settings, outcome);
+                    }
+                    DataLibraryTab::Roi => {
+                        self.render_roi_actions(ui, spectrum_manager, run_manager);
+                    }
                     DataLibraryTab::UniqueInstruments => {
-                        self.render_instrument_actions(ui, app, true);
+                        self.render_instrument_actions(ui, io_manager, true);
                     }
                     DataLibraryTab::GenericInstruments => {
-                        self.render_instrument_actions(ui, app, false);
+                        self.render_instrument_actions(ui, io_manager, false);
                     }
                 }
             });
         });
     }
 
-    fn render_spectrum_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+    fn render_spectrum_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        io_manager: &IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        outcome: &mut DataLibraryOutcome,
+    ) {
         let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
             .clicked()
         {
-            self.load_spectrums(app, &sel);
+            self.load_spectrums(io_manager, spectrum_manager, &sel, outcome);
         }
 
         ui.menu_button("Export", |ui| {
             if ui.button("LuRaCs XML (*.xml)").clicked() {
-                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs XML (*.xml)");
+                self.start_export_same(ui.ctx(), &sel, "xml", "LuRaCs XML (*.xml)");
             }
             if ui.button("CSV (*.csv)").clicked() {
-                export_csv_spectrum(app, ui.ctx(), &sel);
+                self.start_export_csv_spectrum(ui.ctx(), &sel);
             }
             if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                export_xlsx_spectrum(app, ui.ctx(), &sel);
+                self.start_export_xlsx_spectrum(ui.ctx(), &sel);
             }
         });
 
@@ -865,34 +947,34 @@ impl DataLibraryWindow {
             .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
             .clicked()
         {
-            self.start_edit_spectrum(app, &sel[0]);
+            self.start_edit_spectrum(io_manager, &sel[0]);
         }
 
         ui.checkbox(&mut self.load_rois, "Load ROIs");
         ui.checkbox(&mut self.load_instrument, "Load Instrument");
     }
 
-    fn render_spectrogram_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+    fn render_spectrogram_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+        outcome: &mut DataLibraryOutcome,
+    ) {
         let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
             .clicked()
         {
-            self.load_spectrograms(app, &sel);
+            self.load_spectrograms(run_manager, settings, &sel, outcome);
         }
 
         ui.menu_button("Export", |ui| {
             if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
-                export_same(
-                    app,
-                    ui.ctx(),
-                    &sel,
-                    "db",
-                    "LuRaCs SQLite Database (*.db)",
-                );
+                self.start_export_same(ui.ctx(), &sel, "db", "LuRaCs SQLite Database (*.db)");
             }
             if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                export_xlsx_spectrogram(app, ui.ctx(), &sel, self.export_spectrum_data);
+                self.start_export_xlsx_spectrogram(ui.ctx(), &sel);
             }
         });
 
@@ -900,30 +982,35 @@ impl DataLibraryWindow {
             .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
             .clicked()
         {
-            self.start_edit_spectrogram(app, &sel[0]);
+            self.start_edit_spectrogram(run_manager, &sel[0]);
         }
 
         ui.checkbox(&mut self.export_spectrum_data, "Export Spectrum Data");
     }
 
-    fn render_roi_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+    fn render_roi_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &mut SpectrumManager,
+        run_manager: &mut RunManager,
+    ) {
         let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrogram"))
             .clicked()
         {
-            self.load_rois_to_spectrogram(app, &sel);
+            self.load_rois_to_spectrogram(run_manager, &sel);
         }
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrum"))
             .clicked()
         {
-            self.load_rois_to_spectrum(app, &sel);
+            self.load_rois_to_spectrum(spectrum_manager, &sel);
         }
 
         ui.menu_button("Export", |ui| {
             if ui.button("LuRaCs ROI File (*.xml)").clicked() {
-                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs ROI File (*.xml)");
+                self.start_export_same(ui.ctx(), &sel, "xml", "LuRaCs ROI File (*.xml)");
             }
         });
 
@@ -931,14 +1018,14 @@ impl DataLibraryWindow {
             .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
             .clicked()
         {
-            self.start_edit_roi(app, &sel[0]);
+            self.start_edit_roi(&sel[0]);
         }
     }
 
     fn render_instrument_actions(
         &mut self,
         ui: &mut egui::Ui,
-        app: &mut LuRaCsApp,
+        io_manager: &IoManager,
         is_unique: bool,
     ) {
         let sel: Vec<String> = if is_unique {
@@ -958,13 +1045,7 @@ impl DataLibraryWindow {
                     .map(PathBuf::from)
                     .filter(|p| p.exists())
                     .collect();
-                export_same(
-                    app,
-                    ui.ctx(),
-                    &paths,
-                    "xml",
-                    "LuRaCs Instrument File (*.xml)",
-                );
+                self.start_export_same(ui.ctx(), &paths, "xml", "LuRaCs Instrument File (*.xml)");
             }
         });
 
@@ -972,7 +1053,7 @@ impl DataLibraryWindow {
             .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
             .clicked()
         {
-            self.start_edit_instrument(app, is_unique, &sel[0]);
+            self.start_edit_instrument(io_manager, is_unique, &sel[0]);
         }
     }
 
@@ -980,9 +1061,15 @@ impl DataLibraryWindow {
     // Action Implementations
     // -----------------------------------------------------------------------
 
-    fn load_spectrums(&mut self, app: &mut LuRaCsApp, paths: &[PathBuf]) {
+    fn load_spectrums(
+        &mut self,
+        io_manager: &IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        paths: &[PathBuf],
+        outcome: &mut DataLibraryOutcome,
+    ) {
         for path in paths {
-            if let Some(parsed) = app.io_manager.importer.parse_spectrum(path) {
+            if let Some(parsed) = io_manager.importer.parse_spectrum(path) {
                 let mut bundle = SpectrumImportBundle::from(parsed);
                 if !self.load_rois {
                     bundle.peaks.clear();
@@ -994,13 +1081,13 @@ impl DataLibraryWindow {
                     external_import: true,
                     load_rois_on_import: self.load_rois,
                     load_instrument_on_import: self.load_instrument,
-                    tabbed_spectrum_view: app.io_manager.importer.tabbed_spectrum_view,
+                    tabbed_spectrum_view: io_manager.importer.tabbed_spectrum_view,
                     load_calibration_from_instrument: true,
                 };
-                if let Err(e) = app.spectrum_manager.import_spectrum(bundle, opts) {
+                if let Err(e) = spectrum_manager.import_spectrum(bundle, opts) {
                     self.status_message = Some((format!("Failed to import spectrum: {e}"), true));
                 } else {
-                    app.top_tab = TopTab::Spectrum;
+                    outcome.loaded_spectrum = true;
                 }
             } else {
                 self.status_message = Some((format!("Failed to parse {}", path.display()), true));
@@ -1008,19 +1095,24 @@ impl DataLibraryWindow {
         }
     }
 
-    fn load_spectrograms(&mut self, app: &mut LuRaCsApp, paths: &[PathBuf]) {
+    fn load_spectrograms(
+        &mut self,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+        paths: &[PathBuf],
+        outcome: &mut DataLibraryOutcome,
+    ) {
         for path in paths {
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            let library_dir = app
-                .settings
+            let library_dir = settings
                 .read_settings()
                 .paths
                 .spectrogram_library
                 .clone();
             let config = {
-                let s = app.settings.read_settings();
+                let s = settings.read_settings();
                 SpectrogramConfig {
                     deque_length: s.spectrogram.history_length,
                     map_save_extra_gps_data: s.gps.save_extra_gps_data,
@@ -1030,12 +1122,11 @@ impl DataLibraryWindow {
 
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
-                    if let Err(e) = app.run_manager.add_spectrogram(name.clone(), sp) {
+                    if let Err(e) = run_manager.add_spectrogram(name.clone(), sp) {
                         self.status_message =
                             Some((format!("Failed to add spectrogram: {e}"), true));
                     } else {
-                        app.spectrogram_screen.selected_spectrogram = Some(name);
-                        app.top_tab = TopTab::Spectrogram;
+                        outcome.loaded_spectrogram = Some(name);
                     }
                 }
                 Err(e) => {
@@ -1045,22 +1136,22 @@ impl DataLibraryWindow {
         }
     }
 
-    fn load_rois_to_spectrum(&mut self, app: &mut LuRaCsApp, paths: &[PathBuf]) {
+    fn load_rois_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
-                app.spectrum_manager.roi_manager.load_rois(rois);
+                spectrum_manager.roi_manager.load_rois(rois);
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
             }
         }
     }
 
-    fn load_rois_to_spectrogram(&mut self, app: &mut LuRaCsApp, paths: &[PathBuf]) {
+    fn load_rois_to_spectrogram(&mut self, run_manager: &mut RunManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
-                app.run_manager.spectrogram_manager_mut().load_rois(rois);
+                run_manager.spectrogram_manager_mut().load_rois(rois);
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
             }
@@ -1111,12 +1202,17 @@ impl DataLibraryWindow {
         }
     }
 
-    fn perform_delete(&mut self, app: &mut LuRaCsApp, pending: PendingDelete) {
+    fn perform_delete(
+        &mut self,
+        io_manager: &mut IoManager,
+        run_manager: &RunManager,
+        pending: PendingDelete,
+    ) {
         match pending {
             PendingDelete::Paths { kind, paths } => match kind {
                 DataLibraryTab::Spectrum => {
                     for path in &paths {
-                        drop(app.io_manager.file_index.spectrum.delete_file(path));
+                        drop(io_manager.file_index.spectrum.delete_file(path));
                     }
                     self.selected_spectrums.clear();
                     self.needs_refresh = true;
@@ -1124,8 +1220,7 @@ impl DataLibraryWindow {
                 DataLibraryTab::Spectrogram => {
                     for path in &paths {
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        if app
-                            .run_manager
+                        if run_manager
                             .spectrogram_manager()
                             .spectrogram_registry
                             .contains(name.as_ref())
@@ -1140,14 +1235,14 @@ impl DataLibraryWindow {
                         }
                     }
                     for path in &paths {
-                        drop(app.io_manager.file_index.spectrogram.delete_file(path));
+                        drop(io_manager.file_index.spectrogram.delete_file(path));
                     }
                     self.selected_spectrograms.clear();
                     self.needs_refresh = true;
                 }
                 DataLibraryTab::Roi => {
                     for path in &paths {
-                        drop(app.io_manager.file_index.roi.delete_file(path));
+                        drop(io_manager.file_index.roi.delete_file(path));
                     }
                     self.selected_rois.clear();
                     self.needs_refresh = true;
@@ -1157,12 +1252,10 @@ impl DataLibraryWindow {
             PendingDelete::Instruments { kind, keys } => match kind {
                 DataLibraryTab::UniqueInstruments => {
                     for key in &keys {
-                        app.io_manager
-                            .unique_instrument_library
-                            .remove_instrument(key);
+                        io_manager.unique_instrument_library.remove_instrument(key);
                         let p = Path::new(key);
                         if p.exists() {
-                            drop(app.io_manager.file_index.unique_instrument.delete_file(p));
+                            drop(io_manager.file_index.unique_instrument.delete_file(p));
                         }
                     }
                     self.selected_unique_instruments.clear();
@@ -1170,12 +1263,10 @@ impl DataLibraryWindow {
                 }
                 DataLibraryTab::GenericInstruments => {
                     for key in &keys {
-                        app.io_manager
-                            .generic_instrument_library
-                            .remove_instrument(key);
+                        io_manager.generic_instrument_library.remove_instrument(key);
                         let p = Path::new(key);
                         if p.exists() {
-                            drop(app.io_manager.file_index.generic_instrument.delete_file(p));
+                            drop(io_manager.file_index.generic_instrument.delete_file(p));
                         }
                     }
                     self.selected_generic_instruments.clear();
@@ -1190,9 +1281,8 @@ impl DataLibraryWindow {
     // Edit & New Starters
     // -----------------------------------------------------------------------
 
-    fn start_edit_spectrum(&mut self, app: &LuRaCsApp, path: &Path) {
-        let xml = app
-            .io_manager
+    fn start_edit_spectrum(&mut self, io_manager: &IoManager, path: &Path) {
+        let xml = io_manager
             .file_index
             .spectrum
             .get(path)
@@ -1222,7 +1312,7 @@ impl DataLibraryWindow {
         });
     }
 
-    fn start_edit_spectrogram(&mut self, app: &LuRaCsApp, path: &Path) {
+    fn start_edit_spectrogram(&mut self, run_manager: &RunManager, path: &Path) {
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -1230,8 +1320,7 @@ impl DataLibraryWindow {
             .to_string();
 
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if app
-            .run_manager
+        if run_manager
             .spectrogram_manager()
             .spectrogram_registry
             .contains(name.as_ref())
@@ -1249,7 +1338,7 @@ impl DataLibraryWindow {
         });
     }
 
-    fn start_edit_roi(&mut self, _app: &LuRaCsApp, path: &Path) {
+    fn start_edit_roi(&mut self, path: &Path) {
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -1275,10 +1364,9 @@ impl DataLibraryWindow {
         });
     }
 
-    fn start_edit_instrument(&mut self, app: &LuRaCsApp, is_unique: bool, key: &str) {
+    fn start_edit_instrument(&mut self, io_manager: &IoManager, is_unique: bool, key: &str) {
         if is_unique {
-            if let Some(inst) = app
-                .io_manager
+            if let Some(inst) = io_manager
                 .unique_instrument_library
                 .get(key)
                 .and_then(|i| i.as_unique())
@@ -1294,8 +1382,7 @@ impl DataLibraryWindow {
                     selected_generic_template: None,
                 });
             }
-        } else if let Some(inst) = app
-            .io_manager
+        } else if let Some(inst) = io_manager
             .generic_instrument_library
             .get(key)
             .and_then(|i| i.as_generic())
@@ -1317,15 +1404,25 @@ impl DataLibraryWindow {
     // Modals Rendering
     // -----------------------------------------------------------------------
 
-    fn render_modals(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
-        self.render_confirm_delete_modal(app, ctx);
-        self.render_edit_spectrum_modal(app, ctx);
-        self.render_edit_spectrogram_modal(app, ctx);
-        self.render_edit_roi_modal(app, ctx);
-        self.render_edit_instrument_modal(app, ctx);
+    fn render_modals(
+        &mut self,
+        ctx: &egui::Context,
+        io_manager: &mut IoManager,
+        run_manager: &RunManager,
+    ) {
+        self.render_confirm_delete_modal(ctx, io_manager, run_manager);
+        self.render_edit_spectrum_modal(ctx, io_manager);
+        self.render_edit_spectrogram_modal(ctx, io_manager);
+        self.render_edit_roi_modal(ctx, io_manager);
+        self.render_edit_instrument_modal(ctx, io_manager);
     }
 
-    fn render_confirm_delete_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+    fn render_confirm_delete_modal(
+        &mut self,
+        ctx: &egui::Context,
+        io_manager: &mut IoManager,
+        run_manager: &RunManager,
+    ) {
         let Some(pending) = self.pending_delete.clone() else {
             return;
         };
@@ -1354,13 +1451,13 @@ impl DataLibraryWindow {
 
         if let Some(confirm) = choice {
             if confirm {
-                self.perform_delete(app, pending);
+                self.perform_delete(io_manager, run_manager, pending);
             }
             self.pending_delete = None;
         }
     }
 
-    fn render_edit_spectrum_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+    fn render_edit_spectrum_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_spectrum.clone() else {
             return;
         };
@@ -1391,9 +1488,9 @@ impl DataLibraryWindow {
                         {
                             spec.name.clone_from(&state.name);
                             spec.remark.clone_from(&state.remark);
-                            drop(app.io_manager.file_index.spectrum.delete_file(&state.path));
+                            drop(io_manager.file_index.spectrum.delete_file(&state.path));
                             drop(
-                                app.io_manager
+                                io_manager
                                     .file_index
                                     .spectrum
                                     .save_file(SaveInput::Spectrum(&spec)),
@@ -1412,7 +1509,7 @@ impl DataLibraryWindow {
         self.edit_spectrum = if close_dialog { None } else { Some(state) };
     }
 
-    fn render_edit_spectrogram_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+    fn render_edit_spectrogram_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_spectrogram.clone() else {
             return;
         };
@@ -1436,8 +1533,7 @@ impl DataLibraryWindow {
                         let new_name = state.name.trim();
                         if !new_name.is_empty() {
                             let new_path = state.path.with_file_name(format!("{new_name}.db"));
-                            if let Err(e) = app
-                                .io_manager
+                            if let Err(e) = io_manager
                                 .file_index
                                 .spectrogram
                                 .rename_file(&state.path, &new_path)
@@ -1460,7 +1556,7 @@ impl DataLibraryWindow {
         self.edit_spectrogram = if close_dialog { None } else { Some(state) };
     }
 
-    fn render_edit_roi_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+    fn render_edit_roi_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_roi.clone() else {
             return;
         };
@@ -1486,8 +1582,8 @@ impl DataLibraryWindow {
                             && let Ok(parser) = XmlParser::open(&state.path, false)
                         {
                             let rois = parser.get_rois().to_vec();
-                            drop(app.io_manager.file_index.roi.delete_file(&state.path));
-                            drop(app.io_manager.file_index.roi.save_file(SaveInput::Rois {
+                            drop(io_manager.file_index.roi.delete_file(&state.path));
+                            drop(io_manager.file_index.roi.save_file(SaveInput::Rois {
                                 rois: &rois,
                                 name: new_name,
                             }));
@@ -1505,7 +1601,7 @@ impl DataLibraryWindow {
         self.edit_roi = if close_dialog { None } else { Some(state) };
     }
 
-    fn render_edit_instrument_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+    fn render_edit_instrument_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_instrument.clone() else {
             return;
         };
@@ -1544,9 +1640,7 @@ impl DataLibraryWindow {
                                     {
                                         state.selected_generic_template = None;
                                     }
-                                    for (key, inst) in
-                                        app.io_manager.generic_instrument_library.iter()
-                                    {
+                                    for (key, inst) in io_manager.generic_instrument_library.iter() {
                                         let selected = state.selected_generic_template.as_deref()
                                             == Some(key);
                                         if ui
@@ -1584,7 +1678,7 @@ impl DataLibraryWindow {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("Save").clicked() {
-                        self.save_edited_instrument(app, &state);
+                        self.save_edited_instrument(io_manager, &state);
                         close_dialog = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -1596,7 +1690,7 @@ impl DataLibraryWindow {
         self.edit_instrument = if close_dialog { None } else { Some(state) };
     }
 
-    fn save_edited_instrument(&mut self, app: &mut LuRaCsApp, state: &EditInstrumentState) {
+    fn save_edited_instrument(&mut self, io_manager: &mut IoManager, state: &EditInstrumentState) {
         if state.is_unique {
             if state.name.trim().is_empty() {
                 return;
@@ -1604,7 +1698,7 @@ impl DataLibraryWindow {
             let base_generic = state
                 .selected_generic_template
                 .as_ref()
-                .and_then(|k| app.io_manager.generic_instrument_library.get(k))
+                .and_then(|k| io_manager.generic_instrument_library.get(k))
                 .and_then(|i| i.as_generic().cloned())
                 .unwrap_or_default();
 
@@ -1615,25 +1709,25 @@ impl DataLibraryWindow {
 
             if let Some(old_key) = &state.key {
                 drop(
-                    app.io_manager
+                    io_manager
                         .unique_instrument_library
                         .rename_instrument(old_key, Instrument::Unique(u.clone())),
                 );
                 drop(
-                    app.io_manager
+                    io_manager
                         .file_index
                         .unique_instrument
                         .delete_file(Path::new(old_key)),
                 );
             } else {
                 drop(
-                    app.io_manager
+                    io_manager
                         .unique_instrument_library
                         .add_instrument(Instrument::Unique(u.clone())),
                 );
             }
             drop(
-                app.io_manager
+                io_manager
                     .file_index
                     .unique_instrument
                     .save_file(SaveInput::UniqueInstrument(&u)),
@@ -1648,8 +1742,7 @@ impl DataLibraryWindow {
                 ..Default::default()
             };
             if let Some(old_key) = &state.key {
-                if let Some(orig) = app
-                    .io_manager
+                if let Some(orig) = io_manager
                     .generic_instrument_library
                     .get(old_key)
                     .and_then(|i| i.as_generic())
@@ -1660,25 +1753,25 @@ impl DataLibraryWindow {
                     g.remark.clone_from(&state.remark);
                 }
                 drop(
-                    app.io_manager
+                    io_manager
                         .generic_instrument_library
                         .rename_instrument(old_key, Instrument::Generic(g.clone())),
                 );
                 drop(
-                    app.io_manager
+                    io_manager
                         .file_index
                         .generic_instrument
                         .delete_file(Path::new(old_key)),
                 );
             } else {
                 drop(
-                    app.io_manager
+                    io_manager
                         .generic_instrument_library
                         .add_instrument(Instrument::Generic(g.clone())),
                 );
             }
             drop(
-                app.io_manager
+                io_manager
                     .file_index
                     .generic_instrument
                     .save_file(SaveInput::GenericInstrument(&g)),
@@ -1705,244 +1798,214 @@ fn format_duration(seconds: f64) -> String {
     }
 }
 
-fn export_same(
-    app: &mut LuRaCsApp,
-    ctx: &egui::Context,
+impl DataLibraryWindow {
+    fn spawn_export_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        selected: &[PathBuf],
+        ext: &str,
+        filter_label: &str,
+        use_file_name: bool,
+        pending: PendingExport,
+    ) {
+        if selected.is_empty() {
+            return;
+        }
+        self.pending_export = Some(pending);
+        if selected.len() == 1 {
+            let src = &selected[0];
+            let default_name = if use_file_name {
+                src.file_name().unwrap_or_default()
+            } else {
+                src.file_stem().unwrap_or_default()
+            }
+            .to_string_lossy()
+            .to_string();
+            let dlg = rfd::FileDialog::new()
+                .set_file_name(&default_name)
+                .add_filter(filter_label, &[ext]);
+            self.export_slot.spawn(ctx, move || dlg.save_file());
+        } else {
+            let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
+            self.export_slot.spawn(ctx, move || dlg.pick_folder());
+        }
+    }
+
+    fn start_export_same(
+        &mut self,
+        ctx: &egui::Context,
+        selected: &[PathBuf],
+        ext: &str,
+        filter_label: &str,
+    ) {
+        self.spawn_export_dialog(
+            ctx,
+            selected,
+            ext,
+            filter_label,
+            true,
+            PendingExport::Copy {
+                selected: selected.to_vec(),
+                ext: ext.to_string(),
+            },
+        );
+    }
+
+    fn start_export_csv_spectrum(&mut self, ctx: &egui::Context, selected: &[PathBuf]) {
+        self.spawn_export_dialog(
+            ctx,
+            selected,
+            "csv",
+            "CSV (*.csv)",
+            false,
+            PendingExport::CsvSpectrum {
+                selected: selected.to_vec(),
+            },
+        );
+    }
+
+    fn start_export_xlsx_spectrum(&mut self, ctx: &egui::Context, selected: &[PathBuf]) {
+        self.spawn_export_dialog(
+            ctx,
+            selected,
+            "xlsx",
+            "Excel Workbook (*.xlsx)",
+            false,
+            PendingExport::XlsxSpectrum {
+                selected: selected.to_vec(),
+            },
+        );
+    }
+
+    fn start_export_xlsx_spectrogram(&mut self, ctx: &egui::Context, selected: &[PathBuf]) {
+        self.spawn_export_dialog(
+            ctx,
+            selected,
+            "xlsx",
+            "Excel Workbook (*.xlsx)",
+            false,
+            PendingExport::XlsxSpectrogram {
+                selected: selected.to_vec(),
+                export_spectrum_data: self.export_spectrum_data,
+            },
+        );
+    }
+
+    fn poll_export(&mut self) {
+        let Some(Some(dest)) = self.export_slot.take_ready() else {
+            return;
+        };
+        let Some(pending) = self.pending_export.take() else {
+            return;
+        };
+
+        self.status_message = Some(match pending {
+            PendingExport::Copy { selected, ext } => run_copy_export(&selected, &ext, &dest),
+            PendingExport::CsvSpectrum { selected } => {
+                run_spectrum_export(&selected, "csv", &dest, |s, p| csv_export::spectrum(s, p))
+            }
+            PendingExport::XlsxSpectrum { selected } => {
+                run_spectrum_export(&selected, "xlsx", &dest, |s, p| xlsx_export::spectrum(s, p))
+            }
+            PendingExport::XlsxSpectrogram {
+                selected,
+                export_spectrum_data,
+            } => run_spectrogram_xlsx_export(&selected, export_spectrum_data, &dest),
+        });
+    }
+}
+
+fn run_copy_export(selected: &[PathBuf], ext: &str, dest: &Path) -> (String, bool) {
+    if selected.len() == 1 {
+        let dest = dest.with_extension(ext);
+        match std::fs::copy(&selected[0], &dest) {
+            Ok(_) => (format!("Exported to {}", dest.display()), false),
+            Err(e) => (format!("Export failed: {e}"), true),
+        }
+    } else {
+        let mut count = 0;
+        for src in selected {
+            if let Some(fname) = src.file_name()
+                && std::fs::copy(src, dest.join(fname)).is_ok()
+            {
+                count += 1;
+            }
+        }
+        (format!("Exported {count} items to {}", dest.display()), false)
+    }
+}
+
+fn run_spectrum_export<E: std::fmt::Display>(
     selected: &[PathBuf],
     ext: &str,
-    filter_label: &str,
-) {
-    if selected.is_empty() {
-        return;
-    }
+    dest: &Path,
+    exporter: impl Fn(&crate::containers::Spectrum, &Path) -> Result<(), E>,
+) -> (String, bool) {
     if selected.len() == 1 {
-        let src = selected[0].clone();
-        let default_name = src
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let ext = ext.to_string();
-        let dlg = rfd::FileDialog::new()
-            .set_file_name(&default_name)
-            .add_filter(filter_label, &[&ext]);
-        app.file_dialogs.save_file(ctx, dlg, move |app, dest| {
-            let Some(dest) = dest else { return };
-            let dest = dest.with_extension(&ext);
-            if let Err(e) = std::fs::copy(&src, &dest) {
-                app.data_library.status_message = Some((format!("Export failed: {e}"), true));
-            } else {
-                app.data_library.status_message =
-                    Some((format!("Exported to {}", dest.display()), false));
-            }
-        });
+        let dest = dest.with_extension(ext);
+        match XmlParser::open(&selected[0], false) {
+            Ok(parser) => parser.get_spectrum().map_or_else(
+                || ("File contains no foreground spectrum".into(), true),
+                |spec| match exporter(&spec, &dest) {
+                    Ok(()) => (format!("Exported to {}", dest.display()), false),
+                    Err(e) => (format!("Export failed: {e}"), true),
+                },
+            ),
+            Err(e) => (format!("Failed to read XML: {e}"), true),
+        }
     } else {
-        let selected = selected.to_vec();
-        let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
-        app.file_dialogs.pick_folder(ctx, dlg, move |app, folder| {
-            let Some(folder) = folder else { return };
-            let mut count = 0;
-            for src in &selected {
-                if let Some(fname) = src.file_name() {
-                    let dest = folder.join(fname);
-                    if std::fs::copy(src, dest).is_ok() {
-                        count += 1;
-                    }
+        let mut count = 0;
+        for src in selected {
+            if let Ok(parser) = XmlParser::open(src, false)
+                && let Some(spec) = parser.get_spectrum()
+            {
+                let stem = src.file_stem().unwrap_or_default();
+                let out = dest.join(stem).with_extension(ext);
+                if exporter(&spec, &out).is_ok() {
+                    count += 1;
                 }
             }
-            app.data_library.status_message = Some((
-                format!("Exported {count} items to {}", folder.display()),
-                false,
-            ));
-        });
+        }
+        (
+            format!(
+                "Exported {count} {} files to {}",
+                ext.to_ascii_uppercase(),
+                dest.display()
+            ),
+            false,
+        )
     }
 }
 
-fn export_csv_spectrum(app: &mut LuRaCsApp, ctx: &egui::Context, selected: &[PathBuf]) {
-    if selected.is_empty() {
-        return;
-    }
-    if selected.len() == 1 {
-        let src = selected[0].clone();
-        let default_name = src
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let dlg = rfd::FileDialog::new()
-            .set_file_name(&default_name)
-            .add_filter("CSV (*.csv)", &["csv"]);
-        app.file_dialogs.save_file(ctx, dlg, move |app, dest| {
-            let Some(dest) = dest else { return };
-            let dest = dest.with_extension("csv");
-            match XmlParser::open(&src, false) {
-                Ok(parser) => {
-                    if let Some(spec) = parser.get_spectrum() {
-                        if let Err(e) = csv_export::spectrum(&spec, &dest) {
-                            app.data_library.status_message =
-                                Some((format!("Export failed: {e}"), true));
-                        } else {
-                            app.data_library.status_message =
-                                Some((format!("Exported to {}", dest.display()), false));
-                        }
-                    } else {
-                        app.data_library.status_message =
-                            Some(("File contains no foreground spectrum".into(), true));
-                    }
-                }
-                Err(e) => {
-                    app.data_library.status_message =
-                        Some((format!("Failed to read XML: {e}"), true));
-                }
-            }
-        });
-    } else {
-        let selected = selected.to_vec();
-        let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
-        app.file_dialogs.pick_folder(ctx, dlg, move |app, folder| {
-            let Some(folder) = folder else { return };
-            let mut count = 0;
-            for src in &selected {
-                if let Ok(parser) = XmlParser::open(src, false)
-                    && let Some(spec) = parser.get_spectrum()
-                {
-                    let stem = src.file_stem().unwrap_or_default();
-                    let dest = folder.join(stem).with_extension("csv");
-                    if csv_export::spectrum(&spec, dest).is_ok() {
-                        count += 1;
-                    }
-                }
-            }
-            app.data_library.status_message = Some((
-                format!("Exported {count} CSV files to {}", folder.display()),
-                false,
-            ));
-        });
-    }
-}
-
-fn export_xlsx_spectrum(app: &mut LuRaCsApp, ctx: &egui::Context, selected: &[PathBuf]) {
-    if selected.is_empty() {
-        return;
-    }
-    if selected.len() == 1 {
-        let src = selected[0].clone();
-        let default_name = src
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let dlg = rfd::FileDialog::new()
-            .set_file_name(&default_name)
-            .add_filter("Excel Workbook (*.xlsx)", &["xlsx"]);
-        app.file_dialogs.save_file(ctx, dlg, move |app, dest| {
-            let Some(dest) = dest else { return };
-            let dest = dest.with_extension("xlsx");
-            match XmlParser::open(&src, false) {
-                Ok(parser) => {
-                    if let Some(spec) = parser.get_spectrum() {
-                        if let Err(e) = xlsx_export::spectrum(&spec, &dest) {
-                            app.data_library.status_message =
-                                Some((format!("Export failed: {e}"), true));
-                        } else {
-                            app.data_library.status_message =
-                                Some((format!("Exported to {}", dest.display()), false));
-                        }
-                    } else {
-                        app.data_library.status_message =
-                            Some(("File contains no foreground spectrum".into(), true));
-                    }
-                }
-                Err(e) => {
-                    app.data_library.status_message =
-                        Some((format!("Failed to read XML: {e}"), true));
-                }
-            }
-        });
-    } else {
-        let selected = selected.to_vec();
-        let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
-        app.file_dialogs.pick_folder(ctx, dlg, move |app, folder| {
-            let Some(folder) = folder else { return };
-            let mut count = 0;
-            for src in &selected {
-                if let Ok(parser) = XmlParser::open(src, false)
-                    && let Some(spec) = parser.get_spectrum()
-                {
-                    let stem = src.file_stem().unwrap_or_default();
-                    let dest = folder.join(stem).with_extension("xlsx");
-                    if xlsx_export::spectrum(&spec, dest).is_ok() {
-                        count += 1;
-                    }
-                }
-            }
-            app.data_library.status_message = Some((
-                format!("Exported {count} XLSX files to {}", folder.display()),
-                false,
-            ));
-        });
-    }
-}
-
-fn export_xlsx_spectrogram(
-    app: &mut LuRaCsApp,
-    ctx: &egui::Context,
+fn run_spectrogram_xlsx_export(
     selected: &[PathBuf],
     export_spectrum_data: bool,
-) {
-    if selected.is_empty() {
-        return;
-    }
+    dest: &Path,
+) -> (String, bool) {
     if selected.len() == 1 {
-        let src = selected[0].clone();
-        let default_name = src
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let dlg = rfd::FileDialog::new()
-            .set_file_name(&default_name)
-            .add_filter("Excel Workbook (*.xlsx)", &["xlsx"]);
-        app.file_dialogs.save_file(ctx, dlg, move |app, dest| {
-            let Some(dest) = dest else { return };
-            let dest = dest.with_extension("xlsx");
-            match DbParser::open(&src) {
-                Ok(parser) => {
-                    if let Err(e) = DbWriter::export_full_xlsx(&parser, &dest, export_spectrum_data)
-                    {
-                        app.data_library.status_message =
-                            Some((format!("Export failed: {e}"), true));
-                    } else {
-                        app.data_library.status_message =
-                            Some((format!("Exported to {}", dest.display()), false));
-                    }
-                }
-                Err(e) => {
-                    app.data_library.status_message =
-                        Some((format!("Failed to read DB: {e}"), true));
-                }
-            }
-        });
+        let dest = dest.with_extension("xlsx");
+        match DbParser::open(&selected[0]) {
+            Ok(parser) => match DbWriter::export_full_xlsx(&parser, &dest, export_spectrum_data) {
+                Ok(()) => (format!("Exported to {}", dest.display()), false),
+                Err(e) => (format!("Export failed: {e}"), true),
+            },
+            Err(e) => (format!("Failed to read DB: {e}"), true),
+        }
     } else {
-        let selected = selected.to_vec();
-        let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
-        app.file_dialogs.pick_folder(ctx, dlg, move |app, folder| {
-            let Some(folder) = folder else { return };
-            let mut count = 0;
-            for src in &selected {
-                if let Ok(parser) = DbParser::open(src) {
-                    let stem = src.file_stem().unwrap_or_default();
-                    let dest = folder.join(stem).with_extension("xlsx");
-                    if DbWriter::export_full_xlsx(&parser, dest, export_spectrum_data).is_ok() {
-                        count += 1;
-                    }
+        let mut count = 0;
+        for src in selected {
+            if let Ok(parser) = DbParser::open(src) {
+                let stem = src.file_stem().unwrap_or_default();
+                let out = dest.join(stem).with_extension("xlsx");
+                if DbWriter::export_full_xlsx(&parser, out, export_spectrum_data).is_ok() {
+                    count += 1;
                 }
             }
-            app.data_library.status_message = Some((
-                format!("Exported {count} XLSX files to {}", folder.display()),
-                false,
-            ));
-        });
+        }
+        (
+            format!("Exported {count} XLSX files to {}", dest.display()),
+            false,
+        )
     }
 }
 
@@ -1953,6 +2016,7 @@ fn export_xlsx_spectrogram(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::LuRaCsApp;
 
     #[test]
     fn test_data_library_initial_state() {
@@ -2075,7 +2139,7 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let q = st.win.render_tabs_table(&st.io, ui);
+                    let q = st.win.render_tabs_table(ui, &st.io);
                     if q.is_some() {
                         st.quick = q;
                     }
@@ -2174,7 +2238,13 @@ mod tests {
         let mut win = DataLibraryWindow::new();
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
-        win.load_spectrums(&mut app, std::slice::from_ref(&spec_path));
+        let mut outcome = DataLibraryOutcome::default();
+        win.load_spectrums(
+            &app.io_manager,
+            &mut app.spectrum_manager,
+            std::slice::from_ref(&spec_path),
+            &mut outcome,
+        );
         assert!(!app.spectrum_manager.spectrum_registry.is_empty());
 
         // Test render_bottom_bar across tabs + modal rendering via Harness
@@ -2187,8 +2257,17 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut AppState| {
-                    st.win.render_bottom_bar(&mut st.app, ui);
-                    st.win.render_modals(&mut st.app, ui.ctx());
+                    let mut outcome = DataLibraryOutcome::default();
+                    st.win.render_bottom_bar(
+                        ui,
+                        &st.app.io_manager,
+                        &mut st.app.spectrum_manager,
+                        &mut st.app.run_manager,
+                        &st.app.settings,
+                        &mut outcome,
+                    );
+                    st.win
+                        .render_modals(ui.ctx(), &mut st.app.io_manager, &st.app.run_manager);
                 },
                 AppState { win, app },
             );
