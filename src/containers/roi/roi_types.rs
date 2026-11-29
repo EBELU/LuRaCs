@@ -1,17 +1,44 @@
+use std::str::FromStr;
+
 use crate::containers::{Fit, nuclide::Emission};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FitType {
     None,
     Gaussian,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::EnumString)]
+impl FromStr for FitType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Gaussian" => Ok(Self::Gaussian),
+            _ => Err(format!("unknown FitType: {s}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BkgType {
     None,
     Linear,
     Quadratic,
+}
+
+impl FromStr for BkgType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Linear" => Ok(Self::Linear),
+            "Quadratic" => Ok(Self::Quadratic),
+            _ => Err(format!("unknown BkgType: {s}")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,7 +181,6 @@ impl Roi {
 mod tests {
     use super::*;
     use ndarray::Array1;
-    use std::str::FromStr;
 
     #[test]
     fn test_count_field_from_str_and_get_count_data() {

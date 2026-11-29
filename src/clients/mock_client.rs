@@ -9,11 +9,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ndarray::Array1;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
-use rand::RngExt;
-use rand_distr::weighted::WeightedIndex;
-use rand_distr::{Distribution, Normal};
 
 use super::device_wrapper_base::{
     ConnectionType, DeviceAddress, SupportedSetting, WrappedRealTimePackage,
@@ -59,30 +54,62 @@ fn now_secs() -> f64 {
         .unwrap_or(0.0)
 }
 
+struct SimpleRng(u64);
+
+impl SimpleRng {
+    const fn new(seed: u64) -> Self {
+        Self(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
+    }
+
+    const fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        // Uniform in (0, 1]
+        ((self.next_u64() >> 11) + 1) as f64 / ((1u64 << 53) as f64)
+    }
+
+    const fn range_usize(&mut self, lo: usize, hi_inclusive: usize) -> usize {
+        let span = (hi_inclusive - lo + 1) as u64;
+        lo + (self.next_u64() % span) as usize
+    }
+
+    fn normal(&mut self, mean: f64, std_dev: f64) -> f64 {
+        let u1 = self.next_f64();
+        let u2 = self.next_f64();
+        let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        std_dev.mul_add(z, mean)
+    }
+}
+
 /// Generate one 20–30 sample sparse spectrum over 1024 channels.
 ///
 /// Each sample lands in one of 8 channels under a Cs-137 template bin,
 /// chosen with probability proportional to that bin's template value.
 /// Accumulated per call, so the total spectrum gradually fills in.
-fn sample_sparse_spectrum(rng: &mut StdRng) -> Array1<f64> {
+fn sample_sparse_spectrum(rng: &mut SimpleRng) -> Array1<f64> {
     let template = cs137_template();
-
-    // Normalise the 128-bin probability distribution.
-    let mut total = 0.0_f64;
-    for &v in template.iter() {
-        total += v;
-    }
-    let probs: Vec<f64> = template.iter().map(|&v| v / total).collect();
-    let dist = WeightedIndex::new(&probs)
-        .expect("CS-137 template weights are all positive (raw counts + 1)");
-
-    // Random sample count 20..=30 (Python: np.random.randint(20, 31)).
-    let n: usize = rng.random_range(20..=30);
+    let total: f64 = template.iter().sum();
+    let n = rng.range_usize(20, 30);
 
     let mut spectrum = Array1::<f64>::zeros(1024);
     for _ in 0..n {
-        let bin = dist.sample(rng);
-        let offset: usize = rng.random_range(0..8);
+        let mut target = rng.next_f64() * total;
+        let mut bin = 127usize;
+        for (i, &w) in template.iter().enumerate() {
+            target -= w;
+            if target <= 0.0 {
+                bin = i;
+                break;
+            }
+        }
+        let offset = rng.range_usize(0, 7);
         spectrum[bin * 8 + offset] += 1.0;
     }
     spectrum
@@ -103,7 +130,7 @@ struct MockState {
     /// Used for `uptime` (Python's `MockClient.start_ts`).
     start_ts: Instant,
     /// RNG, seeded once so the mock is deterministic-ish across a session.
-    rng: StdRng,
+    rng: SimpleRng,
 }
 
 impl MockState {
@@ -113,7 +140,7 @@ impl MockState {
             stopped: false,
             spect_buf: Array1::zeros(1024),
             start_ts: Instant::now(),
-            rng: StdRng::from_seed([0; 32]),
+            rng: SimpleRng::new(0x1234_5678_9ABC_DEF0),
         }
     }
 }
@@ -148,13 +175,8 @@ impl MockDevice {
 
     fn snapshot_realtime(&self) -> WrappedRealTimePackage {
         let mut state = self.mock.lock().unwrap();
-        let cps: f64 = Normal::new(25.0, 5.0)
-            .expect("std_dev > 0")
-            .sample(&mut state.rng);
-        let dr = cps / 250.0
-            + Normal::new(0.0, 0.01)
-                .expect("std_dev > 0")
-                .sample(&mut state.rng);
+        let cps = state.rng.normal(25.0, 5.0);
+        let dr = cps / 250.0 + state.rng.normal(0.0, 0.01);
         drop(state);
         WrappedRealTimePackage {
             cps,

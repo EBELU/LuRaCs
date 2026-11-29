@@ -115,14 +115,47 @@ pub struct EquationModelDto {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
-/// Parse ISO 8601 duration strings produced by Detective X (e.g. `"PT12.34s"`, `"PT1M30.5S"`)
-/// using `jiff::SignedDuration`.
+/// Parse ISO 8601 duration strings produced by Detective X (e.g. `"PT12.34s"`, `"PT1M30.5S"`).
 pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
-    let dur: jiff::SignedDuration = raw
-        .trim()
-        .parse()
-        .map_err(|e| DeviceError::Protocol(format!("invalid ISO duration {raw:?}: {e}")))?;
-    Ok(dur.as_secs_f64())
+    let s = raw.trim();
+    let (sign, rest) = match s.as_bytes().first() {
+        Some(b'-') => (-1.0, &s[1..]),
+        Some(b'+') => (1.0, &s[1..]),
+        _ => (1.0, s),
+    };
+    let rest = rest
+        .strip_prefix('P')
+        .or_else(|| rest.strip_prefix('p'))
+        .and_then(|r| r.strip_prefix('T').or_else(|| r.strip_prefix('t')))
+        .ok_or_else(|| DeviceError::Protocol(format!("invalid ISO duration {raw:?}")))?;
+    if rest.is_empty() {
+        return Err(DeviceError::Protocol(format!("invalid ISO duration {raw:?}")));
+    }
+
+    let mut total_secs = 0.0_f64;
+    let mut num_start = 0usize;
+    for (idx, ch) in rest.char_indices() {
+        let factor = match ch {
+            'H' | 'h' => 3600.0,
+            'M' | 'm' => 60.0,
+            'S' | 's' => 1.0,
+            '0'..='9' | '.' => continue,
+            _ => {
+                return Err(DeviceError::Protocol(format!(
+                    "invalid ISO duration {raw:?}"
+                )));
+            }
+        };
+        let val: f64 = rest[num_start..idx]
+            .parse()
+            .map_err(|_| DeviceError::Protocol(format!("invalid ISO duration {raw:?}")))?;
+        total_secs = val.mul_add(factor, total_secs);
+        num_start = idx + ch.len_utf8();
+    }
+    if num_start != rest.len() {
+        return Err(DeviceError::Protocol(format!("invalid ISO duration {raw:?}")));
+    }
+    Ok(sign * total_secs)
 }
 
 /// Extract `(cps, dose_rate_uSv_h)` from a `DoseCountRateResponse`.

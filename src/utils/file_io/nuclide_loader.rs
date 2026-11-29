@@ -38,10 +38,7 @@ use crate::containers::{bq_per_g, kev, percent, seconds};
 #[derive(Debug, Error)]
 pub enum NuclideLoadError {
     #[error("invalid glob pattern: {0}")]
-    Glob(#[from] glob::PatternError),
-
-    #[error("glob iteration error: {0}")]
-    GlobIter(#[from] glob::GlobError),
+    Glob(String),
 
     #[error("I/O error reading {path}: {source}")]
     Io {
@@ -99,13 +96,75 @@ fn lookup_element(symbol_or_name: &str) -> Option<Element> {
 // Loading
 // ---------------------------------------------------------------------------
 
-/// Load every JSON file matching `pattern` as a `Nuclide`. The pattern uses
-/// standard glob syntax (`"data/*.json"`, `"data/*.json.gz"` if you add a
-/// decompression step, etc.).
+/// Match files in a directory using a simple wildcard pattern (`*` and `?` in the filename).
+pub fn match_glob_paths(pattern: &str) -> Result<Vec<PathBuf>, String> {
+    if pattern.contains('[') && !pattern.contains(']') {
+        return Err(format!("unclosed character class in pattern {pattern:?}"));
+    }
+    let path = Path::new(pattern);
+    let Some(file_pat) = path.file_name().and_then(|s| s.to_str()) else {
+        return Ok(Vec::new());
+    };
+    if !file_pat.contains('*') && !file_pat.contains('?') {
+        return Ok(if path.exists() {
+            vec![path.to_path_buf()]
+        } else {
+            Vec::new()
+        });
+    }
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(Vec::new());
+    };
+    let mut matched: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| wildcard_match(file_pat, name))
+        })
+        .collect();
+    matched.sort();
+    Ok(matched)
+}
+
+fn wildcard_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Load every JSON file matching `pattern` as a `Nuclide`.
 pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<Nuclide>> {
-    let mut out = Vec::new();
-    for path in glob::glob(pattern)? {
-        out.push(nuclide_from_file(&path?)?);
+    let paths = match_glob_paths(pattern).map_err(NuclideLoadError::Glob)?;
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        out.push(nuclide_from_file(&path)?);
     }
     Ok(out)
 }

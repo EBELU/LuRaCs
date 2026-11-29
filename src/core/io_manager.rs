@@ -54,7 +54,7 @@ pub enum IoManagerError {
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("glob: {0}")]
-    Glob(#[from] glob::PatternError),
+    Glob(String),
     #[error("XML parse: {0}")]
     Xml(#[from] XmlParseError),
     #[error("DB parse: {0}")]
@@ -212,13 +212,12 @@ impl Indexer {
     /// Scan the glob and load any new files. Emits `ItemAdded` per new file
     /// and `IndexUpdated` once at the end if anything changed.
     pub fn run_index(&mut self) {
-        let pattern = match glob::glob(&self.path_pattern) {
-            Ok(p) => p,
-            Err(_) => return,
+        let Ok(paths) = crate::utils::match_glob_paths(&self.path_pattern) else {
+            return;
         };
 
         let mut changed = false;
-        for entry in pattern.flatten() {
+        for entry in paths {
             if self.registry.contains_key(&entry) {
                 continue;
             }

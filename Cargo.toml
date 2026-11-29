@@ -11,12 +11,10 @@ base64 = "0.23.1"
 chrono = { version = "=0.4.39", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 csv = "1.4.0"
-ctrlc = "3.5.3"
 directories = "6.0.0"
 eframe = { version = "0.37.0", features = ["persistence", "serde"] }
 egui_commonmark = "0.26"
 flate2 = "1.1.11"
-glob = "0.3.4"
 mendeleev = { version = "0.8.4", features = ["serde"] }
 nalgebra = { version = "0.35.0", features = ["serde", "serde-serialize"] }
 nucleide-nuclei = "0.20.0"
@@ -26,20 +24,17 @@ rfd = "0.18.0"
 roxmltree = "0.21.2"
 nusb = "0.2.9"
 btleplug = "0.13.5"
-futures-util = "0.3.34"
-jiff = "1.0.3"
+futures-util = { version = "0.3.34", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 walkers = { version = "0.66.0", default-features = false, features = ["mvt", "pmtiles"] }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
-rust_xlsxwriter = { version = "0.104.0", features = ["serde"] }
+rusqlite = "0.43.0"
+rust_xlsxwriter = "0.104.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-serialport = { version = "4.10.1", features = ["serde"] }
-strum = { version = "0.28.0", features = ["derive", "strum_macros"] }
+serialport = "4.10.1"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["full"] }
-tokio-util = "0.7.20"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
@@ -48,8 +43,6 @@ zip = { version = "9.9.0", default-features = false, features = [
     "deflate",
     "rayon",
 ] }
-rand = "0.10.4"
-rand_distr = "0.6.0"
 rayon = "1.12.0"
 toml = "1.2.3"
 ndarray-npy = "0.11.0"

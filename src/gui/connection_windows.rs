@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use tokio::runtime::Handle;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::watch;
 
 // ---------------------------------------------------------------------------
 // Connection actions emitted to the App
@@ -232,7 +232,7 @@ pub struct BluetoothWindow {
     scan_duration: Duration,
     scanning: bool,
     scan_started_at: Option<Instant>,
-    cancel_token: Option<CancellationToken>,
+    cancel_tx: Option<watch::Sender<bool>>,
     rx: Option<mpsc::Receiver<BleScanMessage>>,
     devices: Vec<BleScannedDevice>,
     selected_idx: Option<usize>,
@@ -255,7 +255,7 @@ impl BluetoothWindow {
             scan_duration: Duration::from_secs(5),
             scanning: false,
             scan_started_at: None,
-            cancel_token: None,
+            cancel_tx: None,
             rx: None,
             devices: Vec::new(),
             selected_idx: None,
@@ -276,8 +276,8 @@ impl BluetoothWindow {
         self.scanning = true;
         self.scan_started_at = Some(Instant::now());
 
-        let token = CancellationToken::new();
-        self.cancel_token = Some(token.clone());
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.cancel_tx = Some(cancel_tx);
 
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
@@ -286,14 +286,14 @@ impl BluetoothWindow {
         let ctx_clone = ctx.clone();
 
         handle.spawn(async move {
-            let result = scan_ble_devices(duration, token).await;
+            let result = scan_ble_devices(duration, cancel_rx).await;
             drop(tx.send(BleScanMessage::Finished(result)));
             ctx_clone.request_repaint();
         });
     }
     pub fn cancel_scan(&mut self) {
-        if let Some(token) = self.cancel_token.take() {
-            token.cancel();
+        if let Some(tx) = self.cancel_tx.take() {
+            let _ = tx.send(true);
         }
         self.scanning = false;
         self.scan_started_at = None;
@@ -425,7 +425,7 @@ impl BluetoothWindow {
         {
             self.scanning = false;
             self.scan_started_at = None;
-            self.cancel_token = None;
+            self.cancel_tx = None;
             self.rx = None;
             match res {
                 Ok(devs) => {
@@ -452,7 +452,7 @@ pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDev
 
 async fn scan_ble_devices(
     duration: Duration,
-    cancel: CancellationToken,
+    cancel: watch::Receiver<bool>,
 ) -> Result<Vec<BleScannedDevice>, String> {
     let peripherals = crate::core::scan_ble_peripherals(duration, cancel).await?;
     Ok(peripherals

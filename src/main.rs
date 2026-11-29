@@ -406,9 +406,11 @@ fn run_headless(
     tracing::info!("Headless mode active — Ctrl+C to exit");
 
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    ctrlc::set_handler(move || {
-        let _ = stop_tx.send(());
-    })?;
+    run_manager.runtime_handle().spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = stop_tx.send(());
+        }
+    });
 
     let mut dispatcher = crate::core::EventDispatcher::new();
 

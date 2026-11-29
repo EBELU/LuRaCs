@@ -31,8 +31,7 @@ use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter};
 use btleplug::platform::Manager as BleManager;
 use nusb::MaybeFuture;
 use thiserror::Error;
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::{mpsc, watch};
 
 use crate::clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
@@ -519,7 +518,8 @@ impl RunManager {
     pub fn find_bluetooth(&self, timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
-            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
+            let (_cancel_tx, cancel_rx) = watch::channel(false);
+            match scan_ble_peripherals(timeout, cancel_rx).await {
                 Ok(devices) => shared.emit(RunManagerEvent::BluetoothFound(devices)),
                 Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
             }
@@ -531,7 +531,8 @@ impl RunManager {
         let shared = Arc::clone(&self.shared);
         let targets = targets.to_vec();
         self.shared.handle.spawn(async move {
-            match scan_ble_peripherals(timeout, CancellationToken::new()).await {
+            let (_cancel_tx, cancel_rx) = watch::channel(false);
+            match scan_ble_peripherals(timeout, cancel_rx).await {
                 Ok(devices) => {
                     for target in targets {
                         let lower_target = target.to_ascii_lowercase();
@@ -737,7 +738,7 @@ impl RunManager {
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn scan_ble_peripherals(
     duration: Duration,
-    cancel: CancellationToken,
+    mut cancel: watch::Receiver<bool>,
 ) -> std::result::Result<Vec<BleDeviceInfo>, String> {
     let manager = BleManager::new()
         .await
@@ -758,7 +759,7 @@ pub async fn scan_ble_peripherals(
 
     tokio::select! {
         () = tokio::time::sleep(duration) => {}
-        () = cancel.cancelled() => {
+        _ = cancel.changed(), if !*cancel.borrow() => {
             drop(adapter.stop_scan().await);
             return Ok(Vec::new());
         }
