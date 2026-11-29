@@ -13,7 +13,7 @@ use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, 
 use serde_json::{Value, json};
 use walkers::sources::{Attribution, TileSource};
 use walkers::{
-    HttpTiles, Map, MapMemory, Plugin, PmTiles, Position, Projector, TileId, Tiles, lat_lon,
+    HttpTiles, Map, MapMemory, Plugin, PmTiles, Position, Projector, Style, TileId, Tiles, lat_lon,
 };
 
 use crate::app::LuRaCsApp;
@@ -420,6 +420,14 @@ impl MapTrack {
 // Load Online Map Dialog
 // ---------------------------------------------------------------------------
 
+fn offline_vector_style() -> Style {
+    let json = include_str!("../../resources/mapping_resources/style_vector.json");
+    serde_json::from_str(json).unwrap_or_else(|err| {
+        tracing::warn!("Failed to parse style_vector.json ({err}); falling back to default");
+        Style::default()
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct LoadOnlineMapDialog {
     pub open: bool,
@@ -657,7 +665,7 @@ impl ActiveTiles {
 }
 
 pub struct MapScreen {
-    map_memory: MapMemory,
+    map_state: MapMemory,
     tiles: Option<ActiveTiles>,
     loaded_map_name: String,
     hover_lat_lon: Option<(f64, f64)>,
@@ -688,12 +696,12 @@ impl Default for MapScreen {
 impl MapScreen {
     #[must_use]
     pub fn new() -> Self {
-        let mut map_memory = MapMemory::default();
-        drop(map_memory.set_zoom(13.0));
-        map_memory.center_at(lat_lon(55.591_592_4, 12.998_014_9));
+        let mut map_state = MapMemory::default();
+        drop(map_state.set_zoom(13.0));
+        map_state.center_at(lat_lon(55.591_592_4, 12.998_014_9));
 
         Self {
-            map_memory,
+            map_state,
             tiles: None,
             loaded_map_name: String::new(),
             hover_lat_lon: None,
@@ -784,7 +792,7 @@ impl MapScreen {
                 .last_move_to_current
                 .is_none_or(|t| t.elapsed().as_secs_f64() >= max_rate_s);
             if ready {
-                self.map_memory.center_at(lat_lon(lat, lon));
+                self.map_state.center_at(lat_lon(lat, lon));
                 self.last_move_to_current = Some(Instant::now());
             }
         }
@@ -799,7 +807,7 @@ impl MapScreen {
             && gps.valid
             && let (Some(lat), Some(lon)) = (gps.latitude, gps.longitude)
         {
-            self.map_memory.center_at(lat_lon(lat, lon));
+            self.map_state.center_at(lat_lon(lat, lon));
         }
     }
 
@@ -809,7 +817,7 @@ impl MapScreen {
         };
         for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()) {
             if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
-                self.map_memory.center_at(lat_lon(*lat, *lon));
+                self.map_state.center_at(lat_lon(*lat, *lon));
                 return;
             }
         }
@@ -821,7 +829,7 @@ impl MapScreen {
         };
         for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()).rev() {
             if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
-                self.map_memory.center_at(lat_lon(*lat, *lon));
+                self.map_state.center_at(lat_lon(*lat, *lon));
                 return;
             }
         }
@@ -870,7 +878,11 @@ impl MapScreen {
     }
 
     pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
-        self.tiles = Some(ActiveTiles::PmTiles(PmTiles::new(path, ctx.clone())));
+        self.tiles = Some(ActiveTiles::PmTiles(PmTiles::with_style(
+            path,
+            offline_vector_style(),
+            ctx.clone(),
+        )));
         self.loaded_map_name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -995,7 +1007,7 @@ impl MapScreen {
             let has_map = tiles.is_some();
             let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
             let mut map_widget =
-                Map::new(tiles_ref, &mut self.map_memory, my_position).zoom_with_ctrl(false);
+                Map::new(tiles_ref, &mut self.map_state, my_position).zoom_with_ctrl(false);
             if has_map {
                 let active_track = self.tracks.get(&self.selected_track);
                 let plugin = TrackOverlayPlugin {
@@ -1290,6 +1302,12 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
             "https://tile.openstreetmap.org/13/4391/2568.png"
         );
         assert_eq!(raster.tile_size(), 256);
+
+        let style: Style = serde_json::from_str(include_str!(
+            "../../resources/mapping_resources/style_vector.json"
+        ))
+        .expect("style_vector.json should parse as walkers::Style");
+        assert!(!style.layers.is_empty());
 
         let vector = CustomUrlSource {
             template: "http://127.0.0.1:8000/tiles/{z}/{x}/{y}.pbf".into(),
