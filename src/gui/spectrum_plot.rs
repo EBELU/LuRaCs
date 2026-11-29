@@ -139,7 +139,6 @@ impl SpectrumPlotState {
     pub fn new(render_state: &RenderState) -> Self {
         Self::with_id(render_state, 0)
     }
-
     pub fn for_spectrum(render_state: &RenderState, name: impl Into<String>) -> Self {
         let name = name.into();
         let id = plot_id_from(&name);
@@ -147,7 +146,18 @@ impl SpectrumPlotState {
         s.owned_spectrum = Some(name);
         s
     }
-
+    #[must_use]
+    pub(crate) fn new_headless() -> Self {
+        Self::with_plot(None)
+    }
+    pub const fn request_reset(&mut self) {
+        self.reset_pending = true;
+    }
+    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.plot {
+            colors.apply_to(plot);
+        }
+    }
     fn with_id(render_state: &RenderState, plot_id: u64) -> Self {
         let mut plot = Plot1D::new(render_state, plot_id);
         // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
@@ -155,12 +165,6 @@ impl SpectrumPlotState {
         plot.set_x_min_pos(Some(0.0));
         Self::with_plot(Some(plot))
     }
-
-    #[must_use]
-    pub(crate) fn new_headless() -> Self {
-        Self::with_plot(None)
-    }
-
     fn with_plot(plot: Option<Plot1D>) -> Self {
         Self {
             plot,
@@ -186,19 +190,8 @@ impl SpectrumPlotState {
             events: crate::core::WidgetEventQueue::new(),
         }
     }
-
     const fn sync_settings(&mut self, settings: &Settings) {
         self.x_max = settings.plotting.energy_max;
-    }
-
-    pub const fn request_reset(&mut self) {
-        self.reset_pending = true;
-    }
-
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.plot {
-            colors.apply_to(plot);
-        }
     }
 }
 

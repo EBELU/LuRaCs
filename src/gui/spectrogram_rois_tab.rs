@@ -70,12 +70,10 @@ impl SpectrogramRoisTab {
             events: crate::core::WidgetEventQueue::new(),
         }
     }
-
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
     }
-
     pub fn add_calc_roi(&mut self) {
         let label = format!("CAL_{}", self.calc_roi_counter);
         self.calc_roi_counter += 1;
@@ -88,14 +86,12 @@ impl SpectrogramRoisTab {
             roi2: String::new(),
         });
     }
-
     pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
         for plot in self.plots.values_mut() {
             colors.apply_to(plot);
         }
         self.plot_colors = Some(colors.clone());
     }
-
     pub fn on_counts_updated(&mut self, spec_name: &str, counts: &Arc<HashMap<String, Vec<f64>>>) {
         self.ensure_color(spec_name);
         for (roi_tag, series) in counts.iter() {
@@ -105,50 +101,16 @@ impl SpectrogramRoisTab {
                 .insert(spec_name.to_string(), series.clone());
         }
     }
-
     pub fn on_roi_removed(&mut self, roi_tag: &str) {
         self.roi_data.remove(roi_tag);
         self.plots.remove(roi_tag);
     }
-
     pub fn on_spectrogram_closed(&mut self, spec_name: &str) {
         self.colors.remove(spec_name);
         for map in self.roi_data.values_mut() {
             map.remove(spec_name);
         }
     }
-
-    fn ensure_color(&mut self, spec_name: &str) -> Color32 {
-        if let Some(&c) = self.colors.get(spec_name) {
-            return c;
-        }
-        let c = self.color_rotator.next_color();
-        self.colors.insert(spec_name.to_string(), c);
-        c
-    }
-
-    fn ensure_plot<'a>(
-        &'a mut self,
-        roi_tag: &str,
-        alias: &str,
-        render_state: &RenderState,
-    ) -> &'a mut Plot1D {
-        if !self.plots.contains_key(roi_tag) {
-            let id = self.next_plot_id;
-            self.next_plot_id += 1;
-            let mut plot = Plot1D::new(render_state, id);
-            plot.set_graph_x_label("Time [s]");
-            plot.set_graph_y_label(format!("CPS ({alias})"), YAxis::Left);
-            plot.plot_mut().x_inverted = true;
-            plot.set_x_min_pos(Some(0.0));
-            if let Some(colors) = &self.plot_colors {
-                colors.apply_to(&mut plot);
-            }
-            self.plots.insert(roi_tag.to_string(), plot);
-        }
-        self.plots.get_mut(roi_tag).unwrap()
-    }
-
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -167,7 +129,6 @@ impl SpectrogramRoisTab {
             compact,
         );
     }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_impl(
         &mut self,
@@ -466,6 +427,35 @@ impl SpectrogramRoisTab {
                 },
             );
         });
+    }
+    fn ensure_color(&mut self, spec_name: &str) -> Color32 {
+        if let Some(&c) = self.colors.get(spec_name) {
+            return c;
+        }
+        let c = self.color_rotator.next_color();
+        self.colors.insert(spec_name.to_string(), c);
+        c
+    }
+    fn ensure_plot<'a>(
+        &'a mut self,
+        roi_tag: &str,
+        alias: &str,
+        render_state: &RenderState,
+    ) -> &'a mut Plot1D {
+        if !self.plots.contains_key(roi_tag) {
+            let id = self.next_plot_id;
+            self.next_plot_id += 1;
+            let mut plot = Plot1D::new(render_state, id);
+            plot.set_graph_x_label("Time [s]");
+            plot.set_graph_y_label(format!("CPS ({alias})"), YAxis::Left);
+            plot.plot_mut().x_inverted = true;
+            plot.set_x_min_pos(Some(0.0));
+            if let Some(colors) = &self.plot_colors {
+                colors.apply_to(&mut plot);
+            }
+            self.plots.insert(roi_tag.to_string(), plot);
+        }
+        self.plots.get_mut(roi_tag).unwrap()
     }
 }
 

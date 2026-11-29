@@ -161,26 +161,11 @@ impl SpectrumScreen {
     pub fn new(render_state: &RenderState) -> Self {
         Self::with_combined(SpectrumPlotState::new(render_state))
     }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn new_headless() -> Self {
         Self::with_combined(SpectrumPlotState::new_headless())
     }
-
-    fn with_combined(combined: SpectrumPlotState) -> Self {
-        Self {
-            mode: PlotMode::Combined,
-            combined,
-            tabs: HashMap::new(),
-            tab_order: Vec::new(),
-            current_tab: None,
-            feature_lines: HashMap::new(),
-            plot_colors: None,
-            events: crate::core::WidgetEventQueue::new(),
-        }
-    }
-
     pub fn drain_events(&mut self) -> Vec<crate::core::AppEvent> {
         let mut out = self.events.drain();
         out.extend(self.combined.events.drain());
@@ -189,7 +174,6 @@ impl SpectrumScreen {
         }
         out
     }
-
     pub fn retheme(&mut self, colors: &theme_manager::ResolvedPlotColors) {
         self.combined.retheme(colors);
         for state in self.tabs.values_mut() {
@@ -197,11 +181,6 @@ impl SpectrumScreen {
         }
         self.plot_colors = Some(colors.clone());
     }
-
-    // -----------------------------------------------------------------------
-    // Mode
-    // -----------------------------------------------------------------------
-
     /// Switch modes. Clears all ROIs (Python's `sigModeChanged → clear_all`)
     /// because ROI ownership is mode-specific: combined uses `None`, tabbed
     /// uses `Some(name)`.
@@ -223,11 +202,6 @@ impl SpectrumScreen {
             state.request_reset();
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Reconciliation (called automatically from `render`)
-    // -----------------------------------------------------------------------
-
     /// Sync `tabs` / `tab_order` / `current_tab` against the current
     /// spectrum registry. Safe to call every frame.
     pub fn sync_spectra(
@@ -312,11 +286,6 @@ impl SpectrumScreen {
             self.current_tab = self.tab_order.first().cloned();
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Feature lines
-    // -----------------------------------------------------------------------
-
     /// Broadcast a feature line to every existing plot, and remember it so
     /// future tabs inherit it. Called from the peak-features dialog.
     pub fn set_feature_line(&mut self, name: &str, enabled: bool, value: f64, color: Color32) {
@@ -339,11 +308,6 @@ impl SpectrumScreen {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // ROI adoption (for imported ROIs)
-    // -----------------------------------------------------------------------
-
     /// Called from `App::dispatch_all_events` on
     /// `RoiManagerEvent::Created`. In tabbed mode, an imported ROI without
     /// an owner adopts the current tab; then the fit is evaluated.
@@ -381,11 +345,6 @@ impl SpectrumScreen {
             true,
         );
     }
-
-    // -----------------------------------------------------------------------
-    // Accessors
-    // -----------------------------------------------------------------------
-
     /// Current owner spectrum in tabbed mode; `None` in combined mode.
     pub fn current_owner(&self) -> Option<&str> {
         match self.mode {
@@ -393,62 +352,6 @@ impl SpectrumScreen {
             PlotMode::Tabbed => self.current_tab.as_deref(),
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Render (also performs `sync_spectra`)
-    // -----------------------------------------------------------------------
-
-    /// Render the whole screen. Internally calls `sync_spectra` so callers
-    /// only need to invoke this once per frame.
-    pub fn render(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
-        settings: &Settings,
-        theme_def: &theme_manager::ThemeDefinition,
-        render_state: Option<&RenderState>,
-    ) -> Option<PlotEmptyAction> {
-        self.sync_spectra(spectrum_manager, render_state);
-
-        if spectrum_manager.get_spectra_dict().is_empty() {
-            return render_empty_state(ui);
-        }
-
-        match self.mode {
-            PlotMode::Combined => {
-                spectrum_plot::render(
-                    ui,
-                    &mut self.combined,
-                    spectrum_manager,
-                    settings,
-                    theme_def,
-                );
-            }
-            PlotMode::Tabbed => {
-                render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
-                ui.separator();
-
-                match self.current_tab.clone() {
-                    Some(current) => {
-                        if let Some(state) = self.tabs.get_mut(&current) {
-                            spectrum_plot::render(ui, state, spectrum_manager, settings, theme_def);
-                        } else {
-                            ui.label("Selected tab is stale — please reload");
-                        }
-                    }
-                    None => {
-                        return render_empty_state(ui);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    // -----------------------------------------------------------------------
-    // Nuclide → ROI matching
-    // -----------------------------------------------------------------------
-
     /// Match ROIs against `nuclide_library`, updating each ROI's `emission`
     /// in place. Returns one `NuclideMatch` per successful match.
     ///
@@ -539,6 +442,64 @@ impl SpectrumScreen {
         }
 
         results
+    }
+    /// Render the whole screen. Internally calls `sync_spectra` so callers
+    /// only need to invoke this once per frame.
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &mut SpectrumManager,
+        settings: &Settings,
+        theme_def: &theme_manager::ThemeDefinition,
+        render_state: Option<&RenderState>,
+    ) -> Option<PlotEmptyAction> {
+        self.sync_spectra(spectrum_manager, render_state);
+
+        if spectrum_manager.get_spectra_dict().is_empty() {
+            return render_empty_state(ui);
+        }
+
+        match self.mode {
+            PlotMode::Combined => {
+                spectrum_plot::render(
+                    ui,
+                    &mut self.combined,
+                    spectrum_manager,
+                    settings,
+                    theme_def,
+                );
+            }
+            PlotMode::Tabbed => {
+                render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
+                ui.separator();
+
+                match self.current_tab.clone() {
+                    Some(current) => {
+                        if let Some(state) = self.tabs.get_mut(&current) {
+                            spectrum_plot::render(ui, state, spectrum_manager, settings, theme_def);
+                        } else {
+                            ui.label("Selected tab is stale — please reload");
+                        }
+                    }
+                    None => {
+                        return render_empty_state(ui);
+                    }
+                }
+            }
+        }
+        None
+    }
+    fn with_combined(combined: SpectrumPlotState) -> Self {
+        Self {
+            mode: PlotMode::Combined,
+            combined,
+            tabs: HashMap::new(),
+            tab_order: Vec::new(),
+            current_tab: None,
+            feature_lines: HashMap::new(),
+            plot_colors: None,
+            events: crate::core::WidgetEventQueue::new(),
+        }
     }
 }
 

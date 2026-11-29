@@ -66,24 +66,11 @@ impl RealTimeValuesTab {
 
         Self::with_plots(Some(cps_plot), Some(dr_plot), scheme)
     }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn new_headless(scheme: ColorScheme) -> Self {
         Self::with_plots(None, None, scheme)
     }
-
-    fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
-        Self {
-            cps_plot,
-            dr_plot,
-            colors: HashMap::new(),
-            color_rotator: ColorRotator::new(scheme),
-            cps_buffers: HashMap::new(),
-            dr_buffers: HashMap::new(),
-        }
-    }
-
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.cps_plot {
             colors.apply_to(plot);
@@ -92,47 +79,25 @@ impl RealTimeValuesTab {
             colors.apply_to(plot);
         }
     }
-
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
     }
-
-    // -----------------------------------------------------------------------
-    // Event hooks (called from App::handle_run_manager_event)
-    // -----------------------------------------------------------------------
-
     pub fn device_connected(&mut self, name: &str) {
         self.ensure_color(name);
         self.cps_buffers.entry(name.to_string()).or_default();
         self.dr_buffers.entry(name.to_string()).or_default();
     }
-
     pub fn device_removed(&mut self, name: &str) {
         self.colors.remove(name);
         self.cps_buffers.remove(name);
         self.dr_buffers.remove(name);
     }
-
     pub fn update_buffers(&mut self, name: &str, cps: Vec<f64>, dr: Vec<f64>) {
         self.ensure_color(name);
         self.cps_buffers.insert(name.to_string(), cps);
         self.dr_buffers.insert(name.to_string(), dr);
     }
-
-    fn ensure_color(&mut self, name: &str) -> Color32 {
-        if let Some(&c) = self.colors.get(name) {
-            return c;
-        }
-        let c = self.color_rotator.next_color();
-        self.colors.insert(name.to_string(), c);
-        c
-    }
-
-    // -----------------------------------------------------------------------
-    // Render
-    // -----------------------------------------------------------------------
-
     pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
         let queue_len = settings.real_time.values_buffer_length;
         let dt = settings.scanning.update_loop_delay_s;
@@ -225,6 +190,24 @@ impl RealTimeValuesTab {
                 },
             );
         });
+    }
+    fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
+        Self {
+            cps_plot,
+            dr_plot,
+            colors: HashMap::new(),
+            color_rotator: ColorRotator::new(scheme),
+            cps_buffers: HashMap::new(),
+            dr_buffers: HashMap::new(),
+        }
+    }
+    fn ensure_color(&mut self, name: &str) -> Color32 {
+        if let Some(&c) = self.colors.get(name) {
+            return c;
+        }
+        let c = self.color_rotator.next_color();
+        self.colors.insert(name.to_string(), c);
+        c
     }
 }
 

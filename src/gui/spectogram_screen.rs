@@ -188,40 +188,11 @@ impl SpectrogramScreen {
 
         Self::with_plots(Some(bar_plot), Some(waterfall_plot))
     }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn new_headless() -> Self {
         Self::with_plots(None, None)
     }
-
-    fn with_plots(bar_plot: Option<Plot1D>, waterfall_plot: Option<Plot1D>) -> Self {
-        Self {
-            selected_spectrogram: None,
-            pause_visual: false,
-            time_selector_enabled: false,
-            show_break_lines: true,
-            keep_aspect: true,
-            show_date_on_y: false,
-            selector_range: (1.0, 9.0),
-            start_dialog: None,
-            export_dialog: None,
-            pending_clear_rois_confirm: false,
-            pending_message: None,
-            bar_plot,
-            waterfall_plot,
-            last_image_key: None,
-            last_bar_zoom_key: None,
-            last_zoom_spectrogram: None,
-            last_markers_key: None,
-            selector_handles: None,
-            lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
-            lut_auto: true,
-            lut_dirty: false,
-            events: crate::core::WidgetEventQueue::new(),
-        }
-    }
-
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.bar_plot {
             colors.apply_to(plot);
@@ -230,11 +201,6 @@ impl SpectrogramScreen {
             colors.apply_to(plot);
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Render
-    // -----------------------------------------------------------------------
-
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -348,11 +314,32 @@ impl SpectrogramScreen {
 
         events
     }
-
-    // -----------------------------------------------------------------------
-    // Controls
-    // -----------------------------------------------------------------------
-
+    fn with_plots(bar_plot: Option<Plot1D>, waterfall_plot: Option<Plot1D>) -> Self {
+        Self {
+            selected_spectrogram: None,
+            pause_visual: false,
+            time_selector_enabled: false,
+            show_break_lines: true,
+            keep_aspect: true,
+            show_date_on_y: false,
+            selector_range: (1.0, 9.0),
+            start_dialog: None,
+            export_dialog: None,
+            pending_clear_rois_confirm: false,
+            pending_message: None,
+            bar_plot,
+            waterfall_plot,
+            last_image_key: None,
+            last_bar_zoom_key: None,
+            last_zoom_spectrogram: None,
+            last_markers_key: None,
+            selector_handles: None,
+            lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
+            lut_auto: true,
+            lut_dirty: false,
+            events: crate::core::WidgetEventQueue::new(),
+        }
+    }
     fn render_controls(
         &mut self,
         spectrogram_manager: &SpectrogramManager,
@@ -460,18 +447,12 @@ impl SpectrogramScreen {
             });
         });
     }
-
     const fn is_paused(&self, _spectrogram_manager: &SpectrogramManager) -> bool {
         // Pause state isn't stored in the manager's registry (which is just
         // names), so we reflect the local toggle. Replace with a manager
         // lookup once `Spectrogram::paused` is accessible from App.
         false
     }
-
-    // -----------------------------------------------------------------------
-    // Info pane
-    // -----------------------------------------------------------------------
-
     fn render_info_pane(
         &self,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -497,7 +478,6 @@ impl SpectrogramScreen {
                 );
             });
     }
-
     fn build_info_text(&self, p: &WrappedSpectrogramData) -> String {
         let (dose, dose_unit) = format_dose(p.estimated_dose);
         let start = epoch_to_local_string(p.start_date);
@@ -547,7 +527,6 @@ impl SpectrogramScreen {
             total
         }
     }
-
     fn normalise_selector(&self, n_rows: usize) -> (usize, usize) {
         let a = self
             .selector_range
@@ -563,11 +542,6 @@ impl SpectrogramScreen {
             .min((n_rows - 1) as f64) as usize;
         (a.min(b), a.max(b))
     }
-
-    // -----------------------------------------------------------------------
-    // Bar plot
-    // -----------------------------------------------------------------------
-
     fn draw_bar_plot(
         &mut self,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -630,11 +604,6 @@ impl SpectrogramScreen {
         plot.set_auto_reset_zoom(reset_bar_zoom);
         plot.show(ui);
     }
-
-    // -----------------------------------------------------------------------
-    // Waterfall plot
-    // -----------------------------------------------------------------------
-
     fn draw_waterfall_plot(
         &mut self,
         spectrogram_manager: &SpectrogramManager,
@@ -860,11 +829,6 @@ impl SpectrogramScreen {
         }
         plot.show(ui);
     }
-
-    // -----------------------------------------------------------------------
-    // Time selector
-    // -----------------------------------------------------------------------
-
     fn render_time_selector(
         &mut self,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -896,11 +860,6 @@ impl SpectrogramScreen {
             );
         });
     }
-
-    // -----------------------------------------------------------------------
-    // Export helpers
-    // -----------------------------------------------------------------------
-
     fn begin_export(&mut self, use_selection: bool) {
         let Some(name) = self.selected_spectrogram.clone() else {
             self.pending_message = Some("No spectrogram to export".into());
@@ -920,11 +879,6 @@ impl SpectrogramScreen {
             row_range,
         });
     }
-
-    // -----------------------------------------------------------------------
-    // Modals
-    // -----------------------------------------------------------------------
-
     fn render_start_dialog(&mut self, events: &mut Vec<SpectrogramScreenEvent>, ui: &egui::Ui) {
         let Some(mut dialog) = self.start_dialog.take() else {
             return;
@@ -1005,7 +959,6 @@ impl SpectrogramScreen {
             self.start_dialog = Some(dialog);
         }
     }
-
     fn render_export_dialog(&mut self, events: &mut Vec<SpectrogramScreenEvent>, ui: &egui::Ui) {
         let Some(mut dialog) = self.export_dialog.take() else {
             return;
@@ -1069,7 +1022,6 @@ impl SpectrogramScreen {
             self.export_dialog = Some(dialog);
         }
     }
-
     fn render_confirm_clear_rois(
         &mut self,
         _spectrogram_manager: &SpectrogramManager,

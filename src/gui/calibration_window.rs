@@ -50,7 +50,6 @@ impl CalibrationWindow {
             plot: Some(plot),
         }
     }
-
     #[cfg(test)]
     pub(crate) const fn new_headless() -> Self {
         Self {
@@ -65,47 +64,14 @@ impl CalibrationWindow {
             plot: None,
         }
     }
-
     pub const fn open(&mut self) {
         self.open = true;
     }
-
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
     }
-
-    fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
-        self.rows.clear();
-        for roi in spectrum_manager.roi_manager.registry().values() {
-            if roi.spectrum != self.selected_spectrum {
-                continue;
-            }
-            let measured = roi
-                .get_count_data(CountField::Mu, false)
-                .filter(|v| v.is_finite())
-                .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
-            let (nuclide, reference) = roi.emission.as_ref().map_or_else(
-                || ("None".to_string(), 0.0),
-                |em| {
-                    let nuc = em
-                        .parent_nuclide
-                        .map_or_else(|| "None".to_string(), |n| n.to_string());
-                    let e = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
-                    (nuc, e)
-                },
-            );
-            self.rows.push(CalibrationRow {
-                checked: true,
-                roi_name: roi.alias.clone(),
-                nuclide,
-                measured,
-                reference,
-            });
-        }
-    }
-
     /// Return coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
     #[must_use]
     pub fn coeffs_high_first(&self) -> Vec<f64> {
@@ -115,127 +81,6 @@ impl CalibrationWindow {
             .rev()
             .collect()
     }
-
-    fn set_coeffs_from_high_first(&mut self, coeffs: &[f64]) {
-        self.poly_coeffs_asc = [0.0; 4];
-        for (i, &c) in coeffs.iter().rev().enumerate().take(4) {
-            self.poly_coeffs_asc[i] = c;
-        }
-    }
-
-    fn calculate(&mut self, spectrum_manager: &SpectrumManager) {
-        let Some(bundle) = spectrum_manager
-            .spectrum_registry
-            .get(&self.selected_spectrum)
-        else {
-            self.status_msg = "No spectrum selected.".into();
-            return;
-        };
-
-        let mut centroids = Vec::new();
-        let mut refs = Vec::new();
-        for row in &self.rows {
-            if row.checked {
-                centroids.push(row.measured);
-                refs.push(row.reference);
-            }
-        }
-        if centroids.is_empty() {
-            self.status_msg = "Select at least one peak.".into();
-            return;
-        }
-
-        let Some(fg) = &bundle.foreground else {
-            self.status_msg = "Spectrum has no foreground data.".into();
-            return;
-        };
-        let current_x = if bundle.calibrated {
-            bundle.x_axis.as_slice()
-        } else {
-            None
-        };
-
-        match calibrate_x_axis(&centroids, &refs, self.poly_degree, fg.channels, current_x) {
-            Ok(res) => {
-                self.set_coeffs_from_high_first(&res.coefficients);
-                self.ref_channels = res.reference_channels;
-                self.ref_energies = res.reference_energies;
-
-                if let Some(plot) = &mut self.plot {
-                    plot.clear();
-                    let ch_x: Vec<f64> = (0..res.x_axis.len()).map(|i| i as f64).collect();
-                    let y_axis: Vec<f64> = res.x_axis.iter().copied().collect();
-                    plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(255, 200, 60));
-                    for (&cx, &ey) in self.ref_channels.iter().zip(self.ref_energies.iter()) {
-                        let mut m = Marker::point(cx, ey);
-                        m.color = Color32::from_rgb(80, 200, 255);
-                        plot.add_marker_data(&m);
-                    }
-                    plot.set_auto_reset_zoom(true);
-                }
-                self.status_msg = format!("Calibrated degree-{} polynomial.", self.poly_degree);
-            }
-            Err(e) => {
-                self.status_msg = format!("Calibration failed: {e}");
-            }
-        }
-    }
-
-    fn assign_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager) {
-        let coeffs = self.coeffs_high_first();
-        if !coeffs.iter().any(|&c| c != 0.0) {
-            self.status_msg = "No calibration coefficients to assign.".into();
-            return;
-        }
-        match spectrum_manager.calibrate_spectrum(&self.selected_spectrum, coeffs) {
-            Ok(()) => {
-                self.populate_table(spectrum_manager);
-                self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
-            }
-            Err(e) => {
-                self.status_msg = format!("Assign failed: {e}");
-            }
-        }
-    }
-
-    fn assign_to_instrument(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
-    ) {
-        let coeffs = self.coeffs_high_first();
-        if !coeffs.iter().any(|&c| c != 0.0) {
-            self.status_msg = "No calibration coefficients to assign.".into();
-            return;
-        }
-        let Some(bundle) = spectrum_manager
-            .spectrum_registry
-            .get(&self.selected_spectrum)
-        else {
-            self.status_msg = "No spectrum selected.".into();
-            return;
-        };
-        let Some(instr) = &bundle.instrument else {
-            self.status_msg = "No instrument attached to spectrum.".into();
-            return;
-        };
-        let instr_name = instr.name.clone();
-        match io_manager.unique_instrument_library.set_calibration(
-            &instr_name,
-            self.poly_degree as u32,
-            &coeffs,
-            &self.ref_channels,
-            &self.ref_energies,
-        ) {
-            Ok(()) => {
-                self.status_msg = format!("Assigned calibration to '{instr_name}'.");
-            }
-            Err(e) => {
-                self.status_msg = format!("Instrument assign failed: {e}");
-            }
-        }
-    }
-
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -331,7 +176,151 @@ impl CalibrationWindow {
         }
         self.open = !close_requested;
     }
+    fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
+        self.rows.clear();
+        for roi in spectrum_manager.roi_manager.registry().values() {
+            if roi.spectrum != self.selected_spectrum {
+                continue;
+            }
+            let measured = roi
+                .get_count_data(CountField::Mu, false)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
+            let (nuclide, reference) = roi.emission.as_ref().map_or_else(
+                || ("None".to_string(), 0.0),
+                |em| {
+                    let nuc = em
+                        .parent_nuclide
+                        .map_or_else(|| "None".to_string(), |n| n.to_string());
+                    let e = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
+                    (nuc, e)
+                },
+            );
+            self.rows.push(CalibrationRow {
+                checked: true,
+                roi_name: roi.alias.clone(),
+                nuclide,
+                measured,
+                reference,
+            });
+        }
+    }
+    fn set_coeffs_from_high_first(&mut self, coeffs: &[f64]) {
+        self.poly_coeffs_asc = [0.0; 4];
+        for (i, &c) in coeffs.iter().rev().enumerate().take(4) {
+            self.poly_coeffs_asc[i] = c;
+        }
+    }
+    fn calculate(&mut self, spectrum_manager: &SpectrumManager) {
+        let Some(bundle) = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+        else {
+            self.status_msg = "No spectrum selected.".into();
+            return;
+        };
 
+        let mut centroids = Vec::new();
+        let mut refs = Vec::new();
+        for row in &self.rows {
+            if row.checked {
+                centroids.push(row.measured);
+                refs.push(row.reference);
+            }
+        }
+        if centroids.is_empty() {
+            self.status_msg = "Select at least one peak.".into();
+            return;
+        }
+
+        let Some(fg) = &bundle.foreground else {
+            self.status_msg = "Spectrum has no foreground data.".into();
+            return;
+        };
+        let current_x = if bundle.calibrated {
+            bundle.x_axis.as_slice()
+        } else {
+            None
+        };
+
+        match calibrate_x_axis(&centroids, &refs, self.poly_degree, fg.channels, current_x) {
+            Ok(res) => {
+                self.set_coeffs_from_high_first(&res.coefficients);
+                self.ref_channels = res.reference_channels;
+                self.ref_energies = res.reference_energies;
+
+                if let Some(plot) = &mut self.plot {
+                    plot.clear();
+                    let ch_x: Vec<f64> = (0..res.x_axis.len()).map(|i| i as f64).collect();
+                    let y_axis: Vec<f64> = res.x_axis.iter().copied().collect();
+                    plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(255, 200, 60));
+                    for (&cx, &ey) in self.ref_channels.iter().zip(self.ref_energies.iter()) {
+                        let mut m = Marker::point(cx, ey);
+                        m.color = Color32::from_rgb(80, 200, 255);
+                        plot.add_marker_data(&m);
+                    }
+                    plot.set_auto_reset_zoom(true);
+                }
+                self.status_msg = format!("Calibrated degree-{} polynomial.", self.poly_degree);
+            }
+            Err(e) => {
+                self.status_msg = format!("Calibration failed: {e}");
+            }
+        }
+    }
+    fn assign_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager) {
+        let coeffs = self.coeffs_high_first();
+        if !coeffs.iter().any(|&c| c != 0.0) {
+            self.status_msg = "No calibration coefficients to assign.".into();
+            return;
+        }
+        match spectrum_manager.calibrate_spectrum(&self.selected_spectrum, coeffs) {
+            Ok(()) => {
+                self.populate_table(spectrum_manager);
+                self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
+            }
+            Err(e) => {
+                self.status_msg = format!("Assign failed: {e}");
+            }
+        }
+    }
+    fn assign_to_instrument(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
+        let coeffs = self.coeffs_high_first();
+        if !coeffs.iter().any(|&c| c != 0.0) {
+            self.status_msg = "No calibration coefficients to assign.".into();
+            return;
+        }
+        let Some(bundle) = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+        else {
+            self.status_msg = "No spectrum selected.".into();
+            return;
+        };
+        let Some(instr) = &bundle.instrument else {
+            self.status_msg = "No instrument attached to spectrum.".into();
+            return;
+        };
+        let instr_name = instr.name.clone();
+        match io_manager.unique_instrument_library.set_calibration(
+            &instr_name,
+            self.poly_degree as u32,
+            &coeffs,
+            &self.ref_channels,
+            &self.ref_energies,
+        ) {
+            Ok(()) => {
+                self.status_msg = format!("Assigned calibration to '{instr_name}'.");
+            }
+            Err(e) => {
+                self.status_msg = format!("Instrument assign failed: {e}");
+            }
+        }
+    }
     fn render_spectrum_bar(
         &mut self,
         ui: &mut egui::Ui,
@@ -362,7 +351,6 @@ impl CalibrationWindow {
             }
         });
     }
-
     fn render_points_table(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical()
             .id_salt("cal_roi_scroll")
@@ -404,7 +392,6 @@ impl CalibrationWindow {
                     });
             });
     }
-
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Degree:");
@@ -421,7 +408,6 @@ impl CalibrationWindow {
             }
         });
     }
-
     fn load_instrument_calibration(&mut self, spectrum_manager: &SpectrumManager) {
         if let Some(coeffs) = spectrum_manager
             .spectrum_registry

@@ -108,6 +108,13 @@ impl FileDialogQueue {
         );
     }
 
+    /// Poll all in-flight dialogs and run callbacks for any that finished.
+    pub fn poll(app: &mut LuRaCsApp) {
+        for (cb, res) in app.file_dialogs.drain_completed() {
+            cb(app, res);
+        }
+    }
+
     fn spawn(
         &mut self,
         ctx: &egui::Context,
@@ -125,13 +132,6 @@ impl FileDialogQueue {
             rx,
             on_complete: Box::new(on_complete),
         });
-    }
-
-    /// Poll all in-flight dialogs and run callbacks for any that finished.
-    pub fn poll(app: &mut LuRaCsApp) {
-        for (cb, res) in app.file_dialogs.drain_completed() {
-            cb(app, res);
-        }
     }
 
     fn drain_completed(&mut self) -> Vec<(DialogCallback, DialogResult)> {

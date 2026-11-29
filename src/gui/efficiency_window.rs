@@ -469,13 +469,86 @@ impl EfficiencyWindow {
         plot.set_graph_y_label("Intrinsic Efficiency", YAxis::Left);
         Self::with_plot(Some(plot))
     }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn new_headless() -> Self {
         Self::with_plot(None)
     }
+    pub const fn open(&mut self) {
+        self.open = true;
+    }
+    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.plot {
+            colors.apply_to(plot);
+        }
+    }
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
+        if !self.open {
+            return;
+        }
 
+        let mut close_requested = false;
+        let viewport_id = egui::ViewportId::from_hash_of("efficiency_window");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Efficiency Window")
+            .with_inner_size([1020.0, 640.0])
+            .with_resizable(false);
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    close_requested = true;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.render_contents(ui, spectrum_manager, io_manager);
+                });
+            });
+
+        self.open = !close_requested;
+    }
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &mut IoManager,
+    ) {
+        let peaks = self.collect_peaks(spectrum_manager);
+        let nuclides = spectrum_manager.nuclide_library.sorted_nuclide_names(false);
+        let spectra: Vec<String> = std::iter::once("None".to_string())
+            .chain(spectrum_manager.spectrum_registry.keys().cloned())
+            .collect();
+        let mut instruments = io_manager
+            .unique_instrument_library
+            .get_instrument_names();
+        instruments.extend(
+            io_manager
+                .generic_instrument_library
+                .get_instrument_names(),
+        );
+        if self.selected_instrument.is_empty()
+            && let Some(first) = instruments.first()
+        {
+            self.selected_instrument = first.clone();
+        }
+
+        self.poll_json_dialogs();
+        self.render_peaks_table(ui, &peaks);
+        ui.separator();
+        self.render_sources_toolbar(ui);
+        self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
+        self.render_instrument_and_actions(ui, &instruments, &peaks, io_manager);
+
+        ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            }
+        });
+    }
     fn with_plot(plot: Option<Plot1D>) -> Self {
         let default_src = EfficiencySource::default();
         Self {
@@ -498,17 +571,6 @@ impl EfficiencyWindow {
             export_slot: crate::gui::PendingFileSlot::default(),
         }
     }
-
-    pub const fn open(&mut self) {
-        self.open = true;
-    }
-
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.plot {
-            colors.apply_to(plot);
-        }
-    }
-
     fn collect_peaks(&self, spectrum_manager: &SpectrumManager) -> Vec<PeakRow> {
         let mut out = Vec::new();
         for roi in spectrum_manager.roi_manager.registry().values() {
@@ -554,7 +616,6 @@ impl EfficiencyWindow {
         }
         out
     }
-
     fn sync_draft_to_selected(&mut self) {
         if let (Some(idx), Some(draft)) = (self.selected_source, &self.draft)
             && let Some(slot) = self.sources.get_mut(idx)
@@ -562,7 +623,6 @@ impl EfficiencyWindow {
             *slot = draft.to_source();
         }
     }
-
     fn calculate(&mut self, peaks: &[PeakRow]) {
         self.sync_draft_to_selected();
         self.energies.clear();
@@ -646,7 +706,6 @@ impl EfficiencyWindow {
         }
         self.rebuild_plot();
     }
-
     fn rebuild_plot(&mut self) {
         let Some(plot) = &mut self.plot else {
             return;
@@ -679,7 +738,6 @@ impl EfficiencyWindow {
         }
         plot.set_auto_reset_zoom(true);
     }
-
     fn assign_to_instruments(
         &mut self,
         io_manager: &mut IoManager,
@@ -786,76 +844,6 @@ impl EfficiencyWindow {
         }
         self.status_msg = format!("Assigned efficiency curve to {count} instrument(s).");
     }
-
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        let mut close_requested = false;
-        let viewport_id = egui::ViewportId::from_hash_of("efficiency_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Efficiency Window")
-            .with_inner_size([1020.0, 640.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    self.render_contents(ui, spectrum_manager, io_manager);
-                });
-            });
-
-        self.open = !close_requested;
-    }
-
-    pub fn render_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
-    ) {
-        let peaks = self.collect_peaks(spectrum_manager);
-        let nuclides = spectrum_manager.nuclide_library.sorted_nuclide_names(false);
-        let spectra: Vec<String> = std::iter::once("None".to_string())
-            .chain(spectrum_manager.spectrum_registry.keys().cloned())
-            .collect();
-        let mut instruments = io_manager
-            .unique_instrument_library
-            .get_instrument_names();
-        instruments.extend(
-            io_manager
-                .generic_instrument_library
-                .get_instrument_names(),
-        );
-        if self.selected_instrument.is_empty()
-            && let Some(first) = instruments.first()
-        {
-            self.selected_instrument = first.clone();
-        }
-
-        self.poll_json_dialogs();
-        self.render_peaks_table(ui, &peaks);
-        ui.separator();
-        self.render_sources_toolbar(ui);
-        self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-        self.render_instrument_and_actions(ui, &instruments, &peaks, io_manager);
-
-        ui.allocate_ui(egui::vec2(ui.available_width(), 200.0), |ui| {
-            if let Some(plot) = &mut self.plot {
-                plot.show(ui);
-            }
-        });
-    }
-
     fn poll_json_dialogs(&mut self) {
         if let Some(Some(path)) = self.import_slot.take_ready() {
             match std::fs::read_to_string(&path)
@@ -884,7 +872,6 @@ impl EfficiencyWindow {
             }
         }
     }
-
     fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[PeakRow]) {
         ui.label("Peaks:");
         egui::ScrollArea::vertical()
@@ -923,7 +910,6 @@ impl EfficiencyWindow {
                     });
             });
     }
-
     fn render_sources_toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui.button("Add Source").clicked() {
@@ -958,7 +944,6 @@ impl EfficiencyWindow {
             }
         });
     }
-
     fn render_sources_panel(
         &mut self,
         ui: &mut egui::Ui,
@@ -992,7 +977,6 @@ impl EfficiencyWindow {
             });
         });
     }
-
     fn render_source_form(
         ui: &mut egui::Ui,
         d: &mut SourceUiDraft,
@@ -1091,7 +1075,6 @@ impl EfficiencyWindow {
                 ui.end_row();
             });
     }
-
     fn render_instrument_and_actions(
         &mut self,
         ui: &mut egui::Ui,

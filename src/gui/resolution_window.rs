@@ -67,7 +67,6 @@ impl ResolutionWindow {
             plot: Some(plot),
         }
     }
-
     #[cfg(test)]
     pub(crate) fn new_headless() -> Self {
         Self {
@@ -84,262 +83,14 @@ impl ResolutionWindow {
             plot: None,
         }
     }
-
     pub const fn open(&mut self) {
         self.open = true;
     }
-
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
     }
-
-    fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
-        let mut out = Vec::new();
-        for roi in spectrum_manager.roi_manager.registry().values() {
-            let Some(energy_kev) = roi
-                .get_count_data(CountField::Mu, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-            else {
-                continue;
-            };
-            let Some(fwhm_kev) = roi
-                .get_count_data(CountField::Fwhm, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-            else {
-                continue;
-            };
-            let fwhm_err_kev = roi
-                .get_count_data(CountField::FwhmErr, false)
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(0.0);
-            let nuclide = roi
-                .emission
-                .as_ref()
-                .and_then(|em| em.parent_nuclide)
-                .map_or_else(|| "None".to_string(), |n| n.to_string());
-            out.push(ResolutionPeakRow {
-                tag: roi.tag.clone(),
-                roi_alias: roi.alias.clone(),
-                spectrum: roi.spectrum.clone(),
-                nuclide,
-                energy_kev,
-                fwhm_kev,
-                fwhm_err_kev,
-                resolution: fwhm_kev / energy_kev,
-            });
-        }
-        out
-    }
-
-    fn calculate(&mut self, peaks: &[ResolutionPeakRow]) {
-        self.energy_points.clear();
-        self.fwhm_points.clear();
-        self.resolution_points.clear();
-        self.params.clear();
-
-        for row in peaks {
-            if self.selected_peaks.contains(&row.tag) {
-                self.energy_points.push(row.energy_kev);
-                self.fwhm_points.push((row.fwhm_kev, row.fwhm_err_kev));
-                self.resolution_points.push(row.resolution);
-            }
-        }
-        if self.energy_points.is_empty() {
-            self.status_msg = "Select at least one fitted peak.".into();
-            self.rebuild_plot();
-            return;
-        }
-
-        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
-        let model = |xs: &[f64], p: &[f64]| -> Vec<f64> {
-            xs.iter().map(|&e| eval_fn(e, p).unwrap_or(0.0)).collect()
-        };
-        match leastsq(
-            model,
-            &self.energy_points,
-            &self.resolution_points,
-            &[1.0],
-            None,
-            200,
-            1e-8,
-            false,
-        ) {
-            Ok(res) => {
-                self.params = res.parameters;
-                let predicted = model(&self.energy_points, &self.params);
-                let r2 = r_squared(&self.resolution_points, &predicted);
-                let k = self.params.first().copied().unwrap_or(0.0);
-                self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
-                self.status_msg.clear();
-            }
-            Err(e) => {
-                self.status_msg = format!("Resolution fit failed: {e:?}");
-            }
-        }
-        self.rebuild_plot();
-    }
-
-    fn rebuild_plot(&mut self) {
-        let Some(plot) = &mut self.plot else {
-            return;
-        };
-        plot.clear();
-        if self.energy_points.is_empty() || self.params.is_empty() {
-            return;
-        }
-        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
-        let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
-        let n_curve = 250usize;
-        let e_hi = max_e + 500.0;
-        let x_curve: Vec<f64> = (0..n_curve)
-            .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
-            .collect();
-        let r_curve: Vec<f64> = x_curve
-            .iter()
-            .map(|&e| eval_fn(e, &self.params).unwrap_or(0.0))
-            .collect();
-
-        match self.plot_mode {
-            ResolutionPlotMode::FwhmVsE => {
-                plot.set_graph_x_label("E [keV]");
-                plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
-                for (&e, &(fwhm, _)) in self.energy_points.iter().zip(self.fwhm_points.iter()) {
-                    let mut m = Marker::point(e, fwhm);
-                    m.color = Color32::from_rgb(80, 200, 255);
-                    plot.add_marker_data(&m);
-                }
-                let y_curve: Vec<f64> = r_curve
-                    .iter()
-                    .zip(x_curve.iter())
-                    .map(|(r, e)| r * e)
-                    .collect();
-                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
-            }
-            ResolutionPlotMode::ResVsE => {
-                plot.set_graph_x_label("E [keV]");
-                plot.set_graph_y_label("Resolution [%]", YAxis::Left);
-                for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
-                    let mut m = Marker::point(e, r * 100.0);
-                    m.color = Color32::from_rgb(80, 200, 255);
-                    plot.add_marker_data(&m);
-                }
-                let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
-                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
-            }
-            ResolutionPlotMode::ResVsInvSqrtE => {
-                plot.set_graph_x_label("1 / √(E) [1/√(keV)]");
-                plot.set_graph_y_label("Resolution [%]", YAxis::Left);
-                for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
-                    let mut m = Marker::point(1.0 / e.sqrt(), r * 100.0);
-                    m.color = Color32::from_rgb(80, 200, 255);
-                    plot.add_marker_data(&m);
-                }
-                let inv_x: Vec<f64> = x_curve.iter().map(|e| 1.0 / e.sqrt()).collect();
-                let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
-                plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(255, 200, 60));
-            }
-        }
-        plot.set_auto_reset_zoom(true);
-    }
-
-    fn assign_to_instruments(
-        &mut self,
-        io_manager: &mut IoManager,
-        include_all_of_model: bool,
-    ) {
-        if self.params.is_empty() {
-            self.status_msg = "Calculate a resolution fit first.".into();
-            return;
-        }
-        let target_key = self.selected_instrument.clone();
-        let mut count = 0usize;
-
-        if let Some(instr) = io_manager
-            .unique_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .unique_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .unique_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .unique_instrument_library
-                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
-            if include_all_of_model {
-                let g_keys: Vec<String> = io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect();
-                for k in &g_keys {
-                    if io_manager
-                        .generic_instrument_library
-                        .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                        .is_ok()
-                    {
-                        count += 1;
-                    }
-                }
-            }
-        } else if let Some(instr) = io_manager
-            .generic_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .generic_instrument_library
-                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
-        }
-        self.status_msg = format!("Assigned resolution curve to {count} instrument(s).");
-    }
-
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -446,7 +197,247 @@ impl ResolutionWindow {
         }
         self.open = !close_requested;
     }
+    fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
+        let mut out = Vec::new();
+        for roi in spectrum_manager.roi_manager.registry().values() {
+            let Some(energy_kev) = roi
+                .get_count_data(CountField::Mu, false)
+                .filter(|v| v.is_finite() && *v > 0.0)
+            else {
+                continue;
+            };
+            let Some(fwhm_kev) = roi
+                .get_count_data(CountField::Fwhm, false)
+                .filter(|v| v.is_finite() && *v > 0.0)
+            else {
+                continue;
+            };
+            let fwhm_err_kev = roi
+                .get_count_data(CountField::FwhmErr, false)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0);
+            let nuclide = roi
+                .emission
+                .as_ref()
+                .and_then(|em| em.parent_nuclide)
+                .map_or_else(|| "None".to_string(), |n| n.to_string());
+            out.push(ResolutionPeakRow {
+                tag: roi.tag.clone(),
+                roi_alias: roi.alias.clone(),
+                spectrum: roi.spectrum.clone(),
+                nuclide,
+                energy_kev,
+                fwhm_kev,
+                fwhm_err_kev,
+                resolution: fwhm_kev / energy_kev,
+            });
+        }
+        out
+    }
+    fn calculate(&mut self, peaks: &[ResolutionPeakRow]) {
+        self.energy_points.clear();
+        self.fwhm_points.clear();
+        self.resolution_points.clear();
+        self.params.clear();
 
+        for row in peaks {
+            if self.selected_peaks.contains(&row.tag) {
+                self.energy_points.push(row.energy_kev);
+                self.fwhm_points.push((row.fwhm_kev, row.fwhm_err_kev));
+                self.resolution_points.push(row.resolution);
+            }
+        }
+        if self.energy_points.is_empty() {
+            self.status_msg = "Select at least one fitted peak.".into();
+            self.rebuild_plot();
+            return;
+        }
+
+        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
+        let model = |xs: &[f64], p: &[f64]| -> Vec<f64> {
+            xs.iter().map(|&e| eval_fn(e, p).unwrap_or(0.0)).collect()
+        };
+        match leastsq(
+            model,
+            &self.energy_points,
+            &self.resolution_points,
+            &[1.0],
+            None,
+            200,
+            1e-8,
+            false,
+        ) {
+            Ok(res) => {
+                self.params = res.parameters;
+                let predicted = model(&self.energy_points, &self.params);
+                let r2 = r_squared(&self.resolution_points, &predicted);
+                let k = self.params.first().copied().unwrap_or(0.0);
+                self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
+                self.status_msg.clear();
+            }
+            Err(e) => {
+                self.status_msg = format!("Resolution fit failed: {e:?}");
+            }
+        }
+        self.rebuild_plot();
+    }
+    fn rebuild_plot(&mut self) {
+        let Some(plot) = &mut self.plot else {
+            return;
+        };
+        plot.clear();
+        if self.energy_points.is_empty() || self.params.is_empty() {
+            return;
+        }
+        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
+        let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
+        let n_curve = 250usize;
+        let e_hi = max_e + 500.0;
+        let x_curve: Vec<f64> = (0..n_curve)
+            .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
+            .collect();
+        let r_curve: Vec<f64> = x_curve
+            .iter()
+            .map(|&e| eval_fn(e, &self.params).unwrap_or(0.0))
+            .collect();
+
+        match self.plot_mode {
+            ResolutionPlotMode::FwhmVsE => {
+                plot.set_graph_x_label("E [keV]");
+                plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
+                for (&e, &(fwhm, _)) in self.energy_points.iter().zip(self.fwhm_points.iter()) {
+                    let mut m = Marker::point(e, fwhm);
+                    m.color = Color32::from_rgb(80, 200, 255);
+                    plot.add_marker_data(&m);
+                }
+                let y_curve: Vec<f64> = r_curve
+                    .iter()
+                    .zip(x_curve.iter())
+                    .map(|(r, e)| r * e)
+                    .collect();
+                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+            }
+            ResolutionPlotMode::ResVsE => {
+                plot.set_graph_x_label("E [keV]");
+                plot.set_graph_y_label("Resolution [%]", YAxis::Left);
+                for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
+                    let mut m = Marker::point(e, r * 100.0);
+                    m.color = Color32::from_rgb(80, 200, 255);
+                    plot.add_marker_data(&m);
+                }
+                let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
+                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+            }
+            ResolutionPlotMode::ResVsInvSqrtE => {
+                plot.set_graph_x_label("1 / √(E) [1/√(keV)]");
+                plot.set_graph_y_label("Resolution [%]", YAxis::Left);
+                for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
+                    let mut m = Marker::point(1.0 / e.sqrt(), r * 100.0);
+                    m.color = Color32::from_rgb(80, 200, 255);
+                    plot.add_marker_data(&m);
+                }
+                let inv_x: Vec<f64> = x_curve.iter().map(|e| 1.0 / e.sqrt()).collect();
+                let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
+                plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(255, 200, 60));
+            }
+        }
+        plot.set_auto_reset_zoom(true);
+    }
+    fn assign_to_instruments(
+        &mut self,
+        io_manager: &mut IoManager,
+        include_all_of_model: bool,
+    ) {
+        if self.params.is_empty() {
+            self.status_msg = "Calculate a resolution fit first.".into();
+            return;
+        }
+        let target_key = self.selected_instrument.clone();
+        let mut count = 0usize;
+
+        if let Some(instr) = io_manager
+            .unique_instrument_library
+            .get_instrument_by_name(&target_key)
+        {
+            let model = instr.model().to_string();
+            let keys: Vec<String> = if include_all_of_model {
+                io_manager
+                    .unique_instrument_library
+                    .get_instrument_names()
+                    .into_iter()
+                    .filter(|k| {
+                        io_manager
+                            .unique_instrument_library
+                            .get_instrument_by_name(k)
+                            .is_some_and(|i| i.model() == model)
+                    })
+                    .collect()
+            } else {
+                vec![target_key]
+            };
+            for k in &keys {
+                if io_manager
+                    .unique_instrument_library
+                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
+                    .is_ok()
+                {
+                    count += 1;
+                }
+            }
+            if include_all_of_model {
+                let g_keys: Vec<String> = io_manager
+                    .generic_instrument_library
+                    .get_instrument_names()
+                    .into_iter()
+                    .filter(|k| {
+                        io_manager
+                            .generic_instrument_library
+                            .get_instrument_by_name(k)
+                            .is_some_and(|i| i.model() == model)
+                    })
+                    .collect();
+                for k in &g_keys {
+                    if io_manager
+                        .generic_instrument_library
+                        .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
+                        .is_ok()
+                    {
+                        count += 1;
+                    }
+                }
+            }
+        } else if let Some(instr) = io_manager
+            .generic_instrument_library
+            .get_instrument_by_name(&target_key)
+        {
+            let model = instr.model().to_string();
+            let keys: Vec<String> = if include_all_of_model {
+                io_manager
+                    .generic_instrument_library
+                    .get_instrument_names()
+                    .into_iter()
+                    .filter(|k| {
+                        io_manager
+                            .generic_instrument_library
+                            .get_instrument_by_name(k)
+                            .is_some_and(|i| i.model() == model)
+                    })
+                    .collect()
+            } else {
+                vec![target_key]
+            };
+            for k in &keys {
+                if io_manager
+                    .generic_instrument_library
+                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
+                    .is_ok()
+                {
+                    count += 1;
+                }
+            }
+        }
+        self.status_msg = format!("Assigned resolution curve to {count} instrument(s).");
+    }
     fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[ResolutionPeakRow]) {
         ui.label("Peaks:");
         egui::ScrollArea::vertical()
@@ -490,7 +481,6 @@ impl ResolutionWindow {
                     });
             });
     }
-
     fn render_plot_mode_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Plot option:");

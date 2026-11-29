@@ -188,12 +188,10 @@ impl DataLibraryWindow {
             events: crate::core::WidgetEventQueue::new(),
         }
     }
-
     pub const fn open(&mut self) {
         self.open = true;
         self.needs_refresh = true;
     }
-
     pub const fn open_tab(&mut self, tab: usize) {
         self.open = true;
         self.needs_refresh = true;
@@ -205,11 +203,6 @@ impl DataLibraryWindow {
             _ => DataLibraryTab::Spectrum,
         };
     }
-
-    // -----------------------------------------------------------------------
-    // Main Render
-    // -----------------------------------------------------------------------
-
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -273,41 +266,6 @@ impl DataLibraryWindow {
             });
         outcome
     }
-
-    const fn has_open_modal(&self) -> bool {
-        self.pending_delete.is_some()
-            || self.edit_spectrum.is_some()
-            || self.edit_spectrogram.is_some()
-            || self.edit_roi.is_some()
-            || self.edit_instrument.is_some()
-    }
-
-    // -----------------------------------------------------------------------
-    // Top Tabs & Tables
-    // -----------------------------------------------------------------------
-
-    fn render_content(
-        &mut self,
-        ui: &mut egui::Ui,
-        io_manager: &IoManager,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &mut RunManager,
-        settings: &SharedSettings,
-        outcome: &mut DataLibraryOutcome,
-    ) {
-        let quick = self.render_tabs_table(ui, io_manager);
-        match quick {
-            Some(QuickLoad::Spectrum(p)) => {
-                self.load_spectrums(io_manager, spectrum_manager, &[p], outcome);
-            }
-            Some(QuickLoad::Spectrogram(p)) => {
-                self.load_spectrograms(run_manager, settings, &[p], outcome);
-            }
-            Some(QuickLoad::Roi(p)) => self.load_rois_to_spectrum(spectrum_manager, &[p]),
-            None => {}
-        }
-    }
-
     pub fn render_tabs_table(
         &mut self,
         ui: &mut egui::Ui,
@@ -368,11 +326,34 @@ impl DataLibraryWindow {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Tab 1: Spectrum
-    // -----------------------------------------------------------------------
-
+    const fn has_open_modal(&self) -> bool {
+        self.pending_delete.is_some()
+            || self.edit_spectrum.is_some()
+            || self.edit_spectrogram.is_some()
+            || self.edit_roi.is_some()
+            || self.edit_instrument.is_some()
+    }
+    fn render_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        io_manager: &IoManager,
+        spectrum_manager: &mut SpectrumManager,
+        run_manager: &mut RunManager,
+        settings: &SharedSettings,
+        outcome: &mut DataLibraryOutcome,
+    ) {
+        let quick = self.render_tabs_table(ui, io_manager);
+        match quick {
+            Some(QuickLoad::Spectrum(p)) => {
+                self.load_spectrums(io_manager, spectrum_manager, &[p], outcome);
+            }
+            Some(QuickLoad::Spectrogram(p)) => {
+                self.load_spectrograms(run_manager, settings, &[p], outcome);
+            }
+            Some(QuickLoad::Roi(p)) => self.load_rois_to_spectrum(spectrum_manager, &[p]),
+            None => {}
+        }
+    }
     fn render_spectrum_tab(
         &mut self,
         file_index: &FileIndex,
@@ -486,11 +467,6 @@ impl DataLibraryWindow {
 
         double_clicked_path
     }
-
-    // -----------------------------------------------------------------------
-    // Tab 2: Spectrogram
-    // -----------------------------------------------------------------------
-
     fn render_spectrogram_tab(
         &mut self,
         file_index: &FileIndex,
@@ -590,11 +566,6 @@ impl DataLibraryWindow {
 
         double_clicked_path
     }
-
-    // -----------------------------------------------------------------------
-    // Tab 3: ROI
-    // -----------------------------------------------------------------------
-
     fn render_roi_tab(&mut self, file_index: &FileIndex, ui: &mut egui::Ui) -> Option<PathBuf> {
         let registry = &file_index.roi;
         let mut paths: Vec<PathBuf> = registry.paths().cloned().collect();
@@ -676,11 +647,6 @@ impl DataLibraryWindow {
 
         double_clicked_path
     }
-
-    // -----------------------------------------------------------------------
-    // Tab 4: Instruments (Unique)
-    // -----------------------------------------------------------------------
-
     fn render_unique_instruments_tab(
         &mut self,
         io_manager: &crate::core::IoManager,
@@ -772,11 +738,6 @@ impl DataLibraryWindow {
                     });
             });
     }
-
-    // -----------------------------------------------------------------------
-    // Tab 5: Generic Instruments
-    // -----------------------------------------------------------------------
-
     fn render_generic_instruments_tab(
         &mut self,
         io_manager: &crate::core::IoManager,
@@ -860,11 +821,6 @@ impl DataLibraryWindow {
                     });
             });
     }
-
-    // -----------------------------------------------------------------------
-    // Pinned Bottom Bar
-    // -----------------------------------------------------------------------
-
     fn render_bottom_bar(
         &mut self,
         ui: &mut egui::Ui,
@@ -915,7 +871,6 @@ impl DataLibraryWindow {
             });
         });
     }
-
     fn render_spectrum_actions(
         &mut self,
         ui: &mut egui::Ui,
@@ -953,7 +908,6 @@ impl DataLibraryWindow {
         ui.checkbox(&mut self.load_rois, "Load ROIs");
         ui.checkbox(&mut self.load_instrument, "Load Instrument");
     }
-
     fn render_spectrogram_actions(
         &mut self,
         ui: &mut egui::Ui,
@@ -987,7 +941,6 @@ impl DataLibraryWindow {
 
         ui.checkbox(&mut self.export_spectrum_data, "Export Spectrum Data");
     }
-
     fn render_roi_actions(
         &mut self,
         ui: &mut egui::Ui,
@@ -1021,7 +974,6 @@ impl DataLibraryWindow {
             self.start_edit_roi(&sel[0]);
         }
     }
-
     fn render_instrument_actions(
         &mut self,
         ui: &mut egui::Ui,
@@ -1056,11 +1008,6 @@ impl DataLibraryWindow {
             self.start_edit_instrument(io_manager, is_unique, &sel[0]);
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Action Implementations
-    // -----------------------------------------------------------------------
-
     fn load_spectrums(
         &mut self,
         io_manager: &IoManager,
@@ -1094,7 +1041,6 @@ impl DataLibraryWindow {
             }
         }
     }
-
     fn load_spectrograms(
         &mut self,
         run_manager: &mut RunManager,
@@ -1135,7 +1081,6 @@ impl DataLibraryWindow {
             }
         }
     }
-
     fn load_rois_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
@@ -1146,7 +1091,6 @@ impl DataLibraryWindow {
             }
         }
     }
-
     fn load_rois_to_spectrogram(&mut self, run_manager: &mut RunManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
@@ -1157,11 +1101,6 @@ impl DataLibraryWindow {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Delete Initiator & Performer
-    // -----------------------------------------------------------------------
-
     fn initiate_delete(&mut self) {
         match self.active_tab {
             DataLibraryTab::Spectrum => {
@@ -1201,7 +1140,6 @@ impl DataLibraryWindow {
             }
         }
     }
-
     fn perform_delete(
         &mut self,
         io_manager: &mut IoManager,
@@ -1276,11 +1214,6 @@ impl DataLibraryWindow {
             },
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Edit & New Starters
-    // -----------------------------------------------------------------------
-
     fn start_edit_spectrum(&mut self, io_manager: &IoManager, path: &Path) {
         let xml = io_manager
             .file_index
@@ -1311,7 +1244,6 @@ impl DataLibraryWindow {
             remark,
         });
     }
-
     fn start_edit_spectrogram(&mut self, run_manager: &RunManager, path: &Path) {
         let stem = path
             .file_stem()
@@ -1337,7 +1269,6 @@ impl DataLibraryWindow {
             name: stem,
         });
     }
-
     fn start_edit_roi(&mut self, path: &Path) {
         let stem = path
             .file_stem()
@@ -1350,7 +1281,6 @@ impl DataLibraryWindow {
             name: stem,
         });
     }
-
     fn start_new_instrument(&mut self, is_unique: bool) {
         self.edit_instrument = Some(EditInstrumentState {
             is_new: true,
@@ -1363,7 +1293,6 @@ impl DataLibraryWindow {
             selected_generic_template: None,
         });
     }
-
     fn start_edit_instrument(&mut self, io_manager: &IoManager, is_unique: bool, key: &str) {
         if is_unique {
             if let Some(inst) = io_manager
@@ -1399,11 +1328,6 @@ impl DataLibraryWindow {
             });
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Modals Rendering
-    // -----------------------------------------------------------------------
-
     fn render_modals(
         &mut self,
         ctx: &egui::Context,
@@ -1416,7 +1340,6 @@ impl DataLibraryWindow {
         self.render_edit_roi_modal(ctx, io_manager);
         self.render_edit_instrument_modal(ctx, io_manager);
     }
-
     fn render_confirm_delete_modal(
         &mut self,
         ctx: &egui::Context,
@@ -1456,7 +1379,6 @@ impl DataLibraryWindow {
             self.pending_delete = None;
         }
     }
-
     fn render_edit_spectrum_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_spectrum.clone() else {
             return;
@@ -1508,7 +1430,6 @@ impl DataLibraryWindow {
 
         self.edit_spectrum = if close_dialog { None } else { Some(state) };
     }
-
     fn render_edit_spectrogram_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_spectrogram.clone() else {
             return;
@@ -1555,7 +1476,6 @@ impl DataLibraryWindow {
 
         self.edit_spectrogram = if close_dialog { None } else { Some(state) };
     }
-
     fn render_edit_roi_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_roi.clone() else {
             return;
@@ -1600,7 +1520,6 @@ impl DataLibraryWindow {
 
         self.edit_roi = if close_dialog { None } else { Some(state) };
     }
-
     fn render_edit_instrument_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
         let Some(mut state) = self.edit_instrument.clone() else {
             return;
@@ -1689,7 +1608,6 @@ impl DataLibraryWindow {
 
         self.edit_instrument = if close_dialog { None } else { Some(state) };
     }
-
     fn save_edited_instrument(&mut self, io_manager: &mut IoManager, state: &EditInstrumentState) {
         if state.is_unique {
             if state.name.trim().is_empty() {

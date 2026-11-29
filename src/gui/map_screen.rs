@@ -467,43 +467,6 @@ impl LoadOnlineMapDialog {
         }
         self.open = true;
     }
-
-    fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
-        if !self.open {
-            return None;
-        }
-
-        let mut submitted = None;
-        let mut close_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("map_load_online_dialog");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Load Online Map")
-            .with_inner_size([560.0, 175.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (sub, close) = self.render_contents(ui);
-                    if sub.is_some() {
-                        submitted = sub;
-                    }
-                    close_requested |= close;
-                });
-            });
-
-        if close_requested {
-            self.open = false;
-        }
-
-        submitted
-    }
-
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
         let mut submitted = None;
         let mut close_requested = false;
@@ -555,6 +518,41 @@ impl LoadOnlineMapDialog {
         });
 
         (submitted, close_requested)
+    }
+    fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
+        if !self.open {
+            return None;
+        }
+
+        let mut submitted = None;
+        let mut close_requested = false;
+
+        let viewport_id = egui::ViewportId::from_hash_of("map_load_online_dialog");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Load Online Map")
+            .with_inner_size([560.0, 175.0])
+            .with_resizable(false);
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    close_requested = true;
+                }
+
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let (sub, close) = self.render_contents(ui);
+                    if sub.is_some() {
+                        submitted = sub;
+                    }
+                    close_requested |= close;
+                });
+            });
+
+        if close_requested {
+            self.open = false;
+        }
+
+        submitted
     }
 }
 
@@ -748,11 +746,6 @@ impl MapScreen {
             events: crate::core::WidgetEventQueue::new(),
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Event hooks (called from LuRaCsApp::dispatch_all_events)
-    // -----------------------------------------------------------------------
-
     pub fn on_spectrogram_added(&mut self, name: &str) {
         if !self.track_names.iter().any(|n| n == name) {
             self.track_names.push(name.to_string());
@@ -762,7 +755,6 @@ impl MapScreen {
             self.selected_track = name.to_string();
         }
     }
-
     pub fn on_spectrogram_closed(&mut self, name: &str) {
         self.track_names.retain(|n| n != name);
         self.tracks.remove(name);
@@ -770,13 +762,11 @@ impl MapScreen {
             self.selected_track = self.track_names.first().cloned().unwrap_or_default();
         }
     }
-
     pub fn on_roi_added(&mut self, roi: &SpectrogramRoi) {
         if !self.data_kinds.iter().any(|(_, k)| k == &roi.tag) {
             self.data_kinds.push((roi.alias.clone(), roi.tag.clone()));
         }
     }
-
     pub fn on_roi_removed(&mut self, tag: &str) {
         self.data_kinds.retain(|(_, k)| k != tag);
         if self.selected_data_key == tag {
@@ -786,7 +776,6 @@ impl MapScreen {
             track.roi_counts.remove(tag);
         }
     }
-
     pub fn on_map_buffer_updated(&mut self, logger_name: &str, buffer: &MappingBuffer) {
         self.on_spectrogram_added(logger_name);
         let track = MapTrack::from_mapping_buffer(buffer);
@@ -795,14 +784,12 @@ impl MapScreen {
             self.recompute_auto_levels();
         }
     }
-
     pub fn on_gps_connection(&mut self, connected: bool) {
         self.gps_connected = connected;
         if !connected {
             self.latest_gps = None;
         }
     }
-
     pub fn on_gps_updated(&mut self, data: &GpsData, max_rate_s: f64) {
         self.latest_gps = Some(data.clone());
         if self.track_current_location
@@ -818,11 +805,6 @@ impl MapScreen {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // View -> Map menu actions
-    // -----------------------------------------------------------------------
-
     pub fn move_to_current(&mut self) {
         if let Some(gps) = &self.latest_gps
             && gps.valid
@@ -831,7 +813,6 @@ impl MapScreen {
             self.map_state.center_at(lat_lon(lat, lon));
         }
     }
-
     pub fn move_to_start(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
@@ -843,7 +824,6 @@ impl MapScreen {
             }
         }
     }
-
     pub fn move_to_end(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
@@ -855,35 +835,6 @@ impl MapScreen {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Map loading & LUT helpers
-    // -----------------------------------------------------------------------
-
-    fn recompute_auto_levels(&mut self) {
-        let Some(track) = self.tracks.get(&self.selected_track) else {
-            return;
-        };
-        let Some(vals) = track.values_for(&self.selected_data_key) else {
-            return;
-        };
-        self.lut_state.set_data(vals, 48, false);
-        if !self.auto_levels {
-            return;
-        }
-        let mut valid: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
-        if valid.is_empty() {
-            return;
-        }
-        valid.sort_by(f64::total_cmp);
-        let lo_idx = ((valid.len() - 1) as f64 * 0.01).round() as usize;
-        let hi_idx = ((valid.len() - 1) as f64 * 0.99).round() as usize;
-        let lo = valid[lo_idx];
-        let hi = valid[hi_idx].max(lo + 0.01);
-        self.lut_state.set_levels(lo, hi);
-        self.lut_state.auto_range();
-    }
-
     pub fn set_online_source(&mut self, url: &str, is_vector: bool, ctx: &egui::Context) {
         let source = CustomUrlSource {
             template: url.to_string(),
@@ -897,7 +848,6 @@ impl MapScreen {
             .trim_end_matches("/{z}/{x}/{y}.pbf")
             .to_string();
     }
-
     pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
         let style = if pmtiles_is_vector(path) {
             offline_vector_style()
@@ -915,11 +865,25 @@ impl MapScreen {
             .unwrap_or("offline.pmtiles")
             .to_string();
     }
-
-    // -----------------------------------------------------------------------
-    // Rendering
-    // -----------------------------------------------------------------------
-
+    pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
+        let track = MapTrack::import_from_file(path)?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported Track")
+            .to_string();
+        self.on_spectrogram_added(&name);
+        self.tracks.insert(name.clone(), track);
+        self.selected_track = name;
+        self.recompute_auto_levels();
+        Ok(())
+    }
+    pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
+        let track_name = self.selected_track.clone();
+        self.tracks
+            .get(&track_name)
+            .map(|track| (track_name, track.to_geojson()))
+    }
     pub fn render_screen(
         &mut self,
         ui: &mut egui::Ui,
@@ -1058,7 +1022,6 @@ impl MapScreen {
             action_export_geojson,
         )
     }
-
     /// Render the map screen along with its online-map dialog and file dialogs.
     /// Returns `Some((url, is_vector))` when an unrecognised tile URL pattern
     /// needs a `ConfirmModal` before loading.
@@ -1132,7 +1095,29 @@ impl MapScreen {
 
         confirm_tile_url
     }
-
+    fn recompute_auto_levels(&mut self) {
+        let Some(track) = self.tracks.get(&self.selected_track) else {
+            return;
+        };
+        let Some(vals) = track.values_for(&self.selected_data_key) else {
+            return;
+        };
+        self.lut_state.set_data(vals, 48, false);
+        if !self.auto_levels {
+            return;
+        }
+        let mut valid: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
+        if valid.is_empty() {
+            return;
+        }
+        valid.sort_by(f64::total_cmp);
+        let lo_idx = ((valid.len() - 1) as f64 * 0.01).round() as usize;
+        let hi_idx = ((valid.len() - 1) as f64 * 0.99).round() as usize;
+        let lo = valid[lo_idx];
+        let hi = valid[hi_idx].max(lo + 0.01);
+        self.lut_state.set_levels(lo, hi);
+        self.lut_state.auto_range();
+    }
     fn poll_file_slot(&mut self, ctx: &egui::Context, modal_stack: &mut Vec<Modal>) {
         let Some(Some(path)) = self.file_slot.take_ready() else {
             return;
@@ -1172,27 +1157,6 @@ impl MapScreen {
                 }
             }
         }
-    }
-
-    pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
-        let track = MapTrack::import_from_file(path)?;
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Imported Track")
-            .to_string();
-        self.on_spectrogram_added(&name);
-        self.tracks.insert(name.clone(), track);
-        self.selected_track = name;
-        self.recompute_auto_levels();
-        Ok(())
-    }
-
-    pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
-        let track_name = self.selected_track.clone();
-        self.tracks
-            .get(&track_name)
-            .map(|track| (track_name, track.to_geojson()))
     }
 }
 

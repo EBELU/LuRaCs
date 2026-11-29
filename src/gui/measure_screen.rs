@@ -183,41 +183,6 @@ impl ReportFormDialog {
     pub const fn open(&mut self) {
         self.open = true;
     }
-
-    fn render(&mut self, ui: &egui::Ui) -> bool {
-        if !self.open {
-            return false;
-        }
-
-        let mut submitted = false;
-        let mut close_requested = false;
-
-        let viewport_id = egui::ViewportId::from_hash_of("measure_report_form_dialog");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Measurement Report Details")
-            .with_inner_size([430.0, 440.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (sub, close) = self.render_contents(ui);
-                    submitted |= sub;
-                    close_requested |= close;
-                });
-            });
-
-        if close_requested {
-            self.open = false;
-        }
-
-        submitted
-    }
-
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
         let mut submitted = false;
         let mut close_requested = false;
@@ -311,6 +276,39 @@ impl ReportFormDialog {
 
         (submitted, close_requested)
     }
+    fn render(&mut self, ui: &egui::Ui) -> bool {
+        if !self.open {
+            return false;
+        }
+
+        let mut submitted = false;
+        let mut close_requested = false;
+
+        let viewport_id = egui::ViewportId::from_hash_of("measure_report_form_dialog");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Measurement Report Details")
+            .with_inner_size([430.0, 440.0])
+            .with_resizable(false);
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    close_requested = true;
+                }
+
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let (sub, close) = self.render_contents(ui);
+                    submitted |= sub;
+                    close_requested |= close;
+                });
+            });
+
+        if close_requested {
+            self.open = false;
+        }
+
+        submitted
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -373,49 +371,11 @@ impl MeasureScreen {
             Some(dose_rate_plot),
         )
     }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn new_headless(scheme: ColorScheme) -> Self {
         Self::with_plots(scheme, None, None, None)
     }
-
-    fn with_plots(
-        scheme: ColorScheme,
-        spectrum_plot: Option<Plot1D>,
-        count_rate_plot: Option<Plot1D>,
-        dose_rate_plot: Option<Plot1D>,
-    ) -> Self {
-        let mut rotator = ColorRotator::new(scheme);
-        let fg_color = rotator.next_color();
-        let _ = rotator.next_color(); // skip orange, matching Python
-        let bg_color = rotator.next_color();
-
-        Self {
-            detectors: Vec::new(),
-            selected_detector: String::new(),
-            statuses: HashMap::new(),
-            hours: 0,
-            minutes: 0,
-            seconds: 0,
-            time_limit_seconds: 0.0,
-            active_kind: MeasureKind::Foreground,
-            measuring: false,
-            fg: Measurement::default(),
-            bg: Measurement::default(),
-            buffer_real_time: None,
-            spectrum_plot,
-            count_rate_plot,
-            dose_rate_plot,
-            fg_color,
-            bg_color,
-            report_dialog: ReportFormDialog::default(),
-            report_slot: PendingFileSlot::default(),
-            completed_notified: false,
-            events: crate::core::WidgetEventQueue::new(),
-        }
-    }
-
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.spectrum_plot {
             colors.apply_to(plot);
@@ -427,25 +387,6 @@ impl MeasureScreen {
             colors.apply_to(plot);
         }
     }
-
-    const fn active_measurement(&self) -> &Measurement {
-        match self.active_kind {
-            MeasureKind::Foreground => &self.fg,
-            MeasureKind::Background => &self.bg,
-        }
-    }
-
-    const fn active_measurement_mut(&mut self) -> &mut Measurement {
-        match self.active_kind {
-            MeasureKind::Foreground => &mut self.fg,
-            MeasureKind::Background => &mut self.bg,
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Event hooks (called from LuRaCsApp::dispatch_all_events)
-    // -----------------------------------------------------------------------
-
     pub fn on_device_connected(&mut self, name: &str) {
         if !self.detectors.iter().any(|d| d == name) {
             self.detectors.push(name.to_string());
@@ -455,7 +396,6 @@ impl MeasureScreen {
         }
         self.statuses.entry(name.to_string()).or_default();
     }
-
     pub fn on_device_removed(&mut self, name: &str) {
         self.detectors.retain(|d| d != name);
         self.statuses.remove(name);
@@ -463,7 +403,6 @@ impl MeasureScreen {
             self.selected_detector = self.detectors.first().cloned().unwrap_or_default();
         }
     }
-
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
         let entry = self.statuses.entry(name.to_string()).or_default();
         entry.battery = status
@@ -476,14 +415,12 @@ impl MeasureScreen {
             .connection_type
             .map_or_else(|| "Unknown".into(), |c| format!("{c:?}"));
     }
-
     pub fn on_realtime_updated(&mut self, name: &str, rt: &WrappedRealTimePackage) {
         if !self.measuring || name != self.selected_detector {
             return;
         }
         self.buffer_real_time = Some(rt.clone());
     }
-
     /// Returns `Some((title, message))` if a timed measurement just completed.
     pub fn on_spectrum_updated(
         &mut self,
@@ -557,11 +494,6 @@ impl MeasureScreen {
 
         None
     }
-
-    // -----------------------------------------------------------------------
-    // Controls
-    // -----------------------------------------------------------------------
-
     pub fn stop_measurement(&mut self) {
         self.measuring = false;
         let det = self.selected_detector.clone();
@@ -573,7 +505,6 @@ impl MeasureScreen {
         m.previous_spectrum = None;
         m.previous_live_time = None;
     }
-
     pub fn clear_active_measurement(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
@@ -582,25 +513,121 @@ impl MeasureScreen {
             MeasureKind::Background => self.bg = Measurement::default(),
         }
     }
-
     pub fn reset_all_measurements(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
         self.fg = Measurement::default();
         self.bg = Measurement::default();
     }
-
-    fn confirm_time(&mut self) {
-        let total =
-            u64::from(self.hours) * 3600 + u64::from(self.minutes) * 60 + u64::from(self.seconds);
-        self.time_limit_seconds = total as f64;
-        self.completed_notified = false;
+    pub const fn has_recorded_data(&self) -> bool {
+        self.fg.measurement_time > 0.0 || self.bg.measurement_time > 0.0
     }
+    pub fn set_detector(&mut self, det: String) {
+        self.selected_detector = det;
+    }
+    pub const fn is_detector_empty(&self) -> bool {
+        self.selected_detector.is_empty()
+    }
+    pub const fn has_time_limit(&self) -> bool {
+        self.time_limit_seconds > 0.0
+    }
+    pub const fn start_measuring(&mut self) {
+        self.completed_notified = false;
+        self.measuring = true;
+    }
+    pub const fn has_active_measurement(&self) -> bool {
+        self.active_measurement().measurement_time > 0.0
+    }
+    pub const fn open_report_dialog(&mut self) {
+        self.report_dialog.open();
+    }
+    pub fn export_report_to_path(&self, path: &std::path::Path) -> Result<(), String> {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("MeasurementReport")
+            .to_string();
 
-    // -----------------------------------------------------------------------
-    // Rendering
-    // -----------------------------------------------------------------------
+        let fg_y = self.fg.spectrum.clone().unwrap_or_default();
+        let channels = fg_y
+            .len()
+            .max(self.bg.spectrum.as_ref().map_or(0, Vec::len));
+        if channels == 0 {
+            return Err("No spectrum channels recorded to export.".to_string());
+        }
 
+        let mut spec = Spectrum::new(channels, &stem);
+        spec.instrument_id = Some(self.fg.detector_name.clone());
+
+        if !fg_y.is_empty() {
+            spec.set_foreground(
+                SpectrumData {
+                    y_axis: Array1::from_vec(fg_y),
+                    channels,
+                    total_counts: self.fg.accumulated_counts.round() as u64,
+                    live_time: self.fg.measurement_time,
+                    real_time: None,
+                    avg_dose_rate: Some(self.fg.mean_dose_rate),
+                    avg_cps: Some(self.fg.mean_count_rate),
+                    start_date: self.fg.start_time,
+                    end_date: None,
+                    spectrum_name: Some(stem.clone()),
+                    instrument: None,
+                },
+                None,
+            );
+        }
+
+        if self.bg.measurement_time > 0.0
+            && let Some(bg_y) = self.bg.spectrum.clone()
+        {
+            spec.set_background(
+                SpectrumData {
+                    y_axis: Array1::from_vec(bg_y),
+                    channels,
+                    total_counts: self.bg.accumulated_counts.round() as u64,
+                    live_time: self.bg.measurement_time,
+                    real_time: None,
+                    avg_dose_rate: Some(self.bg.mean_dose_rate),
+                    avg_cps: Some(self.bg.mean_count_rate),
+                    start_date: self.bg.start_time,
+                    end_date: None,
+                    spectrum_name: Some(stem),
+                    instrument: None,
+                },
+                None,
+            );
+        }
+
+        if let Some(cal) = self
+            .fg
+            .calibration_coefficients
+            .clone()
+            .or_else(|| self.bg.calibration_coefficients.clone())
+        {
+            spec.apply_calibration(cal);
+        }
+
+        let form = &self.report_dialog;
+        let report = MeasurementReport {
+            date: Utc::now(),
+            author_name: form.author_name.clone(),
+            location: form.location.clone(),
+            longitude: form.longitude,
+            latitude: form.latitude,
+            weather: form.weather.clone(),
+            wind_direction: WIND_DIRECTIONS[form.wind_direction_idx].to_string(),
+            wind_speed: form.wind_speed,
+            air_temperature: form.air_temperature,
+            remark: form.remark.replace('\n', "; ").trim().to_string(),
+            fg_measurement: self.fg.to_ground_measurement(),
+            bg_measurement: self.bg.to_ground_measurement(),
+        };
+
+        N42ReportWriter::new(&spec, path, &report)
+            .and_then(|w| w.write_out())
+            .map_err(|e| format!("Failed to write report: {e}"))
+    }
     pub fn render_screen(
         &mut self,
         ui: &mut egui::Ui,
@@ -619,7 +646,148 @@ impl MeasureScreen {
             request_report,
         )
     }
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) -> Option<MeasureConfirm> {
+        if let Some(Some(path)) = self.report_slot.take_ready() {
+            if let Some(parent) = path.parent() {
+                settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+            }
+            match self.export_report_to_path(&path) {
+                Ok(()) => {
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Report Exported",
+                        format!("Saved measurement report to {}", path.display()),
+                    ))));
+                }
+                Err(e) => {
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Report Export Failed",
+                        e,
+                    ))));
+                }
+            }
+        }
 
+        let spectrum_update_delay = settings
+            .read_settings()
+            .scanning
+            .spectrum_update_delay_s
+            .max(0.05);
+
+        let (pending_detector_change, request_start, request_clear, request_report) =
+            self.render_screen(ui, spectrum_update_delay);
+
+        let mut confirm = None;
+
+        if let Some(new_det) = pending_detector_change {
+            if self.has_recorded_data() {
+                confirm = Some(MeasureConfirm::ChangeDetector(new_det));
+            } else {
+                self.set_detector(new_det);
+            }
+        }
+
+        if request_start {
+            if self.is_detector_empty() {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Detector",
+                    "The measurement could not be started because no detector is connected.",
+                ))));
+            } else if !self.has_time_limit() {
+                confirm = Some(MeasureConfirm::StartWithoutTimeLimit);
+            } else {
+                self.start_measuring();
+            }
+        }
+
+        if request_clear {
+            confirm = Some(MeasureConfirm::ClearMeasurement);
+        }
+
+        if request_report {
+            if !self.has_active_measurement() {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Measurement",
+                    "No measurement to report on.",
+                ))));
+            } else {
+                self.open_report_dialog();
+            }
+        }
+
+        if self.render_report_dialog(ui) {
+            let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
+            let default_name = format!("MeasurementReport_{timestamp}.xml");
+            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("XML Report", &["xml"])
+                .set_file_name(&default_name)
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+            self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
+        }
+
+        confirm
+    }
+    pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
+        self.report_dialog.render(ui)
+    }
+    fn with_plots(
+        scheme: ColorScheme,
+        spectrum_plot: Option<Plot1D>,
+        count_rate_plot: Option<Plot1D>,
+        dose_rate_plot: Option<Plot1D>,
+    ) -> Self {
+        let mut rotator = ColorRotator::new(scheme);
+        let fg_color = rotator.next_color();
+        let _ = rotator.next_color(); // skip orange, matching Python
+        let bg_color = rotator.next_color();
+
+        Self {
+            detectors: Vec::new(),
+            selected_detector: String::new(),
+            statuses: HashMap::new(),
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            time_limit_seconds: 0.0,
+            active_kind: MeasureKind::Foreground,
+            measuring: false,
+            fg: Measurement::default(),
+            bg: Measurement::default(),
+            buffer_real_time: None,
+            spectrum_plot,
+            count_rate_plot,
+            dose_rate_plot,
+            fg_color,
+            bg_color,
+            report_dialog: ReportFormDialog::default(),
+            report_slot: PendingFileSlot::default(),
+            completed_notified: false,
+            events: crate::core::WidgetEventQueue::new(),
+        }
+    }
+    const fn active_measurement(&self) -> &Measurement {
+        match self.active_kind {
+            MeasureKind::Foreground => &self.fg,
+            MeasureKind::Background => &self.bg,
+        }
+    }
+    const fn active_measurement_mut(&mut self) -> &mut Measurement {
+        match self.active_kind {
+            MeasureKind::Foreground => &mut self.fg,
+            MeasureKind::Background => &mut self.bg,
+        }
+    }
+    fn confirm_time(&mut self) {
+        let total =
+            u64::from(self.hours) * 3600 + u64::from(self.minutes) * 60 + u64::from(self.seconds);
+        self.time_limit_seconds = total as f64;
+        self.completed_notified = false;
+    }
     fn render_detector_status_row(&self, ui: &mut egui::Ui) -> Option<String> {
         let mut pending_detector_change = None;
         ui.horizontal(|ui| {
@@ -669,7 +837,6 @@ impl MeasureScreen {
         });
         pending_detector_change
     }
-
     fn render_timer_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.strong("Timer");
@@ -698,7 +865,6 @@ impl MeasureScreen {
             ui.add(egui::ProgressBar::new(fraction).text(text));
         });
     }
-
     fn render_controls_row(&mut self, ui: &mut egui::Ui) -> (bool, bool, bool) {
         let mut request_start = false;
         let mut request_clear = false;
@@ -747,7 +913,6 @@ impl MeasureScreen {
 
         (request_start, request_clear, request_report)
     }
-
     fn render_central_grid(&mut self, ui: &mut egui::Ui, spectrum_update_delay: f64) {
         let avail = ui.available_size();
         let col_w = ((avail.x - 16.0) / 2.0).max(200.0);
@@ -839,214 +1004,6 @@ impl MeasureScreen {
                     );
                 });
             });
-    }
-
-    pub fn render(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &SharedSettings,
-        modal_stack: &mut Vec<Modal>,
-    ) -> Option<MeasureConfirm> {
-        if let Some(Some(path)) = self.report_slot.take_ready() {
-            if let Some(parent) = path.parent() {
-                settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
-            }
-            match self.export_report_to_path(&path) {
-                Ok(()) => {
-                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "Report Exported",
-                        format!("Saved measurement report to {}", path.display()),
-                    ))));
-                }
-                Err(e) => {
-                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "Report Export Failed",
-                        e,
-                    ))));
-                }
-            }
-        }
-
-        let spectrum_update_delay = settings
-            .read_settings()
-            .scanning
-            .spectrum_update_delay_s
-            .max(0.05);
-
-        let (pending_detector_change, request_start, request_clear, request_report) =
-            self.render_screen(ui, spectrum_update_delay);
-
-        let mut confirm = None;
-
-        if let Some(new_det) = pending_detector_change {
-            if self.has_recorded_data() {
-                confirm = Some(MeasureConfirm::ChangeDetector(new_det));
-            } else {
-                self.set_detector(new_det);
-            }
-        }
-
-        if request_start {
-            if self.is_detector_empty() {
-                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "No Detector",
-                    "The measurement could not be started because no detector is connected.",
-                ))));
-            } else if !self.has_time_limit() {
-                confirm = Some(MeasureConfirm::StartWithoutTimeLimit);
-            } else {
-                self.start_measuring();
-            }
-        }
-
-        if request_clear {
-            confirm = Some(MeasureConfirm::ClearMeasurement);
-        }
-
-        if request_report {
-            if !self.has_active_measurement() {
-                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "No Measurement",
-                    "No measurement to report on.",
-                ))));
-            } else {
-                self.open_report_dialog();
-            }
-        }
-
-        if self.render_report_dialog(ui) {
-            let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
-            let default_name = format!("MeasurementReport_{timestamp}.xml");
-            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("XML Report", &["xml"])
-                .set_file_name(&default_name)
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
-            self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
-        }
-
-        confirm
-    }
-
-    pub const fn has_recorded_data(&self) -> bool {
-        self.fg.measurement_time > 0.0 || self.bg.measurement_time > 0.0
-    }
-
-    pub fn set_detector(&mut self, det: String) {
-        self.selected_detector = det;
-    }
-
-    pub const fn is_detector_empty(&self) -> bool {
-        self.selected_detector.is_empty()
-    }
-
-    pub const fn has_time_limit(&self) -> bool {
-        self.time_limit_seconds > 0.0
-    }
-
-    pub const fn start_measuring(&mut self) {
-        self.completed_notified = false;
-        self.measuring = true;
-    }
-
-    pub const fn has_active_measurement(&self) -> bool {
-        self.active_measurement().measurement_time > 0.0
-    }
-
-    pub const fn open_report_dialog(&mut self) {
-        self.report_dialog.open();
-    }
-
-    pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
-        self.report_dialog.render(ui)
-    }
-
-    pub fn export_report_to_path(&self, path: &std::path::Path) -> Result<(), String> {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("MeasurementReport")
-            .to_string();
-
-        let fg_y = self.fg.spectrum.clone().unwrap_or_default();
-        let channels = fg_y
-            .len()
-            .max(self.bg.spectrum.as_ref().map_or(0, Vec::len));
-        if channels == 0 {
-            return Err("No spectrum channels recorded to export.".to_string());
-        }
-
-        let mut spec = Spectrum::new(channels, &stem);
-        spec.instrument_id = Some(self.fg.detector_name.clone());
-
-        if !fg_y.is_empty() {
-            spec.set_foreground(
-                SpectrumData {
-                    y_axis: Array1::from_vec(fg_y),
-                    channels,
-                    total_counts: self.fg.accumulated_counts.round() as u64,
-                    live_time: self.fg.measurement_time,
-                    real_time: None,
-                    avg_dose_rate: Some(self.fg.mean_dose_rate),
-                    avg_cps: Some(self.fg.mean_count_rate),
-                    start_date: self.fg.start_time,
-                    end_date: None,
-                    spectrum_name: Some(stem.clone()),
-                    instrument: None,
-                },
-                None,
-            );
-        }
-
-        if self.bg.measurement_time > 0.0
-            && let Some(bg_y) = self.bg.spectrum.clone()
-        {
-            spec.set_background(
-                SpectrumData {
-                    y_axis: Array1::from_vec(bg_y),
-                    channels,
-                    total_counts: self.bg.accumulated_counts.round() as u64,
-                    live_time: self.bg.measurement_time,
-                    real_time: None,
-                    avg_dose_rate: Some(self.bg.mean_dose_rate),
-                    avg_cps: Some(self.bg.mean_count_rate),
-                    start_date: self.bg.start_time,
-                    end_date: None,
-                    spectrum_name: Some(stem),
-                    instrument: None,
-                },
-                None,
-            );
-        }
-
-        if let Some(cal) = self
-            .fg
-            .calibration_coefficients
-            .clone()
-            .or_else(|| self.bg.calibration_coefficients.clone())
-        {
-            spec.apply_calibration(cal);
-        }
-
-        let form = &self.report_dialog;
-        let report = MeasurementReport {
-            date: Utc::now(),
-            author_name: form.author_name.clone(),
-            location: form.location.clone(),
-            longitude: form.longitude,
-            latitude: form.latitude,
-            weather: form.weather.clone(),
-            wind_direction: WIND_DIRECTIONS[form.wind_direction_idx].to_string(),
-            wind_speed: form.wind_speed,
-            air_temperature: form.air_temperature,
-            remark: form.remark.replace('\n', "; ").trim().to_string(),
-            fg_measurement: self.fg.to_ground_measurement(),
-            bg_measurement: self.bg.to_ground_measurement(),
-        };
-
-        N42ReportWriter::new(&spec, path, &report)
-            .and_then(|w| w.write_out())
-            .map_err(|e| format!("Failed to write report: {e}"))
     }
 }
 

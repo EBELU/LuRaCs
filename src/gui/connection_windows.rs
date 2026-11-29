@@ -208,12 +208,10 @@ impl BluetoothWindow {
             error_message: None,
         }
     }
-
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.open = true;
         self.start_scan(handle, ctx);
     }
-
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.cancel_scan();
         self.devices.clear();
@@ -237,7 +235,6 @@ impl BluetoothWindow {
             ctx_clone.request_repaint();
         });
     }
-
     pub fn cancel_scan(&mut self) {
         if let Some(token) = self.cancel_token.take() {
             token.cancel();
@@ -246,26 +243,6 @@ impl BluetoothWindow {
         self.scan_started_at = None;
         self.rx = None;
     }
-
-    fn poll_scan(&mut self) {
-        if let Some(rx) = &self.rx
-            && let Ok(BleScanMessage::Finished(res)) = rx.try_recv()
-        {
-            self.scanning = false;
-            self.scan_started_at = None;
-            self.cancel_token = None;
-            self.rx = None;
-            match res {
-                Ok(devs) => {
-                    self.devices = sort_ble_devices(devs);
-                }
-                Err(err) => {
-                    self.error_message = Some(err);
-                }
-            }
-        }
-    }
-
     pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
         if !self.open {
             return None;
@@ -312,7 +289,6 @@ impl BluetoothWindow {
 
         request
     }
-
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,
@@ -410,6 +386,24 @@ impl BluetoothWindow {
 
         (request, rescan_requested, close_requested)
     }
+    fn poll_scan(&mut self) {
+        if let Some(rx) = &self.rx
+            && let Ok(BleScanMessage::Finished(res)) = rx.try_recv()
+        {
+            self.scanning = false;
+            self.scan_started_at = None;
+            self.cancel_token = None;
+            self.rx = None;
+            match res {
+                Ok(devs) => {
+                    self.devices = sort_ble_devices(devs);
+                }
+                Err(err) => {
+                    self.error_message = Some(err);
+                }
+            }
+        }
+    }
 }
 
 pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
@@ -488,12 +482,10 @@ impl UsbWindow {
             error_message: None,
         }
     }
-
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.open = true;
         self.start_scan(handle, ctx);
     }
-
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.devices.clear();
         self.selected_idx = None;
@@ -510,24 +502,6 @@ impl UsbWindow {
             ctx_clone.request_repaint();
         });
     }
-
-    fn poll_scan(&mut self) {
-        if let Some(rx) = &self.rx
-            && let Ok(res) = rx.try_recv()
-        {
-            self.scanning = false;
-            self.rx = None;
-            match res {
-                Ok(devs) => {
-                    self.devices = sort_usb_devices(devs);
-                }
-                Err(err) => {
-                    self.error_message = Some(err);
-                }
-            }
-        }
-    }
-
     pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) -> Option<ConnectionRequest> {
         if !self.open {
             return None;
@@ -570,7 +544,6 @@ impl UsbWindow {
 
         request
     }
-
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,
@@ -666,6 +639,22 @@ impl UsbWindow {
         });
 
         (request, rescan_requested, close_requested)
+    }
+    fn poll_scan(&mut self) {
+        if let Some(rx) = &self.rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.scanning = false;
+            self.rx = None;
+            match res {
+                Ok(devs) => {
+                    self.devices = sort_usb_devices(devs);
+                }
+                Err(err) => {
+                    self.error_message = Some(err);
+                }
+            }
+        }
     }
 }
 
@@ -1067,27 +1056,11 @@ impl DriverLibraryDialog {
             last_dir: None,
         }
     }
-
     pub fn open(&mut self) {
         self.open = true;
         self.selected = None;
         self.last_dir = None;
     }
-
-    fn reload(&mut self, dir: &std::path::Path) {
-        self.drivers.clear();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    self.drivers.push(p);
-                }
-            }
-        }
-        self.drivers.sort();
-        self.last_dir = Some(dir.to_path_buf());
-    }
-
     pub fn render(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
         if !self.open {
             return;
@@ -1129,7 +1102,6 @@ impl DriverLibraryDialog {
             self.open = false;
         }
     }
-
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
         let mut delete_selected = false;
         let mut close_requested = false;
@@ -1170,6 +1142,19 @@ impl DriverLibraryDialog {
         });
 
         (delete_selected, close_requested)
+    }
+    fn reload(&mut self, dir: &std::path::Path) {
+        self.drivers.clear();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    self.drivers.push(p);
+                }
+            }
+        }
+        self.drivers.sort();
+        self.last_dir = Some(dir.to_path_buf());
     }
 }
 

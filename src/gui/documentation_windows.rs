@@ -40,33 +40,9 @@ impl DocumentationWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
-
     pub const fn open(&mut self) {
         self.open = true;
     }
-
-    fn ensure_loaded(&mut self, doc_dir: &Path) {
-        if self.loaded_dir.as_deref() == Some(doc_dir) {
-            return;
-        }
-        self.loaded_dir = Some(doc_dir.to_path_buf());
-        self.entries = collect_doc_entries(doc_dir);
-        self.selected_idx = self
-            .entries
-            .iter()
-            .position(|e| e.label == "Welcome")
-            .unwrap_or(0);
-        self.load_selected();
-    }
-
-    fn load_selected(&mut self) {
-        self.cached_content = self
-            .entries
-            .get(self.selected_idx)
-            .and_then(|e| std::fs::read_to_string(&e.path).ok())
-            .unwrap_or_else(|| "Documentation file not found.".to_string());
-    }
-
     pub fn render(&mut self, ui: &egui::Ui, doc_dir: &Path) {
         if !self.open {
             return;
@@ -144,6 +120,26 @@ impl DocumentationWindow {
             self.open = false;
         }
     }
+    fn ensure_loaded(&mut self, doc_dir: &Path) {
+        if self.loaded_dir.as_deref() == Some(doc_dir) {
+            return;
+        }
+        self.loaded_dir = Some(doc_dir.to_path_buf());
+        self.entries = collect_doc_entries(doc_dir);
+        self.selected_idx = self
+            .entries
+            .iter()
+            .position(|e| e.label == "Welcome")
+            .unwrap_or(0);
+        self.load_selected();
+    }
+    fn load_selected(&mut self) {
+        self.cached_content = self
+            .entries
+            .get(self.selected_idx)
+            .and_then(|e| std::fs::read_to_string(&e.path).ok())
+            .unwrap_or_else(|| "Documentation file not found.".to_string());
+    }
 }
 
 pub struct BibliographyWindow {
@@ -168,20 +164,9 @@ impl BibliographyWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
-
     pub const fn open(&mut self) {
         self.open = true;
     }
-
-    fn ensure_loaded(&mut self, md_path: &Path) {
-        if self.loaded_path.as_deref() == Some(md_path) {
-            return;
-        }
-        self.loaded_path = Some(md_path.to_path_buf());
-        self.cached_content = std::fs::read_to_string(md_path)
-            .unwrap_or_else(|e| format!("Could not load {}: {e}", md_path.display()));
-    }
-
     pub fn render(&mut self, ui: &egui::Ui, md_path: &Path) {
         if !self.open {
             return;
@@ -233,6 +218,14 @@ impl BibliographyWindow {
         if close_requested {
             self.open = false;
         }
+    }
+    fn ensure_loaded(&mut self, md_path: &Path) {
+        if self.loaded_path.as_deref() == Some(md_path) {
+            return;
+        }
+        self.loaded_path = Some(md_path.to_path_buf());
+        self.cached_content = std::fs::read_to_string(md_path)
+            .unwrap_or_else(|e| format!("Could not load {}: {e}", md_path.display()));
     }
 }
 
