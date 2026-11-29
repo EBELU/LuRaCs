@@ -428,6 +428,20 @@ fn offline_vector_style() -> Style {
     })
 }
 
+/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
+fn pmtiles_is_vector(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 100];
+    if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
+        return false;
+    }
+    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
+    matches!(header[99], 1 | 6)
+}
+
 #[derive(Debug, Clone)]
 pub struct LoadOnlineMapDialog {
     pub open: bool,
@@ -878,9 +892,14 @@ impl MapScreen {
     }
 
     pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
+        let style = if pmtiles_is_vector(path) {
+            offline_vector_style()
+        } else {
+            Style::default()
+        };
         self.tiles = Some(ActiveTiles::PmTiles(PmTiles::with_style(
             path,
-            offline_vector_style(),
+            style,
             ctx.clone(),
         )));
         self.loaded_map_name = path
@@ -1308,6 +1327,21 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
         ))
         .expect("style_vector.json should parse as walkers::Style");
         assert!(!style.layers.is_empty());
+
+        let dir = std::env::temp_dir().join("luracs_pmtiles_header_test");
+        drop(std::fs::create_dir_all(&dir));
+        let mut header = vec![0u8; 127];
+        header[..8].copy_from_slice(b"PMTiles\x03");
+        header[99] = 1; // MVT
+        let vec_path = dir.join("vec.pmtiles");
+        std::fs::write(&vec_path, &header).unwrap();
+        assert!(pmtiles_is_vector(&vec_path));
+
+        header[99] = 2; // PNG raster
+        let ras_path = dir.join("ras.pmtiles");
+        std::fs::write(&ras_path, &header).unwrap();
+        assert!(!pmtiles_is_vector(&ras_path));
+        drop(std::fs::remove_dir_all(&dir));
 
         let vector = CustomUrlSource {
             template: "http://127.0.0.1:8000/tiles/{z}/{x}/{y}.pbf".into(),
