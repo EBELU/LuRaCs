@@ -218,16 +218,16 @@ pub fn has_modal_for(app: &LuRaCsApp, viewport: ViewportId) -> bool {
 /// Render any modals targeted at `viewport`. Call this at the end of the
 /// `ui` closure for each window/viewport. Only the topmost modal for this
 /// viewport is shown; the rest wait in the stack.
-pub fn render_modals_for(app: &mut LuRaCsApp, viewport: ViewportId, ui: &egui::Ui) {
-    if let Some(action) = render_modals_in_stack(&mut app.modal_stack, viewport, ui) {
+pub fn render_modals_for(ui: &egui::Ui, app: &mut LuRaCsApp, viewport: ViewportId) {
+    if let Some(action) = render_modals_in_stack(ui, &mut app.modal_stack, viewport) {
         dispatch_action(app, action);
     }
 }
 
 fn render_modals_in_stack(
+    ui: &egui::Ui,
     stack: &mut Vec<Modal>,
     viewport: ViewportId,
-    ui: &egui::Ui,
 ) -> Option<ConfirmAction> {
     let idx = stack.iter().rposition(|m| m.target == viewport)?;
     let mut modal = stack.remove(idx);
@@ -281,7 +281,7 @@ mod tests {
 
         let mut harness = Harness::new_ui_state(
             |ui, st: &mut State| {
-                if let Some(act) = render_modals_in_stack(&mut st.stack, ViewportId::ROOT, ui) {
+                if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
                     st.actions.push(act);
                 }
             },

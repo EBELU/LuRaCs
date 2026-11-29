@@ -337,9 +337,9 @@ impl IsotopicsTab {
 
     pub fn render(
         &mut self,
+        ui: &mut egui::Ui,
         spectrum_manager: &mut SpectrumManager,
         settings: &Settings,
-        ui: &mut egui::Ui,
     ) {
         self.ensure_rows(spectrum_manager);
         self.resolve_default_search_spectrum(spectrum_manager);
@@ -845,7 +845,7 @@ mod tests {
                 |ui, (tab, sm, settings): &mut (IsotopicsTab, SpectrumManager, Settings)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    tab.render(sm, settings, ui);
+                    tab.render(ui, sm, settings);
                 },
                 (IsotopicsTab::new_headless(), sm, settings),
             );

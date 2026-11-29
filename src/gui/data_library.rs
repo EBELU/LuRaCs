@@ -182,7 +182,7 @@ impl DataLibraryWindow {
     // Main Render
     // -----------------------------------------------------------------------
 
-    pub fn render(&mut self, app: &mut LuRaCsApp, ui: &egui::Ui) {
+    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
         if !self.open {
             return;
         }
@@ -220,7 +220,7 @@ impl DataLibraryWindow {
                     self.render_modals(app, ui.ctx());
                 });
 
-                crate::gui::modals::render_modals_for(app, viewport_id, ui);
+                crate::gui::modals::render_modals_for(ui, app, viewport_id);
             });
     }
 
@@ -805,7 +805,6 @@ impl DataLibraryWindow {
 
     fn render_bottom_bar(&mut self, app: &mut LuRaCsApp, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            // Left: Delete button
             let has_selection = match self.active_tab {
                 DataLibraryTab::Spectrum => !self.selected_spectrums.is_empty(),
                 DataLibraryTab::Spectrogram => !self.selected_spectrograms.is_empty(),
@@ -827,179 +826,154 @@ impl DataLibraryWindow {
                 }
 
                 match self.active_tab {
-                    DataLibraryTab::Spectrum => {
-                        let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
-                        if ui
-                            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
-                            .clicked()
-                        {
-                            self.load_spectrums(app, &sel);
-                        }
-
-                        // Export menu
-                        ui.menu_button("Export", |ui| {
-                            if ui.button("LuRaCs XML (*.xml)").clicked() {
-                                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs XML (*.xml)");
-                            }
-                            if ui.button("CSV (*.csv)").clicked() {
-                                export_csv_spectrum(app, ui.ctx(), &sel);
-                            }
-                            if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                                export_xlsx_spectrum(app, ui.ctx(), &sel);
-                            }
-                        });
-
-                        // Edit
-                        if ui
-                            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-                            .clicked()
-                        {
-                            self.start_edit_spectrum(app, &sel[0]);
-                        }
-
-                        ui.checkbox(&mut self.load_rois, "Load ROIs");
-                        ui.checkbox(&mut self.load_instrument, "Load Instrument");
-                    }
-                    DataLibraryTab::Spectrogram => {
-                        let sel: Vec<PathBuf> =
-                            self.selected_spectrograms.iter().cloned().collect();
-                        if ui
-                            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
-                            .clicked()
-                        {
-                            self.load_spectrograms(app, &sel);
-                        }
-
-                        // Export menu
-                        ui.menu_button("Export", |ui| {
-                            if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
-                                export_same(
-                                    app,
-                                    ui.ctx(),
-                                    &sel,
-                                    "db",
-                                    "LuRaCs SQLite Database (*.db)",
-                                );
-                            }
-                            if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                                export_xlsx_spectrogram(
-                                    app,
-                                    ui.ctx(),
-                                    &sel,
-                                    self.export_spectrum_data,
-                                );
-                            }
-                        });
-
-                        // Edit
-                        if ui
-                            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-                            .clicked()
-                        {
-                            self.start_edit_spectrogram(app, &sel[0]);
-                        }
-
-                        ui.checkbox(&mut self.export_spectrum_data, "Export Spectrum Data");
-                    }
-                    DataLibraryTab::Roi => {
-                        let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
-                        if ui
-                            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrogram"))
-                            .clicked()
-                        {
-                            self.load_rois_to_spectrogram(app, &sel);
-                        }
-                        if ui
-                            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrum"))
-                            .clicked()
-                        {
-                            self.load_rois_to_spectrum(app, &sel);
-                        }
-
-                        // Export menu
-                        ui.menu_button("Export", |ui| {
-                            if ui.button("LuRaCs ROI File (*.xml)").clicked() {
-                                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs ROI File (*.xml)");
-                            }
-                        });
-
-                        // Edit
-                        if ui
-                            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-                            .clicked()
-                        {
-                            self.start_edit_roi(app, &sel[0]);
-                        }
-                    }
+                    DataLibraryTab::Spectrum => self.render_spectrum_actions(ui, app),
+                    DataLibraryTab::Spectrogram => self.render_spectrogram_actions(ui, app),
+                    DataLibraryTab::Roi => self.render_roi_actions(ui, app),
                     DataLibraryTab::UniqueInstruments => {
-                        let sel: Vec<String> =
-                            self.selected_unique_instruments.iter().cloned().collect();
-                        if ui.button("New").clicked() {
-                            self.start_new_instrument(true);
-                        }
-
-                        // Export menu
-                        ui.menu_button("Export", |ui| {
-                            if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
-                                let paths: Vec<PathBuf> = sel
-                                    .iter()
-                                    .map(PathBuf::from)
-                                    .filter(|p| p.exists())
-                                    .collect();
-                                export_same(
-                                    app,
-                                    ui.ctx(),
-                                    &paths,
-                                    "xml",
-                                    "LuRaCs Instrument File (*.xml)",
-                                );
-                            }
-                        });
-
-                        // Edit
-                        if ui
-                            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-                            .clicked()
-                        {
-                            self.start_edit_instrument(app, true, &sel[0]);
-                        }
+                        self.render_instrument_actions(ui, app, true);
                     }
                     DataLibraryTab::GenericInstruments => {
-                        let sel: Vec<String> =
-                            self.selected_generic_instruments.iter().cloned().collect();
-                        if ui.button("New").clicked() {
-                            self.start_new_instrument(false);
-                        }
-
-                        // Export menu
-                        ui.menu_button("Export", |ui| {
-                            if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
-                                let paths: Vec<PathBuf> = sel
-                                    .iter()
-                                    .map(PathBuf::from)
-                                    .filter(|p| p.exists())
-                                    .collect();
-                                export_same(
-                                    app,
-                                    ui.ctx(),
-                                    &paths,
-                                    "xml",
-                                    "LuRaCs Instrument File (*.xml)",
-                                );
-                            }
-                        });
-
-                        // Edit
-                        if ui
-                            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-                            .clicked()
-                        {
-                            self.start_edit_instrument(app, false, &sel[0]);
-                        }
+                        self.render_instrument_actions(ui, app, false);
                     }
                 }
             });
         });
+    }
+
+    fn render_spectrum_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+        let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
+        if ui
+            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
+            .clicked()
+        {
+            self.load_spectrums(app, &sel);
+        }
+
+        ui.menu_button("Export", |ui| {
+            if ui.button("LuRaCs XML (*.xml)").clicked() {
+                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs XML (*.xml)");
+            }
+            if ui.button("CSV (*.csv)").clicked() {
+                export_csv_spectrum(app, ui.ctx(), &sel);
+            }
+            if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                export_xlsx_spectrum(app, ui.ctx(), &sel);
+            }
+        });
+
+        if ui
+            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
+            .clicked()
+        {
+            self.start_edit_spectrum(app, &sel[0]);
+        }
+
+        ui.checkbox(&mut self.load_rois, "Load ROIs");
+        ui.checkbox(&mut self.load_instrument, "Load Instrument");
+    }
+
+    fn render_spectrogram_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+        let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
+        if ui
+            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
+            .clicked()
+        {
+            self.load_spectrograms(app, &sel);
+        }
+
+        ui.menu_button("Export", |ui| {
+            if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
+                export_same(
+                    app,
+                    ui.ctx(),
+                    &sel,
+                    "db",
+                    "LuRaCs SQLite Database (*.db)",
+                );
+            }
+            if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                export_xlsx_spectrogram(app, ui.ctx(), &sel, self.export_spectrum_data);
+            }
+        });
+
+        if ui
+            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
+            .clicked()
+        {
+            self.start_edit_spectrogram(app, &sel[0]);
+        }
+
+        ui.checkbox(&mut self.export_spectrum_data, "Export Spectrum Data");
+    }
+
+    fn render_roi_actions(&mut self, ui: &mut egui::Ui, app: &mut LuRaCsApp) {
+        let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
+        if ui
+            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrogram"))
+            .clicked()
+        {
+            self.load_rois_to_spectrogram(app, &sel);
+        }
+        if ui
+            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrum"))
+            .clicked()
+        {
+            self.load_rois_to_spectrum(app, &sel);
+        }
+
+        ui.menu_button("Export", |ui| {
+            if ui.button("LuRaCs ROI File (*.xml)").clicked() {
+                export_same(app, ui.ctx(), &sel, "xml", "LuRaCs ROI File (*.xml)");
+            }
+        });
+
+        if ui
+            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
+            .clicked()
+        {
+            self.start_edit_roi(app, &sel[0]);
+        }
+    }
+
+    fn render_instrument_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut LuRaCsApp,
+        is_unique: bool,
+    ) {
+        let sel: Vec<String> = if is_unique {
+            self.selected_unique_instruments.iter().cloned().collect()
+        } else {
+            self.selected_generic_instruments.iter().cloned().collect()
+        };
+
+        if ui.button("New").clicked() {
+            self.start_new_instrument(is_unique);
+        }
+
+        ui.menu_button("Export", |ui| {
+            if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
+                let paths: Vec<PathBuf> = sel
+                    .iter()
+                    .map(PathBuf::from)
+                    .filter(|p| p.exists())
+                    .collect();
+                export_same(
+                    app,
+                    ui.ctx(),
+                    &paths,
+                    "xml",
+                    "LuRaCs Instrument File (*.xml)",
+                );
+            }
+        });
+
+        if ui
+            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
+            .clicked()
+        {
+            self.start_edit_instrument(app, is_unique, &sel[0]);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1344,388 +1318,373 @@ impl DataLibraryWindow {
     // -----------------------------------------------------------------------
 
     fn render_modals(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
-        // Confirmation dialog for deletion
-        if let Some(pending) = self.pending_delete.clone() {
-            let count = match &pending {
-                PendingDelete::Paths { paths, .. } => paths.len(),
-                PendingDelete::Instruments { keys, .. } => keys.len(),
-            };
+        self.render_confirm_delete_modal(app, ctx);
+        self.render_edit_spectrum_modal(app, ctx);
+        self.render_edit_spectrogram_modal(app, ctx);
+        self.render_edit_roi_modal(app, ctx);
+        self.render_edit_instrument_modal(app, ctx);
+    }
 
-            let mut choice = None;
-            egui::Window::new("Confirm Deletion")
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(format!("Do you want to delete {count} selected item(s)?"));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Yes").clicked() {
-                            choice = Some(true);
-                        }
-                        if ui.button("No").clicked() {
-                            choice = Some(false);
-                        }
-                    });
+    fn render_confirm_delete_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+        let Some(pending) = self.pending_delete.clone() else {
+            return;
+        };
+        let count = match &pending {
+            PendingDelete::Paths { paths, .. } => paths.len(),
+            PendingDelete::Instruments { keys, .. } => keys.len(),
+        };
+
+        let mut choice = None;
+        egui::Window::new("Confirm Deletion")
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!("Do you want to delete {count} selected item(s)?"));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Yes").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("No").clicked() {
+                        choice = Some(false);
+                    }
                 });
+            });
 
-            if let Some(confirm) = choice {
-                if confirm {
-                    self.perform_delete(app, pending);
-                }
-                self.pending_delete = None;
+        if let Some(confirm) = choice {
+            if confirm {
+                self.perform_delete(app, pending);
             }
+            self.pending_delete = None;
         }
+    }
 
-        // Edit Spectrum
-        if let Some(mut state) = self.edit_spectrum.clone() {
-            let mut close_dialog = false;
-            egui::Window::new("Edit Spectrum")
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    egui::Grid::new("edit_spectrum_grid")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("Name:");
-                            ui.text_edit_singleline(&mut state.name);
-                            ui.end_row();
+    fn render_edit_spectrum_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+        let Some(mut state) = self.edit_spectrum.clone() else {
+            return;
+        };
+        let mut close_dialog = false;
+        egui::Window::new("Edit Spectrum")
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("edit_spectrum_grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Name:");
+                        ui.text_edit_singleline(&mut state.name);
+                        ui.end_row();
 
-                            ui.label("Remark:");
-                            ui.text_edit_multiline(&mut state.remark);
-                            ui.end_row();
-                        });
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            if !state.name.trim().is_empty()
-                                && let Ok(parser) = XmlParser::open(&state.path, false)
-                                && let Some(mut spec) = parser.get_spectrum()
-                            {
-                                spec.name.clone_from(&state.name);
-                                spec.remark.clone_from(&state.remark);
-                                drop(app.io_manager.file_index.spectrum.delete_file(&state.path));
-                                drop(
-                                    app.io_manager
-                                        .file_index
-                                        .spectrum
-                                        .save_file(SaveInput::Spectrum(&spec)),
-                                );
-                                self.needs_refresh = true;
-                                self.status_message = Some(("Spectrum updated".into(), false));
-                            }
-                            close_dialog = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close_dialog = true;
-                        }
+                        ui.label("Remark:");
+                        ui.text_edit_multiline(&mut state.remark);
+                        ui.end_row();
                     });
-                });
 
-            if close_dialog {
-                self.edit_spectrum = None;
-            } else {
-                self.edit_spectrum = Some(state);
-            }
-        }
-
-        // Edit Spectrogram
-        if let Some(mut state) = self.edit_spectrogram.clone() {
-            let mut close_dialog = false;
-            egui::Window::new("Edit Spectrogram")
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    egui::Grid::new("edit_spectrogram_grid")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("Name:");
-                            ui.text_edit_singleline(&mut state.name);
-                            ui.end_row();
-                        });
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            let new_name = state.name.trim();
-                            if !new_name.is_empty() {
-                                let new_path = state.path.with_file_name(format!("{new_name}.db"));
-                                if let Err(e) = app
-                                    .io_manager
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        if !state.name.trim().is_empty()
+                            && let Ok(parser) = XmlParser::open(&state.path, false)
+                            && let Some(mut spec) = parser.get_spectrum()
+                        {
+                            spec.name.clone_from(&state.name);
+                            spec.remark.clone_from(&state.remark);
+                            drop(app.io_manager.file_index.spectrum.delete_file(&state.path));
+                            drop(
+                                app.io_manager
                                     .file_index
-                                    .spectrogram
-                                    .rename_file(&state.path, &new_path)
-                                {
-                                    self.status_message =
-                                        Some((format!("Failed to rename: {e}"), true));
-                                } else {
-                                    self.needs_refresh = true;
-                                    self.status_message =
-                                        Some(("Spectrogram renamed".into(), false));
-                                }
-                            }
-                            close_dialog = true;
+                                    .spectrum
+                                    .save_file(SaveInput::Spectrum(&spec)),
+                            );
+                            self.needs_refresh = true;
+                            self.status_message = Some(("Spectrum updated".into(), false));
                         }
-                        if ui.button("Cancel").clicked() {
-                            close_dialog = true;
-                        }
-                    });
+                        close_dialog = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_dialog = true;
+                    }
                 });
+            });
 
-            if close_dialog {
-                self.edit_spectrogram = None;
-            } else {
-                self.edit_spectrogram = Some(state);
-            }
-        }
+        self.edit_spectrum = if close_dialog { None } else { Some(state) };
+    }
 
-        // Edit ROI
-        if let Some(mut state) = self.edit_roi.clone() {
-            let mut close_dialog = false;
-            egui::Window::new("Edit ROI File")
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    egui::Grid::new("edit_roi_grid")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("Name:");
-                            ui.text_edit_singleline(&mut state.name);
-                            ui.end_row();
-                        });
+    fn render_edit_spectrogram_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+        let Some(mut state) = self.edit_spectrogram.clone() else {
+            return;
+        };
+        let mut close_dialog = false;
+        egui::Window::new("Edit Spectrogram")
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("edit_spectrogram_grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Name:");
+                        ui.text_edit_singleline(&mut state.name);
+                        ui.end_row();
+                    });
 
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            let new_name = state.name.trim();
-                            if !new_name.is_empty()
-                                && let Ok(parser) = XmlParser::open(&state.path, false)
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        let new_name = state.name.trim();
+                        if !new_name.is_empty() {
+                            let new_path = state.path.with_file_name(format!("{new_name}.db"));
+                            if let Err(e) = app
+                                .io_manager
+                                .file_index
+                                .spectrogram
+                                .rename_file(&state.path, &new_path)
                             {
-                                let rois = parser.get_rois().to_vec();
-                                drop(app.io_manager.file_index.roi.delete_file(&state.path));
-                                drop(app.io_manager.file_index.roi.save_file(SaveInput::Rois {
-                                    rois: &rois,
-                                    name: new_name,
-                                }));
+                                self.status_message =
+                                    Some((format!("Failed to rename: {e}"), true));
+                            } else {
                                 self.needs_refresh = true;
-                                self.status_message = Some(("ROI file updated".into(), false));
+                                self.status_message = Some(("Spectrogram renamed".into(), false));
                             }
-                            close_dialog = true;
                         }
-                        if ui.button("Cancel").clicked() {
-                            close_dialog = true;
-                        }
-                    });
+                        close_dialog = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_dialog = true;
+                    }
                 });
+            });
 
-            if close_dialog {
-                self.edit_roi = None;
-            } else {
-                self.edit_roi = Some(state);
-            }
-        }
+        self.edit_spectrogram = if close_dialog { None } else { Some(state) };
+    }
 
-        // Edit / New Instrument
-        if let Some(mut state) = self.edit_instrument.clone() {
-            let mut close_dialog = false;
-            let title = if state.is_new {
-                if state.is_unique {
-                    "New Unique Instrument"
-                } else {
-                    "New Generic Instrument"
-                }
-            } else if state.is_unique {
-                "Edit Unique Instrument"
-            } else {
-                "Edit Generic Instrument"
-            };
+    fn render_edit_roi_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+        let Some(mut state) = self.edit_roi.clone() else {
+            return;
+        };
+        let mut close_dialog = false;
+        egui::Window::new("Edit ROI File")
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("edit_roi_grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Name:");
+                        ui.text_edit_singleline(&mut state.name);
+                        ui.end_row();
+                    });
 
-            egui::Window::new(title)
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    egui::Grid::new("edit_instrument_grid")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            if state.is_unique {
-                                ui.label("Generic Template:");
-                                let current_template = state
-                                    .selected_generic_template
-                                    .clone()
-                                    .unwrap_or_else(|| "None".into());
-                                egui::ComboBox::from_id_salt("inst_template_combo")
-                                    .selected_text(&current_template)
-                                    .width(200.0)
-                                    .show_ui(ui, |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        let new_name = state.name.trim();
+                        if !new_name.is_empty()
+                            && let Ok(parser) = XmlParser::open(&state.path, false)
+                        {
+                            let rois = parser.get_rois().to_vec();
+                            drop(app.io_manager.file_index.roi.delete_file(&state.path));
+                            drop(app.io_manager.file_index.roi.save_file(SaveInput::Rois {
+                                rois: &rois,
+                                name: new_name,
+                            }));
+                            self.needs_refresh = true;
+                            self.status_message = Some(("ROI file updated".into(), false));
+                        }
+                        close_dialog = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_dialog = true;
+                    }
+                });
+            });
+
+        self.edit_roi = if close_dialog { None } else { Some(state) };
+    }
+
+    fn render_edit_instrument_modal(&mut self, app: &mut LuRaCsApp, ctx: &egui::Context) {
+        let Some(mut state) = self.edit_instrument.clone() else {
+            return;
+        };
+        let mut close_dialog = false;
+        let title = match (state.is_new, state.is_unique) {
+            (true, true) => "New Unique Instrument",
+            (true, false) => "New Generic Instrument",
+            (false, true) => "Edit Unique Instrument",
+            (false, false) => "Edit Generic Instrument",
+        };
+
+        egui::Window::new(title)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("edit_instrument_grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        if state.is_unique {
+                            ui.label("Generic Template:");
+                            let current_template = state
+                                .selected_generic_template
+                                .clone()
+                                .unwrap_or_else(|| "None".into());
+                            egui::ComboBox::from_id_salt("inst_template_combo")
+                                .selected_text(&current_template)
+                                .width(200.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            state.selected_generic_template.is_none(),
+                                            "None",
+                                        )
+                                        .clicked()
+                                    {
+                                        state.selected_generic_template = None;
+                                    }
+                                    for (key, inst) in
+                                        app.io_manager.generic_instrument_library.iter()
+                                    {
+                                        let selected = state.selected_generic_template.as_deref()
+                                            == Some(key);
                                         if ui
-                                            .selectable_label(
-                                                state.selected_generic_template.is_none(),
-                                                "None",
-                                            )
+                                            .selectable_label(selected, inst.name_or_model())
                                             .clicked()
                                         {
-                                            state.selected_generic_template = None;
-                                        }
-                                        for (key, inst) in
-                                            app.io_manager.generic_instrument_library.iter()
-                                        {
-                                            let selected =
-                                                state.selected_generic_template.as_deref()
-                                                    == Some(key);
-                                            if ui
-                                                .selectable_label(selected, inst.name_or_model())
-                                                .clicked()
-                                            {
-                                                state.selected_generic_template = Some(key.clone());
-                                                if let Some(g) = inst.as_generic() {
-                                                    state.model.clone_from(&g.model);
-                                                    state.manufacturer.clone_from(&g.manufacturer);
-                                                }
+                                            state.selected_generic_template = Some(key.clone());
+                                            if let Some(g) = inst.as_generic() {
+                                                state.model.clone_from(&g.model);
+                                                state.manufacturer.clone_from(&g.manufacturer);
                                             }
                                         }
-                                    });
-                                ui.end_row();
-
-                                ui.label("Name:");
-                                ui.text_edit_singleline(&mut state.name);
-                                ui.end_row();
-                            }
-
-                            ui.label("Model:");
-                            ui.text_edit_singleline(&mut state.model);
-                            ui.end_row();
-
-                            ui.label("Manufacturer:");
-                            ui.text_edit_singleline(&mut state.manufacturer);
-                            ui.end_row();
-
-                            ui.label("Remark:");
-                            ui.text_edit_multiline(&mut state.remark);
-                            ui.end_row();
-                        });
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            if state.is_unique {
-                                if !state.name.trim().is_empty() {
-                                    let base_generic = state
-                                        .selected_generic_template
-                                        .as_ref()
-                                        .and_then(|k| {
-                                            app.io_manager.generic_instrument_library.get(k)
-                                        })
-                                        .and_then(|i| i.as_generic().cloned())
-                                        .unwrap_or_default();
-
-                                    let mut u = UniqueInstrument::from_template(
-                                        state.name.trim(),
-                                        &base_generic,
-                                    );
-                                    u.generic.model.clone_from(&state.model);
-                                    u.generic.manufacturer.clone_from(&state.manufacturer);
-                                    u.generic.remark.clone_from(&state.remark);
-
-                                    if let Some(old_key) = &state.key {
-                                        drop(
-                                            app.io_manager
-                                                .unique_instrument_library
-                                                .rename_instrument(
-                                                    old_key,
-                                                    Instrument::Unique(u.clone()),
-                                                ),
-                                        );
-                                        drop(
-                                            app.io_manager
-                                                .file_index
-                                                .unique_instrument
-                                                .delete_file(Path::new(old_key)),
-                                        );
-                                    } else {
-                                        drop(
-                                            app.io_manager
-                                                .unique_instrument_library
-                                                .add_instrument(Instrument::Unique(u.clone())),
-                                        );
                                     }
-                                    drop(
-                                        app.io_manager
-                                            .file_index
-                                            .unique_instrument
-                                            .save_file(SaveInput::UniqueInstrument(&u)),
-                                    );
-                                    self.needs_refresh = true;
-                                    self.status_message =
-                                        Some(("Unique instrument saved".into(), false));
-                                }
-                            } else if !state.model.trim().is_empty() {
-                                let mut g = GenericInstrument {
-                                    model: state.model.clone(),
-                                    manufacturer: state.manufacturer.clone(),
-                                    remark: state.remark.clone(),
-                                    ..Default::default()
-                                };
-                                if let Some(old_key) = &state.key {
-                                    if let Some(orig) = app
-                                        .io_manager
-                                        .generic_instrument_library
-                                        .get(old_key)
-                                        .and_then(|i| i.as_generic())
-                                    {
-                                        g = orig.clone();
-                                        g.model.clone_from(&state.model);
-                                        g.manufacturer.clone_from(&state.manufacturer);
-                                        g.remark.clone_from(&state.remark);
-                                    }
-                                    drop(
-                                        app.io_manager
-                                            .generic_instrument_library
-                                            .rename_instrument(
-                                                old_key,
-                                                Instrument::Generic(g.clone()),
-                                            ),
-                                    );
-                                    drop(
-                                        app.io_manager
-                                            .file_index
-                                            .generic_instrument
-                                            .delete_file(Path::new(old_key)),
-                                    );
-                                } else {
-                                    drop(
-                                        app.io_manager
-                                            .generic_instrument_library
-                                            .add_instrument(Instrument::Generic(g.clone())),
-                                    );
-                                }
-                                drop(
-                                    app.io_manager
-                                        .file_index
-                                        .generic_instrument
-                                        .save_file(SaveInput::GenericInstrument(&g)),
-                                );
-                                self.needs_refresh = true;
-                                self.status_message =
-                                    Some(("Generic instrument saved".into(), false));
-                            }
-                            close_dialog = true;
+                                });
+                            ui.end_row();
+
+                            ui.label("Name:");
+                            ui.text_edit_singleline(&mut state.name);
+                            ui.end_row();
                         }
-                        if ui.button("Cancel").clicked() {
-                            close_dialog = true;
-                        }
+
+                        ui.label("Model:");
+                        ui.text_edit_singleline(&mut state.model);
+                        ui.end_row();
+
+                        ui.label("Manufacturer:");
+                        ui.text_edit_singleline(&mut state.manufacturer);
+                        ui.end_row();
+
+                        ui.label("Remark:");
+                        ui.text_edit_multiline(&mut state.remark);
+                        ui.end_row();
                     });
-                });
 
-            if close_dialog {
-                self.edit_instrument = None;
-            } else {
-                self.edit_instrument = Some(state);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        self.save_edited_instrument(app, &state);
+                        close_dialog = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_dialog = true;
+                    }
+                });
+            });
+
+        self.edit_instrument = if close_dialog { None } else { Some(state) };
+    }
+
+    fn save_edited_instrument(&mut self, app: &mut LuRaCsApp, state: &EditInstrumentState) {
+        if state.is_unique {
+            if state.name.trim().is_empty() {
+                return;
             }
+            let base_generic = state
+                .selected_generic_template
+                .as_ref()
+                .and_then(|k| app.io_manager.generic_instrument_library.get(k))
+                .and_then(|i| i.as_generic().cloned())
+                .unwrap_or_default();
+
+            let mut u = UniqueInstrument::from_template(state.name.trim(), &base_generic);
+            u.generic.model.clone_from(&state.model);
+            u.generic.manufacturer.clone_from(&state.manufacturer);
+            u.generic.remark.clone_from(&state.remark);
+
+            if let Some(old_key) = &state.key {
+                drop(
+                    app.io_manager
+                        .unique_instrument_library
+                        .rename_instrument(old_key, Instrument::Unique(u.clone())),
+                );
+                drop(
+                    app.io_manager
+                        .file_index
+                        .unique_instrument
+                        .delete_file(Path::new(old_key)),
+                );
+            } else {
+                drop(
+                    app.io_manager
+                        .unique_instrument_library
+                        .add_instrument(Instrument::Unique(u.clone())),
+                );
+            }
+            drop(
+                app.io_manager
+                    .file_index
+                    .unique_instrument
+                    .save_file(SaveInput::UniqueInstrument(&u)),
+            );
+            self.needs_refresh = true;
+            self.status_message = Some(("Unique instrument saved".into(), false));
+        } else if !state.model.trim().is_empty() {
+            let mut g = GenericInstrument {
+                model: state.model.clone(),
+                manufacturer: state.manufacturer.clone(),
+                remark: state.remark.clone(),
+                ..Default::default()
+            };
+            if let Some(old_key) = &state.key {
+                if let Some(orig) = app
+                    .io_manager
+                    .generic_instrument_library
+                    .get(old_key)
+                    .and_then(|i| i.as_generic())
+                {
+                    g = orig.clone();
+                    g.model.clone_from(&state.model);
+                    g.manufacturer.clone_from(&state.manufacturer);
+                    g.remark.clone_from(&state.remark);
+                }
+                drop(
+                    app.io_manager
+                        .generic_instrument_library
+                        .rename_instrument(old_key, Instrument::Generic(g.clone())),
+                );
+                drop(
+                    app.io_manager
+                        .file_index
+                        .generic_instrument
+                        .delete_file(Path::new(old_key)),
+                );
+            } else {
+                drop(
+                    app.io_manager
+                        .generic_instrument_library
+                        .add_instrument(Instrument::Generic(g.clone())),
+                );
+            }
+            drop(
+                app.io_manager
+                    .file_index
+                    .generic_instrument
+                    .save_file(SaveInput::GenericInstrument(&g)),
+            );
+            self.needs_refresh = true;
+            self.status_message = Some(("Generic instrument saved".into(), false));
         }
     }
 }

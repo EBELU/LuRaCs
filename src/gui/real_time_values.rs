@@ -133,7 +133,7 @@ impl RealTimeValuesTab {
     // Render
     // -----------------------------------------------------------------------
 
-    pub fn render(&mut self, show_mean_lines: bool, settings: &Settings, ui: &mut egui::Ui) {
+    pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
         let queue_len = settings.real_time.values_buffer_length;
         let dt = settings.scanning.update_loop_delay_s;
         let x_max = queue_len as f64 * dt;

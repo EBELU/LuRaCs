@@ -277,7 +277,7 @@ pub fn draw_menus(state: &mut MenuBarViewState, ui: &mut egui::Ui) -> Vec<MenuBa
     cmds
 }
 
-pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
+pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
     let mut state = {
         let s = app.settings.read_settings();
         MenuBarViewState {

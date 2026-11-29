@@ -559,11 +559,11 @@ impl LuRaCsApp {
                     let theme_def = self.theme_manager.current();
                     let settings_guard = self.settings.read_settings();
                     self.spectrum_screen.render(
+                        ui,
                         &mut self.spectrum_manager,
                         &settings_guard,
                         theme_def,
                         self.render_state.as_ref(),
-                        ui,
                     )
                 };
                 if let Some(action) = empty_action {
@@ -585,151 +585,153 @@ impl LuRaCsApp {
                 let theme = self.theme_manager.current();
                 let settings_guard = self.settings.read_settings();
                 let events = self.spectrogram_screen.render(
+                    ui,
                     self.run_manager.spectrogram_manager(),
                     &self.spectrogram_data,
                     &settings_guard,
                     theme,
-                    ui,
                     &devices,
                 );
                 drop(settings_guard);
+                self.handle_spectrogram_events(events);
+            }
+            TopTab::Map => MapScreen::render(ui, self),
+            TopTab::Measure => MeasureScreen::render(ui, self),
+        }
+    }
 
-                for ev in events {
-                    match ev {
-                        crate::gui::SpectrogramScreenEvent::RequestStart {
-                            db_name,
-                            device,
-                            interval,
-                            channel_truncation,
-                        } => {
-                            // Resolve the connected device (source of channel count + identity).
-                            let Some(device_obj) = self.run_manager.get_device(&device) else {
-                                tracing::warn!(device = %device, "spectrogram start: device not connected");
-                                continue;
-                            };
-                            let channels = device_obj.channels().unwrap_or(1024);
+    fn handle_spectrogram_events(&mut self, events: Vec<crate::gui::SpectrogramScreenEvent>) {
+        for ev in events {
+            match ev {
+                crate::gui::SpectrogramScreenEvent::RequestStart {
+                    db_name,
+                    device,
+                    interval,
+                    channel_truncation,
+                } => {
+                    // Resolve the connected device (source of channel count + identity).
+                    let Some(device_obj) = self.run_manager.get_device(&device) else {
+                        tracing::warn!(device = %device, "spectrogram start: device not connected");
+                        continue;
+                    };
+                    let channels = device_obj.channels().unwrap_or(1024);
 
-                            // Calibration + instrument name come from the spectrum whose connection
-                            // matches this device (first match wins, mirroring Python).
-                            let mut calibration = Vec::new();
-                            let mut device_id = device.clone();
-                            for spectrum in self.spectrum_manager.get_spectra_dict().values() {
-                                if spectrum.connection.as_deref() == Some(device.as_str()) {
-                                    calibration = spectrum
-                                        .calibration_coefficients
-                                        .clone()
-                                        .unwrap_or_default();
-                                    if let Some(instr) = &spectrum.instrument {
-                                        device_id = instr.name.clone();
-                                    }
-                                    break;
-                                }
+                    // Calibration + instrument name come from the spectrum whose connection
+                    // matches this device (first match wins, mirroring Python).
+                    let mut calibration = Vec::new();
+                    let mut device_id = device.clone();
+                    for spectrum in self.spectrum_manager.get_spectra_dict().values() {
+                        if spectrum.connection.as_deref() == Some(device.as_str()) {
+                            calibration = spectrum
+                                .calibration_coefficients
+                                .clone()
+                                .unwrap_or_default();
+                            if let Some(instr) = &spectrum.instrument {
+                                device_id = instr.name.clone();
                             }
+                            break;
+                        }
+                    }
 
-                            // Snapshot the settings we need, then release the lock so the rest of
-                            // the handler (which mutates run_manager) isn't contending for it.
-                            let (config, library_dir) = {
-                                let s = self.settings.read_settings();
-                                (
-                                    SpectrogramConfig {
-                                        deque_length: s.spectrogram.history_length,
-                                        map_save_extra_gps_data: s.gps.save_extra_gps_data,
-                                        map_save_extra_measurement_time_data: s
-                                            .gps
-                                            .save_extra_measurement_time_data,
-                                    },
-                                    s.paths.spectrogram_library.clone(),
-                                )
-                            };
+                    // Snapshot the settings we need, then release the lock so the rest of
+                    // the handler (which mutates run_manager) isn't contending for it.
+                    let (config, library_dir) = {
+                        let s = self.settings.read_settings();
+                        (
+                            SpectrogramConfig {
+                                deque_length: s.spectrogram.history_length,
+                                map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                                map_save_extra_measurement_time_data: s
+                                    .gps
+                                    .save_extra_measurement_time_data,
+                            },
+                            s.paths.spectrogram_library.clone(),
+                        )
+                    };
 
-                            let mode = SpectrogramMode::New {
-                                save_interval: interval,
-                                spect_channels: channels,
-                                device_id,
-                                calibration_coeff: calibration,
-                                concat_factor: channel_truncation,
-                                header_meta: serde_json::json!({"version": 1, "gps_version": 1}),
-                            };
+                    let mode = SpectrogramMode::New {
+                        save_interval: interval,
+                        spect_channels: channels,
+                        device_id,
+                        calibration_coeff: calibration,
+                        concat_factor: channel_truncation,
+                        header_meta: serde_json::json!({"version": 1, "gps_version": 1}),
+                    };
 
-                            match Spectrogram::open(&db_name, &library_dir, config, mode) {
-                                Ok(sp) => {
-                                    if let Err(e) =
-                                        self.run_manager.add_spectrogram(db_name.clone(), sp)
-                                    {
-                                        tracing::error!(name = %db_name, "add_spectrogram failed: {e}");
-                                    } else {
-                                        tracing::info!(name = %db_name, "spectrogram started");
-                                        // Show it immediately; the screen otherwise picks it up next
-                                        // frame from the registry.
-                                        self.spectrogram_screen.selected_spectrogram =
-                                            Some(db_name);
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!(name = %db_name, "spectrogram open failed: {e}")
-                                }
-                            }
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestPause { db_name } => {
-                            if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
-                                sp.set_paused(true);
-                                sp.request_data();
-                            }
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestResume { db_name } => {
-                            if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
-                                sp.set_paused(false);
-                                sp.request_data();
-                            }
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestClose { db_name } => {
-                            self.run_manager.close_spectrogram(&db_name);
-                            self.spectrogram_data.remove(&db_name);
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestExportAccumulated {
-                            db_name,
-                            spectrum_name,
-                            remark,
-                        } => {
-                            // Route to IoManager::Exporter::export_spectrogram_to_spectrum
-                            tracing::info!(db_name, spectrum_name, remark, "export accumulated");
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestExportSelection {
-                            db_name,
-                            spectrum_name,
-                            remark,
-                            row_range,
-                        } => {
-                            tracing::info!(
-                                db_name,
-                                spectrum_name,
-                                remark,
-                                ?row_range,
-                                "export selection"
-                            );
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestShowDataStore { tab } => {
-                            self.data_library.open_tab(tab);
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestClearRois => {
-                            self.run_manager.spectrogram_manager_mut().clear_rois();
-                        }
-                        crate::gui::SpectrogramScreenEvent::RequestImportRois => {
-                            if let Some((path, _)) = self
-                                .io_manager
-                                .importer
-                                .pick_file(crate::core::ImportFilter::Rois)
-                                && let Ok(parser) = crate::utils::XmlParser::open(&path, false)
+                    match Spectrogram::open(&db_name, &library_dir, config, mode) {
+                        Ok(sp) => {
+                            if let Err(e) =
+                                self.run_manager.add_spectrogram(db_name.clone(), sp)
                             {
-                                let rois: Vec<_> = parser.get_rois().to_vec();
-                                self.run_manager.spectrogram_manager_mut().load_rois(&rois);
+                                tracing::error!(name = %db_name, "add_spectrogram failed: {e}");
+                            } else {
+                                tracing::info!(name = %db_name, "spectrogram started");
+                                // Show it immediately; the screen otherwise picks it up next
+                                // frame from the registry.
+                                self.spectrogram_screen.selected_spectrogram = Some(db_name);
                             }
+                        }
+                        Err(e) => {
+                            tracing::error!(name = %db_name, "spectrogram open failed: {e}")
                         }
                     }
                 }
+                crate::gui::SpectrogramScreenEvent::RequestPause { db_name } => {
+                    if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
+                        sp.set_paused(true);
+                        sp.request_data();
+                    }
+                }
+                crate::gui::SpectrogramScreenEvent::RequestResume { db_name } => {
+                    if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
+                        sp.set_paused(false);
+                        sp.request_data();
+                    }
+                }
+                crate::gui::SpectrogramScreenEvent::RequestClose { db_name } => {
+                    self.run_manager.close_spectrogram(&db_name);
+                    self.spectrogram_data.remove(&db_name);
+                }
+                crate::gui::SpectrogramScreenEvent::RequestExportAccumulated {
+                    db_name,
+                    spectrum_name,
+                    remark,
+                } => {
+                    // Route to IoManager::Exporter::export_spectrogram_to_spectrum
+                    tracing::info!(db_name, spectrum_name, remark, "export accumulated");
+                }
+                crate::gui::SpectrogramScreenEvent::RequestExportSelection {
+                    db_name,
+                    spectrum_name,
+                    remark,
+                    row_range,
+                } => {
+                    tracing::info!(
+                        db_name,
+                        spectrum_name,
+                        remark,
+                        ?row_range,
+                        "export selection"
+                    );
+                }
+                crate::gui::SpectrogramScreenEvent::RequestShowDataStore { tab } => {
+                    self.data_library.open_tab(tab);
+                }
+                crate::gui::SpectrogramScreenEvent::RequestClearRois => {
+                    self.run_manager.spectrogram_manager_mut().clear_rois();
+                }
+                crate::gui::SpectrogramScreenEvent::RequestImportRois => {
+                    if let Some((path, _)) = self
+                        .io_manager
+                        .importer
+                        .pick_file(crate::core::ImportFilter::Rois)
+                        && let Ok(parser) = crate::utils::XmlParser::open(&path, false)
+                    {
+                        let rois: Vec<_> = parser.get_rois().to_vec();
+                        self.run_manager.spectrogram_manager_mut().load_rois(&rois);
+                    }
+                }
             }
-            TopTab::Map => MapScreen::render(self, ui),
-            TopTab::Measure => MeasureScreen::render(self, ui),
         }
     }
 
@@ -792,15 +794,15 @@ impl LuRaCsApp {
                 let show_means = self.view_realtime_avg_line;
                 let settings_guard = self.settings.read_settings();
                 self.real_time_values_tab
-                    .render(show_means, &settings_guard, ui);
+                    .render(ui, show_means, &settings_guard);
             }
             BottomTab::Detectors => self.devices_tab.render(ui, &self.run_manager),
             BottomTab::Isotopics => {
                 let settings_guard = self.settings.read_settings();
                 self.isotopics_tab
-                    .render(&mut self.spectrum_manager, &settings_guard, ui)
+                    .render(ui, &mut self.spectrum_manager, &settings_guard)
             }
-            BottomTab::Console => ConsoleTab::render(self, ui),
+            BottomTab::Console => ConsoleTab::render(ui, self),
             BottomTab::SystemLog => self.log_tab.render(ui, &self.log_buffer),
         }
     }
@@ -809,7 +811,7 @@ impl LuRaCsApp {
         // Each StubWindow no-ops when `.open == false`. Real windows keep
         // the same contract: `render` checks its own `open` flag.
         let mut data_library = std::mem::take(&mut self.data_library);
-        data_library.render(self, ui);
+        data_library.render(ui, self);
         self.data_library = data_library;
         let drivers_dir = self
             .settings
@@ -821,7 +823,7 @@ impl LuRaCsApp {
         if self.settings_dialog.open {
             let mut settings_dialog = std::mem::take(&mut self.settings_dialog);
             self.settings_dialog.open = true;
-            settings_dialog.render(self, ui);
+            settings_dialog.render(ui, self);
             if !self.settings_dialog.open {
                 settings_dialog.open = false;
             }
@@ -868,7 +870,7 @@ impl LuRaCsApp {
         // DeconvolutionWindow needs `&mut self` (the app) while rendering, so
         // we briefly swap it out to avoid the double-borrow.
         let mut deconv = std::mem::take(&mut self.deconvolution_window);
-        deconv.render(self, ui);
+        deconv.render(ui, self);
         self.deconvolution_window = deconv;
         self.peak_features_window
             .render(ui, &mut self.spectrum_screen);
@@ -1023,7 +1025,7 @@ impl LuRaCsApp {
 
         // --- Menu bar ---
         egui::Panel::top("menu_bar").show(ui, |ui| {
-            menu_bar::render(self, ui);
+            menu_bar::render(ui, self);
         });
 
         // --- Top / bottom areas ---
@@ -1064,7 +1066,7 @@ impl LuRaCsApp {
         self.render_windows(ui);
 
         // --- Modals for the main viewport ---
-        render_modals_for(self, egui::ViewportId::ROOT, ui);
+        render_modals_for(ui, self, egui::ViewportId::ROOT);
 
         // --- Transient status toasts ---
         self.render_toasts(ui);

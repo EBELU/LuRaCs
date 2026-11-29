@@ -236,9 +236,9 @@ impl SettingsDialog {
     // -----------------------------------------------------------------------
 
     /// Render the window. No-ops when `open` is `false`. Mirrors the
-    /// `DeconvolutionWindow::render(&mut self, app, ui)` shape, so call it
+    /// `DeconvolutionWindow::render(&mut self, ui, app)` shape, so call it
     /// from `LuRaCsApp::render_windows` using the swap-out pattern.
-    pub fn render(&mut self, app: &mut LuRaCsApp, ui: &egui::Ui) {
+    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
         if !self.open {
             return;
         }
@@ -284,7 +284,7 @@ impl SettingsDialog {
                     });
                 });
 
-                crate::gui::modals::render_modals_for(app, viewport_id, ui);
+                crate::gui::modals::render_modals_for(ui, app, viewport_id);
                 if !app.settings_dialog.open {
                     self.open = false;
                 }

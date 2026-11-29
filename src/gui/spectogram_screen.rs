@@ -237,11 +237,11 @@ impl SpectrogramScreen {
 
     pub fn render(
         &mut self,
+        ui: &mut egui::Ui,
         spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: &Settings,
         theme_def: &ThemeDefinition,
-        ui: &mut egui::Ui,
         devices: &[String], // ← was `run_manager: &mut RunManager`
     ) -> Vec<SpectrogramScreenEvent> {
         let mut events = Vec::new();
@@ -1248,11 +1248,11 @@ mod tests {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     let ev = st.screen.render(
+                        ui,
                         &st.mgr,
                         &st.data,
                         &st.settings,
                         &st.theme,
-                        ui,
                         &st.devices,
                     );
                     st.events.extend(ev);

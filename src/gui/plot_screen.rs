@@ -402,11 +402,11 @@ impl SpectrumScreen {
     /// only need to invoke this once per frame.
     pub fn render(
         &mut self,
+        ui: &mut egui::Ui,
         spectrum_manager: &mut SpectrumManager,
         settings: &Settings,
         theme_def: &theme_manager::ThemeDefinition,
         render_state: Option<&RenderState>,
-        ui: &mut egui::Ui,
     ) -> Option<PlotEmptyAction> {
         self.sync_spectra(spectrum_manager, render_state);
 
@@ -417,11 +417,11 @@ impl SpectrumScreen {
         match self.mode {
             PlotMode::Combined => {
                 spectrum_plot::render(
+                    ui,
                     &mut self.combined,
                     spectrum_manager,
                     settings,
                     theme_def,
-                    ui,
                 );
             }
             PlotMode::Tabbed => {
@@ -431,7 +431,7 @@ impl SpectrumScreen {
                 match self.current_tab.clone() {
                     Some(current) => {
                         if let Some(state) = self.tabs.get_mut(&current) {
-                            spectrum_plot::render(state, spectrum_manager, settings, theme_def, ui);
+                            spectrum_plot::render(ui, state, spectrum_manager, settings, theme_def);
                         } else {
                             ui.label("Selected tab is stale — please reload");
                         }

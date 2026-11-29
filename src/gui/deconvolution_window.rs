@@ -162,7 +162,7 @@ impl DeconvolutionWindow {
     // -----------------------------------------------------------------------
 
     /// Called every frame from `LuRaCsApp::render_windows`.
-    pub fn render(&mut self, app: &mut LuRaCsApp, ui: &egui::Ui) {
+    pub fn render(&mut self, ui: &egui::Ui, app: &mut LuRaCsApp) {
         if !self.open {
             return;
         }
@@ -209,7 +209,7 @@ impl DeconvolutionWindow {
                     self.draw_modal(ui.ctx());
                 });
 
-                crate::gui::modals::render_modals_for(app, viewport_id, ui);
+                crate::gui::modals::render_modals_for(ui, app, viewport_id);
             });
 
         if self.is_calculating {

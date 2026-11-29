@@ -595,15 +595,25 @@ impl MeasureScreen {
 
     pub fn render_screen(
         &mut self,
-        spectrum_update_delay: f64,
         ui: &mut egui::Ui,
+        spectrum_update_delay: f64,
     ) -> (Option<String>, bool, bool, bool) {
-        let mut pending_detector_change: Option<String> = None;
-        let mut request_start = false;
-        let mut request_clear = false;
-        let mut request_report = false;
+        let pending_detector_change = self.render_detector_status_row(ui);
+        self.render_timer_row(ui);
+        let (request_start, request_clear, request_report) = self.render_controls_row(ui);
+        ui.separator();
+        self.render_central_grid(ui, spectrum_update_delay);
 
-        // --- 1. Top Detector Status Row ---
+        (
+            pending_detector_change,
+            request_start,
+            request_clear,
+            request_report,
+        )
+    }
+
+    fn render_detector_status_row(&self, ui: &mut egui::Ui) -> Option<String> {
+        let mut pending_detector_change = None;
         ui.horizontal(|ui| {
             ui.label("Detector:");
             let current_det = self.selected_detector.clone();
@@ -649,8 +659,10 @@ impl MeasureScreen {
                     .interactive(false),
             );
         });
+        pending_detector_change
+    }
 
-        // --- 2. Timer Row ---
+    fn render_timer_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.strong("Timer");
             ui.label("Hours:");
@@ -677,8 +689,13 @@ impl MeasureScreen {
             };
             ui.add(egui::ProgressBar::new(fraction).text(text));
         });
+    }
 
-        // --- 3. Controls Row ---
+    fn render_controls_row(&mut self, ui: &mut egui::Ui) -> (bool, bool, bool) {
+        let mut request_start = false;
+        let mut request_clear = false;
+        let mut request_report = false;
+
         ui.horizontal(|ui| {
             ui.strong("Controls");
 
@@ -720,9 +737,10 @@ impl MeasureScreen {
             }
         });
 
-        ui.separator();
+        (request_start, request_clear, request_report)
+    }
 
-        // --- 4. Central 2x2 Grid ---
+    fn render_central_grid(&mut self, ui: &mut egui::Ui, spectrum_update_delay: f64) {
         let avail = ui.available_size();
         let col_w = ((avail.x - 16.0) / 2.0).max(200.0);
         let row_h = ((avail.y - 12.0) / 2.0).max(200.0);
@@ -813,16 +831,9 @@ impl MeasureScreen {
                     );
                 });
             });
-
-        (
-            pending_detector_change,
-            request_start,
-            request_clear,
-            request_report,
-        )
     }
 
-    pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
+    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
         let spectrum_update_delay = app
             .settings
             .read_settings()
@@ -831,7 +842,7 @@ impl MeasureScreen {
             .max(0.05);
 
         let (pending_detector_change, request_start, request_clear, request_report) =
-            app.measure_screen.render_screen(spectrum_update_delay, ui);
+            app.measure_screen.render_screen(ui, spectrum_update_delay);
 
         // --- Deferred Actions & Modals ---
         if let Some(new_det) = pending_detector_change {
@@ -1356,7 +1367,7 @@ mod tests {
                 |ui, st: &mut MsState| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let (_, start, clear, report) = st.ms.render_screen(1.0, ui);
+                    let (_, start, clear, report) = st.ms.render_screen(ui, 1.0);
                     st.start |= start;
                     st.clear |= clear;
                     st.report |= report;

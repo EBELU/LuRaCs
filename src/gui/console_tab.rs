@@ -35,7 +35,7 @@ impl ConsoleTab {
         }
     }
 
-    pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
+    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
         app.console_tab
             .render_with(ui, &app.run_manager, &app.spectrum_manager);
     }

@@ -913,8 +913,8 @@ impl MapScreen {
 
     pub fn render_screen(
         &mut self,
-        point_alpha: u8,
         ui: &mut egui::Ui,
+        point_alpha: u8,
     ) -> (bool, bool, bool, bool) {
         let mut action_load_offline = false;
         let mut action_load_online = false;
@@ -1050,10 +1050,10 @@ impl MapScreen {
         )
     }
 
-    pub fn render(app: &mut LuRaCsApp, ui: &mut egui::Ui) {
+    pub fn render(ui: &mut egui::Ui, app: &mut LuRaCsApp) {
         let point_alpha = app.settings.read_settings().gps.point_alpha;
         let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
-            app.map_screen.render_screen(point_alpha, ui);
+            app.map_screen.render_screen(ui, point_alpha);
 
         // --- 4. Actions & Modals ---
         if action_load_online {
@@ -1503,7 +1503,7 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
                 |ui, st: &mut MapState| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let a = st.ms.render_screen(200, ui);
+                    let a = st.ms.render_screen(ui, 200);
                     st.actions.0 |= a.0;
                     st.actions.1 |= a.1;
                     st.actions.2 |= a.2;

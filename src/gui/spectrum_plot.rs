@@ -218,11 +218,11 @@ fn plot_id_from(name: &str) -> u64 {
 // ===========================================================================
 
 pub fn render(
+    ui: &mut egui::Ui,
     state: &mut SpectrumPlotState,
     spectrum_manager: &mut SpectrumManager,
     settings: &Settings,
     theme_def: &ThemeDefinition,
-    ui: &mut egui::Ui,
 ) {
     state.sync_settings(settings);
 
@@ -1599,7 +1599,7 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    render(&mut st.plot_state, &mut st.sm, &st.settings, &st.theme, ui);
+                    render(ui, &mut st.plot_state, &mut st.sm, &st.settings, &st.theme);
                 },
                 State {
                     plot_state,
