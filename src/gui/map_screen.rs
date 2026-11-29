@@ -4,7 +4,7 @@
 //! Ported from `luracs/gui/mapping.py`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use chrono::{DateTime, Local, Utc};
@@ -18,6 +18,8 @@ use walkers::{
 
 use crate::clients::{GpsData, format_gps};
 use crate::core::{MappingBuffer, SpectrogramRoi};
+use crate::gui::{InfoModal, Modal, ModalKind, PendingFileSlot};
+use crate::settings::{SharedSettings, SharedSettingsExt};
 
 // ---------------------------------------------------------------------------
 // Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
@@ -671,6 +673,12 @@ impl ActiveTiles {
     }
 }
 
+enum PendingMapFileOp {
+    OfflineMap,
+    ImportTrack,
+    ExportGeoJson(Value),
+}
+
 pub struct MapScreen {
     map_state: MapMemory,
     tiles: Option<ActiveTiles>,
@@ -692,6 +700,8 @@ pub struct MapScreen {
     last_move_to_current: Option<Instant>,
 
     online_dialog: LoadOnlineMapDialog,
+    file_slot: PendingFileSlot<Option<PathBuf>>,
+    pending_file_op: Option<PendingMapFileOp>,
     pub events: crate::core::WidgetEventQueue,
 }
 
@@ -733,6 +743,8 @@ impl MapScreen {
             track_current_location: false,
             last_move_to_current: None,
             online_dialog: LoadOnlineMapDialog::default(),
+            file_slot: PendingFileSlot::default(),
+            pending_file_op: None,
             events: crate::core::WidgetEventQueue::new(),
         }
     }
@@ -1047,12 +1059,119 @@ impl MapScreen {
         )
     }
 
-    pub fn open_online_dialog(&mut self, url: &str) {
-        self.online_dialog.open_with_url(url);
+    /// Render the map screen along with its online-map dialog and file dialogs.
+    /// Returns `Some((url, is_vector))` when an unrecognised tile URL pattern
+    /// needs a `ConfirmModal` before loading.
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) -> Option<(String, bool)> {
+        self.poll_file_slot(ui.ctx(), modal_stack);
+
+        let point_alpha = settings.read_settings().gps.point_alpha;
+        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
+            self.render_screen(ui, point_alpha);
+
+        if action_load_online {
+            let last_url = settings.read_settings().session.last_map_url.clone();
+            self.online_dialog.open_with_url(&last_url);
+        }
+
+        let mut confirm_tile_url = None;
+        if let Some((url, mut is_vector, save_url)) = self.online_dialog.render(ui) {
+            if save_url {
+                settings.write_settings().session.last_map_url = url.clone();
+            }
+            if is_vector
+                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
+            {
+                is_vector = false;
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "Raster Detected",
+                    "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
+                ))));
+            }
+            if !url.contains("{z}/{x}/{y}") {
+                confirm_tile_url = Some((url, is_vector));
+            } else {
+                self.set_online_source(&url, is_vector, ui.ctx());
+            }
+        }
+
+        if action_load_offline {
+            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
+            self.pending_file_op = Some(PendingMapFileOp::OfflineMap);
+            self.file_slot.spawn(ui.ctx(), move || dlg.pick_file());
+        }
+
+        if action_import_track {
+            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+            self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
+            self.file_slot.spawn(ui.ctx(), move || dialog.pick_file());
+        }
+
+        if action_export_geojson {
+            if let Some((track_name, geojson)) = self.selected_track_geojson() {
+                let dlg = rfd::FileDialog::new()
+                    .add_filter("GeoJSON", &["geojson"])
+                    .set_file_name(format!("{track_name}.geojson"));
+                self.pending_file_op = Some(PendingMapFileOp::ExportGeoJson(geojson));
+                self.file_slot.spawn(ui.ctx(), move || dlg.save_file());
+            } else {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Track",
+                    "No track selected to export.",
+                ))));
+            }
+        }
+
+        confirm_tile_url
     }
 
-    pub fn render_online_dialog(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
-        self.online_dialog.render(ui)
+    fn poll_file_slot(&mut self, ctx: &egui::Context, modal_stack: &mut Vec<Modal>) {
+        let Some(Some(path)) = self.file_slot.take_ready() else {
+            return;
+        };
+        let Some(op) = self.pending_file_op.take() else {
+            return;
+        };
+        match op {
+            PendingMapFileOp::OfflineMap => {
+                self.set_offline_pmtiles(&path, ctx);
+            }
+            PendingMapFileOp::ImportTrack => {
+                if let Err(e) = self.import_track_from_file(&path) {
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Import Track Failed",
+                        e,
+                    ))));
+                }
+            }
+            PendingMapFileOp::ExportGeoJson(geojson) => {
+                match serde_json::to_string_pretty(&geojson)
+                    .map_err(|e| e.to_string())
+                    .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => {
+                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "GeoJSON Exported",
+                            format!("Saved track to {}", path.display()),
+                        ))));
+                    }
+                    Err(e) => {
+                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "Export Failed",
+                            e,
+                        ))));
+                    }
+                }
+            }
+        }
     }
 
     pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {

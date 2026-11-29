@@ -16,7 +16,16 @@ use crate::clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStat
 use crate::containers::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use crate::core::SpectrumManager;
 use crate::gui::color_rotator::{ColorRotator, ColorScheme};
+use crate::gui::{InfoModal, Modal, ModalKind, PendingFileSlot};
+use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::utils::N42ReportWriter;
+
+#[derive(Debug, Clone)]
+pub enum MeasureConfirm {
+    ChangeDetector(String),
+    StartWithoutTimeLimit,
+    ClearMeasurement,
+}
 
 // ---------------------------------------------------------------------------
 // Measurement state (Foreground / Background)
@@ -338,6 +347,7 @@ pub struct MeasureScreen {
     bg_color: Color32,
 
     report_dialog: ReportFormDialog,
+    report_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     completed_notified: bool,
     pub events: crate::core::WidgetEventQueue,
 }
@@ -400,6 +410,7 @@ impl MeasureScreen {
             fg_color,
             bg_color,
             report_dialog: ReportFormDialog::default(),
+            report_slot: PendingFileSlot::default(),
             completed_notified: false,
             events: crate::core::WidgetEventQueue::new(),
         }
@@ -828,6 +839,93 @@ impl MeasureScreen {
                     );
                 });
             });
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) -> Option<MeasureConfirm> {
+        if let Some(Some(path)) = self.report_slot.take_ready() {
+            if let Some(parent) = path.parent() {
+                settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+            }
+            match self.export_report_to_path(&path) {
+                Ok(()) => {
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Report Exported",
+                        format!("Saved measurement report to {}", path.display()),
+                    ))));
+                }
+                Err(e) => {
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Report Export Failed",
+                        e,
+                    ))));
+                }
+            }
+        }
+
+        let spectrum_update_delay = settings
+            .read_settings()
+            .scanning
+            .spectrum_update_delay_s
+            .max(0.05);
+
+        let (pending_detector_change, request_start, request_clear, request_report) =
+            self.render_screen(ui, spectrum_update_delay);
+
+        let mut confirm = None;
+
+        if let Some(new_det) = pending_detector_change {
+            if self.has_recorded_data() {
+                confirm = Some(MeasureConfirm::ChangeDetector(new_det));
+            } else {
+                self.set_detector(new_det);
+            }
+        }
+
+        if request_start {
+            if self.is_detector_empty() {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Detector",
+                    "The measurement could not be started because no detector is connected.",
+                ))));
+            } else if !self.has_time_limit() {
+                confirm = Some(MeasureConfirm::StartWithoutTimeLimit);
+            } else {
+                self.start_measuring();
+            }
+        }
+
+        if request_clear {
+            confirm = Some(MeasureConfirm::ClearMeasurement);
+        }
+
+        if request_report {
+            if !self.has_active_measurement() {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Measurement",
+                    "No measurement to report on.",
+                ))));
+            } else {
+                self.open_report_dialog();
+            }
+        }
+
+        if self.render_report_dialog(ui) {
+            let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
+            let default_name = format!("MeasurementReport_{timestamp}.xml");
+            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("XML Report", &["xml"])
+                .set_file_name(&default_name)
+                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+            self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
+        }
+
+        confirm
     }
 
     pub const fn has_recorded_data(&self) -> bool {

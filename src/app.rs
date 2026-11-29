@@ -596,218 +596,53 @@ impl LuRaCsApp {
                 drop(settings_guard);
                 self.handle_spectrogram_events(events);
             }
-            TopTab::Map => self.render_map_tab(ui),
-            TopTab::Measure => self.render_measure_tab(ui),
-        }
-    }
-
-    fn render_measure_tab(&mut self, ui: &mut egui::Ui) {
-        let spectrum_update_delay = self
-            .settings
-            .read_settings()
-            .scanning
-            .spectrum_update_delay_s
-            .max(0.05);
-
-        let (pending_detector_change, request_start, request_clear, request_report) =
-            self.measure_screen.render_screen(ui, spectrum_update_delay);
-
-        if let Some(new_det) = pending_detector_change {
-            if self.measure_screen.has_recorded_data() {
-                self.modal_stack.push(Modal::root(ModalKind::Confirm(
-                    ConfirmModal::new(
-                        "Change Detector",
-                        "Changing detector will reset all previous measurements and all unsaved data will be lost!",
-                        ConfirmAction::Custom(Box::new(move |app| {
-                            app.measure_screen.reset_all_measurements();
-                            app.measure_screen.set_detector(new_det);
-                        })),
-                    ),
-                )));
-            } else {
-                self.measure_screen.set_detector(new_det);
-            }
-        }
-
-        if request_start {
-            if self.measure_screen.is_detector_empty() {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Detector",
-                        "The measurement could not be started because no detector is connected.",
-                    ))));
-            } else if !self.measure_screen.has_time_limit() {
-                self.modal_stack.push(Modal::root(ModalKind::Confirm(
-                    ConfirmModal::new(
-                        "Confirm",
-                        "No time limit for the measurement has been set. Are you sure you want to continue?",
-                        ConfirmAction::Custom(Box::new(|app| {
-                            app.measure_screen.start_measuring();
-                        })),
-                    ),
-                )));
-            } else {
-                self.measure_screen.start_measuring();
-            }
-        }
-
-        if request_clear {
-            self.modal_stack
-                .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                    "Confirm",
-                    "Do you want to clear the current measurement? All acquired data will be lost.",
-                    ConfirmAction::Custom(Box::new(|app| {
-                        app.measure_screen.clear_active_measurement();
-                    })),
-                ))));
-        }
-
-        if request_report {
-            if !self.measure_screen.has_active_measurement() {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Measurement",
-                        "No measurement to report on.",
-                    ))));
-            } else {
-                self.measure_screen.open_report_dialog();
-            }
-        }
-
-        if self.measure_screen.render_report_dialog(ui) {
-            let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-            let default_name = format!("MeasurementReport_{timestamp}.xml");
-            let last_dir = self.settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("XML Report", &["xml"])
-                .set_file_name(&default_name)
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
-            self.file_dialogs.save_file(ui.ctx(), dialog, |app, path| {
-                let Some(path) = path else { return };
-                if let Some(parent) = path.parent() {
-                    app.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
-                }
-                match app.measure_screen.export_report_to_path(&path) {
-                    Ok(()) => {
-                        app.modal_stack
-                            .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                "Report Exported",
-                                format!("Saved measurement report to {}", path.display()),
-                            ))));
-                    }
-                    Err(e) => {
-                        app.modal_stack
-                            .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                "Report Export Failed",
-                                e,
-                            ))));
-                    }
-                }
-            });
-        }
-    }
-
-    fn render_map_tab(&mut self, ui: &mut egui::Ui) {
-        let point_alpha = self.settings.read_settings().gps.point_alpha;
-        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
-            self.map_screen.render_screen(ui, point_alpha);
-
-        if action_load_online {
-            let last_url = self.settings.read_settings().session.last_map_url.clone();
-            self.map_screen.open_online_dialog(&last_url);
-        }
-
-        if let Some((url, mut is_vector, save_url)) = self.map_screen.render_online_dialog(ui) {
-            if save_url {
-                self.settings.write_settings().session.last_map_url = url.clone();
-            }
-            if is_vector
-                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
-            {
-                is_vector = false;
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "Raster Detected",
-                        "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
-                    ))));
-            }
-            if !url.contains("{z}/{x}/{y}") {
-                let url_clone = url;
-                let ctx_clone = ui.ctx().clone();
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Invalid Tile Pattern",
-                        "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
-                        ConfirmAction::Custom(Box::new(move |app| {
-                            app.map_screen
-                                .set_online_source(&url_clone, is_vector, &ctx_clone);
-                        })),
-                    ))));
-            } else {
-                self.map_screen.set_online_source(&url, is_vector, ui.ctx());
-            }
-        }
-
-        if action_load_offline {
-            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
-            let ctx = ui.ctx().clone();
-            self.file_dialogs.pick_file(ui.ctx(), dlg, move |app, path| {
-                if let Some(path) = path {
-                    app.map_screen.set_offline_pmtiles(&path, &ctx);
-                }
-            });
-        }
-
-        if action_import_track {
-            let last_dir = self.settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
-            self.file_dialogs.pick_file(ui.ctx(), dialog, |app, path| {
-                let Some(path) = path else { return };
-                if let Err(e) = app.map_screen.import_track_from_file(&path) {
-                    app.modal_stack
-                        .push(Modal::root(ModalKind::Info(InfoModal::new(
-                            "Import Track Failed",
-                            e,
+            TopTab::Map => {
+                if let Some((url, is_vector)) =
+                    self.map_screen
+                        .render(ui, &self.settings, &mut self.modal_stack)
+                {
+                    let ctx_clone = ui.ctx().clone();
+                    self.modal_stack
+                        .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                            "Invalid Tile Pattern",
+                            "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
+                            ConfirmAction::Custom(Box::new(move |app| {
+                                app.map_screen.set_online_source(&url, is_vector, &ctx_clone);
+                            })),
                         ))));
                 }
-            });
-        }
-
-        if action_export_geojson {
-            if let Some((track_name, geojson)) = self.map_screen.selected_track_geojson() {
-                let dlg = rfd::FileDialog::new()
-                    .add_filter("GeoJSON", &["geojson"])
-                    .set_file_name(format!("{track_name}.geojson"));
-                self.file_dialogs.save_file(ui.ctx(), dlg, move |app, path| {
-                    let Some(path) = path else { return };
-                    match serde_json::to_string_pretty(&geojson)
-                        .map_err(|e| e.to_string())
-                        .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
-                    {
-                        Ok(()) => {
-                            app.modal_stack
-                                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                    "GeoJSON Exported",
-                                    format!("Saved track to {}", path.display()),
-                                ))));
-                        }
-                        Err(e) => {
-                            app.modal_stack
-                                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                    "Export Failed",
-                                    e,
-                                ))));
-                        }
-                    }
-                });
-            } else {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "No Track",
-                        "No track selected to export.",
-                    ))));
+            }
+            TopTab::Measure => {
+                if let Some(confirm) =
+                    self.measure_screen
+                        .render(ui, &self.settings, &mut self.modal_stack)
+                {
+                    let modal = match confirm {
+                        crate::gui::MeasureConfirm::ChangeDetector(new_det) => ConfirmModal::new(
+                            "Change Detector",
+                            "Changing detector will reset all previous measurements and all unsaved data will be lost!",
+                            ConfirmAction::Custom(Box::new(move |app| {
+                                app.measure_screen.reset_all_measurements();
+                                app.measure_screen.set_detector(new_det);
+                            })),
+                        ),
+                        crate::gui::MeasureConfirm::StartWithoutTimeLimit => ConfirmModal::new(
+                            "Confirm",
+                            "No time limit for the measurement has been set. Are you sure you want to continue?",
+                            ConfirmAction::Custom(Box::new(|app| {
+                                app.measure_screen.start_measuring();
+                            })),
+                        ),
+                        crate::gui::MeasureConfirm::ClearMeasurement => ConfirmModal::new(
+                            "Confirm",
+                            "Do you want to clear the current measurement? All acquired data will be lost.",
+                            ConfirmAction::Custom(Box::new(|app| {
+                                app.measure_screen.clear_active_measurement();
+                            })),
+                        ),
+                    };
+                    self.modal_stack.push(Modal::root(ModalKind::Confirm(modal)));
+                }
             }
         }
     }
