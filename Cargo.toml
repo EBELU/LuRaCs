@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rsplot = { path = "./libs/rsplot" }
-egui_histogram_lut = { path = "./libs/egui_histogram_lut" }
+rsplot = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
+egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
 async-trait = "0.1.92"
 base64 = "0.23.1"
 chrono = { version = "=0.4.39", features = ["serde"] }
@@ -19,7 +19,6 @@ flate2 = "1.1.11"
 glob = "0.3.4"
 mendeleev = { version = "0.8.4", features = ["serde"] }
 nalgebra = { version = "0.35.0", features = ["serde", "serde-serialize"] }
-# ndarray = { version = "0.17.2", features = ["rayon", "serde"] }
 nucleide-nuclei = "0.19.0"
 physure = "0.4.0"
 quick-xml = { version = "0.42.0", features = ["serde", "serialize"] }
@@ -53,7 +52,6 @@ zip = { version = "9.6.1", default-features = false, features = [
 rand = "0.10.4"
 rand_distr = "0.6.0"
 rayon = "1.12.0"
-# ndarray-npy = "0.11.0"
 toml = "1.2.1"
 ndarray-npy = "0.11.0"
 ndarray = { version = "0.17.2", features = ["serde", "rayon"] }

@@ -222,7 +222,10 @@ impl MapTrack {
             if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
                 continue;
             }
-            let dr = m.get("doseRate").and_then(Value::as_f64).unwrap_or(f64::NAN);
+            let dr = m
+                .get("doseRate")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NAN);
             let cps = m
                 .get("countRate")
                 .and_then(Value::as_f64)
@@ -522,14 +525,14 @@ impl LoadOnlineMapDialog {
         ui.separator();
 
         ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                close_requested = true;
-            }
             if ui
                 .add_enabled(!self.url.trim().is_empty(), egui::Button::new("OK"))
                 .clicked()
             {
                 submitted = Some((self.url.trim().to_string(), self.is_vector, self.save_url));
+                close_requested = true;
+            }
+            if ui.button("Cancel").clicked() {
                 close_requested = true;
             }
         });

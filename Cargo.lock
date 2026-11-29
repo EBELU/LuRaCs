@@ -1821,6 +1821,7 @@ dependencies = [
 [[package]]
 name = "egui_histogram_lut"
 version = "0.1.0"
+source = "git+https://github.com/elongatedsquid/egui_histogram_lut.git#32f3228c59ba054c3fc42419fa0600664deda602"
 dependencies = [
  "colorous",
  "egui",
