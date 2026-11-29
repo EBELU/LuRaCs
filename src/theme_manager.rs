@@ -654,6 +654,21 @@ impl ThemeManager {
         Ok(())
     }
 
+    /// Apply the active theme's visuals to `ctx` without bumping `version` or emitting `ThemeChanged`.
+    pub fn apply_visuals(&self, ctx: &egui::Context) {
+        let visuals = build_visuals(&self.current);
+        let egui_theme = match self.current.meta.variant {
+            Variant::Dark => egui::Theme::Dark,
+            Variant::Light => egui::Theme::Light,
+        };
+        ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
+        ctx.set_visuals_of(egui::Theme::Light, visuals);
+        ctx.set_theme(match egui_theme {
+            egui::Theme::Dark => egui::ThemePreference::Dark,
+            egui::Theme::Light => egui::ThemePreference::Light,
+        });
+    }
+
     fn apply_definition(&mut self, ctx: &egui::Context, theme: ThemeDefinition) {
         let visuals = build_visuals(&theme);
         let egui_theme = match theme.meta.variant {

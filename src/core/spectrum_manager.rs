@@ -88,6 +88,8 @@ pub enum SpectrumManagerEvent {
     /// Emitted when an unknown-instrument import had to be saved to disk.
     NewInstrumentLoaded(PathBuf),
     ColorUpdated(String),
+    /// Emitted when imported spectrum peaks should be registered as ROIs.
+    PeaksImported(Vec<NewRoi>),
 }
 
 // ---------------------------------------------------------------------------
@@ -208,21 +210,6 @@ impl SpectrumManager {
 
     fn emit(&mut self, ev: SpectrumManagerEvent) {
         self.events.push_back(ev);
-    }
-
-    /// Refit ROIs across registered spectra. Safely accesses internal disjoint fields.
-    pub fn refit_rois(
-        &mut self,
-        spectrum_name: Option<&str>,
-        roi_tag: Option<&str>,
-        use_chi2: bool,
-    ) {
-        self.roi_manager.refit_roi(
-            &mut self.spectrum_registry,
-            spectrum_name,
-            roi_tag,
-            use_chi2,
-        );
     }
 
     /// Ingest an incoming application event or command.
@@ -600,6 +587,7 @@ impl SpectrumManager {
         }
 
         if !bundle.peaks.is_empty() && (!opts.external_import || opts.load_rois_on_import) {
+            let mut imported_peaks = Vec::with_capacity(bundle.peaks.len());
             for peak in &bundle.peaks {
                 let owner = if opts.tabbed_spectrum_view {
                     Some(bundle.name.clone())
@@ -613,8 +601,9 @@ impl SpectrumManager {
                 spec.emission = peak.emission.clone();
                 spec.owner_spectrum = owner;
                 spec.meta = peak.meta.clone();
-                self.roi_manager.add_roi(spec);
+                imported_peaks.push(spec);
             }
+            self.emit(SpectrumManagerEvent::PeaksImported(imported_peaks));
         }
 
         if let Some(instr) = bundle.instrument

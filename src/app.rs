@@ -503,9 +503,7 @@ impl LuRaCsApp {
         // `ctx.set_style` automatically. Whenever the theme version changes,
         // re-apply the plot palette to every retained plot.
         if self.last_theme_version != self.theme_manager.version() {
-            drop(self.theme_manager.apply_current(ctx));
-            // `apply_current` emits `ThemeChanged`, drain it so it doesn't re-trigger.
-            drop(self.theme_manager.drain_events());
+            self.theme_manager.apply_visuals(ctx);
             self.last_theme_version = self.theme_manager.version();
             let colors = self.theme_manager.current().resolved_plot();
             self.spectrum_screen.retheme(&colors);

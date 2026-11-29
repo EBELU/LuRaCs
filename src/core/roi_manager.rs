@@ -296,6 +296,11 @@ impl RoiManager {
             }) => {
                 self.rename_owner_spectrum(old_name, new_name);
             }
+            AppEvent::Spectrum(SpectrumManagerEvent::PeaksImported(peaks)) => {
+                for spec in peaks {
+                    self.add_roi(spec.clone());
+                }
+            }
             AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
                 self.update_roi(spectra, Some(name), None, use_chi2);
             }
