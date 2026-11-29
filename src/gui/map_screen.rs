@@ -421,11 +421,7 @@ impl MapTrack {
 // ---------------------------------------------------------------------------
 
 fn offline_vector_style() -> Style {
-    let json = include_str!("../../resources/mapping_resources/style_vector.json");
-    serde_json::from_str(json).unwrap_or_else(|err| {
-        tracing::warn!("Failed to parse style_vector.json ({err}); falling back to default");
-        Style::default()
-    })
+    Style::openfreemap_bright()
 }
 
 /// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
@@ -1322,10 +1318,7 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
         );
         assert_eq!(raster.tile_size(), 256);
 
-        let style: Style = serde_json::from_str(include_str!(
-            "../../resources/mapping_resources/style_vector.json"
-        ))
-        .expect("style_vector.json should parse as walkers::Style");
+        let style = offline_vector_style();
         assert!(!style.layers.is_empty());
 
         let dir = std::env::temp_dir().join("luracs_pmtiles_header_test");
