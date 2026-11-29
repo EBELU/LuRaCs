@@ -343,30 +343,55 @@ pub struct MeasureScreen {
 }
 
 impl MeasureScreen {
-    pub fn new(render_state: &RenderState, scheme: ColorScheme) -> Self {
-        let mut spectrum_plot = Plot1D::new(render_state, 0x4001);
-        spectrum_plot.set_graph_x_label("Energy [keV]");
-        spectrum_plot.set_graph_y_label("Counts per Channel per Second", YAxis::Left);
+    pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
+        let (spectrum_plot, count_rate_plot, dose_rate_plot) =
+            render_state.map_or((None, None, None), |rs| {
+                let mut spectrum_plot = Plot1D::new(rs, 0x4001);
+                spectrum_plot.set_graph_x_label("Energy [keV]");
+                spectrum_plot.set_graph_y_label("Counts per Channel per Second", YAxis::Left);
 
-        let mut count_rate_plot = Plot1D::new(render_state, 0x4002);
-        count_rate_plot.set_graph_x_label("Measurement Time [s]");
-        count_rate_plot.set_graph_y_label("Count Rate [/s]", YAxis::Left);
+                let mut count_rate_plot = Plot1D::new(rs, 0x4002);
+                count_rate_plot.set_graph_x_label("Measurement Time [s]");
+                count_rate_plot.set_graph_y_label("Count Rate [/s]", YAxis::Left);
 
-        let mut dose_rate_plot = Plot1D::new(render_state, 0x4003);
-        dose_rate_plot.set_graph_x_label("Measurement Time [s]");
-        dose_rate_plot.set_graph_y_label("Dose Rate [µSv/h]", YAxis::Left);
+                let mut dose_rate_plot = Plot1D::new(rs, 0x4003);
+                dose_rate_plot.set_graph_x_label("Measurement Time [s]");
+                dose_rate_plot.set_graph_y_label("Dose Rate [µSv/h]", YAxis::Left);
 
-        Self::with_plots(
-            scheme,
-            Some(spectrum_plot),
-            Some(count_rate_plot),
-            Some(dose_rate_plot),
-        )
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_headless(scheme: ColorScheme) -> Self {
-        Self::with_plots(scheme, None, None, None)
+                (
+                    Some(spectrum_plot),
+                    Some(count_rate_plot),
+                    Some(dose_rate_plot),
+                )
+            });
+
+        let mut rotator = ColorRotator::new(scheme);
+        let fg_color = rotator.next_color();
+        let _ = rotator.next_color(); // skip orange, matching Python
+        let bg_color = rotator.next_color();
+
+        Self {
+            detectors: Vec::new(),
+            selected_detector: String::new(),
+            statuses: HashMap::new(),
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            time_limit_seconds: 0.0,
+            active_kind: MeasureKind::Foreground,
+            measuring: false,
+            fg: Measurement::default(),
+            bg: Measurement::default(),
+            buffer_real_time: None,
+            spectrum_plot,
+            count_rate_plot,
+            dose_rate_plot,
+            fg_color,
+            bg_color,
+            report_dialog: ReportFormDialog::default(),
+            report_slot: PendingFileSlot::default(),
+            completed_notified: false,
+        }
     }
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.spectrum_plot {
@@ -734,40 +759,6 @@ impl MeasureScreen {
     }
     pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
         self.report_dialog.render(ui)
-    }
-    fn with_plots(
-        scheme: ColorScheme,
-        spectrum_plot: Option<Plot1D>,
-        count_rate_plot: Option<Plot1D>,
-        dose_rate_plot: Option<Plot1D>,
-    ) -> Self {
-        let mut rotator = ColorRotator::new(scheme);
-        let fg_color = rotator.next_color();
-        let _ = rotator.next_color(); // skip orange, matching Python
-        let bg_color = rotator.next_color();
-
-        Self {
-            detectors: Vec::new(),
-            selected_detector: String::new(),
-            statuses: HashMap::new(),
-            hours: 0,
-            minutes: 0,
-            seconds: 0,
-            time_limit_seconds: 0.0,
-            active_kind: MeasureKind::Foreground,
-            measuring: false,
-            fg: Measurement::default(),
-            bg: Measurement::default(),
-            buffer_real_time: None,
-            spectrum_plot,
-            count_rate_plot,
-            dose_rate_plot,
-            fg_color,
-            bg_color,
-            report_dialog: ReportFormDialog::default(),
-            report_slot: PendingFileSlot::default(),
-            completed_notified: false,
-        }
     }
     const fn active_measurement(&self) -> &Measurement {
         match self.active_kind {
@@ -1193,7 +1184,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut ms = MeasureScreen::new_headless(ColorScheme::default());
+        let mut ms = MeasureScreen::new(None, ColorScheme::default());
         ms.on_device_connected("Det1");
         ms.on_device_connected("Det2");
         assert_eq!(ms.selected_detector, "Det1");
@@ -1296,7 +1287,7 @@ mod tests {
         assert!(dlg_harness.state().closed);
 
         // 2. MeasureScreen::render_screen UI
-        let mut ms = MeasureScreen::new_headless(ColorScheme::default());
+        let mut ms = MeasureScreen::new(None, ColorScheme::default());
         ms.on_device_connected("DetA");
         ms.on_status_updated(
             "DetA",

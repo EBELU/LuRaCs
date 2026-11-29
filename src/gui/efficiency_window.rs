@@ -463,16 +463,14 @@ pub struct EfficiencyWindow {
 
 impl EfficiencyWindow {
     #[must_use]
-    pub fn new(render_state: &RenderState) -> Self {
-        let mut plot = Plot1D::new(render_state, 0x3001);
-        plot.set_graph_x_label("Energy [keV]");
-        plot.set_graph_y_label("Intrinsic Efficiency", YAxis::Left);
-        Self::with_plot(Some(plot))
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_headless() -> Self {
-        Self::with_plot(None)
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, 0x3001);
+            plot.set_graph_x_label("Energy [keV]");
+            plot.set_graph_y_label("Intrinsic Efficiency", YAxis::Left);
+            plot
+        });
+        Self::with_plot(plot)
     }
     pub const fn open(&mut self) {
         self.open = true;
@@ -1309,7 +1307,7 @@ mod tests {
 
     #[test]
     fn test_kittest_closed_render_is_noop() {
-        let mut win = EfficiencyWindow::new_headless();
+        let mut win = EfficiencyWindow::new(None);
         let dir = std::env::temp_dir().join("luracs_eff_win_closed");
         drop(std::fs::create_dir_all(&dir));
         let mut sm = SpectrumManager::new(
@@ -1343,7 +1341,7 @@ mod tests {
             sm: SpectrumManager,
             io: IoManager,
         }
-        let mut win = EfficiencyWindow::new_headless();
+        let mut win = EfficiencyWindow::new(None);
         win.open();
         let sm = make_spectrum_manager_with_peaks();
         let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };

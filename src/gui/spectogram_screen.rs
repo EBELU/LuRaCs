@@ -170,29 +170,50 @@ pub struct SpectrogramScreen {
 }
 
 impl SpectrogramScreen {
-    pub fn new(render_state: &RenderState) -> Self {
-        // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
-        // spectrum screen's 0x0 / hash ids, so egui state stays separate.
-        let mut bar_plot = Plot1D::new(render_state, 0x2001);
-        bar_plot.set_y_min_pos(Some(0.0));
-        bar_plot.set_graph_x_label("Energy [keV]");
-        bar_plot.set_graph_y_label("Counts", YAxis::Left);
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let (bar_plot, waterfall_plot) = render_state.map_or((None, None), |rs| {
+            // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
+            // spectrum screen's 0x0 / hash ids, so egui state stays separate.
+            let mut bar_plot = Plot1D::new(rs, 0x2001);
+            bar_plot.set_y_min_pos(Some(0.0));
+            bar_plot.set_graph_x_label("Energy [keV]");
+            bar_plot.set_graph_y_label("Counts", YAxis::Left);
 
-        let mut waterfall_plot = Plot1D::new(render_state, 0x2002);
-        waterfall_plot.set_graph_x_label("Energy [keV]");
-        waterfall_plot.set_graph_y_label("Time", YAxis::Left);
-        waterfall_plot.set_y_min_pos(Some(0.0));
-        waterfall_plot.set_y_inverted(true);
+            let mut waterfall_plot = Plot1D::new(rs, 0x2002);
+            waterfall_plot.set_graph_x_label("Energy [keV]");
+            waterfall_plot.set_graph_y_label("Time", YAxis::Left);
+            waterfall_plot.set_y_min_pos(Some(0.0));
+            waterfall_plot.set_y_inverted(true);
 
-        bar_plot.set_interaction_mode(PlotInteractionMode::Select);
-        waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
+            bar_plot.set_interaction_mode(PlotInteractionMode::Select);
+            waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
+            (Some(bar_plot), Some(waterfall_plot))
+        });
 
-        Self::with_plots(Some(bar_plot), Some(waterfall_plot))
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_headless() -> Self {
-        Self::with_plots(None, None)
+        Self {
+            selected_spectrogram: None,
+            pause_visual: false,
+            time_selector_enabled: false,
+            show_break_lines: true,
+            keep_aspect: true,
+            show_date_on_y: false,
+            selector_range: (1.0, 9.0),
+            start_dialog: None,
+            export_dialog: None,
+            pending_clear_rois_confirm: false,
+            pending_message: None,
+            bar_plot,
+            waterfall_plot,
+            last_image_key: None,
+            last_bar_zoom_key: None,
+            last_zoom_spectrogram: None,
+            last_markers_key: None,
+            selector_handles: None,
+            lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
+            lut_auto: true,
+            lut_dirty: false,
+            gui_events: crate::gui::GuiEventQueue::new(),
+        }
     }
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.bar_plot {
@@ -316,32 +337,6 @@ impl SpectrogramScreen {
         for ev in events {
             self.gui_events
                 .push(crate::gui::GuiEvent::Spectrogram(ev));
-        }
-    }
-    fn with_plots(bar_plot: Option<Plot1D>, waterfall_plot: Option<Plot1D>) -> Self {
-        Self {
-            selected_spectrogram: None,
-            pause_visual: false,
-            time_selector_enabled: false,
-            show_break_lines: true,
-            keep_aspect: true,
-            show_date_on_y: false,
-            selector_range: (1.0, 9.0),
-            start_dialog: None,
-            export_dialog: None,
-            pending_clear_rois_confirm: false,
-            pending_message: None,
-            bar_plot,
-            waterfall_plot,
-            last_image_key: None,
-            last_bar_zoom_key: None,
-            last_zoom_spectrogram: None,
-            last_markers_key: None,
-            selector_handles: None,
-            lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
-            lut_auto: true,
-            lut_dirty: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     fn render_controls(
@@ -1218,7 +1213,7 @@ mod tests {
                     }
                 },
                 State {
-                    screen: SpectrogramScreen::new_headless(),
+                    screen: SpectrogramScreen::new(None),
                     mgr,
                     data: data_map,
                     settings,

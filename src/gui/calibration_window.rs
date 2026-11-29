@@ -34,10 +34,13 @@ pub struct CalibrationWindow {
 
 impl CalibrationWindow {
     #[must_use]
-    pub fn new(render_state: &RenderState) -> Self {
-        let mut plot = Plot1D::new(render_state, 0x3002);
-        plot.set_graph_x_label("Channels");
-        plot.set_graph_y_label("Energy [keV]", YAxis::Left);
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, 0x3002);
+            plot.set_graph_x_label("Channels");
+            plot.set_graph_y_label("Energy [keV]", YAxis::Left);
+            plot
+        });
         Self {
             open: false,
             selected_spectrum: String::new(),
@@ -47,21 +50,7 @@ impl CalibrationWindow {
             ref_channels: Vec::new(),
             ref_energies: Vec::new(),
             status_msg: String::new(),
-            plot: Some(plot),
-        }
-    }
-    #[cfg(test)]
-    pub(crate) const fn new_headless() -> Self {
-        Self {
-            open: false,
-            selected_spectrum: String::new(),
-            rows: Vec::new(),
-            poly_degree: 2,
-            poly_coeffs_asc: [0.0; 4],
-            ref_channels: Vec::new(),
-            ref_energies: Vec::new(),
-            status_msg: String::new(),
-            plot: None,
+            plot,
         }
     }
     pub const fn open(&mut self) {
@@ -509,7 +498,7 @@ mod tests {
             .unwrap()
             .set_instrument(u);
 
-        let mut win = CalibrationWindow::new_headless();
+        let mut win = CalibrationWindow::new(None);
         win.poly_degree = 1;
 
         let mut harness = Harness::builder()

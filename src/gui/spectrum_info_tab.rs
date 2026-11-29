@@ -4,7 +4,6 @@
 //! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
 
 use eframe::egui::{self, Color32};
-use eframe::egui_wgpu::RenderState;
 
 use crate::core::{RunManager, SpectrumManager};
 
@@ -17,7 +16,7 @@ impl Default for SpectrumInfoTab {
 }
 
 impl SpectrumInfoTab {
-    pub const fn new(_render_state: &RenderState) -> Self {
+    pub const fn new() -> Self {
         Self
     }
 

@@ -36,10 +36,11 @@ pub struct SettingsSideEffects {
 // The Python dialog used three radio buttons that map to two bools. Keep
 // the three-button UX, represent it as a discrete enum in the draft.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum DrawMode {
     Pen,
     Brush,
+    #[default]
     Both,
 }
 
@@ -82,7 +83,7 @@ const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
 
 /// Staged copy of every editable setting. Kept in lockstep with
 /// [`crate::settings::Settings`] by [`SettingsDraft::from_settings`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 struct SettingsDraft {
     // Theme
     theme_name: String,
@@ -207,16 +208,7 @@ impl SettingsDialog {
         // first `open_with` call. The draft is re-synced on every open.
         Self {
             open: false,
-            draft: SettingsDraft::from_settings(&Settings::with_paths(
-                // A throwaway `Paths` is unnecessary here — the draft is
-                // overwritten by `open_with` before any render occurs.
-                // This line exists only to satisfy `from_settings` if the
-                // caller renders before opening, which would be a bug.
-                // In practice: `SettingsDialog::new()` then immediately
-                // `.open_with(&app.settings.read_settings())`.
-                // Keeping the panic-free default avoids unwraps in `new`.
-                crate::settings::Paths::new().expect("paths must resolve"),
-            )),
+            draft: SettingsDraft::default(),
             close_after_modal: false,
             gui_events: crate::gui::GuiEventQueue::new(),
         }

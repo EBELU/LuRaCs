@@ -135,19 +135,15 @@ pub struct SpectrumPlotState {
 }
 
 impl SpectrumPlotState {
-    pub fn new(render_state: &RenderState) -> Self {
+    pub fn new(render_state: Option<&RenderState>) -> Self {
         Self::with_id(render_state, 0)
     }
-    pub fn for_spectrum(render_state: &RenderState, name: impl Into<String>) -> Self {
+    pub fn for_spectrum(render_state: Option<&RenderState>, name: impl Into<String>) -> Self {
         let name = name.into();
         let id = plot_id_from(&name);
         let mut s = Self::with_id(render_state, id);
         s.owned_spectrum = Some(name);
         s
-    }
-    #[must_use]
-    pub(crate) fn new_headless() -> Self {
-        Self::with_plot(None)
     }
     pub const fn request_reset(&mut self) {
         self.reset_pending = true;
@@ -157,14 +153,14 @@ impl SpectrumPlotState {
             colors.apply_to(plot);
         }
     }
-    fn with_id(render_state: &RenderState, plot_id: u64) -> Self {
-        let mut plot = Plot1D::new(render_state, plot_id);
-        // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
-        plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
-        plot.set_x_min_pos(Some(0.0));
-        Self::with_plot(Some(plot))
-    }
-    fn with_plot(plot: Option<Plot1D>) -> Self {
+    fn with_id(render_state: Option<&RenderState>, plot_id: u64) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, plot_id);
+            // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
+            plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
+            plot.set_x_min_pos(Some(0.0));
+            plot
+        });
         Self {
             plot,
             log: false,
@@ -1579,7 +1575,7 @@ mod tests {
             theme: ThemeDefinition,
         }
 
-        let mut plot_state = SpectrumPlotState::new_headless();
+        let mut plot_state = SpectrumPlotState::new(None);
         plot_state.x_range = (0.0, 1280.0);
         plot_state.cursor_x = 661.7;
 
@@ -1635,7 +1631,7 @@ mod tests {
         assert!(lin_range.is_some());
         assert_ne!(plot_id_from("A"), plot_id_from("B"));
         assert_eq!(with_alpha(Color32::RED, 42).a(), 42);
-        let mut wide = SpectrumPlotState::new_headless();
+        let mut wide = SpectrumPlotState::new(None);
         wide.x_range = (0.0, 8192.0);
         let (w_lo, w_hi) = roi_bounds_from_view(&wide);
         let expected_width = 0.30 * 8192.0;
@@ -1734,7 +1730,7 @@ mod tests {
         sm_log_cps
             .spectrum_registry
             .insert("LowCps".into(), low_cps);
-        let mut ps_log_cps = SpectrumPlotState::new_headless();
+        let mut ps_log_cps = SpectrumPlotState::new(None);
         ps_log_cps.log = true;
         ps_log_cps.cps = true;
         ps_log_cps.x_range = (0.0, 2.0);

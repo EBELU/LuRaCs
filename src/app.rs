@@ -158,24 +158,62 @@ impl LuRaCsApp {
         cc: &eframe::CreationContext<'_>,
         settings: SharedSettings,
         run_manager: RunManager,
-        mut spectrum_manager: SpectrumManager,
+        spectrum_manager: SpectrumManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
-        // --- wgpu render state (required by rsplot) ---
         let render_state = cc
             .wgpu_render_state
             .as_ref()
             .expect("wgpu render state must be present (renderer = Wgpu in main.rs)")
             .clone();
+        Self::build(
+            Some(render_state),
+            Some(&cc.egui_ctx),
+            settings,
+            run_manager,
+            spectrum_manager,
+            io_manager,
+            log_buffer,
+        )
+    }
 
-        // --- Construct the theme manager from settings paths ---
-        let (builtin_theme_dir, user_theme_dir, preferred_theme) = {
+    #[cfg(test)]
+    pub(crate) fn new_headless(
+        settings: SharedSettings,
+        run_manager: RunManager,
+        spectrum_manager: SpectrumManager,
+        io_manager: IoManager,
+        log_buffer: Arc<LogBuffer>,
+    ) -> Self {
+        Self::build(
+            None,
+            None,
+            settings,
+            run_manager,
+            spectrum_manager,
+            io_manager,
+            log_buffer,
+        )
+    }
+
+    fn build(
+        render_state: Option<RenderState>,
+        egui_ctx: Option<&egui::Context>,
+        settings: SharedSettings,
+        run_manager: RunManager,
+        mut spectrum_manager: SpectrumManager,
+        io_manager: IoManager,
+        log_buffer: Arc<LogBuffer>,
+    ) -> Self {
+        let (builtin_theme_dir, user_theme_dir, preferred_theme, real_time_scheme, tabbed) = {
             let s = settings.read_settings();
             (
                 s.paths.themes.clone(),
                 s.paths.config.join("themes"),
                 s.theme.name.clone(),
+                s.theme.color_rotator_scheme,
+                s.plotting.tabbed_spectrum_view,
             )
         };
 
@@ -192,38 +230,35 @@ impl LuRaCsApp {
             settings.write_settings().theme.name = resolved_theme;
         }
 
-        // Apply the initial theme once so egui has correct visuals.
-        if let Err(e) = theme_manager.apply_current(&cc.egui_ctx) {
-            tracing::warn!(
-                theme = %preferred_theme,
-                "could not apply initial theme: {e}"
-            );
+        if let Some(ctx) = egui_ctx {
+            // Apply the initial theme once so egui has correct visuals.
+            if let Err(e) = theme_manager.apply_current(ctx) {
+                tracing::warn!(
+                    theme = %preferred_theme,
+                    "could not apply initial theme: {e}"
+                );
+            }
+            apply_font_size(ctx, &settings);
         }
         // The startup apply is not a user change — discard its event so we
         // don't persist a no-op write.
         drop(theme_manager.drain_events());
         let initial_theme_version = theme_manager.version();
 
-        let mut spectrum_screen = SpectrumScreen::new(&render_state);
-        if settings.read_settings().plotting.tabbed_spectrum_view {
+        let rs = render_state.as_ref();
+        let mut spectrum_screen = SpectrumScreen::new(rs);
+        if tabbed {
             spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed, &mut spectrum_manager);
         }
-        let mut spectrogram_screen = SpectrogramScreen::new(&render_state);
-
-        let real_time_scheme = settings.read_settings().theme.color_rotator_scheme;
-        let mut real_time_values_tab = RealTimeValuesTab::new(&render_state, real_time_scheme);
-        let mut measure_screen = MeasureScreen::new(&render_state, real_time_scheme);
-        let mut isotopics_tab = IsotopicsTab::new(&render_state);
-        let spectrum_info_tab = SpectrumInfoTab::new(&render_state);
-
-        // --- Font size from settings ---
-        apply_font_size(&cc.egui_ctx, &settings);
-
-        let mut efficiency_window = EfficiencyWindow::new(&render_state);
-        let mut calibration_window = CalibrationWindow::new(&render_state);
-        let mut resolution_window = ResolutionWindow::new(&render_state);
-
+        let mut spectrogram_screen = SpectrogramScreen::new(rs);
+        let mut real_time_values_tab = RealTimeValuesTab::new(rs, real_time_scheme);
+        let mut measure_screen = MeasureScreen::new(rs, real_time_scheme);
+        let mut isotopics_tab = IsotopicsTab::new(rs);
+        let mut efficiency_window = EfficiencyWindow::new(rs);
+        let mut calibration_window = CalibrationWindow::new(rs);
+        let mut resolution_window = ResolutionWindow::new(rs);
         let mut spectrogram_roi_tab = SpectrogramRoisTab::new(real_time_scheme);
+
         let initial_plot_colors = theme_manager.current().resolved_plot();
         spectrum_screen.retheme(&initial_plot_colors);
         spectrogram_screen.retheme(&initial_plot_colors);
@@ -234,6 +269,7 @@ impl LuRaCsApp {
         efficiency_window.retheme(&initial_plot_colors);
         calibration_window.retheme(&initial_plot_colors);
         resolution_window.retheme(&initial_plot_colors);
+
         Self {
             settings,
             run_manager,
@@ -242,7 +278,7 @@ impl LuRaCsApp {
             theme_manager,
             dispatcher: EventDispatcher::new(),
             log_buffer,
-            render_state: Some(render_state),
+            render_state,
             modal_stack: Vec::new(),
             menu_file_dialog: MenuFileDialog::new(),
 
@@ -257,7 +293,7 @@ impl LuRaCsApp {
             map_screen: MapScreen::new(),
             measure_screen,
 
-            spectrum_info_tab,
+            spectrum_info_tab: SpectrumInfoTab::new(),
             spectrum_roi_tab: SpectrumRoisTab::new(),
             spectrogram_roi_tab,
             real_time_values_tab,
@@ -278,87 +314,6 @@ impl LuRaCsApp {
             efficiency_window,
             calibration_window,
             resolution_window,
-            deconvolution_window: DeconvolutionWindow::new(),
-            peak_features_window: PeakFeaturesWindow::new(),
-
-            view_realtime_avg_line: false,
-            view_spectrogram_rois_compact: false,
-            spectrogram_data: HashMap::new(),
-            toasts: Vec::new(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_headless(
-        settings: SharedSettings,
-        run_manager: RunManager,
-        mut spectrum_manager: SpectrumManager,
-        io_manager: IoManager,
-        log_buffer: Arc<LogBuffer>,
-    ) -> Self {
-        let settings_dialog = SettingsDialog::new_with(&settings.read_settings());
-        let (builtin_theme_dir, user_theme_dir, preferred_theme) = {
-            let s = settings.read_settings();
-            (
-                s.paths.themes.clone(),
-                s.paths.config.join("themes"),
-                s.theme.name.clone(),
-            )
-        };
-        let mut theme_manager =
-            ThemeManager::new(builtin_theme_dir, user_theme_dir, Some(&preferred_theme));
-        drop(theme_manager.drain_events());
-        let initial_theme_version = theme_manager.version();
-
-        let real_time_scheme = settings.read_settings().theme.color_rotator_scheme;
-        let mut spectrum_screen = SpectrumScreen::new_headless();
-        if settings.read_settings().plotting.tabbed_spectrum_view {
-            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed, &mut spectrum_manager);
-        }
-        Self {
-            settings,
-            run_manager,
-            spectrum_manager,
-            io_manager,
-            theme_manager,
-            dispatcher: EventDispatcher::new(),
-            log_buffer,
-            render_state: None,
-            modal_stack: Vec::new(),
-            menu_file_dialog: MenuFileDialog::new(),
-
-            top_tab: TopTab::Spectrum,
-            bottom_tab: BottomTab::SpectrumInfo,
-            si_mode: false,
-            closing: false,
-            last_theme_version: initial_theme_version,
-
-            spectrum_screen,
-            spectrogram_screen: SpectrogramScreen::new_headless(),
-            map_screen: MapScreen::new(),
-            measure_screen: MeasureScreen::new_headless(real_time_scheme),
-
-            spectrum_info_tab: SpectrumInfoTab,
-            spectrum_roi_tab: SpectrumRoisTab::new(),
-            spectrogram_roi_tab: SpectrogramRoisTab::new(real_time_scheme),
-            real_time_values_tab: RealTimeValuesTab::new_headless(real_time_scheme),
-            devices_tab: DetectorsTab::new(),
-            isotopics_tab: IsotopicsTab::new_headless(),
-            console_tab: ConsoleTab::new(),
-            log_tab: SystemLogTab::new(),
-
-            data_library: DataLibraryWindow::new(),
-            driver_dialog: DriverLibraryDialog::new(),
-            settings_dialog,
-            bluetooth_window: BluetoothWindow::new(),
-            usb_window: UsbWindow::new(),
-            network_window: NetworkWindow::new(),
-            serial_gps_window: SerialGpsWindow::new(),
-            documentation_dialog: DocumentationWindow::new(),
-            bibliography_dialog: BibliographyWindow::new(),
-            efficiency_window: EfficiencyWindow::new_headless(),
-            calibration_window: CalibrationWindow::new_headless(),
-            resolution_window: ResolutionWindow::new_headless(),
             deconvolution_window: DeconvolutionWindow::new(),
             peak_features_window: PeakFeaturesWindow::new(),
 

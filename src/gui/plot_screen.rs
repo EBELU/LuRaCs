@@ -149,13 +149,17 @@ pub struct SpectrumScreen {
 }
 
 impl SpectrumScreen {
-    pub fn new(render_state: &RenderState) -> Self {
-        Self::with_combined(SpectrumPlotState::new(render_state))
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_headless() -> Self {
-        Self::with_combined(SpectrumPlotState::new_headless())
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        Self {
+            mode: PlotMode::Combined,
+            combined: SpectrumPlotState::new(render_state),
+            tabs: HashMap::new(),
+            tab_order: Vec::new(),
+            current_tab: None,
+            feature_lines: HashMap::new(),
+            plot_colors: None,
+            gui_events: crate::gui::GuiEventQueue::new(),
+        }
     }
     pub fn retheme(&mut self, colors: &theme_manager::ResolvedPlotColors) {
         self.combined.retheme(colors);
@@ -240,14 +244,7 @@ impl SpectrumScreen {
         new_names.sort();
 
         for name in &new_names {
-            let mut state = render_state.map_or_else(
-                || {
-                    let mut s = SpectrumPlotState::new_headless();
-                    s.owned_spectrum = Some(name.clone());
-                    s
-                },
-                |rs| SpectrumPlotState::for_spectrum(rs, name.clone()),
-            );
+            let mut state = SpectrumPlotState::for_spectrum(render_state, name.clone());
             state.feature_lines = self.feature_lines.clone();
             if let Some(colors) = &self.plot_colors {
                 state.retheme(colors);
@@ -470,18 +467,6 @@ impl SpectrumScreen {
                     }
                 }
             }
-        }
-    }
-    fn with_combined(combined: SpectrumPlotState) -> Self {
-        Self {
-            mode: PlotMode::Combined,
-            combined,
-            tabs: HashMap::new(),
-            tab_order: Vec::new(),
-            current_tab: None,
-            feature_lines: HashMap::new(),
-            plot_colors: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 }

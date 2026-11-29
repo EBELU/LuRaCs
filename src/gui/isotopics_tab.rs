@@ -157,24 +157,11 @@ pub struct DebugViewState {
 }
 
 impl DebugViewState {
-    fn new(render_state: &RenderState) -> Self {
+    fn new(render_state: Option<&RenderState>) -> Self {
         Self {
-            spectrum_plot: Some(Plot1D::new(render_state, 0x1001)),
-            d1_plot: Some(Plot1D::new(render_state, 0x1002)),
-            d2_plot: Some(Plot1D::new(render_state, 0x1003)),
-            spectrum_y: None,
-            d1: None,
-            d2: None,
-            peaks: None,
-        }
-    }
-
-    #[cfg(test)]
-    const fn new_headless() -> Self {
-        Self {
-            spectrum_plot: None,
-            d1_plot: None,
-            d2_plot: None,
+            spectrum_plot: render_state.map(|rs| Plot1D::new(rs, 0x1001)),
+            d1_plot: render_state.map(|rs| Plot1D::new(rs, 0x1002)),
+            d2_plot: render_state.map(|rs| Plot1D::new(rs, 0x1003)),
             spectrum_y: None,
             d1: None,
             d2: None,
@@ -281,7 +268,7 @@ pub struct IsotopicsTab {
 }
 
 impl IsotopicsTab {
-    pub fn new(render_state: &RenderState) -> Self {
+    pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             filter: String::new(),
             last_filter: String::new(),
@@ -295,26 +282,6 @@ impl IsotopicsTab {
             search_spectrum: None,
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
-            debug_open: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_headless() -> Self {
-        Self {
-            filter: String::new(),
-            last_filter: String::new(),
-            all_rows: Vec::new(),
-            filtered_rows: Vec::new(),
-            selected_info: None,
-            cached_info_id: None,
-            cached_info_text: String::new(),
-            nuclide_colors: HashMap::new(),
-            chain_checked: HashMap::new(),
-            search_spectrum: None,
-            search_window_length: 11,
-            debug: DebugViewState::new_headless(),
             debug_open: false,
             gui_events: crate::gui::GuiEventQueue::new(),
         }
@@ -845,7 +812,7 @@ mod tests {
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     tab.render(ui, sm, settings);
                 },
-                (IsotopicsTab::new_headless(), sm, settings),
+                (IsotopicsTab::new(None), sm, settings),
             );
 
         // Initial render populates nuclide list

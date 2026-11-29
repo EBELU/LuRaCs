@@ -49,10 +49,13 @@ pub struct ResolutionWindow {
 
 impl ResolutionWindow {
     #[must_use]
-    pub fn new(render_state: &RenderState) -> Self {
-        let mut plot = Plot1D::new(render_state, 0x3003);
-        plot.set_graph_x_label("E [keV]");
-        plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, 0x3003);
+            plot.set_graph_x_label("E [keV]");
+            plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
+            plot
+        });
         Self {
             open: false,
             selected_peaks: HashSet::new(),
@@ -64,23 +67,7 @@ impl ResolutionWindow {
             params: Vec::new(),
             result_text: String::new(),
             status_msg: String::new(),
-            plot: Some(plot),
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn new_headless() -> Self {
-        Self {
-            open: false,
-            selected_peaks: HashSet::new(),
-            selected_instrument: String::new(),
-            plot_mode: ResolutionPlotMode::FwhmVsE,
-            energy_points: Vec::new(),
-            fwhm_points: Vec::new(),
-            resolution_points: Vec::new(),
-            params: Vec::new(),
-            result_text: String::new(),
-            status_msg: String::new(),
-            plot: None,
+            plot,
         }
     }
     pub const fn open(&mut self) {
@@ -623,7 +610,7 @@ mod tests {
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     w.render(ui, sm, io);
                 },
-                (ResolutionWindow::new_headless(), sm, io),
+                (ResolutionWindow::new(None), sm, io),
             );
 
         harness.run();

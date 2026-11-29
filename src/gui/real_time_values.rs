@@ -33,43 +33,42 @@ pub struct RealTimeValuesTab {
 }
 
 impl RealTimeValuesTab {
-    pub fn new(render_state: &RenderState, scheme: ColorScheme) -> Self {
-        // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
-        // and spectrogram (0x2001/0x2002) plot ids.
-        let mut cps_plot = Plot1D::new(render_state, 0x3001);
-        cps_plot.set_graph_x_label("Time [s]");
-        cps_plot.set_graph_y_label("CPS", YAxis::Left);
-        cps_plot.plot_mut().x_inverted = true;
-        cps_plot.set_x_min_pos(Some(0.0));
-        cps_plot.set_interaction_mode(PlotInteractionMode::Select);
+    pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
+        let (cps_plot, dr_plot) = render_state.map_or((None, None), |rs| {
+            // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
+            // and spectrogram (0x2001/0x2002) plot ids.
+            let mut cps_plot = Plot1D::new(rs, 0x3001);
+            cps_plot.set_graph_x_label("Time [s]");
+            cps_plot.set_graph_y_label("CPS", YAxis::Left);
+            cps_plot.plot_mut().x_inverted = true;
+            cps_plot.set_x_min_pos(Some(0.0));
+            cps_plot.set_interaction_mode(PlotInteractionMode::Select);
 
-        let mut dr_plot = Plot1D::new(render_state, 0x3002);
-        dr_plot.set_graph_x_label("Time [s]");
-        dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
-        dr_plot.plot_mut().x_inverted = true;
-        dr_plot.set_x_min_pos(Some(0.0));
-        dr_plot.set_interaction_mode(PlotInteractionMode::Select);
+            let mut dr_plot = Plot1D::new(rs, 0x3002);
+            dr_plot.set_graph_x_label("Time [s]");
+            dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
+            dr_plot.plot_mut().x_inverted = true;
+            dr_plot.set_x_min_pos(Some(0.0));
+            dr_plot.set_interaction_mode(PlotInteractionMode::Select);
 
-        cps_plot
-            .plot_mut()
-            .set_scroll_zoom_axes_override(Some((false, false)));
-        cps_plot
-            .plot_mut()
-            .set_pan_axes_override(Some((false, false)));
+            cps_plot
+                .plot_mut()
+                .set_scroll_zoom_axes_override(Some((false, false)));
+            cps_plot
+                .plot_mut()
+                .set_pan_axes_override(Some((false, false)));
 
-        dr_plot
-            .plot_mut()
-            .set_scroll_zoom_axes_override(Some((false, false)));
-        dr_plot
-            .plot_mut()
-            .set_pan_axes_override(Some((false, false)));
+            dr_plot
+                .plot_mut()
+                .set_scroll_zoom_axes_override(Some((false, false)));
+            dr_plot
+                .plot_mut()
+                .set_pan_axes_override(Some((false, false)));
 
-        Self::with_plots(Some(cps_plot), Some(dr_plot), scheme)
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_headless(scheme: ColorScheme) -> Self {
-        Self::with_plots(None, None, scheme)
+            (Some(cps_plot), Some(dr_plot))
+        });
+
+        Self::with_plots(cps_plot, dr_plot, scheme)
     }
     pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
         if let Some(plot) = &mut self.cps_plot {
