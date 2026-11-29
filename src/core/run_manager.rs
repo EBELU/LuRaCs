@@ -15,7 +15,7 @@
 //! GPS polling ──────┘                              │
 //!                                                  ├─► spectrograms
 //!                                                  ├─► cps/dr buffers
-//!                                                  └─► gui_event_tx ──► App
+//!                                                  └─► event_tx ──► App
 //! ```
 //!
 //! ## Not ported
@@ -192,7 +192,7 @@ pub enum RunManagerEvent {
 pub struct RunManagerShared {
     handle: tokio::runtime::Handle,
     device_event_tx: mpsc::UnboundedSender<DeviceEvent>,
-    gui_event_tx: mpsc::UnboundedSender<RunManagerEvent>,
+    event_tx: mpsc::UnboundedSender<RunManagerEvent>,
 
     /// Devices by name. `Arc` so callers can hold a reference.
     devices: RwLock<HashMap<String, Arc<dyn DeviceWrapper>>>,
@@ -209,7 +209,7 @@ pub struct RunManagerShared {
 
 impl RunManagerShared {
     fn emit(&self, ev: RunManagerEvent) {
-        drop(self.gui_event_tx.send(ev));
+        drop(self.event_tx.send(ev));
     }
 }
 
@@ -223,7 +223,7 @@ pub struct RunManager {
 
     // ---- Sync-only state ------------------------------------------------
     device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
-    gui_event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
+    event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
     poll_start_time: Instant,
 
     has_gps: bool,
@@ -242,12 +242,12 @@ impl RunManager {
             .map_err(|e| RunManagerError::Runtime(e.to_string()))?;
 
         let (device_tx, device_rx) = mpsc::unbounded_channel();
-        let (gui_tx, gui_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
 
         let shared = Arc::new(RunManagerShared {
             handle: runtime.handle().clone(),
             device_event_tx: device_tx,
-            gui_event_tx: gui_tx,
+            event_tx,
             devices: RwLock::new(HashMap::new()),
             device_handles: Mutex::new(HashMap::new()),
             cps_buffers: Mutex::new(HashMap::new()),
@@ -260,7 +260,7 @@ impl RunManager {
             _runtime: runtime,
             shared,
             device_event_rx: device_rx,
-            gui_event_rx: gui_rx,
+            event_rx,
             poll_start_time: Instant::now(),
             has_gps: false,
             gps: None,
@@ -332,7 +332,7 @@ impl RunManager {
             }
             drop(
                 self.shared
-                    .gui_event_tx
+                    .event_tx
                     .send(RunManagerEvent::GpsUpdated(data)),
             );
         }
@@ -361,7 +361,7 @@ impl RunManager {
                     }
                     SpectrogramEvent::DataUpdated { db_name, data } => {
                         drop(self.spectrogram_manager.receive_buffer(&db_name, &data));
-                        drop(self.shared.gui_event_tx.send(
+                        drop(self.shared.event_tx.send(
                             RunManagerEvent::SpectrogramDataUpdated {
                                 name: db_name,
                                 data,
@@ -396,12 +396,12 @@ impl RunManager {
                     buffer,
                 },
             };
-            drop(self.shared.gui_event_tx.send(rm_ev));
+            drop(self.shared.event_tx.send(rm_ev));
         }
 
         // 5. Drain the outbound queue
         let mut out = Vec::new();
-        while let Ok(ev) = self.gui_event_rx.try_recv() {
+        while let Ok(ev) = self.event_rx.try_recv() {
             out.push(ev);
         }
         out
@@ -433,7 +433,7 @@ impl RunManager {
                 };
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::RealTimeBuffersUpdated {
                             name: name.clone(),
                             cps: cps_vec,
@@ -449,7 +449,7 @@ impl RunManager {
                 }
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::CurrentUpdated { name, data }),
                 );
             }
@@ -461,7 +461,7 @@ impl RunManager {
                 }
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::StatusUpdated { name, data }),
                 );
             }
@@ -473,14 +473,14 @@ impl RunManager {
                 }
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::SpectrumUpdated { name, data }),
                 );
             }
             DeviceEvent::DeviceStateUpdated { name, state } => {
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::DeviceStateUpdated { name, state }),
                 );
             }
@@ -494,13 +494,13 @@ impl RunManager {
             } => {
                 drop(
                     self.shared
-                        .gui_event_tx
+                        .event_tx
                         .send(RunManagerEvent::DeviceStateUpdated {
                             name: name.clone(),
                             state,
                         }),
                 );
-                drop(self.shared.gui_event_tx.send(RunManagerEvent::DeviceError {
+                drop(self.shared.event_tx.send(RunManagerEvent::DeviceError {
                     name,
                     error: reason,
                 }));
@@ -572,7 +572,7 @@ impl RunManager {
 
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::SpectrogramStarted { name }),
         );
         Ok(())
@@ -583,7 +583,7 @@ impl RunManager {
             self.spectrogram_manager.unregister_logger(name);
             drop(
                 self.shared
-                    .gui_event_tx
+                    .event_tx
                     .send(RunManagerEvent::SpectrogramClosed {
                         name: name.to_string(),
                     }),
@@ -597,7 +597,7 @@ impl RunManager {
         }
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::SpectrogramDequeResized),
         );
     }
@@ -616,7 +616,7 @@ impl RunManager {
         self.has_gps = true;
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::GpsConnection(true)),
         );
         Ok(())
@@ -639,7 +639,7 @@ impl RunManager {
         self.has_gps = state;
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::GpsConnection(state)),
         );
     }
@@ -730,7 +730,7 @@ impl RunManager {
     pub fn shutdown(&mut self) {
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::ShutdownStarted),
         );
 
@@ -757,7 +757,7 @@ impl RunManager {
 
         drop(
             self.shared
-                .gui_event_tx
+                .event_tx
                 .send(RunManagerEvent::ShutdownFinished),
         );
     }

@@ -145,7 +145,6 @@ impl From<AppCommand> for AppEvent {
 /// Central dispatcher routing events between managers and the GUI/Headless runner.
 pub struct EventDispatcher {
     inbox: VecDeque<AppEvent>,
-    frame_events: Vec<AppEvent>,
 }
 
 impl Default for EventDispatcher {
@@ -158,7 +157,6 @@ impl EventDispatcher {
     pub const fn new() -> Self {
         Self {
             inbox: VecDeque::new(),
-            frame_events: Vec::new(),
         }
     }
 
@@ -172,50 +170,47 @@ impl EventDispatcher {
         self.inbox.extend(events);
     }
 
-    /// Read events processed during the current frame / dispatch cycle.
-    pub fn frame_events(&self) -> &[AppEvent] {
-        &self.frame_events
-    }
-
-    fn harvest_manager_events(
-        &mut self,
+    fn collect_manager_events(
         spectrum_mgr: &mut SpectrumManager,
         io_mgr: &mut IoManager,
         theme_mgr: Option<&mut ThemeManager>,
         settings: &SharedSettings,
-    ) {
+    ) -> Vec<AppEvent> {
+        let mut collected = Vec::new();
         for ev in io_mgr.file_index.drain_events() {
-            self.inbox.push_back(AppEvent::FileIndex(ev));
+            collected.push(AppEvent::FileIndex(ev));
         }
         for ev in spectrum_mgr.drain_events() {
-            self.inbox.push_back(AppEvent::Spectrum(ev));
+            collected.push(AppEvent::Spectrum(ev));
         }
         for ev in spectrum_mgr.roi_manager.drain_events() {
-            self.inbox.push_back(AppEvent::Roi(ev));
+            collected.push(AppEvent::Roi(ev));
         }
         for ev in spectrum_mgr.unique_instrument_library.drain_events() {
-            self.inbox.push_back(AppEvent::Instrument(ev));
+            collected.push(AppEvent::Instrument(ev));
         }
         for ev in spectrum_mgr.generic_instrument_library.drain_events() {
-            self.inbox.push_back(AppEvent::Instrument(ev));
+            collected.push(AppEvent::Instrument(ev));
         }
         for ev in spectrum_mgr.nuclide_library.drain_events() {
-            self.inbox.push_back(AppEvent::Nuclide(ev));
+            collected.push(AppEvent::Nuclide(ev));
         }
         let settings_events = settings.write_settings().drain_events();
         for ev in settings_events {
-            self.inbox.push_back(AppEvent::Settings(ev));
+            collected.push(AppEvent::Settings(ev));
         }
         if let Some(tm) = theme_mgr {
             for ev in tm.drain_events() {
-                self.inbox.push_back(AppEvent::Theme(ev));
+                collected.push(AppEvent::Theme(ev));
             }
         }
+        collected
     }
 
     /// Run a single-frame dispatch cycle: collect pending events from background
-    /// services and manager outboxes, dispatch the current frame's batch once, and
-    /// queue any newly emitted manager events for the next frame.
+    /// services and manager outboxes, dispatch the current frame's batch once,
+    /// queue any newly emitted manager events for the next frame, and return the
+    /// events processed in this frame.
     pub fn dispatch(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
@@ -223,18 +218,20 @@ impl EventDispatcher {
         io_mgr: &mut IoManager,
         mut theme_mgr: Option<&mut ThemeManager>,
         settings: &SharedSettings,
-    ) {
-        self.frame_events.clear();
-
+    ) -> Vec<AppEvent> {
         // 1. Ingest asynchronous events from background sources and any pending
         //    manager outbox events (including those emitted by direct UI calls).
-        for ev in run_mgr.poll() {
-            self.inbox.push_back(AppEvent::Run(ev));
-        }
-        self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr.as_deref_mut(), settings);
+        self.inbox
+            .extend(run_mgr.poll().into_iter().map(AppEvent::Run));
+        self.inbox.extend(Self::collect_manager_events(
+            spectrum_mgr,
+            io_mgr,
+            theme_mgr.as_deref_mut(),
+            settings,
+        ));
 
         if self.inbox.is_empty() {
-            return;
+            return Vec::new();
         }
 
         let (use_chi2, load_calibration) = {
@@ -246,6 +243,8 @@ impl EventDispatcher {
         let current_batch: Vec<AppEvent> = self.inbox.drain(..).collect();
 
         for ev in &current_batch {
+            tracing::trace!(target: "luracs::events", event = ?ev, "dispatching event");
+
             // Route file-index instrument additions to instrument libraries
             if let AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) = ev {
                 match which {
@@ -314,10 +313,15 @@ impl EventDispatcher {
             }
         }
 
-        self.frame_events = current_batch;
-
         // 3. Queue any events emitted while handling this batch for the next frame.
-        self.harvest_manager_events(spectrum_mgr, io_mgr, theme_mgr, settings);
+        self.inbox.extend(Self::collect_manager_events(
+            spectrum_mgr,
+            io_mgr,
+            theme_mgr,
+            settings,
+        ));
+
+        current_batch
     }
 }
 
@@ -332,7 +336,6 @@ mod tests {
     #[test]
     fn test_event_dispatcher_queue() {
         let mut dispatcher = EventDispatcher::default();
-        assert!(dispatcher.frame_events().is_empty());
 
         dispatcher.send(AppCommand::RemoveSpectrum {
             name: "test".to_string(),
@@ -441,7 +444,7 @@ mod tests {
             coefficients: vec![2.0, 0.0],
         });
         dispatcher.send(AppCommand::AddRoi(Box::new(NewRoi::new(2.0, 6.0))));
-        dispatcher.dispatch(
+        let frame_events = dispatcher.dispatch(
             &mut spec_mgr,
             &mut run_mgr,
             &mut io_mgr,
@@ -449,7 +452,7 @@ mod tests {
             &settings,
         );
 
-        assert!(!dispatcher.frame_events().is_empty());
+        assert!(!frame_events.is_empty());
         assert!(spec_mgr.get_spectrum("s1").is_some());
         assert_eq!(spec_mgr.roi_manager.registry().len(), 1);
 
@@ -490,14 +493,14 @@ mod tests {
 
         // Direct manager mutations (with empty inbox) must still be harvested and dispatched.
         let direct_tag = spec_mgr.roi_manager.add_roi(NewRoi::new(1.0, 3.0));
-        dispatcher.dispatch(
+        let direct_events = dispatcher.dispatch(
             &mut spec_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),
             &settings,
         );
-        assert!(dispatcher.frame_events().iter().any(|e| matches!(
+        assert!(direct_events.iter().any(|e| matches!(
             e,
             AppEvent::Roi(RoiManagerEvent::Created { tag }) if tag == &direct_tag
         )));

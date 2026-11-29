@@ -401,7 +401,7 @@ impl LuRaCsApp {
         use crate::core::{AppEvent, RoiManagerEvent};
 
         // Run the central event dispatch cycle across all managers
-        self.dispatcher.dispatch(
+        let frame_events = self.dispatcher.dispatch(
             &mut self.spectrum_manager,
             &mut self.run_manager,
             &mut self.io_manager,
@@ -410,7 +410,7 @@ impl LuRaCsApp {
         );
 
         // React to events emitted during this frame to update UI views
-        for ev in self.dispatcher.frame_events() {
+        for ev in &frame_events {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
                     let settings_guard = self.settings.read_settings();
