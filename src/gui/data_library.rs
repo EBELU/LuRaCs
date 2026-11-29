@@ -128,6 +128,7 @@ pub struct DataLibraryWindow {
     edit_spectrogram: Option<EditSpectrogramState>,
     edit_roi: Option<EditRoiState>,
     edit_instrument: Option<EditInstrumentState>,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for DataLibraryWindow {
@@ -156,6 +157,7 @@ impl DataLibraryWindow {
             edit_spectrogram: None,
             edit_roi: None,
             edit_instrument: None,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

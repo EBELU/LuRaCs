@@ -278,6 +278,7 @@ pub struct IsotopicsTab {
     pub debug: DebugViewState,
     pub debug_open: bool,
     pub auto_set_emissions_requested: bool,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl IsotopicsTab {
@@ -297,6 +298,7 @@ impl IsotopicsTab {
             debug: DebugViewState::new(render_state),
             debug_open: false,
             auto_set_emissions_requested: false,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 
@@ -317,6 +319,7 @@ impl IsotopicsTab {
             debug: DebugViewState::new_headless(),
             debug_open: false,
             auto_set_emissions_requested: false,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

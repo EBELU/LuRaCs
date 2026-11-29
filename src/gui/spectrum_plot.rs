@@ -135,6 +135,7 @@ pub struct SpectrumPlotState {
     pub peak_id_enabled: bool,
     pub peak_id_cache: PeakIdCache,
     last_live_drag_eval: Option<(String, (f64, f64))>,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl SpectrumPlotState {
@@ -187,6 +188,7 @@ impl SpectrumPlotState {
             peak_id_enabled: false,
             peak_id_cache: PeakIdCache::default(),
             last_live_drag_eval: None,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

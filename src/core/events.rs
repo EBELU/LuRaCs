@@ -139,6 +139,36 @@ impl From<AppCommand> for AppEvent {
 }
 
 // ===========================================================================
+// Widget Event Queue
+// ===========================================================================
+
+/// Per-widget event outbox drained by the app and appended by `EventDispatcher`.
+#[derive(Debug, Default, Clone)]
+pub struct WidgetEventQueue {
+    events: VecDeque<AppEvent>,
+}
+
+impl WidgetEventQueue {
+    pub const fn new() -> Self {
+        Self {
+            events: VecDeque::new(),
+        }
+    }
+
+    pub fn push(&mut self, event: impl Into<AppEvent>) {
+        self.events.push_back(event.into());
+    }
+
+    pub fn drain(&mut self) -> Vec<AppEvent> {
+        self.events.drain(..).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+}
+
+// ===========================================================================
 // Event Dispatcher
 // ===========================================================================
 
@@ -175,6 +205,7 @@ impl EventDispatcher {
         io_mgr: &mut IoManager,
         theme_mgr: Option<&mut ThemeManager>,
         settings: &SharedSettings,
+        widget_events: impl IntoIterator<Item = AppEvent>,
     ) -> Vec<AppEvent> {
         let mut collected = Vec::new();
         for ev in io_mgr.file_index.drain_events() {
@@ -204,23 +235,44 @@ impl EventDispatcher {
                 collected.push(AppEvent::Theme(ev));
             }
         }
+        collected.extend(widget_events);
         collected
     }
 
-    /// Run a single-frame dispatch cycle: collect pending events from background
-    /// services and manager outboxes, dispatch the current frame's batch once,
-    /// queue any newly emitted manager events for the next frame, and return the
-    /// events processed in this frame.
+    /// Run a single-frame dispatch cycle without extra widget events (used by headless mode).
     pub fn dispatch(
+        &mut self,
+        spectrum_mgr: &mut SpectrumManager,
+        run_mgr: &mut RunManager,
+        io_mgr: &mut IoManager,
+        theme_mgr: Option<&mut ThemeManager>,
+        settings: &SharedSettings,
+    ) -> Vec<AppEvent> {
+        self.dispatch_with_widgets(
+            spectrum_mgr,
+            run_mgr,
+            io_mgr,
+            theme_mgr,
+            settings,
+            std::iter::empty(),
+        )
+    }
+
+    /// Run a single-frame dispatch cycle: collect pending events from background
+    /// services, manager outboxes, and widget queues, dispatch the current frame's
+    /// batch once, queue any newly emitted manager events for the next frame, and
+    /// return the events processed in this frame.
+    pub fn dispatch_with_widgets(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
         run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
         mut theme_mgr: Option<&mut ThemeManager>,
         settings: &SharedSettings,
+        widget_events: impl IntoIterator<Item = AppEvent>,
     ) -> Vec<AppEvent> {
         // 1. Ingest asynchronous events from background sources and any pending
-        //    manager outbox events (including those emitted by direct UI calls).
+        //    manager outbox / widget events.
         self.inbox
             .extend(run_mgr.poll().into_iter().map(AppEvent::Run));
         self.inbox.extend(Self::collect_manager_events(
@@ -228,6 +280,7 @@ impl EventDispatcher {
             io_mgr,
             theme_mgr.as_deref_mut(),
             settings,
+            widget_events,
         ));
 
         if self.inbox.is_empty() {
@@ -319,6 +372,7 @@ impl EventDispatcher {
             io_mgr,
             theme_mgr,
             settings,
+            std::iter::empty(),
         ));
 
         current_batch
@@ -525,6 +579,23 @@ mod tests {
             &settings,
         );
         assert_eq!(settings.read_settings().theme.name, "catppuccin-mocha");
+
+        // WidgetEventQueue is drained and appended via dispatch_with_widgets.
+        let mut widget_q = WidgetEventQueue::new();
+        assert!(widget_q.is_empty());
+        widget_q.push(AppCommand::AddRoi(Box::new(NewRoi::new(4.0, 5.0))));
+        let widget_batch = dispatcher.dispatch_with_widgets(
+            &mut spec_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            Some(&mut theme_mgr),
+            &settings,
+            widget_q.drain(),
+        );
+        assert!(widget_q.is_empty());
+        assert!(widget_batch
+            .iter()
+            .any(|e| matches!(e, AppEvent::Command(AppCommand::AddRoi(_)))));
 
         run_mgr.shutdown();
         drop(std::fs::remove_dir_all(&dir));

@@ -165,6 +165,7 @@ pub struct SpectrogramScreen {
     lut_state: HistogramLutState,
     lut_auto: bool,
     lut_dirty: bool,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl SpectrogramScreen {
@@ -217,6 +218,7 @@ impl SpectrogramScreen {
             lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
             lut_auto: true,
             lut_dirty: false,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

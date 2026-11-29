@@ -154,6 +154,7 @@ pub struct SpectrumScreen {
     /// creation: any new `SpectrumPlotState` inherits these.
     feature_lines: HashMap<String, FeatureLine>,
     plot_colors: Option<theme_manager::ResolvedPlotColors>,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl SpectrumScreen {
@@ -176,7 +177,17 @@ impl SpectrumScreen {
             current_tab: None,
             feature_lines: HashMap::new(),
             plot_colors: None,
+            events: crate::core::WidgetEventQueue::new(),
         }
+    }
+
+    pub fn drain_events(&mut self) -> Vec<crate::core::AppEvent> {
+        let mut out = self.events.drain();
+        out.extend(self.combined.events.drain());
+        for state in self.tabs.values_mut() {
+            out.extend(state.events.drain());
+        }
+        out
     }
 
     pub fn retheme(&mut self, colors: &theme_manager::ResolvedPlotColors) {

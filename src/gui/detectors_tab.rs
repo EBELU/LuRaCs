@@ -18,6 +18,7 @@ struct DetectorRowState {
 
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for DetectorsTab {
@@ -30,6 +31,7 @@ impl DetectorsTab {
     pub fn new() -> Self {
         Self {
             rows: HashMap::new(),
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

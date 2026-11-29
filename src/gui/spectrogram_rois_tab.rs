@@ -53,6 +53,7 @@ pub struct SpectrogramRoisTab {
     plot_colors: Option<ResolvedPlotColors>,
     calc_rois: Vec<CalcRoi>,
     calc_roi_counter: usize,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl SpectrogramRoisTab {
@@ -66,6 +67,7 @@ impl SpectrogramRoisTab {
             plot_colors: None,
             calc_rois: Vec::new(),
             calc_roi_counter: 0,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

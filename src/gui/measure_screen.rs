@@ -342,6 +342,7 @@ pub struct MeasureScreen {
 
     report_dialog: ReportFormDialog,
     completed_notified: bool,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl MeasureScreen {
@@ -403,6 +404,7 @@ impl MeasureScreen {
             bg_color,
             report_dialog: ReportFormDialog::default(),
             completed_notified: false,
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

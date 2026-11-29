@@ -695,6 +695,7 @@ pub struct MapScreen {
     last_move_to_current: Option<Instant>,
 
     online_dialog: LoadOnlineMapDialog,
+    pub events: crate::core::WidgetEventQueue,
 }
 
 impl Default for MapScreen {
@@ -735,6 +736,7 @@ impl MapScreen {
             track_current_location: false,
             last_move_to_current: None,
             online_dialog: LoadOnlineMapDialog::default(),
+            events: crate::core::WidgetEventQueue::new(),
         }
     }
 

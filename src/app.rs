@@ -397,16 +397,32 @@ impl LuRaCsApp {
     // Event dispatch
     // -----------------------------------------------------------------------
 
+    fn collect_widget_events(&mut self) -> Vec<crate::core::AppEvent> {
+        let mut out = self.spectrum_screen.drain_events();
+        out.extend(self.spectrogram_screen.events.drain());
+        out.extend(self.map_screen.events.drain());
+        out.extend(self.measure_screen.events.drain());
+        out.extend(self.spectrum_roi_tab.events.drain());
+        out.extend(self.spectrogram_roi_tab.events.drain());
+        out.extend(self.devices_tab.events.drain());
+        out.extend(self.isotopics_tab.events.drain());
+        out.extend(self.console_tab.events.drain());
+        out.extend(self.data_library.events.drain());
+        out
+    }
+
     fn dispatch_all_events(&mut self, ctx: &egui::Context) {
         use crate::core::{AppEvent, RoiManagerEvent};
 
-        // Run the central event dispatch cycle across all managers
-        let frame_events = self.dispatcher.dispatch(
+        // Run the central event dispatch cycle across all managers and widget queues
+        let widget_events = self.collect_widget_events();
+        let frame_events = self.dispatcher.dispatch_with_widgets(
             &mut self.spectrum_manager,
             &mut self.run_manager,
             &mut self.io_manager,
             Some(&mut self.theme_manager),
             &self.settings,
+            widget_events,
         );
 
         // React to events emitted during this frame to update UI views
