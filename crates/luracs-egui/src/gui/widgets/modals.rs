@@ -206,8 +206,12 @@ fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
 
 fn dispatch_action(app: &mut LuRaCsApp, action: ConfirmAction) {
     match action {
-        ConfirmAction::ResetAllSpectra => app.run_manager.reset_all_spectra(),
-        ConfirmAction::DisconnectAll => app.run_manager.remove_all_devices(),
+        ConfirmAction::ResetAllSpectra => {
+            app.dispatcher.send(luracs_core::AppCommand::ResetAllSpectra);
+        }
+        ConfirmAction::DisconnectAll => {
+            app.dispatcher.send(luracs_core::AppCommand::RemoveAllDevices);
+        }
         // Route through `set_si_mode` so the top-tab switch happens too.
         ConfirmAction::EnterSiMode => app.set_si_mode(true),
         ConfirmAction::ExitSiMode => app.set_si_mode(false),

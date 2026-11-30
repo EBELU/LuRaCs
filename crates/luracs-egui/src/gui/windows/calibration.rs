@@ -516,6 +516,13 @@ mod tests {
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
                     w.render(ui, sm, io);
+                    for ev in w.gui_events.drain() {
+                        if let crate::gui::GuiEvent::Command(cmd) = ev {
+                            let app_ev = luracs_core::AppEvent::Command(cmd);
+                            sm.handle_event(&app_ev, false);
+                            io.handle_event(&app_ev);
+                        }
+                    }
                 },
                 (win, sm, io),
             );

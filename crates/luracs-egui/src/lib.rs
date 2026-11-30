@@ -21,14 +21,19 @@ use std::sync::Arc;
 use eframe::egui;
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::SharedSettings;
-use luracs_core::{IoManager, RunManager, SpectrumManager};
+use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
 /// Opens a native eframe/wgpu window and runs the desktop GUI until closed.
 #[cfg_attr(coverage_nightly, coverage(off))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "top-level GUI entry point receives all application managers and CLI options"
+)]
 pub fn run_gui(
     shared_settings: SharedSettings,
     run_manager: RunManager,
     spectrum_manager: SpectrumManager,
+    spectrogram_manager: SpectrogramManager,
     io_manager: IoManager,
     log_buffer: Arc<LogBuffer>,
     map_url: Option<String>,
@@ -58,6 +63,7 @@ pub fn run_gui(
                 shared_settings,
                 run_manager,
                 spectrum_manager,
+                spectrogram_manager,
                 io_manager,
                 log_buffer,
             );

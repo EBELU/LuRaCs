@@ -12,7 +12,7 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{Plot1D, YAxis};
 
-use luracs_core::{RunManager, SpectrogramManager};
+use luracs_core::SpectrogramManager;
 use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_core::settings::Settings;
 use luracs_core::theme::ResolvedPlotColors;
@@ -114,7 +114,6 @@ impl SpectrogramRoisTab {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        run_manager: &RunManager,
         spectrogram_manager: &SpectrogramManager,
         settings: &Settings,
         render_state: &RenderState,
@@ -122,18 +121,15 @@ impl SpectrogramRoisTab {
     ) {
         self.render_impl(
             ui,
-            run_manager,
             spectrogram_manager,
             settings,
             Some(render_state),
             compact,
         );
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_impl(
         &mut self,
         ui: &mut egui::Ui,
-        run_manager: &RunManager,
         spectrogram_manager: &SpectrogramManager,
         settings: &Settings,
         render_state: Option<&RenderState>,
@@ -164,7 +160,7 @@ impl SpectrogramRoisTab {
                 specs.sort();
                 for spec in specs {
                     let data = &series_map[spec];
-                    let dt = run_manager
+                    let dt = spectrogram_manager
                         .get_spectrogram(spec)
                         .map_or(1.0, |s| s.save_interval());
                     let window_vals: Vec<f64> = data
@@ -223,7 +219,7 @@ impl SpectrogramRoisTab {
                                                     .get(spec)
                                                     .copied()
                                                     .unwrap_or(Color32::LIGHT_BLUE);
-                                                let dt = run_manager
+                                                let dt = spectrogram_manager
                                                     .get_spectrogram(spec)
                                                     .map_or(1.0, |s| s.save_interval());
                                                 (spec.clone(), m[spec].clone(), col, dt)
@@ -353,10 +349,10 @@ impl SpectrogramRoisTab {
                                     .get(&calc.roi2)
                                     .and_then(|m| m.get(&calc.sg2))
                                     .cloned();
-                                let dt1 = run_manager
+                                let dt1 = spectrogram_manager
                                     .get_spectrogram(&calc.sg1)
                                     .map_or(1.0, |s| s.save_interval());
-                                let dt2 = run_manager
+                                let dt2 = spectrogram_manager
                                     .get_spectrogram(&calc.sg2)
                                     .map_or(1.0, |s| s.save_interval());
                                 let dt = dt1.max(dt2);
@@ -505,7 +501,6 @@ mod tests {
 
     #[test]
     fn test_spectrogram_rois_tab_kittest_ui() {
-        use luracs_clients::PollConfig;
         use luracs_core::NewSpectrogramRoi;
         use luracs_core::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
@@ -526,17 +521,16 @@ mod tests {
         )
         .unwrap();
         let settings = Settings::builder().paths(paths).build().unwrap();
-        let rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let sg_mgr = SpectrogramManager::new();
 
         let tab = SpectrogramRoisTab::new(ColorScheme::default());
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (tab, rm, settings): &mut (SpectrogramRoisTab, RunManager, Settings)| {
-                    let sg_mgr = rm.spectrogram_manager();
-                    tab.render_impl(ui, rm, sg_mgr, settings, None, false);
+                |ui, (tab, sg_mgr, settings): &mut (SpectrogramRoisTab, SpectrogramManager, Settings)| {
+                    tab.render_impl(ui, sg_mgr, settings, None, false);
                 },
-                (tab, rm, settings),
+                (tab, sg_mgr, settings),
             );
 
         // 1. Empty state
@@ -551,7 +545,6 @@ mod tests {
         let tag = harness
             .state_mut()
             .1
-            .spectrogram_manager
             .add_roi(NewSpectrogramRoi {
                 e_region: (50.0, 150.0),
                 alias: Some("Cs137".into()),
@@ -560,7 +553,6 @@ mod tests {
         harness
             .state_mut()
             .1
-            .spectrogram_manager
             .spectrogram_registry
             .insert("sg1".into());
         let mut counts = HashMap::new();

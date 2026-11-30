@@ -124,7 +124,7 @@ use std::time::Duration;
 use clap::Parser;
 
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
-use luracs_core::{IoManager, NewRoi, RunManager, SpectrumManager};
+use luracs_core::{IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager};
 
 // ---------------------------------------------------------------------------
 // CLI
@@ -256,11 +256,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_settings = load_settings(cli.headless)?;
 
     // --- 4. Managers ---
-    let (mut run_manager, mut spectrum_manager, mut io_manager) = {
+    let (mut run_manager, mut spectrum_manager, spectrogram_manager, mut io_manager) = {
         let s = shared_settings.read_settings();
         (
             RunManager::from_settings(&s)?,
             SpectrumManager::from_settings(&s)?,
+            SpectrogramManager::new(),
             IoManager::from_settings(&s),
         )
     };
@@ -282,6 +283,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         luracs_headless::run_headless(
             run_manager,
             spectrum_manager,
+            spectrogram_manager,
             io_manager,
             shared_settings,
         )?;
@@ -295,6 +297,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shared_settings,
             run_manager,
             spectrum_manager,
+            spectrogram_manager,
             io_manager,
             log_buffer,
             map_url,
@@ -444,7 +447,8 @@ mod tests {
         io_manager.file_index.run_index_all();
         io_manager.load_indexed_instruments();
 
-        luracs_core::shutdown_all(&mut run_manager, &shared);
+        let mut spectrogram_manager = SpectrogramManager::new();
+        luracs_core::shutdown_all(&mut run_manager, &mut spectrogram_manager, &shared);
         assert!(shared.read_settings().paths.settings_file.exists());
 
         drop(std::fs::remove_dir_all(&dir));

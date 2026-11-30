@@ -54,7 +54,7 @@ use luracs_core::spectogram::{
     Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData,
 };
 use luracs_core::theme::ThemeManager;
-use luracs_core::{EventDispatcher, SpectrumManager};
+use luracs_core::{EventDispatcher, SpectrogramManager, SpectrogramManagerEvent, SpectrumManager};
 use luracs_core::{RunManager, RunManagerEvent};
 
 // ===========================================================================
@@ -96,6 +96,7 @@ pub struct LuRaCsApp {
     pub settings: SharedSettings,
     pub run_manager: RunManager,
     pub spectrum_manager: SpectrumManager,
+    pub spectrogram_manager: SpectrogramManager,
     pub io_manager: IoManager,
     pub theme_manager: ThemeManager,
     pub dispatcher: EventDispatcher,
@@ -155,11 +156,16 @@ pub struct LuRaCsApp {
 }
 
 impl LuRaCsApp {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "top-level application constructor receives all managers"
+    )]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -174,6 +180,7 @@ impl LuRaCsApp {
             settings,
             run_manager,
             spectrum_manager,
+            spectrogram_manager,
             io_manager,
             log_buffer,
         )
@@ -184,6 +191,7 @@ impl LuRaCsApp {
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -193,17 +201,23 @@ impl LuRaCsApp {
             settings,
             run_manager,
             spectrum_manager,
+            spectrogram_manager,
             io_manager,
             log_buffer,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal builder forwards all top-level managers"
+    )]
     fn build(
         render_state: Option<RenderState>,
         egui_ctx: Option<&egui::Context>,
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -275,6 +289,7 @@ impl LuRaCsApp {
             settings,
             run_manager,
             spectrum_manager,
+            spectrogram_manager,
             io_manager,
             theme_manager,
             dispatcher: EventDispatcher::new(),
@@ -348,7 +363,11 @@ impl LuRaCsApp {
             return;
         }
         self.closing = true;
-        luracs_core::shutdown_all(&mut self.run_manager, &self.settings);
+        luracs_core::shutdown_all(
+            &mut self.run_manager,
+            &mut self.spectrogram_manager,
+            &self.settings,
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -406,7 +425,7 @@ impl LuRaCsApp {
                         self.spectrogram_roi_tab.set_color_scheme(scheme);
                     }
                     if let Some(len) = effects.spectrogram_history_len {
-                        self.run_manager.resize_spectrogram_deque(len);
+                        self.spectrogram_manager.resize_spectrogram_deque(len);
                     }
                 }
                 GuiEvent::AutoSetIsotopicEmissions => {
@@ -443,6 +462,7 @@ impl LuRaCsApp {
         // Run the central event dispatch cycle across all managers
         let frame_events = self.dispatcher.dispatch_with_widgets(
             &mut self.spectrum_manager,
+            &mut self.spectrogram_manager,
             &mut self.run_manager,
             &mut self.io_manager,
             Some(&mut self.theme_manager),
@@ -455,27 +475,34 @@ impl LuRaCsApp {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
                     self.spectrum_screen
-                        .on_roi_created(tag, &mut self.spectrum_manager);
+                        .on_roi_created(tag, &self.spectrum_manager);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramStarted { name }) => {
+                AppEvent::Spectrogram(SpectrogramManagerEvent::Started { name }) => {
                     self.map_screen.on_spectrogram_added(name);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramClosed { name }) => {
+                AppEvent::Spectrogram(SpectrogramManagerEvent::Closed { name }) => {
                     self.map_screen.on_spectrogram_closed(name);
                     self.spectrogram_roi_tab.on_spectrogram_closed(name);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramRoiAdded { roi }) => {
+                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiAdded { roi }) => {
                     self.map_screen.on_roi_added(roi);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramRoiRemoved { roi }) => {
+                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiRemoved { roi }) => {
                     self.map_screen.on_roi_removed(&roi.tag);
                     self.spectrogram_roi_tab.on_roi_removed(&roi.tag);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramRoiCountsUpdated { name, counts }) => {
-                    self.spectrogram_roi_tab.on_counts_updated(name, counts);
+                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiCountsUpdated {
+                    logger_name,
+                    counts,
+                }) => {
+                    self.spectrogram_roi_tab
+                        .on_counts_updated(logger_name, counts);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramMapBufferUpdated { name, buffer }) => {
-                    self.map_screen.on_map_buffer_updated(name, buffer);
+                AppEvent::Spectrogram(SpectrogramManagerEvent::MapBufferUpdated {
+                    logger_name,
+                    buffer,
+                }) => {
+                    self.map_screen.on_map_buffer_updated(logger_name, buffer);
                 }
                 AppEvent::Run(RunManagerEvent::GpsConnection(connected)) => {
                     self.map_screen.on_gps_connection(*connected);
@@ -484,7 +511,7 @@ impl LuRaCsApp {
                     let max_rate = self.settings.read_settings().gps.move_to_current_max_rate_s;
                     self.map_screen.on_gps_updated(data, max_rate);
                 }
-                AppEvent::Run(RunManagerEvent::SpectrogramDataUpdated { name, data }) => {
+                AppEvent::Spectrogram(SpectrogramManagerEvent::DataUpdated { name, data }) => {
                     self.spectrogram_data.insert(name.clone(), data.clone());
                 }
                 AppEvent::Run(RunManagerEvent::DeviceWrapped { name }) => {
@@ -592,7 +619,7 @@ impl LuRaCsApp {
                 let settings_guard = self.settings.read_settings();
                 self.spectrogram_screen.render(
                     ui,
-                    self.run_manager.spectrogram_manager(),
+                    &self.spectrogram_manager,
                     &self.spectrogram_data,
                     &settings_guard,
                     theme,
@@ -669,7 +696,7 @@ impl LuRaCsApp {
 
                     match Spectrogram::open(&db_name, &library_dir, config, mode) {
                         Ok(sp) => {
-                            self.run_manager.add_spectrogram(db_name.clone(), sp);
+                            self.spectrogram_manager.add_spectrogram(db_name.clone(), sp);
                             tracing::info!(name = %db_name, "spectrogram started");
                             // Show it immediately; the screen otherwise picks it up next
                             // frame from the registry.
@@ -681,19 +708,15 @@ impl LuRaCsApp {
                     }
                 }
                 crate::gui::SpectrogramScreenEvent::RequestPause { db_name } => {
-                    if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
-                        sp.set_paused(true);
-                        sp.request_data();
-                    }
+                    self.spectrogram_manager
+                        .set_spectrogram_paused(&db_name, true);
                 }
                 crate::gui::SpectrogramScreenEvent::RequestResume { db_name } => {
-                    if let Some(sp) = self.run_manager.get_spectrogram_mut(&db_name) {
-                        sp.set_paused(false);
-                        sp.request_data();
-                    }
+                    self.spectrogram_manager
+                        .set_spectrogram_paused(&db_name, false);
                 }
                 crate::gui::SpectrogramScreenEvent::RequestClose { db_name } => {
-                    self.run_manager.close_spectrogram(&db_name);
+                    self.spectrogram_manager.close_spectrogram(&db_name);
                     self.spectrogram_data.remove(&db_name);
                 }
                 crate::gui::SpectrogramScreenEvent::RequestExportAccumulated {
@@ -722,8 +745,7 @@ impl LuRaCsApp {
                     self.data_library.open_tab(tab);
                 }
                 crate::gui::SpectrogramScreenEvent::RequestAddRoi { e_region, alias } => {
-                    self.run_manager
-                        .spectrogram_manager
+                    self.spectrogram_manager
                         .add_roi(luracs_core::NewSpectrogramRoi {
                             e_region,
                             alias,
@@ -731,7 +753,7 @@ impl LuRaCsApp {
                         });
                 }
                 crate::gui::SpectrogramScreenEvent::RequestClearRois => {
-                    self.run_manager.spectrogram_manager.clear_rois();
+                    self.spectrogram_manager.clear_rois();
                 }
                 crate::gui::SpectrogramScreenEvent::RequestImportRois => {
                     if let Some((path, _)) = crate::gui::pick_file(
@@ -740,7 +762,7 @@ impl LuRaCsApp {
                     ) && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
-                        self.run_manager.spectrogram_manager.load_rois(&rois);
+                        self.spectrogram_manager.load_rois(&rois);
                     }
                 }
             }
@@ -795,8 +817,7 @@ impl LuRaCsApp {
                 let compact = self.view_spectrogram_rois_compact;
                 self.spectrogram_roi_tab.render_impl(
                     ui,
-                    &self.run_manager,
-                    self.run_manager.spectrogram_manager(),
+                    &self.spectrogram_manager,
                     &settings_guard,
                     self.render_state.as_ref(),
                     compact,
@@ -829,7 +850,7 @@ impl LuRaCsApp {
             ui,
             &self.io_manager,
             &self.spectrum_manager,
-            &self.run_manager,
+            &self.spectrogram_manager,
             &self.settings,
         );
         let drivers_dir = self
@@ -1181,8 +1202,9 @@ pub mod tests {
         .unwrap();
         let io = luracs_core::IoManager::from_settings(&settings.read_settings());
         let rm = RunManager::new(16, PollConfig::default()).unwrap();
+        let sg = SpectrogramManager::new();
         let log_buffer = Arc::new(LogBuffer::new(100));
-        LuRaCsApp::new_headless(settings, rm, sm, io, log_buffer)
+        LuRaCsApp::new_headless(settings, rm, sm, sg, io, log_buffer)
     }
 
     #[test]

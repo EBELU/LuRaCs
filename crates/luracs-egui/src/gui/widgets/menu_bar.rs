@@ -621,7 +621,7 @@ fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
 
                 match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                     Ok(sp) => {
-                        app.run_manager.add_spectrogram(name.clone(), sp);
+                        app.spectrogram_manager.add_spectrogram(name.clone(), sp);
                         app.spectrogram_screen.selected_spectrogram = Some(name);
                         app.top_tab = TopTab::Spectrogram;
                     }

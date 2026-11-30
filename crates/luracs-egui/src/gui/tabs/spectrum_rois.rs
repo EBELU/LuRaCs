@@ -441,6 +441,15 @@ mod tests {
             .build_ui_state(
                 |ui, (tab, sm, modals): &mut (SpectrumRoisTab, SpectrumManager, Vec<Modal>)| {
                     tab.render(ui, sm, modals, false);
+                    for ev in tab.gui_events.drain() {
+                        if let crate::gui::GuiEvent::Command(cmd) = ev {
+                            sm.roi_manager.handle_event(
+                                &luracs_core::AppEvent::Command(cmd),
+                                &mut sm.spectrum_registry,
+                                false,
+                            );
+                        }
+                    }
                 },
                 (SpectrumRoisTab::default(), sm, Vec::new()),
             );

@@ -849,7 +849,7 @@ mod tests {
             &mut view,
             true,
         ));
-        let (ev, out) = run_draw_frame(
+        let (ev, _out) = run_draw_frame(
             &ctx,
             egui::RawInput {
                 screen_rect: screen,
@@ -868,7 +868,18 @@ mod tests {
         );
         assert!(matches!(ev.as_slice(), [RoiEvent::Selected(t)] if t == &tag1));
         assert_eq!(mgr.selected_roi(), Some(tag1.as_str()));
-        assert!(!has_rect_fill(&out.shapes, group_color));
+        let (_, out_selected) = run_draw_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr,
+            Some("s1"),
+            &mut view,
+            true,
+        );
+        assert!(!has_rect_fill(&out_selected.shapes, group_color));
 
         // 4b. Primary click on empty space -> Deselected event & selection cleared
         drop(run_draw_frame(

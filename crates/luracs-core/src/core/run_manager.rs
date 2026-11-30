@@ -33,13 +33,8 @@ use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
-use crate::core::{
-    MappingBuffer, SpectrogramManager, SpectrogramManagerEvent, SpectrogramRoi, energy_axis_for,
-};
 use crate::settings::Settings;
-use crate::spectogram::{
-    BoundedDeque, Spectrogram, SpectrogramError, SpectrogramEvent, WrappedSpectrogramData,
-};
+use crate::spectogram::BoundedDeque;
 use luracs_clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
     DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
@@ -61,8 +56,6 @@ pub enum RunManagerError {
     Factory(#[from] DeviceError),
     #[error("GPS error: {0}")]
     Gps(#[from] GpsError),
-    #[error("spectrogram error: {0}")]
-    Spectrogram(#[from] SpectrogramError),
     #[error("bluetooth scanning not implemented")]
     BluetoothNotImplemented,
 }
@@ -141,38 +134,13 @@ pub enum RunManagerEvent {
         name: String,
     },
 
-    // ---- Spectrograms --------------------------------------------------
-    SpectrogramStarted {
-        name: String,
-    },
-    SpectrogramClosed {
-        name: String,
-    },
-    SpectrogramDequeResized,
-    /// Forwarded snapshot from a `Spectrogram`.
-    SpectrogramDataUpdated {
-        name: String,
-        data: Arc<WrappedSpectrogramData>,
-    },
-    /// Forwarded from the spectrogram manager.
-    SpectrogramRoiAdded {
-        roi: SpectrogramRoi,
-    },
-    SpectrogramRoiRemoved {
-        roi: SpectrogramRoi,
-    },
-    SpectrogramRoiCountsUpdated {
-        name: String,
-        counts: Arc<HashMap<String, Vec<f64>>>,
-    },
-    SpectrogramMapBufferUpdated {
-        name: String,
-        buffer: MappingBuffer,
-    },
-
     // ---- GPS -----------------------------------------------------------
     GpsConnection(bool),
     GpsUpdated(GpsData),
+    DeviceGpsUpdated {
+        name: String,
+        data: GpsData,
+    },
 
     // ---- Shutdown ------------------------------------------------------
     ShutdownStarted,
@@ -229,9 +197,6 @@ pub struct RunManager {
 
     has_gps: bool,
     gps: Option<Gps>,
-
-    spectrograms: HashMap<String, Spectrogram>,
-    pub spectrogram_manager: SpectrogramManager,
 }
 
 impl RunManager {
@@ -272,8 +237,6 @@ impl RunManager {
             poll_start_time: Instant::now(),
             has_gps: false,
             gps: None,
-            spectrograms: HashMap::new(),
-            spectrogram_manager: SpectrogramManager::new(),
         })
     }
     pub const fn shared(&self) -> &Arc<RunManagerShared> {
@@ -317,23 +280,13 @@ impl RunManager {
             .cloned()
             .collect()
     }
-    pub fn get_spectrogram(&self, name: &str) -> Option<&Spectrogram> {
-        self.spectrograms.get(name)
-    }
-    pub fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
-        self.spectrograms.get_mut(name)
-    }
-    pub const fn spectrogram_manager(&self) -> &SpectrogramManager {
-        &self.spectrogram_manager
-    }
-
     pub fn set_poll_config(&self, cfg: PollConfig) {
         *self.shared.poll_config.write().unwrap() = cfg;
     }
     pub fn poll_config_get(&self) -> PollConfig {
         *self.shared.poll_config.read().unwrap()
     }
-    /// Drain device and spectrogram events, update buffers, and return
+    /// Drain device and GPS events, update buffers, and return
     /// accumulated UI events. Call once per frame.
     pub fn poll(&mut self) -> Vec<RunManagerEvent> {
         // 1. GPS
@@ -341,9 +294,6 @@ impl RunManager {
             && gps.poll()
         {
             let data = gps.data().clone();
-            for sp in self.spectrograms.values_mut() {
-                sp.receive_gps(&data);
-            }
             drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
         }
 
@@ -356,62 +306,7 @@ impl RunManager {
             }
         }
 
-        // 3. Forward spectrogram events to the manager
-        let db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
-        for db_name in &db_names {
-            let events = self
-                .spectrograms
-                .get_mut(db_name)
-                .map(|sp| sp.drain_events())
-                .unwrap_or_default();
-            for ev in events {
-                match ev {
-                    SpectrogramEvent::Started { .. } => {
-                        // Handled in add_spectrogram.
-                    }
-                    SpectrogramEvent::DataUpdated { db_name, data } => {
-                        drop(self.spectrogram_manager.receive_buffer(&db_name, &data));
-                        drop(
-                            self.shared
-                                .event_tx
-                                .send(RunManagerEvent::SpectrogramDataUpdated {
-                                    name: db_name,
-                                    data,
-                                }),
-                        );
-                    }
-                }
-            }
-        }
-
-        // 4. Spectrogram manager events
-        for ev in self.spectrogram_manager.drain_events() {
-            let rm_ev = match ev {
-                SpectrogramManagerEvent::RoiAdded { roi } => {
-                    RunManagerEvent::SpectrogramRoiAdded { roi }
-                }
-                SpectrogramManagerEvent::RoiRemoved { roi } => {
-                    RunManagerEvent::SpectrogramRoiRemoved { roi }
-                }
-                SpectrogramManagerEvent::RoiCountsUpdated {
-                    logger_name,
-                    counts,
-                } => RunManagerEvent::SpectrogramRoiCountsUpdated {
-                    name: logger_name,
-                    counts,
-                },
-                SpectrogramManagerEvent::MapBufferUpdated {
-                    logger_name,
-                    buffer,
-                } => RunManagerEvent::SpectrogramMapBufferUpdated {
-                    name: logger_name,
-                    buffer,
-                },
-            };
-            drop(self.shared.event_tx.send(rm_ev));
-        }
-
-        // 5. Drain the outbound queue
+        // 3. Drain the outbound queue
         let mut out = Vec::new();
         while let Ok(ev) = self.event_rx.try_recv() {
             out.push(ev);
@@ -468,41 +363,6 @@ impl RunManager {
                     .try_send_command(DeviceCommand::StopAcquisition),
             );
         }
-    }
-    pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) {
-        self.spectrogram_manager.register_logger(&name);
-        self.spectrogram_manager
-            .set_energy_axis(&name, energy_axis_for(&spectrogram));
-
-        self.spectrograms.insert(name.clone(), spectrogram);
-
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::SpectrogramStarted { name }),
-        );
-    }
-    pub fn close_spectrogram(&mut self, name: &str) {
-        if self.spectrograms.remove(name).is_some() {
-            self.spectrogram_manager.unregister_logger(name);
-            drop(
-                self.shared
-                    .event_tx
-                    .send(RunManagerEvent::SpectrogramClosed {
-                        name: name.to_string(),
-                    }),
-            );
-        }
-    }
-    pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
-        for sp in self.spectrograms.values_mut() {
-            sp.resize_deque(new_len);
-        }
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::SpectrogramDequeResized),
-        );
     }
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
         // (Follow-up: iterate devices and clear any `use_gps` flag when the
@@ -656,12 +516,6 @@ impl RunManager {
                         }),
                 );
 
-                // Forward to spectrograms matching the device
-                for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
-                        sp.receive_current(&name, &data);
-                    }
-                }
                 drop(
                     self.shared
                         .event_tx
@@ -669,11 +523,6 @@ impl RunManager {
                 );
             }
             DeviceEvent::StatusUpdated { name, data } => {
-                for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
-                        sp.receive_status(&name, &data);
-                    }
-                }
                 drop(
                     self.shared
                         .event_tx
@@ -681,11 +530,6 @@ impl RunManager {
                 );
             }
             DeviceEvent::SpectrumUpdated { name, data } => {
-                for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
-                        drop(sp.receive_spectrum(&name, &data));
-                    }
-                }
                 drop(
                     self.shared
                         .event_tx
@@ -700,11 +544,11 @@ impl RunManager {
                 );
             }
             DeviceEvent::GpsUpdated { name, data } => {
-                for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
-                        sp.receive_gps(&data);
-                    }
-                }
+                drop(
+                    self.shared
+                        .event_tx
+                        .send(RunManagerEvent::DeviceGpsUpdated { name, data }),
+                );
             }
             DeviceEvent::Reconnected { name } => {
                 tracing::info!(device = %name, "device reconnected");
@@ -968,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn test_run_manager_devices_gps_spectrogram_and_poll() {
+    fn test_run_manager_devices_gps_and_poll() {
         register_driver("RunMgrDummy", |addr, conn| {
             Ok(ConnectedDriver {
                 driver: Box::new(TestDriver::new(addr, conn, "RunMgrDummy")),
@@ -980,8 +824,6 @@ mod tests {
         let _ = rm.shared();
         let _ = rm.runtime_handle();
         let _ = rm.poll_start_time();
-        let _ = rm.spectrogram_manager();
-        let _ = rm.spectrogram_manager;
 
         let cfg = PollConfig {
             update_loop_delay: 0.05,
@@ -1011,47 +853,15 @@ mod tests {
         rm.start_acquisition_all();
         rm.stop_acquisition_all();
 
-        // Attach a Spectrogram for rm_dummy and let poll() process device + spectrogram events
-        let sg_dir = std::env::temp_dir().join("luracs_test_run_mgr_sg");
-        drop(std::fs::remove_dir_all(&sg_dir));
-        let sp = Spectrogram::open(
-            "sg_rm",
-            &sg_dir,
-            crate::spectogram::SpectrogramConfig::default(),
-            crate::spectogram::SpectrogramMode::New {
-                save_interval: 1.0,
-                spect_channels: 1024,
-                device_id: "rm_dummy".into(),
-                calibration_coeff: vec![1.0, 0.0],
-                concat_factor: 1,
-                header_meta: serde_json::Value::Null,
-            },
-        )
-        .unwrap();
-        rm.add_spectrogram("sg_rm".into(), sp).unwrap();
-        assert!(rm.get_spectrogram("sg_rm").is_some());
-        assert!(rm.get_spectrogram_mut("sg_rm").is_some());
-        rm.spectrogram_manager
-            .add_roi(crate::core::spectogram_manager::NewSpectrogramRoi {
-                e_region: (10.0, 50.0),
-                alias: Some("sg_r".into()),
-                emission: None,
-            });
-
         std::thread::sleep(std::time::Duration::from_millis(80));
         let evs = rm.poll();
         assert!(!evs.is_empty());
-
-        rm.resize_spectrogram_deque(32);
-        rm.close_spectrogram("sg_rm");
-        assert!(rm.get_spectrogram("sg_rm").is_none());
 
         rm.remove_device("rm_dummy".into(), true);
         std::thread::sleep(std::time::Duration::from_millis(30));
         drop(rm.poll());
         rm.remove_all_devices();
         rm.shutdown();
-        drop(std::fs::remove_dir_all(&sg_dir));
     }
 
     #[test]
@@ -1094,24 +904,6 @@ mod tests {
         rm.connect_mock_gps().unwrap();
         rm.connect_mock_gps().unwrap();
 
-        let sg_dir = std::env::temp_dir().join("luracs_test_run_mgr_extra");
-        drop(std::fs::remove_dir_all(&sg_dir));
-        let sp = Spectrogram::open(
-            "sg_extra",
-            &sg_dir,
-            crate::spectogram::SpectrogramConfig::default(),
-            crate::spectogram::SpectrogramMode::New {
-                save_interval: 1.0,
-                spect_channels: 16,
-                device_id: "u_extra".into(),
-                calibration_coeff: vec![1.0, 0.0],
-                concat_factor: 1,
-                header_meta: serde_json::Value::Null,
-            },
-        )
-        .unwrap();
-        rm.add_spectrogram("sg_extra".into(), sp).unwrap();
-
         // Inject synthetic DeviceEvents to cover poll() forwarding arms
         let tx = rm.shared().device_event_tx.clone();
         tx.send(DeviceEvent::DeviceStateUpdated {
@@ -1142,7 +934,6 @@ mod tests {
         })
         .unwrap();
 
-        rm.spectrogram_manager.remove_roi("nonexistent");
         std::thread::sleep(std::time::Duration::from_millis(25));
         let polled = rm.poll();
         assert!(
@@ -1157,8 +948,6 @@ mod tests {
 
         // remove_device with delete = false
         rm.remove_device("u_extra".into(), false);
-        rm.close_spectrogram("sg_extra");
         rm.shutdown();
-        drop(std::fs::remove_dir_all(&sg_dir));
     }
 }

@@ -5,13 +5,16 @@
 use std::time::Duration;
 
 use luracs_core::settings::SharedSettings;
-use luracs_core::{EventDispatcher, IoManager, RunManager, SpectrumManager, shutdown_all};
+use luracs_core::{
+    EventDispatcher, IoManager, RunManager, SpectrogramManager, SpectrumManager, shutdown_all,
+};
 
 /// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn run_headless(
     mut run_manager: RunManager,
     mut spectrum_manager: SpectrumManager,
+    mut spectrogram_manager: SpectrogramManager,
     mut io_manager: IoManager,
     shared_settings: SharedSettings,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -29,6 +32,7 @@ pub fn run_headless(
     loop {
         dispatcher.dispatch(
             &mut spectrum_manager,
+            &mut spectrogram_manager,
             &mut run_manager,
             &mut io_manager,
             None,
@@ -41,6 +45,6 @@ pub fn run_headless(
     }
 
     tracing::info!("Headless mode stopping");
-    shutdown_all(&mut run_manager, &shared_settings);
+    shutdown_all(&mut run_manager, &mut spectrogram_manager, &shared_settings);
     Ok(())
 }

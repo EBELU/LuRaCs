@@ -11,14 +11,11 @@ use crate::core::io_manager::{FileIndexEvent, IoManager};
 use crate::core::nuclide_library::NuclideLibraryEvent;
 use crate::core::roi_manager::{NewRoi, RoiManagerEvent};
 use crate::core::run_manager::{RunManager, RunManagerEvent};
-use crate::core::spectogram_manager::SpectrogramManagerEvent;
+use crate::core::spectogram_manager::{SpectrogramManager, SpectrogramManagerEvent};
 use crate::core::spectrum_manager::{SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent};
 use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
-use crate::{
-    ImportOptions, IndexKind, Instrument, SpectrogramConfig, SpectrogramMode,
-    spectogram::Spectrogram,
-};
+use crate::{ImportOptions, IndexKind, Instrument, SpectrogramConfig, spectogram::Spectrogram};
 use luracs_clients::WrappedSpectrumPackage;
 use luracs_domain::Emission;
 
@@ -44,8 +41,34 @@ pub enum AppCommand {
     },
     AddSpectrogram {
         name: String,
-        spectrogram: Box<Spectrogram>,
+        spectrogram: std::sync::Arc<std::sync::Mutex<Option<Spectrogram>>>,
     },
+    CloseSpectrogram {
+        name: String,
+    },
+    ResizeSpectrogramDeque(usize),
+    SetSpectrogramPaused {
+        name: String,
+        paused: bool,
+    },
+    AddSpectrogramRoi {
+        e_region: (f64, f64),
+        alias: Option<String>,
+        emission: Option<Emission>,
+    },
+    RemoveSpectrogramRoi {
+        tag: String,
+    },
+    ClearSpectrogramRois,
+    SetSpectrogramRoiEditMode(bool),
+    UpdateSpectrogramRoiBounds {
+        tag: String,
+        e_region: (f64, f64),
+    },
+    StartAcquisitionAll,
+    StopAcquisitionAll,
+    ResetAllSpectra,
+    RemoveAllDevices,
     FitRoi {
         tag: String,
         update_all: bool,
@@ -321,6 +344,7 @@ impl EventDispatcher {
     pub fn dispatch(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
+        spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
         theme_mgr: Option<&mut ThemeManager>,
@@ -328,6 +352,7 @@ impl EventDispatcher {
     ) -> Vec<AppEvent> {
         self.dispatch_with_widgets(
             spectrum_mgr,
+            spectrogram_mgr,
             run_mgr,
             io_mgr,
             theme_mgr,
@@ -339,9 +364,14 @@ impl EventDispatcher {
     /// services, manager outboxes, and widget queues, dispatch the current frame's
     /// batch once, queue any newly emitted manager events for the next frame, and
     /// return the events processed in this frame.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "coordinator dispatches across all top-level managers"
+    )]
     pub fn dispatch_with_widgets(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
+        spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
         mut theme_mgr: Option<&mut ThemeManager>,
@@ -354,6 +384,7 @@ impl EventDispatcher {
             .extend(run_mgr.poll().into_iter().map(AppEvent::Run));
         self.inbox.extend(Self::collect_manager_events(
             spectrum_mgr,
+            spectrogram_mgr,
             io_mgr,
             theme_mgr.as_deref_mut(),
             settings,
@@ -411,6 +442,9 @@ impl EventDispatcher {
                 use_chi2,
             );
 
+            // Spectrogram manager ingests device/GPS updates and spectrogram commands
+            spectrogram_mgr.handle_event(ev);
+
             // Theme manager ingests SetTheme commands
             if let AppEvent::Command(AppCommand::SetTheme { name }) = ev
                 && let Some(tm) = theme_mgr.as_deref_mut()
@@ -419,7 +453,7 @@ impl EventDispatcher {
                 tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
             }
 
-            // Run manager ingests DisconnectDevice and library spectrogram commands
+            // Run manager ingests device commands
             match ev {
                 AppEvent::Command(AppCommand::DisconnectDevice {
                     name,
@@ -427,20 +461,17 @@ impl EventDispatcher {
                 }) => {
                     run_mgr.remove_device(name.clone(), *remove_spectrum);
                 }
-                AppEvent::Command(AppCommand::LoadLibrarySpectrogram {
-                    name,
-                    library_dir,
-                    config,
-                }) => {
-                    match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
-                        Ok(sp) => run_mgr.add_spectrogram(name.clone(), sp),
-                        Err(e) => {
-                            tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
-                        }
-                    }
+                AppEvent::Command(AppCommand::StartAcquisitionAll) => {
+                    run_mgr.start_acquisition_all();
                 }
-                AppEvent::Command(AppCommand::LoadRoisToSpectrogram(rois)) => {
-                    run_mgr.spectrogram_manager.load_rois(rois);
+                AppEvent::Command(AppCommand::StopAcquisitionAll) => {
+                    run_mgr.stop_acquisition_all();
+                }
+                AppEvent::Command(AppCommand::ResetAllSpectra) => {
+                    run_mgr.reset_all_spectra();
+                }
+                AppEvent::Command(AppCommand::RemoveAllDevices) => {
+                    run_mgr.remove_all_devices();
                 }
                 _ => {}
             }
@@ -461,6 +492,7 @@ impl EventDispatcher {
         // 3. Queue any events emitted while handling this batch for the next frame.
         self.inbox.extend(Self::collect_manager_events(
             spectrum_mgr,
+            spectrogram_mgr,
             io_mgr,
             theme_mgr,
             settings,
@@ -471,6 +503,7 @@ impl EventDispatcher {
     }
     fn collect_manager_events(
         spectrum_mgr: &mut SpectrumManager,
+        spectrogram_mgr: &mut SpectrogramManager,
         io_mgr: &mut IoManager,
         theme_mgr: Option<&mut ThemeManager>,
         settings: &SharedSettings,
@@ -485,6 +518,9 @@ impl EventDispatcher {
         }
         for ev in spectrum_mgr.roi_manager.drain_events() {
             collected.push(AppEvent::Roi(ev));
+        }
+        for ev in spectrogram_mgr.drain_events() {
+            collected.push(AppEvent::Spectrogram(ev));
         }
         for ev in io_mgr.unique_instrument_library.drain_events() {
             collected.push(AppEvent::Instrument(ev));
@@ -546,6 +582,7 @@ mod tests {
         )
         .unwrap();
         let mut run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
+        let mut sg_mgr = SpectrogramManager::new();
         let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
         let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
 
@@ -600,8 +637,8 @@ mod tests {
         .unwrap();
         io_mgr.file_index.run_index_all();
 
-        // Queue a RunManagerEvent and a ThemeManagerEvent
-        run_mgr.resize_spectrogram_deque(8);
+        // Queue a SpectrogramManagerEvent and a ThemeManagerEvent
+        sg_mgr.resize_spectrogram_deque(8);
         let mut theme_mgr = ThemeManager::new(&dir, &dir, Some("dark-catppuccin"));
         drop(theme_mgr.set_theme_by_name("light-catppuccin"));
 
@@ -629,6 +666,7 @@ mod tests {
         dispatcher.send(AppCommand::AddRoi(Box::new(NewRoi::new(2.0, 6.0))));
         let frame_events = dispatcher.dispatch(
             &mut spec_mgr,
+            &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),
@@ -671,13 +709,21 @@ mod tests {
             tag: "ROI_0".into(),
         });
         dispatcher.send(AppCommand::RemoveSpectrum { name: "s1".into() });
-        dispatcher.dispatch(&mut spec_mgr, &mut run_mgr, &mut io_mgr, None, &settings);
+        dispatcher.dispatch(
+            &mut spec_mgr,
+            &mut sg_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            None,
+            &settings,
+        );
         assert!(spec_mgr.get_spectrum("s1").is_none());
 
         // Direct manager mutations (with empty inbox) must still be harvested and dispatched.
         let direct_tag = spec_mgr.roi_manager.add_roi(NewRoi::new(1.0, 3.0));
         let direct_events = dispatcher.dispatch(
             &mut spec_mgr,
+            &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),
@@ -694,6 +740,7 @@ mod tests {
         });
         dispatcher.dispatch(
             &mut spec_mgr,
+            &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),
@@ -702,6 +749,7 @@ mod tests {
         assert_eq!(settings.read_settings().theme.name, "light-catppuccin");
         dispatcher.dispatch(
             &mut spec_mgr,
+            &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),
@@ -715,6 +763,7 @@ mod tests {
         widget_q.push(AppCommand::AddRoi(Box::new(NewRoi::new(4.0, 5.0))));
         let widget_batch = dispatcher.dispatch_with_widgets(
             &mut spec_mgr,
+            &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
             Some(&mut theme_mgr),

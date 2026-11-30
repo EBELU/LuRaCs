@@ -24,10 +24,12 @@ use std::sync::Arc;
 use ndarray::{Array1, s};
 use thiserror::Error;
 
+use crate::core::events::{AppCommand, AppEvent};
+use crate::core::run_manager::RunManagerEvent;
+use crate::spectogram::{Spectrogram, SpectrogramEvent, SpectrogramMode, WrappedSpectrogramData};
 use luracs_clients::GpsData;
 use luracs_domain::Emission;
 use luracs_domain::Roi;
-use crate::spectogram::{Spectrogram, WrappedSpectrogramData};
 use luracs_numerics::{polyval, searchsorted_left_arr};
 
 // ---------------------------------------------------------------------------
@@ -101,6 +103,18 @@ pub struct MappingBuffer {
 
 #[derive(Debug, Clone)]
 pub enum SpectrogramManagerEvent {
+    Started {
+        name: String,
+    },
+    Closed {
+        name: String,
+    },
+    DequeResized,
+    /// Forwarded snapshot from a `Spectrogram`.
+    DataUpdated {
+        name: String,
+        data: Arc<WrappedSpectrogramData>,
+    },
     RoiAdded {
         roi: SpectrogramRoi,
     },
@@ -122,9 +136,11 @@ pub enum SpectrogramManagerEvent {
 // ---------------------------------------------------------------------------
 
 pub struct SpectrogramManager {
+    /// Active `Spectrogram` logger instances keyed by database name.
+    spectrograms: HashMap<String, Spectrogram>,
+
     /// Logger names this manager has been told about. External callers use
-    /// this to enumerate; this manager doesn't own `Spectrogram` objects
-    /// (their updates arrive as `receive_buffer(...)`).
+    /// this to enumerate.
     pub spectrogram_registry: HashSet<String>,
 
     pub roi_registry: HashMap<String, SpectrogramRoi>,
@@ -144,6 +160,7 @@ impl Default for SpectrogramManager {
 impl SpectrogramManager {
     pub fn new() -> Self {
         Self {
+            spectrograms: HashMap::new(),
             spectrogram_registry: HashSet::new(),
             roi_registry: HashMap::new(),
             energy_axes_buffer: HashMap::new(),
@@ -153,7 +170,156 @@ impl SpectrogramManager {
         }
     }
     pub fn drain_events(&mut self) -> Vec<SpectrogramManagerEvent> {
+        self.poll_spectrograms();
         self.events.drain(..).collect()
+    }
+    /// Drain pending events from all owned `Spectrogram` loggers, compute ROI
+    /// counts and mapping buffers, and enqueue `SpectrogramManagerEvent`s.
+    pub fn poll_spectrograms(&mut self) {
+        let db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
+        for db_name in &db_names {
+            let events = self
+                .spectrograms
+                .get_mut(db_name)
+                .map(|sp| sp.drain_events())
+                .unwrap_or_default();
+            for ev in events {
+                match ev {
+                    SpectrogramEvent::Started { .. } => {
+                        // Handled in add_spectrogram.
+                    }
+                    SpectrogramEvent::DataUpdated { db_name, data } => {
+                        drop(self.receive_buffer(&db_name, &data));
+                        self.emit(SpectrogramManagerEvent::DataUpdated {
+                            name: db_name,
+                            data,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    pub fn get_spectrogram(&self, name: &str) -> Option<&Spectrogram> {
+        self.spectrograms.get(name)
+    }
+    pub fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
+        self.spectrograms.get_mut(name)
+    }
+    pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) {
+        self.register_logger(&name);
+        self.set_energy_axis(&name, energy_axis_for(&spectrogram));
+        self.spectrograms.insert(name.clone(), spectrogram);
+        self.emit(SpectrogramManagerEvent::Started { name });
+    }
+    pub fn close_spectrogram(&mut self, name: &str) {
+        if self.spectrograms.remove(name).is_some() {
+            self.unregister_logger(name);
+            self.emit(SpectrogramManagerEvent::Closed {
+                name: name.to_string(),
+            });
+        }
+    }
+    pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
+        for sp in self.spectrograms.values_mut() {
+            sp.resize_deque(new_len);
+        }
+        self.emit(SpectrogramManagerEvent::DequeResized);
+    }
+    pub fn set_spectrogram_paused(&mut self, name: &str, paused: bool) {
+        if let Some(sp) = self.spectrograms.get_mut(name) {
+            sp.set_paused(paused);
+            sp.request_data();
+        }
+    }
+    pub fn handle_event(&mut self, event: &AppEvent) {
+        match event {
+            AppEvent::Run(RunManagerEvent::GpsUpdated(data)) => {
+                for sp in self.spectrograms.values_mut() {
+                    sp.receive_gps(data);
+                }
+            }
+            AppEvent::Run(RunManagerEvent::DeviceGpsUpdated { name, data }) => {
+                for sp in self.spectrograms.values_mut() {
+                    if sp.device_id() == name {
+                        sp.receive_gps(data);
+                    }
+                }
+            }
+            AppEvent::Run(RunManagerEvent::CurrentUpdated { name, data }) => {
+                for sp in self.spectrograms.values_mut() {
+                    if sp.device_id() == name {
+                        sp.receive_current(name, data);
+                    }
+                }
+            }
+            AppEvent::Run(RunManagerEvent::StatusUpdated { name, data }) => {
+                for sp in self.spectrograms.values_mut() {
+                    if sp.device_id() == name {
+                        sp.receive_status(name, data);
+                    }
+                }
+            }
+            AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
+                for sp in self.spectrograms.values_mut() {
+                    if sp.device_id() == name {
+                        drop(sp.receive_spectrum(name, data));
+                    }
+                }
+            }
+            AppEvent::Command(AppCommand::AddSpectrogram { name, spectrogram }) => {
+                if let Some(sp) = spectrogram.lock().unwrap().take() {
+                    self.add_spectrogram(name.clone(), sp);
+                }
+            }
+            AppEvent::Command(AppCommand::LoadLibrarySpectrogram {
+                name,
+                library_dir,
+                config,
+            }) => {
+                match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
+                    Ok(sp) => self.add_spectrogram(name.clone(), sp),
+                    Err(e) => {
+                        tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
+                    }
+                }
+            }
+            AppEvent::Command(AppCommand::CloseSpectrogram { name }) => {
+                self.close_spectrogram(name);
+            }
+            AppEvent::Command(AppCommand::ResizeSpectrogramDeque(new_len)) => {
+                self.resize_spectrogram_deque(*new_len);
+            }
+            AppEvent::Command(AppCommand::SetSpectrogramPaused { name, paused }) => {
+                self.set_spectrogram_paused(name, *paused);
+            }
+            AppEvent::Command(AppCommand::AddSpectrogramRoi {
+                e_region,
+                alias,
+                emission,
+            }) => {
+                self.add_roi(NewSpectrogramRoi {
+                    e_region: *e_region,
+                    alias: alias.clone(),
+                    emission: emission.clone(),
+                });
+            }
+            AppEvent::Command(AppCommand::RemoveSpectrogramRoi { tag }) => {
+                self.remove_roi(tag);
+            }
+            AppEvent::Command(AppCommand::ClearSpectrogramRois) => {
+                self.clear_rois();
+            }
+            AppEvent::Command(AppCommand::LoadRoisToSpectrogram(rois)) => {
+                self.load_rois(rois);
+            }
+            AppEvent::Command(AppCommand::SetSpectrogramRoiEditMode(state)) => {
+                self.set_roi_edit_mode(*state);
+            }
+            AppEvent::Command(AppCommand::UpdateSpectrogramRoiBounds { tag, e_region }) => {
+                self.update_roi_bounds(tag, *e_region);
+            }
+            _ => {}
+        }
     }
     /// Register a logger by name. Does not create the `Spectrogram`; the
     /// caller owns it. Purely bookkeeping so external code can enumerate.
