@@ -1146,7 +1146,7 @@ mod tests {
     use super::*;
     use crate::core::ForegroundInput;
     use crate::containers::{BkgType, Emission, FitType, Roi, SpectrumData};
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
 
     fn make_nuclide_roi(tag: &str, alias: &str, energy_kev: f64, counts: f64) -> Roi {
         let q_e = Quantity::new_scalar(energy_kev, 0.5, dimensionless(), None, None);

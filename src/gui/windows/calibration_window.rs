@@ -442,7 +442,7 @@ mod tests {
     fn test_calibration_window_kittest_workflow() {
         use crate::containers::{GenericInstrument, SpectrumData, UniqueInstrument};
         use crate::core::ForegroundInput;
-        use crate::gui::ColorScheme;
+        use crate::theme::ColorScheme;
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use ndarray::Array1;

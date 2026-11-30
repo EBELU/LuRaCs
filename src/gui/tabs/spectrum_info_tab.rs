@@ -198,7 +198,7 @@ mod tests {
     use crate::clients::PollConfig;
     use crate::containers::SpectrumData;
     use crate::core::ForegroundInput;
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use ndarray::Array1;

@@ -753,7 +753,7 @@ mod tests {
     fn test_isotopics_tab_kittest_filter_info_and_peak_search() {
         use crate::containers::SpectrumData;
         use crate::core::ForegroundInput;
-        use crate::gui::ColorScheme;
+        use crate::theme::ColorScheme;
         use crate::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;

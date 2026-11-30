@@ -4,11 +4,8 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 
-use crate::containers::Roi;
+use crate::containers::{Edge, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState};
 use crate::core::RoiManager;
-
-use super::roi_event::RoiEvent;
-use super::roi_view_state::{Edge, RoiEditDraft, RoiInteraction, RoiViewState};
 
 const GRAB_PX: f32 = 6.0;
 const MIN_ROI_WIDTH: f64 = 1e-3;
@@ -487,8 +484,7 @@ fn apply_drag(roi_manager: &mut RoiManager, view: &RoiViewState, data_x: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::nuclide::Emission;
-    use crate::containers::roi::roi_types::{BkgType, FitType};
+    use crate::containers::{BkgType, Emission, FitType};
 
     fn make_roi(tag: &str, lo: f64, hi: f64, movable: bool, owner: Option<&str>) -> Roi {
         Roi {

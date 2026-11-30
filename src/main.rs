@@ -125,7 +125,8 @@ mod gui;
 mod logging;
 mod settings;
 mod spectogram;
-mod theme_manager;
+mod theme;
+pub(crate) use theme as theme_manager;
 mod utils;
 
 use std::path::PathBuf;
@@ -140,7 +141,7 @@ use crate::clients::PollConfig;
 use crate::core::{FileIndexEvent, IndexKind, IoManager, NewRoi, SaveFn, SaveInput};
 use crate::core::SpectrumManager;
 use crate::core::RunManager;
-use crate::gui::ColorScheme;
+use crate::theme::ColorScheme;
 use crate::logging::LogBuffer;
 use crate::settings::{Settings, SharedSettings, SharedSettingsExt};
 use crate::utils::{

@@ -15,7 +15,7 @@ use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 use crate::clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
 use crate::containers::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use crate::core::SpectrumManager;
-use crate::gui::color_rotator::{ColorRotator, ColorScheme};
+use crate::theme::{ColorRotator, ColorScheme};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use crate::settings::{SharedSettings, SharedSettingsExt};
 use crate::utils::N42ReportWriter;

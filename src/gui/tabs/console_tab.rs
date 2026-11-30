@@ -185,7 +185,7 @@ mod tests {
     use super::*;
     use crate::clients::PollConfig;
     use crate::core::{NewRoi, RunManager, SpectrumManager};
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use std::path::Path;

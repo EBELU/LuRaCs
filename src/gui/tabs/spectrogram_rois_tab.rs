@@ -12,7 +12,7 @@ use rsplot::core::items::CurveInterpolation;
 use rsplot::{Plot1D, YAxis};
 
 use crate::core::{RunManager, SpectrogramManager};
-use crate::gui::color_rotator::{ColorRotator, ColorScheme};
+use crate::theme::{ColorRotator, ColorScheme};
 use crate::settings::Settings;
 use crate::theme_manager::ResolvedPlotColors;
 

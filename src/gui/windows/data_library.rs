@@ -1971,7 +1971,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
 
         use crate::containers::Spectrum;
-        use crate::gui::ColorScheme;
+        use crate::theme::ColorScheme;
         use crate::utils::{N42Writer, WriteOptions};
 
         let dir = std::env::temp_dir().join("luracs_data_lib_ui_test");

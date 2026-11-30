@@ -19,9 +19,9 @@
 use eframe::egui;
 use serde_json::Value;
 
-use crate::gui::{ColorScheme, ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
+use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use crate::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
-use crate::theme_manager::ThemeManager;
+use crate::theme::{ColorScheme, ThemeManager};
 
 #[derive(Debug, Clone, Default)]
 pub struct SettingsSideEffects {
@@ -66,7 +66,7 @@ impl DrawMode {
 // ColourScheme presentation
 // ===========================================================================
 //
-// The exact variant names come from `crate::gui::ColorScheme`. Assumed here
+// The exact variant names come from `crate::theme::ColorScheme`. Assumed here
 // to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
 // Catppuccin. Adjust if your enum differs.
 const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {

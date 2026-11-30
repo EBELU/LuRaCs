@@ -15,7 +15,7 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{LineStyle, Marker, Plot1D, PlotInteractionMode, YAxis};
 
-use crate::gui::color_rotator::{ColorRotator, ColorScheme};
+use crate::theme::{ColorRotator, ColorScheme};
 use crate::settings::Settings;
 use crate::utils::numerics::nanmean;
 

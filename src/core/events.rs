@@ -368,7 +368,7 @@ mod tests {
     use crate::IndexKind;
     use crate::clients::PollConfig;
     use crate::core::io_manager::SaveFn;
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use crate::settings::Settings;
 
     #[test]

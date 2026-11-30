@@ -533,7 +533,7 @@ mod tests {
     fn test_resolution_window_kittest_workflow() {
         use crate::containers::{FitType, GenericInstrument, SpectrumData, UniqueInstrument};
         use crate::core::{ForegroundInput, NewRoi};
-        use crate::gui::ColorScheme;
+        use crate::theme::ColorScheme;
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use ndarray::Array1;

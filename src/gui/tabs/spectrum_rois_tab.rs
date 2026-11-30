@@ -402,7 +402,7 @@ mod tests {
     use super::*;
     use crate::containers::{BkgType, Emission, FitType, SpectrumData};
     use crate::core::{ForegroundInput, NewRoi};
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use ndarray::Array1;

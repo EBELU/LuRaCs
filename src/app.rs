@@ -1145,7 +1145,7 @@ pub mod tests {
 
     use super::*;
     use crate::clients::PollConfig;
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use crate::settings::{PathOverrides, Paths, Settings};
 
     pub fn make_headless_app(dir: &Path) -> LuRaCsApp {

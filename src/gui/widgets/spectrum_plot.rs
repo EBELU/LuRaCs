@@ -47,7 +47,8 @@ use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Marker, Plot1D, YAxis};
 
-use crate::containers::{BkgType, RoiEvent, draw_rois};
+use crate::containers::{BkgType, RoiEvent};
+use crate::gui::draw_rois;
 use crate::containers::{EmissionType, RoiViewState};
 use crate::core::NewRoi;
 use crate::core::SpectrumManager;
@@ -1509,7 +1510,7 @@ mod tests {
     use super::*;
     use crate::core::ForegroundInput;
     use crate::containers::SpectrumData;
-    use crate::gui::ColorScheme;
+    use crate::theme::ColorScheme;
     use crate::settings::{PathOverrides, Paths};
     use crate::theme_manager;
 
@@ -1705,7 +1706,7 @@ mod tests {
 
         // Log + CPS visible_y_range with sub-1.0 CPS values (must stay positive, lo < y_max < hi)
         let mut sm_log_cps = SpectrumManager::new(
-            crate::gui::ColorScheme::default(),
+            crate::theme::ColorScheme::default(),
             Path::new("/nonexistent").to_path_buf(),
             Path::new("/nonexistent"),
         )

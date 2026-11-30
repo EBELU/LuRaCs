@@ -35,7 +35,7 @@ use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
 use crate::core::run_manager::RunManagerEvent;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
-use crate::gui::{ColorRotator, ColorScheme};
+use crate::theme::{ColorRotator, ColorScheme};
 use crate::utils::{InstrumentData, N42Error, ParsedData};
 
 // ---------------------------------------------------------------------------
