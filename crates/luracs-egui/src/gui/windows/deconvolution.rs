@@ -38,7 +38,7 @@ use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 // ===========================================================================
 
 #[derive(Debug)]
-enum Event {
+enum WorkerEvent {
     Progress { percent: u8, message: String },
     Done(Array1<f64>),
     Error(String),
@@ -100,7 +100,7 @@ pub struct DeconvolutionWindow {
     progress_message: String,
 
     // Async plumbing
-    rx: Option<Receiver<Event>>,
+    rx: Option<Receiver<WorkerEvent>>,
     pending_source_key: Option<String>,
     is_calculating: bool,
     pub gui_events: crate::gui::GuiEventQueue,
@@ -265,11 +265,11 @@ impl DeconvolutionWindow {
         let mut keep = true;
         while let Ok(ev) = rx.try_recv() {
             match ev {
-                Event::Progress { percent, message } => {
+                WorkerEvent::Progress { percent, message } => {
                     self.progress_percent = percent;
                     self.progress_message = message;
                 }
-                Event::Done(result) => {
+                WorkerEvent::Done(result) => {
                     let key = self.pending_source_key.take();
                     self.is_calculating = false;
                     keep = false;
@@ -277,7 +277,7 @@ impl DeconvolutionWindow {
                         self.catch_result(spectrum_manager, &key, result);
                     }
                 }
-                Event::Error(msg) => {
+                WorkerEvent::Error(msg) => {
                     self.is_calculating = false;
                     keep = false;
                     self.set_error(msg);
@@ -818,13 +818,13 @@ fn load_response_npz(path: &str) -> Result<ResponseData, String> {
 
 /// RL worker: build a Gaussian PSF and run ML-EM iterations.
 fn run_rl_worker(
-    tx: Sender<Event>,
+    tx: Sender<WorkerEvent>,
     x_axis: Array1<f64>,
     y_axis: Array1<f64>,
     k: f64,
     iterations: usize,
 ) {
-    drop(tx.send(Event::Progress {
+    drop(tx.send(WorkerEvent::Progress {
         percent: 0,
         message: "Running RL…".into(),
     }));
@@ -837,21 +837,21 @@ fn run_rl_worker(
         richardson_lucy(&x_axis, &y_axis, k, &sensitivity, &opts)
     })) {
         Ok(result) => {
-            drop(tx.send(Event::Progress {
+            drop(tx.send(WorkerEvent::Progress {
                 percent: 100,
                 message: "Done!".into(),
             }));
-            drop(tx.send(Event::Done(result)));
+            drop(tx.send(WorkerEvent::Done(result)));
         }
         Err(_) => {
-            drop(tx.send(Event::Error("RL calculation panicked".into())));
+            drop(tx.send(WorkerEvent::Error("RL calculation panicked".into())));
         }
     }
 }
 
 /// MLEM worker: process the response matrix, then run `ml_em`.
 fn run_mlem_worker(
-    tx: Sender<Event>,
+    tx: Sender<WorkerEvent>,
     y_axis: Array1<f64>,
     response_matrix: Array2<f64>,
     indices: Array1<f64>,
@@ -859,7 +859,7 @@ fn run_mlem_worker(
     x_axis: Array1<f64>,
     iterations: usize,
 ) {
-    drop(tx.send(Event::Progress {
+    drop(tx.send(WorkerEvent::Progress {
         percent: 0,
         message: "Processing response matrix…".into(),
     }));
@@ -870,7 +870,7 @@ fn run_mlem_worker(
 
     let csr = process_matrix(&response_matrix, idx_slice, bin_slice, x_slice, x_slice);
 
-    drop(tx.send(Event::Progress {
+    drop(tx.send(WorkerEvent::Progress {
         percent: 50,
         message: "Running ML-EM…".into(),
     }));
@@ -883,14 +883,14 @@ fn run_mlem_worker(
         ml_em(&y_axis, &csr, &sensitivity, &opts)
     })) {
         Ok(result) => {
-            drop(tx.send(Event::Progress {
+            drop(tx.send(WorkerEvent::Progress {
                 percent: 100,
                 message: "Done!".into(),
             }));
-            drop(tx.send(Event::Done(result)));
+            drop(tx.send(WorkerEvent::Done(result)));
         }
         Err(_) => {
-            drop(tx.send(Event::Error("ML-EM calculation panicked".into())));
+            drop(tx.send(WorkerEvent::Error("ML-EM calculation panicked".into())));
         }
     }
 }
@@ -1013,7 +1013,7 @@ mod tests {
         let x = Array1::from_iter((0..32).map(|i| i as f64 * 10.0));
         let y = Array1::from_elem(32, 5.0);
         run_rl_worker(tx, x, y, 1.0, 2);
-        let events: Vec<Event> = rx.try_iter().collect();
-        assert!(events.iter().any(|e| matches!(e, Event::Done(_))));
+        let events: Vec<WorkerEvent> = rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(e, WorkerEvent::Done(_))));
     }
 }

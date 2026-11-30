@@ -266,16 +266,21 @@ impl SpectrogramManager {
                     }
                 }
             }
-            AppEvent::Command(AppCommand::AddSpectrogram { name, spectrogram }) => {
+            _ => {}
+        }
+    }
+    pub fn handle_command(&mut self, cmd: &AppCommand) {
+        match cmd {
+            AppCommand::AddSpectrogram { name, spectrogram } => {
                 if let Some(sp) = spectrogram.lock().unwrap().take() {
                     self.add_spectrogram(name.clone(), sp);
                 }
             }
-            AppEvent::Command(AppCommand::LoadLibrarySpectrogram {
+            AppCommand::LoadLibrarySpectrogram {
                 name,
                 library_dir,
                 config,
-            }) => {
+            } => {
                 match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
                     Ok(sp) => self.add_spectrogram(name.clone(), sp),
                     Err(e) => {
@@ -283,39 +288,39 @@ impl SpectrogramManager {
                     }
                 }
             }
-            AppEvent::Command(AppCommand::CloseSpectrogram { name }) => {
+            AppCommand::CloseSpectrogram { name } => {
                 self.close_spectrogram(name);
             }
-            AppEvent::Command(AppCommand::ResizeSpectrogramDeque(new_len)) => {
+            AppCommand::ResizeSpectrogramDeque(new_len) => {
                 self.resize_spectrogram_deque(*new_len);
             }
-            AppEvent::Command(AppCommand::SetSpectrogramPaused { name, paused }) => {
+            AppCommand::SetSpectrogramPaused { name, paused } => {
                 self.set_spectrogram_paused(name, *paused);
             }
-            AppEvent::Command(AppCommand::AddSpectrogramRoi {
+            AppCommand::AddSpectrogramRoi {
                 e_region,
                 alias,
                 emission,
-            }) => {
+            } => {
                 self.add_roi(NewSpectrogramRoi {
                     e_region: *e_region,
                     alias: alias.clone(),
                     emission: emission.clone(),
                 });
             }
-            AppEvent::Command(AppCommand::RemoveSpectrogramRoi { tag }) => {
+            AppCommand::RemoveSpectrogramRoi { tag } => {
                 self.remove_roi(tag);
             }
-            AppEvent::Command(AppCommand::ClearSpectrogramRois) => {
+            AppCommand::ClearSpectrogramRois => {
                 self.clear_rois();
             }
-            AppEvent::Command(AppCommand::LoadRoisToSpectrogram(rois)) => {
+            AppCommand::LoadRoisToSpectrogram(rois) => {
                 self.load_rois(rois);
             }
-            AppEvent::Command(AppCommand::SetSpectrogramRoiEditMode(state)) => {
+            AppCommand::SetSpectrogramRoiEditMode(state) => {
                 self.set_roi_edit_mode(*state);
             }
-            AppEvent::Command(AppCommand::UpdateSpectrogramRoiBounds { tag, e_region }) => {
+            AppCommand::UpdateSpectrogramRoiBounds { tag, e_region } => {
                 self.update_roi_bounds(tag, *e_region);
             }
             _ => {}

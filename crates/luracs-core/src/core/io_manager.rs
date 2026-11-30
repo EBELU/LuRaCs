@@ -907,13 +907,23 @@ impl IoManager {
                     tracing::warn!(instrument = %instr.name, "register instrument failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::SetInstrumentCalibration {
+            _ => {}
+        }
+    }
+
+    /// Execute an [`AppCommand`] targeting file indexing, persistence, or instrument libraries.
+    pub fn handle_command(&mut self, cmd: &AppCommand) {
+        match cmd {
+            AppCommand::SetTabbedSpectrumView(tabbed) => {
+                self.importer.tabbed_spectrum_view = *tabbed;
+            }
+            AppCommand::SetInstrumentCalibration {
                 instrument_name,
                 degree,
                 coefficients,
                 ref_channels,
                 ref_energies,
-            }) => {
+            } => {
                 if let Err(e) = self.unique_instrument_library.set_calibration(
                     instrument_name,
                     *degree,
@@ -924,36 +934,36 @@ impl IoManager {
                     tracing::warn!(instrument = %instrument_name, "set_calibration failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::SetInstrumentResolution {
+            AppCommand::SetInstrumentResolution {
                 instrument_name,
                 include_all_of_model,
                 params,
                 energies,
                 fwhms,
-            }) => {
+            } => {
                 self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
                     drop(lib.set_resolution(key, params, energies, fwhms));
                 });
             }
-            AppEvent::Command(AppCommand::SetInstrumentEfficiency {
+            AppCommand::SetInstrumentEfficiency {
                 instrument_name,
                 include_all_of_model,
                 params,
                 energies,
                 efficiencies,
-            }) => {
+            } => {
                 self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
                     drop(lib.set_efficiency(key, params, energies, efficiencies));
                 });
             }
-            AppEvent::Command(AppCommand::RunFileIndex) => {
+            AppCommand::RunFileIndex => {
                 self.file_index.run_index_all();
             }
-            AppEvent::Command(AppCommand::DeleteLibraryFile {
+            AppCommand::DeleteLibraryFile {
                 kind,
                 path,
                 instrument_key,
-            }) => match kind {
+            } => match kind {
                 IndexKind::Spectrum => {
                     drop(self.file_index.spectrum.delete_file(path));
                 }
@@ -980,7 +990,7 @@ impl IoManager {
                     }
                 }
             },
-            AppEvent::Command(AppCommand::UpdateLibrarySpectrum { old_path, spectrum }) => {
+            AppCommand::UpdateLibrarySpectrum { old_path, spectrum } => {
                 drop(self.file_index.spectrum.delete_file(old_path));
                 drop(
                     self.file_index
@@ -988,23 +998,23 @@ impl IoManager {
                         .save_file(SaveInput::Spectrum(spectrum)),
                 );
             }
-            AppEvent::Command(AppCommand::RenameLibrarySpectrogram { old_path, new_path }) => {
+            AppCommand::RenameLibrarySpectrogram { old_path, new_path } => {
                 if let Err(e) = self.file_index.spectrogram.rename_file(old_path, new_path) {
                     tracing::warn!("rename spectrogram failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::UpdateLibraryRois {
+            AppCommand::UpdateLibraryRois {
                 old_path,
                 name,
                 rois,
-            }) => {
+            } => {
                 drop(self.file_index.roi.delete_file(old_path));
                 drop(self.file_index.roi.save_file(SaveInput::Rois { rois, name }));
             }
-            AppEvent::Command(AppCommand::SaveLibraryInstrument {
+            AppCommand::SaveLibraryInstrument {
                 old_key,
                 instrument,
-            }) => match instrument.as_ref() {
+            } => match instrument.as_ref() {
                 Instrument::Unique(u) => {
                     if let Some(old) = old_key {
                         drop(

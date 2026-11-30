@@ -226,7 +226,7 @@ impl RoiManager {
     pub fn drain_events(&mut self) -> Vec<RoiManagerEvent> {
         self.events.drain(..).collect()
     }
-    /// React to application events and commands without being called directly by other managers.
+    /// React to application events without being called directly by other managers.
     pub fn handle_event(
         &mut self,
         event: &AppEvent,
@@ -234,81 +234,6 @@ impl RoiManager {
         use_chi2: bool,
     ) {
         match event {
-            AppEvent::Command(AppCommand::AddRoi(roi)) => {
-                self.add_roi(*roi.clone());
-            }
-            AppEvent::Command(AppCommand::AddAndSelectRoi(roi)) => {
-                let tag = self.add_roi(*roi.clone());
-                self.select_roi(&tag);
-                self.on_roi_change(spectra, &tag, use_chi2, true);
-            }
-            AppEvent::Command(AppCommand::AddAndFitRoi(roi)) => {
-                let tag = self.add_roi(*roi.clone());
-                self.on_roi_change(spectra, &tag, use_chi2, true);
-            }
-            AppEvent::Command(AppCommand::PasteRoiAt {
-                center_x,
-                owner_spectrum,
-                width,
-            }) => {
-                if let Some(tag) = self.paste_roi_at(*center_x, owner_spectrum.clone(), *width) {
-                    self.on_roi_change(spectra, &tag, use_chi2, true);
-                }
-            }
-            AppEvent::Command(AppCommand::ClearAllRois) => {
-                self.clear_all(spectra, use_chi2);
-            }
-            AppEvent::Command(AppCommand::SelectRoi(Some(tag))) => {
-                self.select_roi(tag);
-            }
-            AppEvent::Command(AppCommand::SelectRoi(None)) => {
-                self.clear_selection();
-            }
-            AppEvent::Command(AppCommand::SetRoiBoundRaw { tag, bounds, refit }) => {
-                self.set_roi_bound_raw(tag, *bounds);
-                if *refit {
-                    self.on_roi_change(spectra, tag, use_chi2, true);
-                }
-            }
-            AppEvent::Command(AppCommand::OnRoiChange { tag, update_all }) => {
-                self.on_roi_change(spectra, tag, use_chi2, *update_all);
-            }
-            AppEvent::Command(AppCommand::RemoveRoi { tag }) => {
-                self.remove_roi(spectra, tag, true, use_chi2);
-            }
-            AppEvent::Command(AppCommand::SetRoiBkgSub(on)) => {
-                self.set_bkg_sub(*on);
-                self.update_roi(spectra, None, None, true);
-            }
-            AppEvent::Command(AppCommand::LoadRoisToSpectrum(rois)) => {
-                self.load_rois(rois);
-            }
-            AppEvent::Command(AppCommand::FitRoi { tag, update_all }) => {
-                self.on_roi_change(spectra, &tag, use_chi2, *update_all);
-            }
-            AppEvent::Command(AppCommand::SetRoiOwner { tag, owner }) => {
-                if self.set_owner_spectrum(tag, owner.clone()) {
-                    self.on_roi_change(spectra, tag, use_chi2, true);
-                }
-            }
-            AppEvent::Command(AppCommand::SetRoiEmission { tag, emission }) => {
-                self.set_roi_emission(spectra, tag, emission.clone(), use_chi2);
-            }
-            AppEvent::Command(AppCommand::RefitRois {
-                spectrum_name,
-                roi_tag,
-                use_chi2: cmd_chi2,
-            }) => {
-                self.refit_roi(
-                    spectra,
-                    spectrum_name.as_deref(),
-                    roi_tag.as_deref(),
-                    *cmd_chi2,
-                );
-            }
-            AppEvent::Command(AppCommand::SetRoiCps(cps)) => {
-                self.set_cps(*cps);
-            }
             AppEvent::Spectrum(
                 SpectrumManagerEvent::SpectrumCreated(name)
                 | SpectrumManagerEvent::SpectrumUpdated(name),
@@ -325,6 +250,93 @@ impl RoiManager {
             }
             AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
                 self.update_roi(spectra, Some(name), None, use_chi2);
+            }
+            _ => {}
+        }
+    }
+
+    /// Execute an [`AppCommand`] targeting ROI state.
+    pub fn handle_command(
+        &mut self,
+        cmd: &AppCommand,
+        spectra: &mut HashMap<String, Spectrum>,
+        use_chi2: bool,
+    ) {
+        match cmd {
+            AppCommand::AddRoi(roi) => {
+                self.add_roi(*roi.clone());
+            }
+            AppCommand::AddAndSelectRoi(roi) => {
+                let tag = self.add_roi(*roi.clone());
+                self.select_roi(&tag);
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppCommand::AddAndFitRoi(roi) => {
+                let tag = self.add_roi(*roi.clone());
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppCommand::PasteRoiAt {
+                center_x,
+                owner_spectrum,
+                width,
+            } => {
+                if let Some(tag) = self.paste_roi_at(*center_x, owner_spectrum.clone(), *width) {
+                    self.on_roi_change(spectra, &tag, use_chi2, true);
+                }
+            }
+            AppCommand::ClearAllRois => {
+                self.clear_all(spectra, use_chi2);
+            }
+            AppCommand::SelectRoi(Some(tag)) => {
+                self.select_roi(tag);
+            }
+            AppCommand::SelectRoi(None) => {
+                self.clear_selection();
+            }
+            AppCommand::SetRoiBoundRaw { tag, bounds, refit } => {
+                self.set_roi_bound_raw(tag, *bounds);
+                if *refit {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppCommand::OnRoiChange { tag, update_all } => {
+                self.on_roi_change(spectra, tag, use_chi2, *update_all);
+            }
+            AppCommand::RemoveRoi { tag } => {
+                self.remove_roi(spectra, tag, true, use_chi2);
+            }
+            AppCommand::SetRoiBkgSub(on) => {
+                self.set_bkg_sub(*on);
+                self.update_roi(spectra, None, None, true);
+            }
+            AppCommand::LoadRoisToSpectrum(rois) => {
+                self.load_rois(rois);
+            }
+            AppCommand::FitRoi { tag, update_all } => {
+                self.on_roi_change(spectra, tag, use_chi2, *update_all);
+            }
+            AppCommand::SetRoiOwner { tag, owner } => {
+                if self.set_owner_spectrum(tag, owner.clone()) {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppCommand::SetRoiEmission { tag, emission } => {
+                self.set_roi_emission(spectra, tag, emission.clone(), use_chi2);
+            }
+            AppCommand::RefitRois {
+                spectrum_name,
+                roi_tag,
+                use_chi2: cmd_chi2,
+            } => {
+                self.refit_roi(
+                    spectra,
+                    spectrum_name.as_deref(),
+                    roi_tag.as_deref(),
+                    *cmd_chi2,
+                );
+            }
+            AppCommand::SetRoiCps(cps) => {
+                self.set_cps(*cps);
             }
             _ => {}
         }

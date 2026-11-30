@@ -2081,8 +2081,7 @@ mod tests {
         win.load_spectrums(&app.io_manager, std::slice::from_ref(&spec_path));
         for ev in win.gui_events.drain() {
             if let GuiEvent::Command(cmd) = ev {
-                app.spectrum_manager
-                    .handle_event(&luracs_core::AppEvent::Command(cmd), false);
+                app.spectrum_manager.handle_command(&cmd, false);
             }
         }
         assert!(!app.spectrum_manager.spectrum_registry.is_empty());
@@ -2110,9 +2109,7 @@ mod tests {
                     );
                     for ev in st.win.gui_events.drain() {
                         if let GuiEvent::Command(cmd) = ev {
-                            st.app
-                                .io_manager
-                                .handle_event(&luracs_core::AppEvent::Command(cmd));
+                            st.app.io_manager.handle_command(&cmd);
                         }
                     }
                 },

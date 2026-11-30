@@ -11,7 +11,7 @@ mod stubs;
 
 pub use calibration::CalibrationWindow;
 pub use connections::{
-    BleDeviceKind, BluetoothWindow, ConnectionRequest, DriverLibraryDialog, NetworkDeviceKind,
+    BleDeviceKind, BluetoothWindow, ConnectionCommand, DriverLibraryDialog, NetworkDeviceKind,
     NetworkWindow, SerialGpsWindow, UsbDeviceKind, UsbWindow,
 };
 pub use data_library::*;

@@ -8,7 +8,7 @@ pub use file_dialog::{
     PendingFileSlot, build_export_library_dialog, build_import_library_dialog,
     build_pick_files_dialog, pick_file,
 };
-pub use menu_bar::MenuFileDialog;
+pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
 pub use modals::*;
 pub use roi_view::draw_rois;
 #[allow(unused_imports)]

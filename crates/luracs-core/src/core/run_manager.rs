@@ -122,15 +122,15 @@ pub enum RunManagerEvent {
         error: String,
     },
 
-    /// Emitted after a device connects — app should call
-    /// `spectrum_manager.create_spectrum(...)` with these args.
-    CreateDeviceSpectrum {
+    /// Emitted after a device connects so `SpectrumManager` can create the
+    /// matching live spectrum.
+    DeviceSpectrumRequested {
         device_name: String,
         channels: usize,
         connection: String,
     },
-    /// Emitted on device removal — app should drop the matching spectrum.
-    RemoveDeviceSpectrum {
+    /// Emitted on device removal so `SpectrumManager` can drop the matching spectrum.
+    DeviceSpectrumRemovalRequested {
         name: String,
     },
 
@@ -312,6 +312,23 @@ impl RunManager {
             out.push(ev);
         }
         out
+    }
+    /// Execute an [`AppCommand`](crate::core::AppCommand) targeting device orchestration.
+    pub fn handle_command(&mut self, cmd: &crate::core::AppCommand) {
+        use crate::core::AppCommand;
+        match cmd {
+            AppCommand::DisconnectDevice {
+                name,
+                remove_spectrum,
+            } => {
+                self.remove_device(name.clone(), *remove_spectrum);
+            }
+            AppCommand::StartAcquisitionAll => self.start_acquisition_all(),
+            AppCommand::StopAcquisitionAll => self.stop_acquisition_all(),
+            AppCommand::ResetAllSpectra => self.reset_all_spectra(),
+            AppCommand::RemoveAllDevices => self.remove_all_devices(),
+            _ => {}
+        }
     }
     /// Fire-and-forget device addition. Returns the JoinHandle the caller
     /// may ignore.
@@ -722,7 +739,7 @@ async fn add_device_async(
     }
 
     shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
-    shared.emit(RunManagerEvent::CreateDeviceSpectrum {
+    shared.emit(RunManagerEvent::DeviceSpectrumRequested {
         device_name: name.clone(),
         channels,
         connection: name,
@@ -754,7 +771,7 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
     shared.emit(RunManagerEvent::DeviceRemoved { name: name.clone() });
 
     if remove_spectrum {
-        shared.emit(RunManagerEvent::RemoveDeviceSpectrum { name });
+        shared.emit(RunManagerEvent::DeviceSpectrumRemovalRequested { name });
     }
 }
 

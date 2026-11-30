@@ -8,7 +8,6 @@ use eframe::egui;
 use luracs_domain::CountField;
 use luracs_core::SpectrumManager;
 use crate::gui::{ConfirmAction, ConfirmModal, Modal, ModalKind};
-use luracs_core::settings::SharedSettingsExt;
 
 pub struct SpectrumRoisTab {
     cps: bool,
@@ -65,12 +64,7 @@ impl SpectrumRoisTab {
                 modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
                     "Clear ROIs",
                     "Clear all ROIs?",
-                    ConfirmAction::Custom(Box::new(move |app| {
-                        let chi2 = app.settings.read_settings().optimizer.use_chi2_weight;
-                        app.spectrum_manager
-                            .roi_manager
-                            .clear_all(&mut app.spectrum_manager.spectrum_registry, chi2);
-                    })),
+                    ConfirmAction::ClearAllRois,
                 ))));
             }
             if ui.button("ROI Info").clicked() {
@@ -443,8 +437,8 @@ mod tests {
                     tab.render(ui, sm, modals, false);
                     for ev in tab.gui_events.drain() {
                         if let crate::gui::GuiEvent::Command(cmd) = ev {
-                            sm.roi_manager.handle_event(
-                                &luracs_core::AppEvent::Command(cmd),
+                            sm.roi_manager.handle_command(
+                                &cmd,
                                 &mut sm.spectrum_registry,
                                 false,
                             );

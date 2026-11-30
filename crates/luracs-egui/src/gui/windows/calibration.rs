@@ -518,9 +518,8 @@ mod tests {
                     w.render(ui, sm, io);
                     for ev in w.gui_events.drain() {
                         if let crate::gui::GuiEvent::Command(cmd) = ev {
-                            let app_ev = luracs_core::AppEvent::Command(cmd);
-                            sm.handle_event(&app_ev, false);
-                            io.handle_event(&app_ev);
+                            sm.handle_command(&cmd, false);
+                            io.handle_command(&cmd);
                         }
                     }
                 },

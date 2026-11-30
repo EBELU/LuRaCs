@@ -130,7 +130,7 @@ impl NetworkDeviceKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConnectionRequest {
+pub enum ConnectionCommand {
     Ble {
         name: String,
         address: String,
@@ -336,7 +336,7 @@ impl BluetoothWindow {
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,
-    ) -> (Option<ConnectionRequest>, bool, bool) {
+    ) -> (Option<ConnectionCommand>, bool, bool) {
         let mut request = None;
         let mut close_requested = false;
         let mut rescan_requested = false;
@@ -387,7 +387,7 @@ impl BluetoothWindow {
                         }
                         if resp.double_clicked() {
                             self.selected_idx = Some(idx);
-                            request = Some(ConnectionRequest::Ble {
+                            request = Some(ConnectionCommand::Ble {
                                 name: dev.name.clone(),
                                 address: dev.address.clone(),
                                 kind: self.selected_kind,
@@ -409,7 +409,7 @@ impl BluetoothWindow {
         rescan_requested |= rescan_clicked;
         close_requested |= cancel_clicked;
         if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
-            request = Some(ConnectionRequest::Ble {
+            request = Some(ConnectionCommand::Ble {
                 name: dev.name.clone(),
                 address: dev.address.clone(),
                 kind: self.selected_kind,
@@ -570,7 +570,7 @@ impl UsbWindow {
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,
-    ) -> (Option<ConnectionRequest>, bool, bool) {
+    ) -> (Option<ConnectionCommand>, bool, bool) {
         let mut request = None;
         let mut close_requested = false;
         let mut rescan_requested = false;
@@ -614,7 +614,7 @@ impl UsbWindow {
                         }
                         if resp.double_clicked() {
                             self.selected_idx = Some(idx);
-                            request = Some(ConnectionRequest::Usb {
+                            request = Some(ConnectionCommand::Usb {
                                 vendor_id: dev.vendor_id,
                                 product_id: dev.product_id,
                                 serial: dev.serial.clone(),
@@ -638,7 +638,7 @@ impl UsbWindow {
         rescan_requested |= rescan_clicked;
         close_requested |= cancel_clicked;
         if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
-            request = Some(ConnectionRequest::Usb {
+            request = Some(ConnectionCommand::Usb {
                 vendor_id: dev.vendor_id,
                 product_id: dev.product_id,
                 serial: dev.serial.clone(),
@@ -767,7 +767,7 @@ impl NetworkWindow {
         }
     }
 
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionRequest>, bool) {
+    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
         let mut request = None;
         let mut close_requested = false;
 
@@ -810,7 +810,7 @@ impl NetworkWindow {
                 .add_enabled(valid, egui::Button::new("Connect"))
                 .clicked()
             {
-                request = Some(ConnectionRequest::Network {
+                request = Some(ConnectionCommand::Network {
                     address: self.address.trim().to_string(),
                     kind: self.kind,
                     use_gps: self.use_gps,
@@ -926,7 +926,7 @@ impl SerialGpsWindow {
         &mut self,
         ui: &mut egui::Ui,
         gps_connected: bool,
-    ) -> (Option<ConnectionRequest>, bool) {
+    ) -> (Option<ConnectionCommand>, bool) {
         let mut request = None;
         let mut close_requested = false;
 
@@ -975,7 +975,7 @@ impl SerialGpsWindow {
                         }
                         if resp.double_clicked() {
                             self.port = entry.port_name.clone();
-                            request = Some(ConnectionRequest::SerialGps {
+                            request = Some(ConnectionCommand::SerialGps {
                                 port: entry.port_name.clone(),
                                 baud_rate: self.baud_rate,
                             });
@@ -992,14 +992,14 @@ impl SerialGpsWindow {
                 self.refresh_ports();
             }
             if ui.button("Mock GPS").clicked() {
-                request = Some(ConnectionRequest::MockGps);
+                request = Some(ConnectionCommand::MockGps);
                 close_requested = true;
             }
             if ui
                 .add_enabled(gps_connected, egui::Button::new("Disconnect"))
                 .clicked()
             {
-                request = Some(ConnectionRequest::DisconnectGps);
+                request = Some(ConnectionCommand::DisconnectGps);
                 close_requested = true;
             }
             if ui.button("Cancel").clicked() {
@@ -1010,7 +1010,7 @@ impl SerialGpsWindow {
                 .add_enabled(valid, egui::Button::new("Connect"))
                 .clicked()
             {
-                request = Some(ConnectionRequest::SerialGps {
+                request = Some(ConnectionCommand::SerialGps {
                     port: self.port.trim().to_string(),
                     baud_rate: self.baud_rate,
                 });
@@ -1310,7 +1310,7 @@ mod tests {
 
         struct State {
             win: BluetoothWindow,
-            last_req: Option<ConnectionRequest>,
+            last_req: Option<ConnectionCommand>,
             rescan: bool,
             close: bool,
         }
@@ -1345,7 +1345,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().last_req,
-            Some(ConnectionRequest::Ble {
+            Some(ConnectionCommand::Ble {
                 name: "RadiaCode-102".into(),
                 address: "AA:BB".into(),
                 kind: BleDeviceKind::Auto,
@@ -1397,7 +1397,7 @@ mod tests {
 
         struct State {
             win: UsbWindow,
-            last_req: Option<ConnectionRequest>,
+            last_req: Option<ConnectionCommand>,
             rescan: bool,
             close: bool,
         }
@@ -1432,7 +1432,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().last_req,
-            Some(ConnectionRequest::Usb {
+            Some(ConnectionCommand::Usb {
                 vendor_id: 0x0483,
                 product_id: 0xF123,
                 serial: Some("RC102".into()),
@@ -1461,7 +1461,7 @@ mod tests {
         assert!(net.open);
         struct NetState {
             win: NetworkWindow,
-            req: Option<ConnectionRequest>,
+            req: Option<ConnectionCommand>,
             closed: bool,
         }
         let mut net_harness = Harness::builder()
@@ -1488,7 +1488,7 @@ mod tests {
         net_harness.run();
         assert_eq!(
             net_harness.state().req,
-            Some(ConnectionRequest::Network {
+            Some(ConnectionCommand::Network {
                 address: "10.0.0.42".into(),
                 kind: NetworkDeviceKind::DetectiveX,
                 use_gps: true,
@@ -1512,7 +1512,7 @@ mod tests {
         }];
         struct GpsState {
             win: SerialGpsWindow,
-            req: Option<ConnectionRequest>,
+            req: Option<ConnectionCommand>,
             closed: bool,
         }
         let mut gps_harness = Harness::builder()
@@ -1541,19 +1541,19 @@ mod tests {
         gps_harness.run();
         assert_eq!(
             gps_harness.state().req,
-            Some(ConnectionRequest::SerialGps {
+            Some(ConnectionCommand::SerialGps {
                 port: "/dev/ttyUSB0".into(),
                 baud_rate: 4800,
             })
         );
         gps_harness.get_by_label("Mock GPS").click();
         gps_harness.run();
-        assert_eq!(gps_harness.state().req, Some(ConnectionRequest::MockGps));
+        assert_eq!(gps_harness.state().req, Some(ConnectionCommand::MockGps));
         gps_harness.get_by_label("Disconnect").click();
         gps_harness.run();
         assert_eq!(
             gps_harness.state().req,
-            Some(ConnectionRequest::DisconnectGps)
+            Some(ConnectionCommand::DisconnectGps)
         );
     }
 

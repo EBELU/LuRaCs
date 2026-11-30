@@ -261,7 +261,7 @@ mod tests {
                 tab.render(ui, sm, rm);
                 for ev in tab.gui_events.drain() {
                     if let crate::gui::GuiEvent::Command(cmd) = ev {
-                        sm.handle_event(&luracs_core::AppEvent::Command(cmd), false);
+                        sm.handle_command(&cmd, false);
                     }
                 }
             },

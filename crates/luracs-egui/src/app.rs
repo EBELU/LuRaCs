@@ -39,13 +39,14 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 
 use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest,
-    ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow,
-    DriverLibraryDialog, EfficiencyWindow, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
-    MenuFileDialog, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
-    RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramRoisTab,
-    SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
-    UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
+    ConfirmModal, ConnectionCommand, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
+    DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, InfoModal,
+    IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState, MenuFileDialog,
+    MenuFileResult, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
+    PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog,
+    SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab,
+    SpectrumScreen, SystemLogTab, UsbDeviceKind, UsbWindow, draw_menus, render_modals_in_stack,
 };
 use luracs_core::IoManager;
 use luracs_core::logging::LogBuffer;
@@ -396,10 +397,10 @@ impl LuRaCsApp {
     fn handle_gui_events(&mut self, ctx: &egui::Context, events: Vec<crate::gui::GuiEvent>) {
         use crate::gui::GuiEvent;
 
-        let mut app_commands: Vec<luracs_core::AppEvent> = Vec::new();
+        let mut app_commands: Vec<luracs_core::AppCommand> = Vec::new();
         for ev in events {
             match ev {
-                GuiEvent::OpenImportDialog => menu_bar::open_import_dialog(self, ctx),
+                GuiEvent::OpenImportDialog => self.open_import_dialog(ctx),
                 GuiEvent::OpenDataLibrary(None) => self.data_library.open(),
                 GuiEvent::OpenDataLibrary(Some(tab)) => {
                     let idx = match tab {
@@ -417,21 +418,23 @@ impl LuRaCsApp {
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
                 }
-                GuiEvent::Spectrogram(s_ev) => self.handle_spectrogram_events(vec![s_ev]),
-                GuiEvent::Connection(req) => self.handle_connection_request(req),
+                GuiEvent::Spectrogram(s_cmd) => self.handle_spectrogram_commands(vec![s_cmd]),
+                GuiEvent::Connection(req) => self.handle_connection_command(req),
+                GuiEvent::Menu(cmd) => self.handle_menu_command(ctx, cmd),
+                GuiEvent::Confirm(action) => self.handle_confirm_action(action),
                 GuiEvent::SettingsApplied(effects) => {
                     if let Some(scheme) = effects.color_scheme {
                         self.real_time_values_tab.set_color_scheme(scheme);
                         self.spectrogram_roi_tab.set_color_scheme(scheme);
                     }
                     if let Some(len) = effects.spectrogram_history_len {
-                        self.spectrogram_manager.resize_spectrogram_deque(len);
+                        app_commands.push(luracs_core::AppCommand::ResizeSpectrogramDeque(len));
                     }
                 }
                 GuiEvent::AutoSetIsotopicEmissions => {
                     let matches = self
                         .spectrum_screen
-                        .match_nuclide_to_rois(&mut self.spectrum_manager, 75.0);
+                        .match_nuclide_to_rois(&self.spectrum_manager, 75.0);
                     let message = crate::gui::format_match_result(&matches);
                     self.modal_stack
                         .push(crate::gui::Modal::root(crate::gui::ModalKind::Info(
@@ -439,7 +442,7 @@ impl LuRaCsApp {
                         )));
                 }
                 GuiEvent::Command(cmd) => {
-                    app_commands.push(luracs_core::AppEvent::Command(cmd));
+                    app_commands.push(cmd);
                 }
             }
         }
@@ -455,19 +458,19 @@ impl LuRaCsApp {
     fn dispatch_app_events(
         &mut self,
         ctx: &egui::Context,
-        widget_events: Vec<luracs_core::AppEvent>,
+        commands: Vec<luracs_core::AppCommand>,
     ) {
         use luracs_core::{AppEvent, RoiManagerEvent};
 
         // Run the central event dispatch cycle across all managers
-        let frame_events = self.dispatcher.dispatch_with_widgets(
+        let frame_events = self.dispatcher.dispatch_with_commands(
             &mut self.spectrum_manager,
             &mut self.spectrogram_manager,
             &mut self.run_manager,
             &mut self.io_manager,
             Some(&mut self.theme_manager),
             &self.settings,
-            widget_events,
+            commands,
         );
 
         // React to events emitted during this frame to update UI views
@@ -636,10 +639,10 @@ impl LuRaCsApp {
         }
     }
 
-    fn handle_spectrogram_events(&mut self, events: Vec<crate::gui::SpectrogramScreenEvent>) {
-        for ev in events {
-            match ev {
-                crate::gui::SpectrogramScreenEvent::RequestStart {
+    fn handle_spectrogram_commands(&mut self, commands: Vec<SpectrogramCommand>) {
+        for cmd in commands {
+            match cmd {
+                SpectrogramCommand::Start {
                     db_name,
                     device,
                     interval,
@@ -707,19 +710,26 @@ impl LuRaCsApp {
                         }
                     }
                 }
-                crate::gui::SpectrogramScreenEvent::RequestPause { db_name } => {
-                    self.spectrogram_manager
-                        .set_spectrogram_paused(&db_name, true);
+                SpectrogramCommand::Pause { db_name } => {
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::SetSpectrogramPaused {
+                            name: db_name,
+                            paused: true,
+                        });
                 }
-                crate::gui::SpectrogramScreenEvent::RequestResume { db_name } => {
-                    self.spectrogram_manager
-                        .set_spectrogram_paused(&db_name, false);
+                SpectrogramCommand::Resume { db_name } => {
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::SetSpectrogramPaused {
+                            name: db_name,
+                            paused: false,
+                        });
                 }
-                crate::gui::SpectrogramScreenEvent::RequestClose { db_name } => {
-                    self.spectrogram_manager.close_spectrogram(&db_name);
+                SpectrogramCommand::Close { db_name } => {
                     self.spectrogram_data.remove(&db_name);
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::CloseSpectrogram { name: db_name });
                 }
-                crate::gui::SpectrogramScreenEvent::RequestExportAccumulated {
+                SpectrogramCommand::ExportAccumulated {
                     db_name,
                     spectrum_name,
                     remark,
@@ -727,7 +737,7 @@ impl LuRaCsApp {
                     // Route to IoManager::Exporter::export_spectrogram_to_spectrum
                     tracing::info!(db_name, spectrum_name, remark, "export accumulated");
                 }
-                crate::gui::SpectrogramScreenEvent::RequestExportSelection {
+                SpectrogramCommand::ExportSelection {
                     db_name,
                     spectrum_name,
                     remark,
@@ -741,28 +751,30 @@ impl LuRaCsApp {
                         "export selection"
                     );
                 }
-                crate::gui::SpectrogramScreenEvent::RequestShowDataStore { tab } => {
+                SpectrogramCommand::ShowDataStore { tab } => {
                     self.data_library.open_tab(tab);
                 }
-                crate::gui::SpectrogramScreenEvent::RequestAddRoi { e_region, alias } => {
-                    self.spectrogram_manager
-                        .add_roi(luracs_core::NewSpectrogramRoi {
+                SpectrogramCommand::AddRoi { e_region, alias } => {
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::AddSpectrogramRoi {
                             e_region,
                             alias,
                             emission: None,
                         });
                 }
-                crate::gui::SpectrogramScreenEvent::RequestClearRois => {
-                    self.spectrogram_manager.clear_rois();
+                SpectrogramCommand::ClearRois => {
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::ClearSpectrogramRois);
                 }
-                crate::gui::SpectrogramScreenEvent::RequestImportRois => {
+                SpectrogramCommand::ImportRois => {
                     if let Some((path, _)) = crate::gui::pick_file(
                         &mut self.io_manager.importer,
                         luracs_core::ImportFilter::Rois,
                     ) && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
-                        self.spectrogram_manager.load_rois(&rois);
+                        self.dispatcher
+                            .send_command(luracs_core::AppCommand::LoadRoisToSpectrogram(rois));
                     }
                 }
             }
@@ -868,11 +880,14 @@ impl LuRaCsApp {
                 &mut self.modal_stack,
             );
             let tabbed = self.settings.read_settings().plotting.tabbed_spectrum_view;
-            self.io_manager.importer.tabbed_spectrum_view = tabbed;
+            if self.io_manager.importer.tabbed_spectrum_view != tabbed {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::SetTabbedSpectrumView(tabbed));
+            }
             let desired_mode = if tabbed {
-                crate::gui::PlotMode::Tabbed
+                PlotMode::Tabbed
             } else {
-                crate::gui::PlotMode::Combined
+                PlotMode::Combined
             };
             self.spectrum_screen.set_mode(desired_mode);
         }
@@ -907,11 +922,11 @@ impl LuRaCsApp {
             .render(ui, &mut self.spectrum_screen);
     }
 
-    fn handle_connection_request(&mut self, req: ConnectionRequest) {
+    fn handle_connection_command(&mut self, req: ConnectionCommand) {
         use luracs_clients::{ConnectionType, DeviceAddress};
 
         match req {
-            ConnectionRequest::Ble {
+            ConnectionCommand::Ble {
                 name,
                 address: _,
                 kind,
@@ -945,7 +960,7 @@ impl LuRaCsApp {
                     ConnectionType::Ble,
                 ));
             }
-            ConnectionRequest::Usb {
+            ConnectionCommand::Usb {
                 vendor_id,
                 product_id,
                 serial,
@@ -983,7 +998,7 @@ impl LuRaCsApp {
                     ConnectionType::Usb,
                 ));
             }
-            ConnectionRequest::Network {
+            ConnectionCommand::Network {
                 address,
                 kind,
                 use_gps,
@@ -1009,7 +1024,7 @@ impl LuRaCsApp {
                     ConnectionType::Network,
                 ));
             }
-            ConnectionRequest::SerialGps { port, baud_rate } => {
+            ConnectionCommand::SerialGps { port, baud_rate } => {
                 if let Err(e) = self.run_manager.connect_serial_gps(&port, baud_rate) {
                     self.modal_stack
                         .push(Modal::root(crate::gui::ModalKind::Info(
@@ -1020,7 +1035,7 @@ impl LuRaCsApp {
                         )));
                 }
             }
-            ConnectionRequest::MockGps => {
+            ConnectionCommand::MockGps => {
                 if let Err(e) = self.run_manager.connect_mock_gps() {
                     self.modal_stack
                         .push(Modal::root(crate::gui::ModalKind::Info(
@@ -1031,8 +1046,408 @@ impl LuRaCsApp {
                         )));
                 }
             }
-            ConnectionRequest::DisconnectGps => {
+            ConnectionCommand::DisconnectGps => {
                 self.run_manager.set_gps(false);
+            }
+        }
+    }
+
+    fn handle_confirm_action(&mut self, action: ConfirmAction) {
+        match action {
+            ConfirmAction::ResetAllSpectra => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ResetAllSpectra);
+            }
+            ConfirmAction::DisconnectAll => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::RemoveAllDevices);
+            }
+            ConfirmAction::ClearAllRois => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ClearAllRois);
+            }
+            ConfirmAction::EnterSiMode => self.set_si_mode(true),
+            ConfirmAction::ExitSiMode => self.set_si_mode(false),
+            ConfirmAction::DiscardSettingsChanges => {
+                self.settings_dialog.open = false;
+            }
+            ConfirmAction::MapOnlineSource {
+                url,
+                is_vector,
+                ctx,
+            } => {
+                self.map_screen.set_online_source(&url, is_vector, &ctx);
+            }
+            ConfirmAction::MeasureChangeDetector(new_det) => {
+                self.measure_screen.reset_all_measurements();
+                self.measure_screen.set_detector(new_det);
+            }
+            ConfirmAction::MeasureStartWithoutTimeLimit => {
+                self.measure_screen.start_measuring();
+            }
+            ConfirmAction::MeasureClear => {
+                self.measure_screen.clear_active_measurement();
+            }
+        }
+    }
+
+    fn poll_menu_file_dialog(&mut self) {
+        let Some(res) = self.menu_file_dialog.slot.take_ready() else {
+            return;
+        };
+        match res {
+            MenuFileResult::ExportLibrary(Some(zip_path)) => {
+                if let Some(parent) = zip_path.parent() {
+                    self.io_manager
+                        .exporter
+                        .set_last_opened_dir(parent.to_path_buf());
+                }
+                let appdata = self.settings.read().unwrap().paths.appdata.clone();
+                match self
+                    .io_manager
+                    .exporter
+                    .do_export_library(&appdata, &zip_path)
+                {
+                    Ok(()) => self.toast(format!("Exported library to {}", zip_path.display())),
+                    Err(e) => {
+                        tracing::error!("Library export failed: {e}");
+                        self.toast(format!("Library export failed: {e}"));
+                    }
+                }
+            }
+            MenuFileResult::ImportLibrary(Some(zip_path)) => {
+                let appdata = self.settings.read().unwrap().paths.appdata.clone();
+                match self
+                    .io_manager
+                    .importer
+                    .do_import_library(&zip_path, &appdata)
+                {
+                    Ok(()) => self.toast("Imported data library"),
+                    Err(e) => {
+                        tracing::error!("Library import failed: {e}");
+                        self.toast(format!("Library import failed: {e}"));
+                    }
+                }
+            }
+            MenuFileResult::ImportDrivers(Some(files)) => {
+                let library = self
+                    .settings
+                    .read()
+                    .unwrap()
+                    .paths
+                    .third_party_drivers_library
+                    .clone();
+                if let Err(e) = std::fs::create_dir_all(&library) {
+                    tracing::error!("Could not create driver library: {e}");
+                    return;
+                }
+                for src in files {
+                    if !src.is_file() {
+                        continue;
+                    }
+                    let Some(file_name) = src.file_name() else {
+                        continue;
+                    };
+                    let dst = library.join(file_name);
+                    if let Err(e) = std::fs::copy(&src, &dst) {
+                        tracing::error!("Could not copy {}: {e}", src.display());
+                    }
+                }
+            }
+            MenuFileResult::ImportFiles(Some(paths)) => {
+                self.import_files_from_paths(&paths);
+            }
+            _ => {}
+        }
+    }
+
+    fn render_menu_bar(&mut self, ui: &mut egui::Ui) {
+        self.poll_menu_file_dialog();
+        let mut state = {
+            let s = self.settings.read_settings();
+            MenuBarViewState {
+                track_current_location: self.map_screen.track_current_location,
+                view_realtime_avg_line: self.view_realtime_avg_line,
+                view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
+                show_cursor_emissions: s.temp.spectrum_view_emission_lines_to_cursor,
+                show_roi_labels: s.temp.spectrum_view_show_roi_labels,
+                recent_connections: s.connections.recent.iter().cloned().collect(),
+                si_mode: self.si_mode,
+                tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
+                recent_files: s.session.recent_files.clone(),
+            }
+        };
+
+        let cmds = draw_menus(ui, &mut state);
+
+        self.map_screen.track_current_location = state.track_current_location;
+        self.view_realtime_avg_line = state.view_realtime_avg_line;
+        self.view_spectrogram_rois_compact = state.view_spectrogram_rois_compact;
+        {
+            let mut s = self.settings.write_settings();
+            s.temp.spectrum_view_emission_lines_to_cursor = state.show_cursor_emissions;
+            s.temp.spectrum_view_show_roi_labels = state.show_roi_labels;
+        }
+
+        for cmd in cmds {
+            self.handle_menu_command(ui.ctx(), cmd);
+        }
+    }
+
+    fn handle_menu_command(&mut self, ctx: &egui::Context, cmd: MenuBarCommand) {
+        match cmd {
+            MenuBarCommand::Import => self.open_import_dialog(ctx),
+            MenuBarCommand::OpenRecentFile(path) => self.import_files_from_paths(&[path]),
+            MenuBarCommand::ClearRecentFiles => {
+                self.settings.write_settings().session.recent_files.clear();
+            }
+            MenuBarCommand::OpenDataLibrary => self.data_library.open(),
+            MenuBarCommand::ExportDataLibrary => {
+                let dlg = crate::gui::build_export_library_dialog(
+                    &self.io_manager.exporter.last_opened_dir,
+                );
+                self.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
+            }
+            MenuBarCommand::ImportDataLibrary => {
+                let dlg = crate::gui::build_import_library_dialog(
+                    &self.io_manager.importer.last_opened_dir,
+                );
+                self.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
+            }
+            MenuBarCommand::ShowFileLocation => {
+                let path = self.settings.read_settings().paths.appdata.clone();
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "File Location",
+                        format!("Application data directory:\n{}", path.display()),
+                    ))));
+            }
+            MenuBarCommand::ImportDrivers => {
+                let dlg = rfd::FileDialog::new().set_title("Import driver files");
+                self.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
+            }
+            MenuBarCommand::OpenDrivers => self.driver_dialog.open(),
+            MenuBarCommand::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            MenuBarCommand::MapMoveToCurrent => self.map_screen.move_to_current(),
+            MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
+            MenuBarCommand::MapMoveToEnd => self.map_screen.move_to_end(),
+            MenuBarCommand::StartAcquisition => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::StartAcquisitionAll);
+            }
+            MenuBarCommand::StopAcquisition => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::StopAcquisitionAll);
+            }
+            MenuBarCommand::ResetAllSpectra => {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm",
+                        "Reset the accumulated spectrum of all connected devices?",
+                        ConfirmAction::ResetAllSpectra,
+                    ))));
+            }
+            MenuBarCommand::DisconnectAll => {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm",
+                        "Disconnect all devices?",
+                        ConfirmAction::DisconnectAll,
+                    ))));
+            }
+            MenuBarCommand::ConnectBluetooth => self
+                .bluetooth_window
+                .open_and_scan(self.run_manager.runtime_handle(), ctx),
+            MenuBarCommand::RetryBluetooth(name) => {
+                if let Err(e) = self.run_manager.connect_bluetooth_list(
+                    std::slice::from_ref(&name),
+                    std::time::Duration::from_secs(5),
+                ) {
+                    tracing::warn!(name, error = %e, "Bluetooth reconnect failed");
+                }
+            }
+            MenuBarCommand::ConnectUsb => self
+                .usb_window
+                .open_and_scan(self.run_manager.runtime_handle(), ctx),
+            MenuBarCommand::ConnectNetwork => {
+                let last_ip = self.settings.read_settings().session.last_network_ip.clone();
+                self.network_window.open_with_last_ip(&last_ip);
+            }
+            MenuBarCommand::ConnectSerialGps => self.serial_gps_window.open_and_scan(),
+            MenuBarCommand::OpenCalibration => self.calibration_window.open(),
+            MenuBarCommand::OpenDeconvolution => self.deconvolution_window.open = true,
+            MenuBarCommand::OpenEfficiency => self.efficiency_window.open(),
+            MenuBarCommand::OpenPeakFeatures => self.peak_features_window.open(),
+            MenuBarCommand::OpenResolution => self.resolution_window.open(),
+            MenuBarCommand::AddCalcRoi => {
+                self.spectrogram_roi_tab.add_calc_roi();
+                self.bottom_tab = BottomTab::SpectrogramRois;
+            }
+            MenuBarCommand::OpenSettings => {
+                self.settings_dialog.open_with(&self.settings.read_settings());
+            }
+            MenuBarCommand::ToggleSiMode(enter) => {
+                let (message, action) = if enter {
+                    (
+                        "Are you sure you want to enter Si-mode?",
+                        ConfirmAction::EnterSiMode,
+                    )
+                } else {
+                    (
+                        "Are you sure you want to exit Si-mode?",
+                        ConfirmAction::ExitSiMode,
+                    )
+                };
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm", message, action,
+                    ))));
+            }
+            MenuBarCommand::SetSpectrumTabbed(tabbed) => {
+                self.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::SetTabbedSpectrumView(tabbed));
+                let mode = if tabbed {
+                    PlotMode::Tabbed
+                } else {
+                    PlotMode::Combined
+                };
+                self.spectrum_screen.set_mode(mode);
+            }
+            MenuBarCommand::OpenDocumentation => self.documentation_dialog.open(),
+            MenuBarCommand::OpenBibliography => self.bibliography_dialog.open(),
+            MenuBarCommand::ShowAbout => {
+                self.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "About",
+                        "LuRaCs - Lund University radiation computing suite\n\n\
+                         A free and open source tool for measuring and analysing \
+                         radiation spectra.\n\n\
+                         Created by Erik Ewald & Malte Axner\n\n\
+                         Source code licenced under GPL-3.0\n\
+                         Documentation & Images licenced under CC BY-SA 4.0",
+                    ))));
+            }
+        }
+    }
+
+    fn open_import_dialog(&mut self, ctx: &egui::Context) {
+        let dlg = crate::gui::build_pick_files_dialog(
+            &self.io_manager.importer,
+            luracs_core::ImportFilter::All,
+        );
+        self.menu_file_dialog
+            .slot
+            .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
+    }
+
+    fn import_files_from_paths(&mut self, paths: &[std::path::PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        if let Some(parent) = paths[0].parent() {
+            self.io_manager
+                .importer
+                .set_last_opened_dir(parent.to_path_buf());
+            self.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+        }
+        {
+            let mut s = self.settings.write_settings();
+            for p in paths {
+                s.session.record_recent_file(p);
+            }
+        }
+        let spec_lib = self
+            .settings
+            .read()
+            .unwrap()
+            .paths
+            .spectrogram_library
+            .clone();
+        let outcomes = self.io_manager.importer.import_paths(
+            paths,
+            luracs_core::ImportFilter::All,
+            &spec_lib,
+        );
+        let total = outcomes.len();
+        self.dispatch_import_outcomes(outcomes);
+        if total > 0 && self.toasts.is_empty() {
+            self.toast(format!("Imported {total} item(s)"));
+        }
+    }
+
+    fn dispatch_import_outcomes(&mut self, outcomes: Vec<luracs_core::ImportOutcome>) {
+        use luracs_core::{AppCommand, ImportOptions, ImportOutcome, Instrument};
+        use luracs_io::InstrumentData;
+
+        for outcome in outcomes {
+            match outcome {
+                ImportOutcome::Spectrum(bundle) => {
+                    self.dispatcher.send_command(AppCommand::LoadLibrarySpectrum {
+                        bundle: Box::new(bundle.into()),
+                        options: ImportOptions {
+                            external_import: true,
+                            ..Default::default()
+                        },
+                    });
+                }
+                ImportOutcome::Spectrogram(name) => {
+                    let library_dir = self
+                        .settings
+                        .read_settings()
+                        .paths
+                        .spectrogram_library
+                        .clone();
+                    let config = {
+                        let s = self.settings.read_settings();
+                        SpectrogramConfig {
+                            deque_length: s.spectrogram.history_length,
+                            map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                            map_save_extra_measurement_time_data: s
+                                .gps
+                                .save_extra_measurement_time_data,
+                        }
+                    };
+
+                    match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
+                        Ok(sp) => {
+                            self.dispatcher.send_command(AppCommand::AddSpectrogram {
+                                name: name.clone(),
+                                spectrogram: std::sync::Arc::new(std::sync::Mutex::new(Some(sp))),
+                            });
+                            self.spectrogram_screen.selected_spectrogram = Some(name);
+                            self.top_tab = TopTab::Spectrogram;
+                        }
+                        Err(e) => {
+                            tracing::error!(name = %name, "Spectrogram::open(Resume) failed: {e}");
+                            self.modal_stack
+                                .push(Modal::root(ModalKind::Info(InfoModal::new(
+                                    "Import failed",
+                                    format!("Could not open {name}: {e}"),
+                                ))));
+                        }
+                    }
+                }
+                ImportOutcome::Rois(rois) => {
+                    self.dispatcher
+                        .send_command(AppCommand::LoadRoisToSpectrum(rois.clone()));
+                    tracing::info!(count = rois.len(), "Imported ROIs");
+                }
+                ImportOutcome::Instrument(inst) => {
+                    if let InstrumentData::Unique(u) = inst {
+                        self.dispatcher.send_command(AppCommand::SaveLibraryInstrument {
+                            old_key: None,
+                            instrument: Box::new(Instrument::Unique(u)),
+                        });
+                    }
+                }
+                ImportOutcome::SpectrumAsBackground(_) => {}
             }
         }
     }
@@ -1054,12 +1469,12 @@ impl LuRaCsApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            menu_bar::import_files_from_paths(self, &dropped);
+            self.import_files_from_paths(&dropped);
         }
 
         // --- Menu bar ---
         egui::Panel::top("menu_bar").show(ui, |ui| {
-            menu_bar::render(ui, self);
+            self.render_menu_bar(ui);
         });
 
         // --- Top / bottom areas ---
@@ -1088,7 +1503,10 @@ impl LuRaCsApp {
         self.handle_gui_events(ui.ctx(), gui_events);
 
         // --- Modals for the main viewport ---
-        render_modals_for(ui, self, egui::ViewportId::ROOT);
+        if let Some(action) = render_modals_in_stack(ui, &mut self.modal_stack, egui::ViewportId::ROOT)
+        {
+            self.handle_confirm_action(action);
+        }
 
         // --- Transient status toasts ---
         self.render_toasts(ui);
@@ -1221,7 +1639,7 @@ pub mod tests {
         assert!(!app.si_mode);
 
         // Connection requests: unknown BLE/USB push modal; MockGps & DisconnectGps route cleanly.
-        app.handle_connection_request(ConnectionRequest::Ble {
+        app.handle_connection_command(ConnectionCommand::Ble {
             name: "MysteryBLE".into(),
             address: "00:11".into(),
             kind: BleDeviceKind::Auto,
@@ -1229,7 +1647,7 @@ pub mod tests {
         assert_eq!(app.modal_stack.len(), 1);
         app.modal_stack.clear();
 
-        app.handle_connection_request(ConnectionRequest::Usb {
+        app.handle_connection_command(ConnectionCommand::Usb {
             vendor_id: 0x1234,
             product_id: 0x5678,
             serial: None,
@@ -1239,7 +1657,7 @@ pub mod tests {
         assert_eq!(app.modal_stack.len(), 1);
         app.modal_stack.clear();
 
-        app.handle_connection_request(ConnectionRequest::Network {
+        app.handle_connection_command(ConnectionCommand::Network {
             address: "http://127.0.0.1:9000/api".into(),
             kind: NetworkDeviceKind::DetectiveX,
             use_gps: true,
@@ -1249,8 +1667,8 @@ pub mod tests {
             "http://127.0.0.1:9000/api"
         );
 
-        app.handle_connection_request(ConnectionRequest::MockGps);
-        app.handle_connection_request(ConnectionRequest::DisconnectGps);
+        app.handle_connection_command(ConnectionCommand::MockGps);
+        app.handle_connection_command(ConnectionCommand::DisconnectGps);
 
         app.shutdown();
         assert!(app.closing);

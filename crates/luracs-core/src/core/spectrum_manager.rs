@@ -213,7 +213,7 @@ impl SpectrumManager {
     /// Ingest an incoming application event or command.
     pub fn handle_event(&mut self, event: &AppEvent, load_calibration: bool) {
         match event {
-            AppEvent::Run(RunManagerEvent::CreateDeviceSpectrum {
+            AppEvent::Run(RunManagerEvent::DeviceSpectrumRequested {
                 device_name,
                 channels,
                 connection,
@@ -224,7 +224,7 @@ impl SpectrumManager {
                     tracing::warn!(device = %device_name, "create_spectrum failed: {e}");
                 }
             }
-            AppEvent::Run(RunManagerEvent::RemoveDeviceSpectrum { name }) => {
+            AppEvent::Run(RunManagerEvent::DeviceSpectrumRemovalRequested { name }) => {
                 self.remove_spectrum(name);
             }
             AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
@@ -234,70 +234,79 @@ impl SpectrumManager {
                     tracing::warn!(device = %name, "set_foreground_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::CreateSpectrum {
+            _ => {}
+        }
+    }
+
+    pub fn handle_command(&mut self, cmd: &AppCommand, load_calibration: bool) {
+        match cmd {
+            AppCommand::CreateSpectrum {
                 name,
                 channels,
                 connection,
-                load_calibration,
-            }) => {
-                if let Err(e) =
-                    self.create_spectrum(name, *channels, connection.as_deref(), *load_calibration)
-                {
+                load_calibration: cmd_load_cal,
+            } => {
+                if let Err(e) = self.create_spectrum(
+                    name,
+                    *channels,
+                    connection.as_deref(),
+                    *cmd_load_cal && load_calibration,
+                ) {
                     tracing::warn!(spectrum = %name, "create_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::RemoveSpectrum { name }) => {
+            AppCommand::RemoveSpectrum { name } => {
                 self.remove_spectrum(name);
             }
-            AppEvent::Command(AppCommand::UpdateForeground { name, package }) => {
+            AppCommand::UpdateForeground { name, package } => {
                 if let Err(e) =
                     self.set_foreground_spectrum(name, ForegroundInput::Wrapped(package.clone()))
                 {
                     tracing::warn!(spectrum = %name, "set_foreground_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::CalibrateSpectrum { name, coefficients }) => {
+            AppCommand::CalibrateSpectrum { name, coefficients } => {
                 if let Err(e) = self.calibrate_spectrum(name, coefficients.clone()) {
                     tracing::warn!(spectrum = %name, "calibrate_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::ImportSpectrumBundle(bundle)) => {
+            AppCommand::ImportSpectrumBundle(bundle) => {
                 if let Err(e) =
                     self.import_spectrum(bundle.as_ref().clone(), ImportOptions::default())
                 {
                     tracing::warn!("import_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::LoadLibrarySpectrum { bundle, options }) => {
+            AppCommand::LoadLibrarySpectrum { bundle, options } => {
                 if let Err(e) = self.import_spectrum(bundle.as_ref().clone(), *options) {
                     tracing::warn!("import_spectrum failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::SetSpectrumVisibility { name, visible }) => {
+            AppCommand::SetSpectrumVisibility { name, visible } => {
                 if let Err(e) = self.update_visibility(name, *visible) {
                     tracing::warn!(spectrum = %name, "update_visibility failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::SetSpectrumColor { name, role, color }) => {
+            AppCommand::SetSpectrumColor { name, role, color } => {
                 if let Err(e) = self.set_color(name, role, *color) {
                     tracing::warn!(spectrum = %name, "set_color failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::ClearSpectrumBackground { name }) => {
+            AppCommand::ClearSpectrumBackground { name } => {
                 if let Err(e) = self.clear_background(name) {
                     tracing::warn!(spectrum = %name, "clear_background failed: {e}");
                 }
             }
-            AppEvent::Command(AppCommand::TrackSelectedNuclide { id, show, color }) => {
+            AppCommand::TrackSelectedNuclide { id, show, color } => {
                 self.nuclide_library
                     .track_selected_nuclide(*id, *show, *color);
             }
-            AppEvent::Command(AppCommand::CreateDeconvolvedSpectrum {
+            AppCommand::CreateDeconvolvedSpectrum {
                 name,
                 channels,
                 x_axis,
                 data,
-            }) => match self.create_spectrum(name, *channels, None, false) {
+            } => match self.create_spectrum(name, *channels, None, false) {
                 Ok(_) => {
                     if let Some(spec) = self.spectrum_registry.get_mut(name) {
                         spec.x_axis = x_axis.clone();
@@ -767,18 +776,18 @@ mod tests {
         mgr.import_spectrum_as_background("spec2", bundle).unwrap();
         mgr.remove_instrument_from_spectra("DetX");
 
-        // Handle AppEvents
-        mgr.handle_event(
-            &AppEvent::Command(AppCommand::RemoveSpectrum {
+        // Handle AppCommands and AppEvents
+        mgr.handle_command(
+            &AppCommand::RemoveSpectrum {
                 name: "spec2".into(),
-            }),
+            },
             false,
         );
         assert!(mgr.get_spectrum("spec2").is_none());
 
         // Exercise Run events, ImportSpectrumBundle, set_spectrum, clear_background, and error paths
         mgr.handle_event(
-            &AppEvent::Run(RunManagerEvent::CreateDeviceSpectrum {
+            &AppEvent::Run(RunManagerEvent::DeviceSpectrumRequested {
                 device_name: "dev1".into(),
                 channels: 10,
                 connection: "dev1".into(),
@@ -797,7 +806,7 @@ mod tests {
         mgr.set_spectrum("imported", Spectrum::new(4, "imported"))
             .unwrap();
         mgr.handle_event(
-            &AppEvent::Run(RunManagerEvent::RemoveDeviceSpectrum {
+            &AppEvent::Run(RunManagerEvent::DeviceSpectrumRemovalRequested {
                 name: "dev1".into(),
             }),
             false,
@@ -838,27 +847,27 @@ mod tests {
         assert!(mgr.set_spectrum_instrument("nope", u_missing).is_err());
 
         // AppCommand::CreateSpectrum, UpdateForeground, CalibrateSpectrum + import with None fg & tabbed
-        mgr.handle_event(
-            &AppEvent::Command(AppCommand::CreateSpectrum {
+        mgr.handle_command(
+            &AppCommand::CreateSpectrum {
                 name: "cmd_s".into(),
                 channels: 10,
                 connection: None,
                 load_calibration: false,
-            }),
+            },
             false,
         );
-        mgr.handle_event(
-            &AppEvent::Command(AppCommand::UpdateForeground {
+        mgr.handle_command(
+            &AppCommand::UpdateForeground {
                 name: "cmd_s".into(),
                 package: wrapped,
-            }),
+            },
             false,
         );
-        mgr.handle_event(
-            &AppEvent::Command(AppCommand::CalibrateSpectrum {
+        mgr.handle_command(
+            &AppCommand::CalibrateSpectrum {
                 name: "cmd_s".into(),
                 coefficients: vec![2.0, 0.0],
-            }),
+            },
             false,
         );
         let empty_bundle = SpectrumImportBundle {
@@ -887,8 +896,8 @@ mod tests {
         )
         .unwrap();
         let converted = SpectrumImportBundle::from(parser.into_data());
-        mgr.handle_event(
-            &AppEvent::Command(AppCommand::ImportSpectrumBundle(Box::new(converted))),
+        mgr.handle_command(
+            &AppCommand::ImportSpectrumBundle(Box::new(converted)),
             false,
         );
 

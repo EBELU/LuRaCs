@@ -1,13 +1,16 @@
-//! Unified GUI-to-App event queue, separate from core `AppEvent`.
+//! Unified GUI-to-App outbox, separate from core [`luracs_core::AppEvent`]
+//! and [`luracs_core::AppCommand`].
 //!
-//! Widgets push [`GuiEvent`]s into their own [`GuiEventQueue`] during `render()`,
-//! and `LuRaCsApp` drains and dispatches them once per frame in
-//! `handle_gui_events`.
+//! Widgets only read manager/app state (`&...`) and push [`GuiEvent`]s into
+//! their [`GuiEventQueue`] during `render()`; `LuRaCsApp` drains and dispatches
+//! them once per frame in `handle_gui_events`.
 
 use crate::gui::{
-    ConnectionRequest, DataLibraryTab, SettingsSideEffects, SpectrogramScreenEvent,
+    ConfirmAction, ConnectionCommand, DataLibraryTab, MenuBarCommand, SettingsSideEffects,
+    SpectrogramCommand,
 };
 
+/// UI-layer requests and notifications emitted by widgets to `LuRaCsApp`.
 #[derive(Debug)]
 pub enum GuiEvent {
     OpenImportDialog,
@@ -15,8 +18,10 @@ pub enum GuiEvent {
     OpenUsbConnect,
     SwitchToSpectrumTab,
     SelectSpectrogram(String),
-    Spectrogram(SpectrogramScreenEvent),
-    Connection(ConnectionRequest),
+    Spectrogram(SpectrogramCommand),
+    Connection(ConnectionCommand),
+    Menu(MenuBarCommand),
+    Confirm(ConfirmAction),
     SettingsApplied(SettingsSideEffects),
     AutoSetIsotopicEmissions,
     Command(luracs_core::AppCommand),

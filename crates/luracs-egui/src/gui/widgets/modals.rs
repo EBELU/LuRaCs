@@ -36,8 +36,6 @@
 use eframe::egui;
 use eframe::egui::ViewportId;
 
-use crate::app::LuRaCsApp;
-
 // ===========================================================================
 // Modal
 // ===========================================================================
@@ -110,17 +108,18 @@ impl InfoModal {
 // Confirm actions
 // ===========================================================================
 
+#[derive(Debug)]
 pub enum ConfirmAction {
-    /// `RunManager::reset_all_spectra`.
+    /// `AppCommand::ResetAllSpectra`.
     ResetAllSpectra,
-    /// `RunManager::remove_all_devices`.
+    /// `AppCommand::RemoveAllDevices`.
     DisconnectAll,
-    /// Enter Si-mode. Dispatched via `App::set_si_mode(true)`.
+    /// `AppCommand::ClearAllRois`.
+    ClearAllRois,
+    /// Enter Si-mode. Dispatched via `LuRaCsApp::set_si_mode(true)`.
     EnterSiMode,
-    /// Exit Si-mode. Dispatched via `App::set_si_mode(false)`.
+    /// Exit Si-mode. Dispatched via `LuRaCsApp::set_si_mode(false)`.
     ExitSiMode,
-    /// Escape hatch for ad-hoc actions.
-    Custom(Box<dyn FnOnce(&mut LuRaCsApp)>),
     /// The user clicked Cancel in the settings dialog with pending
     /// unapplied changes and confirmed the discard prompt.
     DiscardSettingsChanges,
@@ -204,62 +203,12 @@ fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
     }
 }
 
-fn dispatch_action(app: &mut LuRaCsApp, action: ConfirmAction) {
-    match action {
-        ConfirmAction::ResetAllSpectra => {
-            app.dispatcher.send(luracs_core::AppCommand::ResetAllSpectra);
-        }
-        ConfirmAction::DisconnectAll => {
-            app.dispatcher.send(luracs_core::AppCommand::RemoveAllDevices);
-        }
-        // Route through `set_si_mode` so the top-tab switch happens too.
-        ConfirmAction::EnterSiMode => app.set_si_mode(true),
-        ConfirmAction::ExitSiMode => app.set_si_mode(false),
-        ConfirmAction::Custom(f) => f(app),
-        ConfirmAction::DiscardSettingsChanges => {
-            app.settings_dialog.open = false;
-        }
-        ConfirmAction::MapOnlineSource {
-            url,
-            is_vector,
-            ctx,
-        } => {
-            app.map_screen.set_online_source(&url, is_vector, &ctx);
-        }
-        ConfirmAction::MeasureChangeDetector(new_det) => {
-            app.measure_screen.reset_all_measurements();
-            app.measure_screen.set_detector(new_det);
-        }
-        ConfirmAction::MeasureStartWithoutTimeLimit => {
-            app.measure_screen.start_measuring();
-        }
-        ConfirmAction::MeasureClear => {
-            app.measure_screen.clear_active_measurement();
-        }
-    }
-}
-
 // ===========================================================================
 // Per-viewport rendering
 // ===========================================================================
 
-/// Whether there are any modals currently queued targeting `viewport`.
-#[allow(dead_code)]
-pub fn has_modal_for(app: &LuRaCsApp, viewport: ViewportId) -> bool {
-    has_modal_in_stack(&app.modal_stack, viewport)
-}
-
 pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
     stack.iter().any(|m| m.target == viewport)
-}
-
-/// Render any modals targeted at `viewport`. Call this at the end of the
-/// `ui` closure for each window/viewport. Only the topmost modal for this
-/// viewport is shown; the rest wait in the stack.
-pub fn render_modals_for(ui: &egui::Ui, app: &mut LuRaCsApp, viewport: ViewportId) {
-    if let Some(action) = render_modals_in_stack(ui, &mut app.modal_stack, viewport) {
-        dispatch_action(app, action);
-    }
 }
 
 pub fn render_modals_in_stack(
