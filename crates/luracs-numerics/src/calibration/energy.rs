@@ -18,7 +18,7 @@ use nalgebra::{DMatrix, DVector};
 use ndarray::Array1;
 use thiserror::Error;
 
-use crate::utils::numerics::{interp, is_monotonic_increasing, polyval};
+use crate::helpers::{interp, is_monotonic_increasing, polyval};
 
 // ---------------------------------------------------------------------------
 // Errors

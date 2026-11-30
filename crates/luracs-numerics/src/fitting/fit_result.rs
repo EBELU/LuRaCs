@@ -1,5 +1,45 @@
+use std::str::FromStr;
+
 use ndarray::Array1;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FitType {
+    None,
+    Gaussian,
+}
+
+impl FromStr for FitType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Gaussian" => Ok(Self::Gaussian),
+            _ => Err(format!("unknown FitType: {s}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BkgType {
+    None,
+    Linear,
+    Quadratic,
+}
+
+impl FromStr for BkgType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Linear" => Ok(Self::Linear),
+            "Quadratic" => Ok(Self::Quadratic),
+            _ => Err(format!("unknown BkgType: {s}")),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fit {

@@ -12,7 +12,7 @@ use nalgebra::DMatrix;
 use ndarray::ArrayView1;
 use thiserror::Error;
 
-pub use crate::utils::numerics::helpers::median;
+pub use crate::helpers::median;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SavgolError {

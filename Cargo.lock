@@ -20,6 +20,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "luracs-clients",
+ "luracs-numerics",
  "mendeleev",
  "nalgebra 0.35.0",
  "ndarray 0.17.2",
@@ -3392,6 +3393,23 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "luracs-numerics"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "nalgebra 0.35.0",
+ "ndarray 0.17.2",
+ "physure",
+ "rayon",
+ "rsplot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

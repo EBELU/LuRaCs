@@ -8,13 +8,12 @@ use ndarray::{Array1, ArrayView1};
 use rsplot::{DEFAULT_DELTACHI, leastsq};
 use thiserror::Error;
 
+use super::fit_result::{BkgType, Fit, FitType};
 use super::gaussian::{multi_gaussian, multi_gaussian_jacobian};
 use super::optimizer::pseudo_inverse;
 use super::polyfit::{PolyfitError, polyfit_weighted};
 use super::weights::poisson_weights;
-use crate::containers::Fit;
-use crate::containers::{BkgType, FitType};
-use crate::utils::numerics::{polyval, searchsorted_left};
+use crate::helpers::{polyval, searchsorted_left};
 
 // ---------------------------------------------------------------------------
 // Errors
