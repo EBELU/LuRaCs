@@ -4,7 +4,7 @@
 
 pub mod script_engine;
 
-pub use script_engine::{CompletionSnapshot, ScriptEngine, ScriptOutput};
+pub use script_engine::{CompletionSnapshot, ScriptContext, ScriptEngine, ScriptOutput};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +36,7 @@ impl HeadlessUi {
         ack_tx: Option<std::sync::mpsc::Sender<()>>,
     ) -> Self {
         Self {
-            engine: ScriptEngine::new(),
+            engine: ScriptEngine::headless(),
             stdin_rx,
             ack_tx,
             pending_commands: Vec::new(),

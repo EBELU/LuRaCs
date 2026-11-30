@@ -15,6 +15,16 @@ use luracs_core::{AppCommand, AppCore, NewRoi};
 
 const MAX_EXEC_DEPTH: usize = 8;
 
+/// Execution environment for [`ScriptEngine`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScriptContext {
+    /// Interactive or scripted headless CLI (`luracs-headless`).
+    #[default]
+    Headless,
+    /// Embedded console tab inside the `egui` frontend (`luracs-egui`).
+    GuiConsole,
+}
+
 /// Result of evaluating one command line or script file.
 #[derive(Debug, Default)]
 pub struct ScriptOutput {
@@ -101,6 +111,25 @@ enum ConsoleCmd {
     Theme { name: String },
     /// Execute commands from a script file
     Exec { script_path: String },
+}
+
+impl ConsoleCmd {
+    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::Headless`].
+    const fn headless_only_reason(&self) -> Option<&'static str> {
+        let _ = self;
+        None
+    }
+
+    fn check_context(&self, ctx: ScriptContext) -> Result<(), String> {
+        if ctx == ScriptContext::GuiConsole
+            && let Some(reason) = self.headless_only_reason()
+        {
+            return Err(format!(
+                "Command is not available in the GUI console (headless only: {reason})."
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -265,13 +294,40 @@ impl CompletionSnapshot {
 }
 
 /// Typed CLI DSL and script-file evaluator for LuRaCs.
-#[derive(Debug, Default)]
-pub struct ScriptEngine;
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ScriptEngine {
+    context: ScriptContext,
+}
 
 impl ScriptEngine {
+    /// Create a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self::with_context(ScriptContext::Headless)
+    }
+
+    /// Create a [`ScriptEngine`] for headless CLI execution.
+    #[must_use]
+    pub const fn headless() -> Self {
+        Self::with_context(ScriptContext::Headless)
+    }
+
+    /// Create a [`ScriptEngine`] for the embedded GUI console tab.
+    #[must_use]
+    pub const fn gui_console() -> Self {
+        Self::with_context(ScriptContext::GuiConsole)
+    }
+
+    /// Create a [`ScriptEngine`] bound to a specific [`ScriptContext`].
+    #[must_use]
+    pub const fn with_context(context: ScriptContext) -> Self {
+        Self { context }
+    }
+
+    /// Return the [`ScriptContext`] this engine evaluates under.
+    #[must_use]
+    pub const fn context(&self) -> ScriptContext {
+        self.context
     }
 
     /// Evaluate a single input line against `&AppCore`.
@@ -388,6 +444,11 @@ impl ScriptEngine {
                 return out;
             }
         };
+
+        if let Err(msg) = cli.command.check_context(self.context) {
+            out.line(msg);
+            return out;
+        }
 
         match cli.command {
             ConsoleCmd::Clear => out.clear_requested = true,
@@ -890,5 +951,18 @@ mod tests {
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_script_context_constructors() {
+        let headless = ScriptEngine::headless();
+        assert_eq!(headless.context(), ScriptContext::Headless);
+
+        let gui = ScriptEngine::gui_console();
+        assert_eq!(gui.context(), ScriptContext::GuiConsole);
+
+        let cmd = ConsoleCmd::Start;
+        assert!(cmd.check_context(ScriptContext::Headless).is_ok());
+        assert!(cmd.check_context(ScriptContext::GuiConsole).is_ok());
     }
 }

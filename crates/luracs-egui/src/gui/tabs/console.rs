@@ -33,7 +33,7 @@ impl ConsoleTab {
             history_idx: 0,
             input: String::new(),
             output: vec!["LuRaCs Console — type 'help' for available commands.".to_string()],
-            engine: ScriptEngine::new(),
+            engine: ScriptEngine::gui_console(),
             gui_events: GuiEventQueue::new(),
         }
     }
