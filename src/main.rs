@@ -124,7 +124,7 @@ use std::time::Duration;
 use clap::Parser;
 
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
-use luracs_core::{FileIndexEvent, IndexKind, IoManager, NewRoi, RunManager, SpectrumManager};
+use luracs_core::{IoManager, NewRoi, RunManager, SpectrumManager};
 
 // ---------------------------------------------------------------------------
 // CLI
@@ -183,11 +183,7 @@ fn dispatch_cli_args(
     spectrum_manager: &mut SpectrumManager,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if cli.debug {
-        run_manager.add_device(
-            luracs_clients::DeviceAddress::Other("None".into()),
-            luracs_clients::DeviceKind::Mock,
-            luracs_clients::ConnectionType::Ble,
-        );
+        run_manager.add_mock_device();
         tracing::info!("--debug: mock device added");
     }
 
@@ -205,12 +201,7 @@ fn dispatch_cli_args(
 
     if let Some(ips) = &cli.network {
         for ip in ips {
-            let addr = luracs_clients::DeviceAddress::from_network_str(ip);
-            drop(run_manager.add_device(
-                addr,
-                luracs_clients::DeviceKind::DetectiveX,
-                luracs_clients::ConnectionType::Network,
-            ));
+            run_manager.add_network_detective_x(ip);
             tracing::info!(ip, "--network: added Detective-X device");
         }
     }
@@ -276,7 +267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // --- 5. Startup file discovery ---
     io_manager.file_index.run_index_all();
-    dispatch_file_index_events(&mut io_manager, &spectrum_manager);
+    io_manager.load_indexed_instruments();
 
     // --- 6. CLI argument dispatch (was Python's `parse_cli_args` after startup) ---
     dispatch_cli_args(
@@ -330,54 +321,10 @@ fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::E
     Ok(Arc::new(RwLock::new(settings)))
 }
 
-/// Forward indexer discoveries into the instrument libraries.
-///
-/// On startup, this loads every saved instrument so `run_manager` can find
-/// them when a device with a matching serial arrives.
-fn dispatch_file_index_events(io: &mut IoManager, _spectrum_manager: &SpectrumManager) {
-    for ev in io.file_index.drain_events() {
-        match ev {
-            FileIndexEvent::ItemAdded { which, path } => match which {
-                IndexKind::UniqueInstrument => {
-                    if let Some(p) = io
-                        .file_index
-                        .unique_instrument
-                        .get(&path)
-                        .and_then(|f| f.as_xml())
-                    {
-                        let key = path.to_string_lossy().into_owned();
-                        drop(
-                            io.unique_instrument_library
-                                .set_instrument_from_parser(&key, p),
-                        );
-                    }
-                }
-                IndexKind::GenericInstrument => {
-                    if let Some(p) = io
-                        .file_index
-                        .generic_instrument
-                        .get(&path)
-                        .and_then(|f| f.as_xml())
-                    {
-                        let key = path.to_string_lossy().into_owned();
-                        drop(
-                            io.generic_instrument_library
-                                .set_instrument_from_parser(&key, p),
-                        );
-                    }
-                }
-                IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
-            },
-            FileIndexEvent::IndexUpdated { .. } => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use luracs_core::settings::{PathOverrides, Paths};
-    use luracs_core::{SaveInput, library_save_fns};
 
     fn test_settings(tag: &str) -> (SharedSettings, PathBuf) {
         let dir = std::env::temp_dir().join(format!("luracs_test_main_{tag}"));
@@ -495,62 +442,10 @@ mod tests {
 
         // Startup discovery path with nothing indexed is a no-op
         io_manager.file_index.run_index_all();
-        dispatch_file_index_events(&mut io_manager, &spectrum_manager);
+        io_manager.load_indexed_instruments();
 
         luracs_core::shutdown_all(&mut run_manager, &shared);
         assert!(shared.read_settings().paths.settings_file.exists());
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn test_save_fns_and_file_index_dispatch_loads_instruments() {
-        let (shared, dir) = test_settings("save_fns");
-        let paths = shared.read_settings().paths.clone();
-        let (spectrum_save, roi_save, unique_save, generic_save) = library_save_fns(&paths);
-
-        let generic = luracs_domain::GenericInstrument::default();
-        let mut unique = luracs_domain::UniqueInstrument::from_template("MainDet", &generic);
-        unique.name = "MainDet".to_string();
-        let spectrum = luracs_domain::Spectrum::new(4, "MainSpec");
-
-        // Each callback rejects inputs meant for another library
-        let is_wrong_input =
-            |r: &Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
-        assert!(is_wrong_input(&spectrum_save(
-            SaveInput::GenericInstrument(&generic)
-        )));
-        assert!(is_wrong_input(&roi_save(SaveInput::Spectrum(&spectrum))));
-        assert!(is_wrong_input(&unique_save(SaveInput::Spectrum(&spectrum))));
-        assert!(is_wrong_input(&generic_save(SaveInput::UniqueInstrument(
-            &unique
-        ))));
-
-        // Matching inputs are routed to the save helpers
-        assert!(!is_wrong_input(&spectrum_save(SaveInput::Spectrum(
-            &spectrum
-        ))));
-        assert!(!is_wrong_input(&roi_save(SaveInput::Rois {
-            rois: &[],
-            name: "MainRois",
-        })));
-        assert!(unique_save(SaveInput::UniqueInstrument(&unique)).is_ok());
-        assert!(!is_wrong_input(&generic_save(
-            SaveInput::GenericInstrument(&generic)
-        )));
-
-        // The freshly-written unique instrument is picked up on startup discovery
-        let (spectrum_manager, mut io_manager) = {
-            let s = shared.read_settings();
-            (
-                SpectrumManager::from_settings(&s).unwrap(),
-                IoManager::from_settings(&s),
-            )
-        };
-        let before = io_manager.unique_instrument_library.len();
-        io_manager.file_index.run_index_all();
-        dispatch_file_index_events(&mut io_manager, &spectrum_manager);
-        assert!(io_manager.unique_instrument_library.len() > before);
 
         drop(std::fs::remove_dir_all(&dir));
     }

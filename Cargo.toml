@@ -17,9 +17,7 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-luracs-clients = { path = "crates/luracs-clients" }
 luracs-core = { path = "crates/luracs-core" }
-luracs-domain = { path = "crates/luracs-domain" }
 luracs-egui = { path = "crates/luracs-egui" }
 luracs-headless = { path = "crates/luracs-headless" }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

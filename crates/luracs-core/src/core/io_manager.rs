@@ -794,6 +794,45 @@ impl IoManager {
         }
     }
 
+    /// Drain startup file-index events and populate the instrument libraries.
+    pub fn load_indexed_instruments(&mut self) {
+        for ev in self.file_index.drain_events() {
+            if let FileIndexEvent::ItemAdded { which, path } = ev {
+                match which {
+                    IndexKind::UniqueInstrument => {
+                        if let Some(p) = self
+                            .file_index
+                            .unique_instrument
+                            .get(&path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                self.unique_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
+                        }
+                    }
+                    IndexKind::GenericInstrument => {
+                        if let Some(p) = self
+                            .file_index
+                            .generic_instrument
+                            .get(&path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                self.generic_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
+                        }
+                    }
+                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
+                }
+            }
+        }
+    }
+
     /// React to file-index and spectrum instrument events.
     pub fn handle_event(&mut self, event: &AppEvent) {
         match event {
@@ -1189,6 +1228,70 @@ mod tests {
             inst_outcomes.first(),
             Some(ImportOutcome::Instrument(_))
         ));
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_library_save_fns_and_load_indexed_instruments() {
+        use crate::settings::{PathOverrides, Paths, Settings};
+
+        let dir = std::env::temp_dir().join("luracs_test_io_save_fns");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(PathBuf::from(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../.."
+                )))
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Settings::builder()
+            .headless(true)
+            .paths(paths)
+            .build()
+            .unwrap();
+
+        let (spectrum_save, roi_save, unique_save, generic_save) =
+            library_save_fns(&settings.paths);
+
+        let generic = GenericInstrument::default();
+        let mut unique = UniqueInstrument::from_template("MainDet", &generic);
+        unique.name = "MainDet".to_string();
+        let spectrum = Spectrum::new(4, "MainSpec");
+
+        let is_wrong_input =
+            |r: &std::result::Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
+        assert!(is_wrong_input(&spectrum_save(
+            SaveInput::GenericInstrument(&generic)
+        )));
+        assert!(is_wrong_input(&roi_save(SaveInput::Spectrum(&spectrum))));
+        assert!(is_wrong_input(&unique_save(SaveInput::Spectrum(&spectrum))));
+        assert!(is_wrong_input(&generic_save(SaveInput::UniqueInstrument(
+            &unique
+        ))));
+
+        assert!(!is_wrong_input(&spectrum_save(SaveInput::Spectrum(
+            &spectrum
+        ))));
+        assert!(!is_wrong_input(&roi_save(SaveInput::Rois {
+            rois: &[],
+            name: "MainRois",
+        })));
+        assert!(unique_save(SaveInput::UniqueInstrument(&unique)).is_ok());
+        assert!(!is_wrong_input(&generic_save(
+            SaveInput::GenericInstrument(&generic)
+        )));
+
+        let mut io_manager = IoManager::from_settings(&settings);
+        let before = io_manager.unique_instrument_library.len();
+        io_manager.file_index.run_index_all();
+        io_manager.load_indexed_instruments();
+        assert!(io_manager.unique_instrument_library.len() > before);
 
         drop(std::fs::remove_dir_all(&dir));
     }

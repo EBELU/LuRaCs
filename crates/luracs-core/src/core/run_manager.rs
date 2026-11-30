@@ -282,6 +282,19 @@ impl RunManager {
     pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
         &self.shared.handle
     }
+    /// Add the built-in mock BLE device (used by `--debug`).
+    pub fn add_mock_device(&mut self) {
+        self.add_device(
+            DeviceAddress::Other("None".into()),
+            DeviceKind::Mock,
+            ConnectionType::Ble,
+        );
+    }
+    /// Add a networked Detective-X device by IP/URL (used by `--network`).
+    pub fn add_network_detective_x(&mut self, ip: &str) {
+        let addr = DeviceAddress::from_network_str(ip);
+        drop(self.add_device(addr, DeviceKind::DetectiveX, ConnectionType::Network));
+    }
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
         self.shared
             .devices
