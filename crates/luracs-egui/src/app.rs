@@ -1,65 +1,54 @@
-//! Top-level application: the "main window" from `luracs/application.py`.
+//! Top-level egui frontend (`EguiApp` + `Gui`).
 //!
-//! Owns:
-//! - all managers (settings, run, spectrum, io, theme, log buffer)
-//! - the top-area screen tab (Spectrum / Spectrogram / Map / Measure)
-//! - the bottom-area tab (8 info panels)
-//! - all floating windows (dialogs, gamma tools, libraries)
-//! - the modal stack
+//! [`EguiApp`] pairs [`AppCore`] with [`Gui`] and implements `eframe::App`.
+//! [`Gui`] owns only UI state:
+//! - the top-area screen tab (`Spectrum` / `Spectrogram` / `Map` / `Measure`)
+//! - the bottom-area tab (8 info/console/log panels)
+//! - floating windows (dialogs, gamma tools, libraries)
+//! - the modal stack and transient status toasts
 //!
-//! ## Rendering contract
+//! ## Frame contract (`EguiApp::render_ui`)
 //!
-//! `App::ui` is:
-//!
-//! 1. `dispatch_all_events` — drain every manager queue, forward to the
-//!    spectrum manager and to `self` (theme persistence, spectrum creation).
-//! 2. Menu bar (top panel).
-//! 3. `render_top_area` (top panel or full central panel in Si mode).
-//! 4. `render_bottom_area` (central panel, hidden in Si mode).
-//! 5. `render_windows` — every floating window with `open == true`.
-//! 6. `modals::render_modals_for(self, ViewportId::ROOT, ui)`.
-//!
-//! ## Deviations from Python
-//!
-//! - Script engine not ported; script engine wiring not present.
-//! - `build_application()` is split: `main.rs` builds the managers,
-//!   `EguiApp::new` wires the UI. This file only knows about UI.
-//! - Python's `aboutToQuit` shutdown sequence (with timeout futures) becomes
-//!   a synchronous `shutdown()` called from `on_exit`. Rust's `block_on`
-//!   blocks deterministically; no timeouts needed.
-//! - Every signal connection is replaced by a direct method call in
-//!   `dispatch_all_events` or a stub the widget raises when its button is
-//!   pressed. No Qt-style event bus.
+//! 1. `core.tick(&mut gui)` — step background managers and deliver `AppEvent`s
+//!    to `Gui::apply_core_events`.
+//! 2. `Gui::render` — re-theme on version bump, handle dropped files, draw menu
+//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiEvent`s,
+//!    render modals, and render toasts.
+//! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
+//!    executes them immediately.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::theme_egui::ThemeManagerExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-
-use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
-    ConfirmModal, ConnectionCommand, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
-    DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, InfoModal,
-    IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState, MenuFileDialog,
-    MenuFileResult, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
-    PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog,
-    SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab,
-    SpectrumScreen, SystemLogTab, UsbDeviceKind, UsbWindow, draw_menus, render_modals_in_stack,
-};
+use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectogram::WrappedSpectrogramData;
-use luracs_core::theme::ThemeManager;
+use luracs_core::theme::{ColorScheme, ThemeManager};
 use luracs_core::{
-    AppCommand, AppCore, AppEvent, Frontend, IoManager, IoManagerEvent, SpectrogramManager,
-    SpectrogramManagerEvent, SpectrumManager,
+    AppCommand, AppCore, AppEvent, Frontend, ImportFilter, IoManager, IoManagerEvent,
+    RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
+    SpectrumManager,
 };
-use luracs_core::{RunManager, RunManagerEvent};
+
+use crate::gui::{
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
+    ConfirmModal, ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow,
+    DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow,
+    GuiEvent, InfoModal, IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState,
+    MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkDeviceKind, NetworkWindow,
+    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
+    SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
+    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbDeviceKind, UsbWindow,
+    build_export_library_dialog, build_import_library_dialog, build_pick_files_dialog, draw_menus,
+    format_match_result, pick_file, render_modals_in_stack,
+};
+use crate::theme_egui::ThemeManagerExt;
 
 // ===========================================================================
-// Tab enums
+// UI Types & Tab Enums
 // ===========================================================================
 
 #[derive(Debug, Clone)]
@@ -89,65 +78,8 @@ pub enum BottomTab {
 }
 
 // ===========================================================================
-// Gui + EguiApp
+// EguiApp (eframe::App entry point)
 // ===========================================================================
-
-pub struct Gui {
-    pub render_state: Option<RenderState>,
-
-    // --- Modal stack (scoped per viewport; ROOT is the main window) ---
-    pub modal_stack: Vec<Modal>,
-    pub menu_file_dialog: MenuFileDialog,
-
-    // --- Layout state ---
-    pub top_tab: TopTab,
-    pub bottom_tab: BottomTab,
-    pub si_mode: bool,
-
-    /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
-    /// re-themed whenever `theme_manager.version()` changes.
-    pub last_theme_version: u64,
-
-    // --- Top-area screens ---
-    pub spectrum_screen: SpectrumScreen,
-    pub spectrogram_screen: SpectrogramScreen,
-    pub map_screen: MapScreen,
-    pub measure_screen: MeasureScreen,
-
-    // --- Bottom tabs ---
-    pub spectrum_info_tab: SpectrumInfoTab,
-    pub spectrum_roi_tab: SpectrumRoisTab,
-    pub spectrogram_roi_tab: SpectrogramRoisTab,
-    pub real_time_values_tab: RealTimeValuesTab,
-    pub devices_tab: DetectorsTab,
-    pub isotopics_tab: IsotopicsTab,
-    pub console_tab: ConsoleTab,
-    pub log_tab: SystemLogTab,
-
-    // --- Windows ---
-    pub data_library: DataLibraryWindow,
-    pub driver_dialog: DriverLibraryDialog,
-    pub settings_dialog: SettingsDialog,
-    pub bluetooth_window: BluetoothWindow,
-    pub usb_window: UsbWindow,
-    pub network_window: NetworkWindow,
-    pub serial_gps_window: SerialGpsWindow,
-    pub documentation_dialog: DocumentationWindow,
-    pub bibliography_dialog: BibliographyWindow,
-    pub efficiency_window: EfficiencyWindow,
-    pub calibration_window: CalibrationWindow,
-    pub resolution_window: ResolutionWindow,
-    pub deconvolution_window: DeconvolutionWindow,
-    pub peak_features_window: PeakFeaturesWindow,
-
-    pub view_realtime_avg_line: bool,
-    pub view_spectrogram_rois_compact: bool,
-    pub spectrogram_data: HashMap<String, std::sync::Arc<WrappedSpectrogramData>>,
-    pub toasts: Vec<ToastMessage>,
-
-    /// Commands queued during UI rendering/interaction for `AppCore`.
-    pub pending_commands: Vec<AppCommand>,
-}
 
 pub struct EguiApp {
     pub core: AppCore,
@@ -231,7 +163,6 @@ impl EguiApp {
             )
         };
 
-
         let mut theme_manager =
             ThemeManager::new(builtin_theme_dir, user_theme_dir, Some(&preferred_theme));
 
@@ -277,17 +208,17 @@ impl EguiApp {
         Self { core, gui }
     }
 
-    pub fn shutdown(&mut self) {
-        self.gui.on_shutdown();
-        self.core.shutdown();
-    }
-
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.core.tick(&mut self.gui);
         self.gui.render(ui, &self.core);
         if !self.gui.pending_commands.is_empty() {
             self.core.tick(&mut self.gui);
         }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.gui.on_shutdown();
+        self.core.shutdown();
     }
 }
 
@@ -301,6 +232,67 @@ impl eframe::App for EguiApp {
     }
 }
 
+// ===========================================================================
+// Gui State & Frontend Implementation
+// ===========================================================================
+
+pub struct Gui {
+    pub render_state: Option<RenderState>,
+
+    // --- Modal stack (scoped per viewport; ROOT is the main window) ---
+    pub modal_stack: Vec<Modal>,
+    pub menu_file_dialog: MenuFileDialog,
+
+    // --- Layout state ---
+    pub top_tab: TopTab,
+    pub bottom_tab: BottomTab,
+    pub si_mode: bool,
+
+    /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
+    /// re-themed whenever `theme_manager.version()` changes.
+    pub last_theme_version: u64,
+
+    // --- Top-area screens ---
+    pub spectrum_screen: SpectrumScreen,
+    pub spectrogram_screen: SpectrogramScreen,
+    pub map_screen: MapScreen,
+    pub measure_screen: MeasureScreen,
+
+    // --- Bottom tabs ---
+    pub spectrum_info_tab: SpectrumInfoTab,
+    pub spectrum_roi_tab: SpectrumRoisTab,
+    pub spectrogram_roi_tab: SpectrogramRoisTab,
+    pub real_time_values_tab: RealTimeValuesTab,
+    pub devices_tab: DetectorsTab,
+    pub isotopics_tab: IsotopicsTab,
+    pub console_tab: ConsoleTab,
+    pub log_tab: SystemLogTab,
+
+    // --- Windows ---
+    pub data_library: DataLibraryWindow,
+    pub driver_dialog: DriverLibraryDialog,
+    pub settings_dialog: SettingsDialog,
+    pub bluetooth_window: BluetoothWindow,
+    pub usb_window: UsbWindow,
+    pub network_window: NetworkWindow,
+    pub serial_gps_window: SerialGpsWindow,
+    pub documentation_dialog: DocumentationWindow,
+    pub bibliography_dialog: BibliographyWindow,
+    pub efficiency_window: EfficiencyWindow,
+    pub calibration_window: CalibrationWindow,
+    pub resolution_window: ResolutionWindow,
+    pub deconvolution_window: DeconvolutionWindow,
+    pub peak_features_window: PeakFeaturesWindow,
+
+    pub view_realtime_avg_line: bool,
+    pub view_spectrogram_rois_compact: bool,
+    pub spectrogram_data: HashMap<String, Arc<WrappedSpectrogramData>>,
+    pub toasts: Vec<ToastMessage>,
+
+    /// Commands queued during UI rendering/interaction for `AppCore`.
+    pub pending_commands: Vec<AppCommand>,
+}
+
 impl Frontend for Gui {
     fn handle_events(&mut self, core: &AppCore, events: &[AppEvent]) {
         self.apply_core_events(core, events);
@@ -312,18 +304,22 @@ impl Frontend for Gui {
 }
 
 impl Gui {
+    // -----------------------------------------------------------------------
+    // Construction & Mode
+    // -----------------------------------------------------------------------
+
     fn build(
         render_state: Option<RenderState>,
         theme_manager: &ThemeManager,
         initial_theme_version: u64,
-        real_time_scheme: luracs_core::theme::ColorScheme,
+        real_time_scheme: ColorScheme,
         tabbed: bool,
     ) -> Self {
         let settings_dialog = SettingsDialog::new();
         let rs = render_state.as_ref();
         let mut spectrum_screen = SpectrumScreen::new(rs);
         if tabbed {
-            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed);
+            spectrum_screen.set_mode(PlotMode::Tabbed);
         }
         let mut spectrogram_screen = SpectrogramScreen::new(rs);
         let mut real_time_values_tab = RealTimeValuesTab::new(rs, real_time_scheme);
@@ -402,87 +398,344 @@ impl Gui {
     }
 
     // -----------------------------------------------------------------------
-    // Event dispatch
+    // Frame Rendering
     // -----------------------------------------------------------------------
 
-    fn collect_gui_events(&mut self) -> Vec<crate::gui::GuiEvent> {
-        let mut out = self.spectrum_screen.gui_events.drain();
-        out.extend(self.spectrogram_screen.gui_events.drain());
-        out.extend(self.isotopics_tab.gui_events.drain());
-        out.extend(self.spectrum_info_tab.gui_events.drain());
-        out.extend(self.spectrum_roi_tab.gui_events.drain());
-        out.extend(self.calibration_window.gui_events.drain());
-        out.extend(self.resolution_window.gui_events.drain());
-        out.extend(self.efficiency_window.gui_events.drain());
-        out.extend(self.deconvolution_window.gui_events.drain());
-        out.extend(self.data_library.gui_events.drain());
-        out.extend(self.settings_dialog.gui_events.drain());
-        out.extend(self.bluetooth_window.gui_events.drain());
-        out.extend(self.usb_window.gui_events.drain());
-        out.extend(self.network_window.gui_events.drain());
-        out.extend(self.serial_gps_window.gui_events.drain());
-        out
+    pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        // --- Theme version bump → retained widgets need re-theming ---
+        if let Some(tm) = core.theme_manager.as_ref()
+            && self.last_theme_version != tm.version()
+        {
+            tm.apply_visuals(ui.ctx());
+            self.last_theme_version = tm.version();
+            let colors = tm.current().resolved_plot();
+            self.spectrum_screen.retheme(&colors);
+            self.spectrogram_screen.retheme(&colors);
+            self.real_time_values_tab.retheme(&colors);
+            self.measure_screen.retheme(&colors);
+            self.isotopics_tab.retheme(&colors);
+            self.spectrogram_roi_tab.retheme(&colors);
+            self.efficiency_window.retheme(&colors);
+            self.calibration_window.retheme(&colors);
+            self.resolution_window.retheme(&colors);
+            tracing::debug!(version = self.last_theme_version, "theme version bumped");
+        }
+
+        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.pending_commands
+                .push(AppCommand::ImportPaths { paths: dropped });
+        }
+
+        // --- Menu bar ---
+        egui::Panel::top("menu_bar").show(ui, |ui| {
+            self.render_menu_bar(ui, core);
+        });
+
+        // --- Top / bottom areas ---
+        if self.si_mode {
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.render_top_area(ui, core);
+            });
+        } else {
+            egui::Panel::top("top_area")
+                .resizable(true)
+                .default_size(ui.available_height() * 0.6)
+                .min_size(300.0)
+                .show(ui, |ui| {
+                    self.render_top_area(ui, core);
+                });
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.render_bottom_area(ui, core);
+            });
+        }
+
+        // --- Floating windows ---
+        self.render_windows(ui, core);
+
+        // --- Unified GUI event dispatch ---
+        let gui_events = self.collect_gui_events();
+        self.handle_gui_events(ui.ctx(), core, gui_events);
+
+        // --- Modals for the main viewport ---
+        if let Some(action) =
+            render_modals_in_stack(ui, &mut self.modal_stack, egui::ViewportId::ROOT)
+        {
+            self.handle_confirm_action(action);
+        }
+
+        // --- Transient status toasts ---
+        self.render_toasts(ui);
+
+        // Periodic redraw for live plots and device status.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
-    fn handle_gui_events(&mut self, ctx: &egui::Context, core: &AppCore, events: Vec<crate::gui::GuiEvent>) {
-        use crate::gui::GuiEvent;
+    fn render_menu_bar(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        self.poll_menu_file_dialog();
+        let mut state = {
+            let s = core.settings.read_settings();
+            MenuBarViewState {
+                track_current_location: self.map_screen.track_current_location,
+                view_realtime_avg_line: self.view_realtime_avg_line,
+                view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
+                show_cursor_emissions: s.temp.spectrum_view_emission_lines_to_cursor,
+                show_roi_labels: s.temp.spectrum_view_show_roi_labels,
+                recent_connections: s.connections.recent.iter().cloned().collect(),
+                si_mode: self.si_mode,
+                tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
+                recent_files: s.session.recent_files.clone(),
+            }
+        };
 
-        let mut app_commands: Vec<luracs_core::AppCommand> = Vec::new();
-        for ev in events {
-            match ev {
-                GuiEvent::OpenImportDialog => self.open_import_dialog(ctx, core),
-                GuiEvent::OpenDataLibrary(None) => self.data_library.open(),
-                GuiEvent::OpenDataLibrary(Some(tab)) => {
-                    let idx = match tab {
-                        crate::gui::DataLibraryTab::Spectrum => 0,
-                        crate::gui::DataLibraryTab::Spectrogram => 1,
-                        crate::gui::DataLibraryTab::Roi => 2,
-                        crate::gui::DataLibraryTab::UniqueInstruments => 3,
-                        crate::gui::DataLibraryTab::GenericInstruments => 4,
-                    };
-                    self.data_library.open_tab(idx);
-                }
-                GuiEvent::OpenUsbConnect => self.usb_window.open = true,
-                GuiEvent::SwitchToSpectrumTab => self.top_tab = TopTab::Spectrum,
-                GuiEvent::SelectSpectrogram(name) => {
-                    self.spectrogram_screen.selected_spectrogram = Some(name);
-                    self.top_tab = TopTab::Spectrogram;
-                }
-                GuiEvent::Spectrogram(s_cmd) => self.handle_spectrogram_commands(core, vec![s_cmd]),
-                GuiEvent::Connection(req) => self.handle_connection_command(core, req),
-                GuiEvent::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
-                GuiEvent::Confirm(action) => self.handle_confirm_action(action),
-                GuiEvent::SettingsApplied(effects) => {
-                    if let Some(scheme) = effects.color_scheme {
-                        self.real_time_values_tab.set_color_scheme(scheme);
-                        self.spectrogram_roi_tab.set_color_scheme(scheme);
-                    }
-                    if let Some(len) = effects.spectrogram_history_len {
-                        app_commands.push(luracs_core::AppCommand::ResizeSpectrogramDeque(len));
-                    }
-                }
-                GuiEvent::AutoSetIsotopicEmissions => {
-                    let matches = self
-                        .spectrum_screen
-                        .match_nuclide_to_rois(&core.spectrum_manager, 75.0);
-                    let message = crate::gui::format_match_result(&matches);
-                    self.modal_stack
-                        .push(crate::gui::Modal::root(crate::gui::ModalKind::Info(
-                            crate::gui::InfoModal::new("Nuclide match", message),
-                        )));
-                }
-                GuiEvent::Command(cmd) => {
-                    app_commands.push(cmd);
-                }
+        let cmds = draw_menus(ui, &mut state);
+
+        self.map_screen.track_current_location = state.track_current_location;
+        self.view_realtime_avg_line = state.view_realtime_avg_line;
+        self.view_spectrogram_rois_compact = state.view_spectrogram_rois_compact;
+        {
+            let mut s = core.settings.write_settings();
+            s.temp.spectrum_view_emission_lines_to_cursor = state.show_cursor_emissions;
+            s.temp.spectrum_view_show_roi_labels = state.show_roi_labels;
+        }
+
+        for cmd in cmds {
+            self.handle_menu_command(ui.ctx(), core, cmd);
+        }
+    }
+
+    fn render_top_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        if !self.si_mode {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.top_tab, TopTab::Spectrum, "Spectrum");
+                ui.selectable_value(&mut self.top_tab, TopTab::Spectrogram, "Spectrogram");
+                ui.selectable_value(&mut self.top_tab, TopTab::Map, "Map");
+                ui.selectable_value(&mut self.top_tab, TopTab::Measure, "Measure");
+            });
+            ui.separator();
+        }
+
+        match self.top_tab {
+            TopTab::Spectrum => {
+                let theme_def = core
+                    .theme_manager
+                    .as_ref()
+                    .expect("GUI AppCore has theme_manager")
+                    .current();
+                let settings_guard = core.settings.read_settings();
+                self.spectrum_screen.render(
+                    ui,
+                    &core.spectrum_manager,
+                    &settings_guard,
+                    theme_def,
+                    self.render_state.as_ref(),
+                );
+            }
+            TopTab::Spectrogram => {
+                let devices = core.run_manager.list_devices();
+                let theme = core
+                    .theme_manager
+                    .as_ref()
+                    .expect("GUI AppCore has theme_manager")
+                    .current();
+                let settings_guard = core.settings.read_settings();
+                self.spectrogram_screen.render(
+                    ui,
+                    &core.spectrogram_manager,
+                    &self.spectrogram_data,
+                    &settings_guard,
+                    theme,
+                    &devices,
+                );
+            }
+            TopTab::Map => self
+                .map_screen
+                .render(ui, &core.settings, &mut self.modal_stack),
+            TopTab::Measure => {
+                self.measure_screen
+                    .render(ui, &core.settings, &mut self.modal_stack)
             }
         }
-        self.pending_commands.extend(app_commands);
     }
 
-    fn apply_core_events(&mut self, core: &AppCore, frame_events: &[AppEvent]) {
-        use luracs_core::RoiManagerEvent;
+    fn render_bottom_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut self.bottom_tab,
+                BottomTab::SpectrumInfo,
+                "Spectrum Info",
+            );
+            ui.selectable_value(
+                &mut self.bottom_tab,
+                BottomTab::SpectrumRois,
+                "Spectrum ROIs",
+            );
+            ui.selectable_value(
+                &mut self.bottom_tab,
+                BottomTab::SpectrogramRois,
+                "Spectrogram ROIs",
+            );
+            ui.selectable_value(
+                &mut self.bottom_tab,
+                BottomTab::RealTimeValues,
+                "Real Time Values",
+            );
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::Detectors, "Detectors");
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::Isotopics, "Isotopics");
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::Console, "Console");
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::SystemLog, "System Log");
+        });
+        ui.separator();
 
-        // React to events emitted during this frame to update UI views
+        match self.bottom_tab {
+            BottomTab::SpectrumInfo => {
+                self.spectrum_info_tab
+                    .render(ui, &core.spectrum_manager, &core.run_manager)
+            }
+            BottomTab::SpectrumRois => {
+                let use_chi2 = core.settings.read_settings().optimizer.use_chi2_weight;
+                self.spectrum_roi_tab.render(
+                    ui,
+                    &core.spectrum_manager,
+                    &mut self.modal_stack,
+                    use_chi2,
+                );
+            }
+            BottomTab::SpectrogramRois => {
+                let settings_guard = core.settings.read_settings();
+                let compact = self.view_spectrogram_rois_compact;
+                self.spectrogram_roi_tab.render_impl(
+                    ui,
+                    &core.spectrogram_manager,
+                    &settings_guard,
+                    self.render_state.as_ref(),
+                    compact,
+                );
+            }
+            BottomTab::RealTimeValues => {
+                let show_means = self.view_realtime_avg_line;
+                let settings_guard = core.settings.read_settings();
+                self.real_time_values_tab
+                    .render(ui, show_means, &settings_guard);
+            }
+            BottomTab::Detectors => self.devices_tab.render(ui, &core.run_manager),
+            BottomTab::Isotopics => {
+                let settings_guard = core.settings.read_settings();
+                self.isotopics_tab
+                    .render(ui, &core.spectrum_manager, &settings_guard)
+            }
+            BottomTab::Console => {
+                self.console_tab.render(ui, core);
+            }
+            BottomTab::SystemLog => self.log_tab.render(ui, &core.log_buffer),
+        }
+    }
+
+    fn render_windows(&mut self, ui: &egui::Ui, core: &AppCore) {
+        // Each window no-ops when `.open == false`.
+        self.data_library.render(
+            ui,
+            &core.io_manager,
+            &core.spectrum_manager,
+            &core.spectrogram_manager,
+            &core.settings,
+        );
+        let drivers_dir = core
+            .settings
+            .read_settings()
+            .paths
+            .third_party_drivers_library
+            .clone();
+        self.driver_dialog.render(ui, &drivers_dir);
+        if self.settings_dialog.open {
+            self.settings_dialog.render(
+                ui,
+                &core.settings,
+                core.theme_manager
+                    .as_ref()
+                    .expect("GUI AppCore has theme_manager"),
+                &mut self.modal_stack,
+            );
+            let tabbed = core.settings.read_settings().plotting.tabbed_spectrum_view;
+            if core.io_manager.importer.tabbed_spectrum_view != tabbed {
+                self.pending_commands
+                    .push(AppCommand::SetTabbedSpectrumView(tabbed));
+            }
+            let desired_mode = if tabbed {
+                PlotMode::Tabbed
+            } else {
+                PlotMode::Combined
+            };
+            self.spectrum_screen.set_mode(desired_mode);
+        }
+        let handle = core.run_manager.runtime_handle().clone();
+        self.bluetooth_window.render(ui, &handle);
+        self.usb_window.render(ui, &handle);
+        self.network_window.render(ui);
+        let gps_connected = core.run_manager.has_gps();
+        self.serial_gps_window.render(ui, gps_connected);
+        let (doc_dir, bib_path) = {
+            let s = core.settings.read_settings();
+            (
+                s.paths.documentation_dir.clone(),
+                s.paths.bibliography.clone(),
+            )
+        };
+        self.documentation_dialog.render(ui, &doc_dir);
+        self.bibliography_dialog.render(ui, &bib_path);
+        self.efficiency_window
+            .render(ui, &core.spectrum_manager, &core.io_manager);
+        self.calibration_window
+            .render(ui, &core.spectrum_manager, &core.io_manager);
+        self.resolution_window
+            .render(ui, &core.spectrum_manager, &core.io_manager);
+        self.deconvolution_window.render(
+            ui,
+            &core.spectrum_manager,
+            &core.io_manager,
+            &core.settings,
+        );
+        self.peak_features_window
+            .render(ui, &mut self.spectrum_screen);
+    }
+
+    fn render_toasts(&mut self, ui: &egui::Ui) {
+        let now = std::time::Instant::now();
+        self.toasts.retain(|t| t.expires_at > now);
+        if self.toasts.is_empty() {
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+
+        egui::Area::new(ui.make_persistent_id("status_toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                ui.vertical(|ui| {
+                    for toast in &self.toasts {
+                        egui::Frame::popup(ui.style())
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.label(&toast.text);
+                            });
+                    }
+                });
+            });
+    }
+
+    // -----------------------------------------------------------------------
+    // Core Event Handling (Frontend)
+    // -----------------------------------------------------------------------
+
+    fn apply_core_events(&mut self, core: &AppCore, frame_events: &[AppEvent]) {
         for ev in frame_events {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
@@ -559,7 +812,8 @@ impl Gui {
                     self.measure_screen.on_realtime_updated(name, data);
                 }
                 AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
-                    let delay = core.settings
+                    let delay = core
+                        .settings
                         .read_settings()
                         .scanning
                         .spectrum_update_delay_s;
@@ -580,505 +834,105 @@ impl Gui {
                 _ => {}
             }
         }
-
     }
 
     // -----------------------------------------------------------------------
-    // Panel rendering
+    // GUI Event & Command Dispatch
     // -----------------------------------------------------------------------
 
-    fn render_top_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        if !self.si_mode {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.top_tab, TopTab::Spectrum, "Spectrum");
-                ui.selectable_value(&mut self.top_tab, TopTab::Spectrogram, "Spectrogram");
-                ui.selectable_value(&mut self.top_tab, TopTab::Map, "Map");
-                ui.selectable_value(&mut self.top_tab, TopTab::Measure, "Measure");
-            });
-            ui.separator();
-        }
-
-        match self.top_tab {
-            TopTab::Spectrum => {
-                let theme_def = core.theme_manager.as_ref().expect("GUI AppCore has theme_manager").current();
-                let settings_guard = core.settings.read_settings();
-                self.spectrum_screen.render(
-                    ui,
-                    &core.spectrum_manager,
-                    &settings_guard,
-                    theme_def,
-                    self.render_state.as_ref(),
-                );
-            }
-            TopTab::Spectrogram => {
-                let devices = core.run_manager.list_devices();
-                let theme = core.theme_manager.as_ref().expect("GUI AppCore has theme_manager").current();
-                let settings_guard = core.settings.read_settings();
-                self.spectrogram_screen.render(
-                    ui,
-                    &core.spectrogram_manager,
-                    &self.spectrogram_data,
-                    &settings_guard,
-                    theme,
-                    &devices,
-                );
-            }
-            TopTab::Map => self
-                .map_screen
-                .render(ui, &core.settings, &mut self.modal_stack),
-            TopTab::Measure => {
-                self.measure_screen
-                    .render(ui, &core.settings, &mut self.modal_stack)
-            }
-        }
+    fn collect_gui_events(&mut self) -> Vec<GuiEvent> {
+        let mut out = self.spectrum_screen.gui_events.drain();
+        out.extend(self.spectrogram_screen.gui_events.drain());
+        out.extend(self.isotopics_tab.gui_events.drain());
+        out.extend(self.spectrum_info_tab.gui_events.drain());
+        out.extend(self.spectrum_roi_tab.gui_events.drain());
+        out.extend(self.calibration_window.gui_events.drain());
+        out.extend(self.resolution_window.gui_events.drain());
+        out.extend(self.efficiency_window.gui_events.drain());
+        out.extend(self.deconvolution_window.gui_events.drain());
+        out.extend(self.data_library.gui_events.drain());
+        out.extend(self.settings_dialog.gui_events.drain());
+        out.extend(self.bluetooth_window.gui_events.drain());
+        out.extend(self.usb_window.gui_events.drain());
+        out.extend(self.network_window.gui_events.drain());
+        out.extend(self.serial_gps_window.gui_events.drain());
+        out.extend(self.console_tab.gui_events.drain());
+        out
     }
 
-    fn handle_spectrogram_commands(&mut self, core: &AppCore, commands: Vec<SpectrogramCommand>) {
-        for cmd in commands {
-            match cmd {
-                SpectrogramCommand::Start {
-                    db_name,
-                    device,
-                    interval,
-                    channel_truncation,
-                } => {
-                    self.pending_commands.push(luracs_core::AppCommand::StartSpectrogram {
-                            db_name,
-                            device,
-                            interval,
-                            channel_truncation,
-                        });
+    fn handle_gui_events(&mut self, ctx: &egui::Context, core: &AppCore, events: Vec<GuiEvent>) {
+        let mut app_commands: Vec<AppCommand> = Vec::new();
+        for ev in events {
+            match ev {
+                GuiEvent::OpenImportDialog => self.open_import_dialog(ctx, core),
+                GuiEvent::OpenDataLibrary(None) => self.data_library.open(),
+                GuiEvent::OpenDataLibrary(Some(tab)) => {
+                    let idx = match tab {
+                        DataLibraryTab::Spectrum => 0,
+                        DataLibraryTab::Spectrogram => 1,
+                        DataLibraryTab::Roi => 2,
+                        DataLibraryTab::UniqueInstruments => 3,
+                        DataLibraryTab::GenericInstruments => 4,
+                    };
+                    self.data_library.open_tab(idx);
                 }
-                SpectrogramCommand::Pause { db_name } => {
-                    self.pending_commands.push(luracs_core::AppCommand::SetSpectrogramPaused {
-                            name: db_name,
-                            paused: true,
-                        });
+                GuiEvent::OpenUsbConnect => self.usb_window.open = true,
+                GuiEvent::SwitchToSpectrumTab => self.top_tab = TopTab::Spectrum,
+                GuiEvent::SelectSpectrogram(name) => {
+                    self.spectrogram_screen.selected_spectrogram = Some(name);
+                    self.top_tab = TopTab::Spectrogram;
                 }
-                SpectrogramCommand::Resume { db_name } => {
-                    self.pending_commands.push(luracs_core::AppCommand::SetSpectrogramPaused {
-                            name: db_name,
-                            paused: false,
-                        });
-                }
-                SpectrogramCommand::Close { db_name } => {
-                    self.spectrogram_data.remove(&db_name);
-                    self.pending_commands.push(luracs_core::AppCommand::CloseSpectrogram { name: db_name });
-                }
-                SpectrogramCommand::ExportAccumulated {
-                    db_name,
-                    spectrum_name,
-                    remark,
-                } => {
-                    // Route to IoManager::Exporter::export_spectrogram_to_spectrum
-                    tracing::info!(db_name, spectrum_name, remark, "export accumulated");
-                }
-                SpectrogramCommand::ExportSelection {
-                    db_name,
-                    spectrum_name,
-                    remark,
-                    row_range,
-                } => {
-                    tracing::info!(
-                        db_name,
-                        spectrum_name,
-                        remark,
-                        ?row_range,
-                        "export selection"
-                    );
-                }
-                SpectrogramCommand::ShowDataStore { tab } => {
-                    self.data_library.open_tab(tab);
-                }
-                SpectrogramCommand::AddRoi { e_region, alias } => {
-                    self.pending_commands.push(luracs_core::AppCommand::AddSpectrogramRoi {
-                            e_region,
-                            alias,
-                            emission: None,
-                        });
-                }
-                SpectrogramCommand::ClearRois => {
-                    self.pending_commands.push(luracs_core::AppCommand::ClearSpectrogramRois);
-                }
-                SpectrogramCommand::ImportRois => {
-                    if let Some((path, _)) = crate::gui::pick_file(
-                        &core.io_manager.importer,
-                        luracs_core::ImportFilter::Rois,
-                    ) && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
-                    {
-                        let rois: Vec<_> = parser.get_rois().to_vec();
-                        self.pending_commands.push(luracs_core::AppCommand::LoadRoisToSpectrogram(rois));
+                GuiEvent::Spectrogram(s_cmd) => self.handle_spectrogram_commands(core, vec![s_cmd]),
+                GuiEvent::Connection(req) => self.handle_connection_command(core, req),
+                GuiEvent::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
+                GuiEvent::Confirm(action) => self.handle_confirm_action(action),
+                GuiEvent::SettingsApplied(effects) => {
+                    if let Some(scheme) = effects.color_scheme {
+                        self.real_time_values_tab.set_color_scheme(scheme);
+                        self.spectrogram_roi_tab.set_color_scheme(scheme);
+                    }
+                    if let Some(len) = effects.spectrogram_history_len {
+                        app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
                     }
                 }
-            }
-        }
-    }
-
-    fn render_bottom_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.bottom_tab,
-                BottomTab::SpectrumInfo,
-                "Spectrum Info",
-            );
-            ui.selectable_value(
-                &mut self.bottom_tab,
-                BottomTab::SpectrumRois,
-                "Spectrum ROIs",
-            );
-            ui.selectable_value(
-                &mut self.bottom_tab,
-                BottomTab::SpectrogramRois,
-                "Spectrogram ROIs",
-            );
-            ui.selectable_value(
-                &mut self.bottom_tab,
-                BottomTab::RealTimeValues,
-                "Real Time Values",
-            );
-            ui.selectable_value(&mut self.bottom_tab, BottomTab::Detectors, "Detectors");
-            ui.selectable_value(&mut self.bottom_tab, BottomTab::Isotopics, "Isotopics");
-            ui.selectable_value(&mut self.bottom_tab, BottomTab::Console, "Console");
-            ui.selectable_value(&mut self.bottom_tab, BottomTab::SystemLog, "System Log");
-        });
-        ui.separator();
-
-        match self.bottom_tab {
-            BottomTab::SpectrumInfo => {
-                self.spectrum_info_tab
-                    .render(ui, &core.spectrum_manager, &core.run_manager)
-            }
-            BottomTab::SpectrumRois => {
-                let use_chi2 = core.settings.read_settings().optimizer.use_chi2_weight;
-                self.spectrum_roi_tab.render(
-                    ui,
-                    &core.spectrum_manager,
-                    &mut self.modal_stack,
-                    use_chi2,
-                );
-            }
-            BottomTab::SpectrogramRois => {
-                let settings_guard = core.settings.read_settings();
-                let compact = self.view_spectrogram_rois_compact;
-                self.spectrogram_roi_tab.render_impl(
-                    ui,
-                    &core.spectrogram_manager,
-                    &settings_guard,
-                    self.render_state.as_ref(),
-                    compact,
-                );
-            }
-            BottomTab::RealTimeValues => {
-                let show_means = self.view_realtime_avg_line;
-                let settings_guard = core.settings.read_settings();
-                self.real_time_values_tab
-                    .render(ui, show_means, &settings_guard);
-            }
-            BottomTab::Detectors => self.devices_tab.render(ui, &core.run_manager),
-            BottomTab::Isotopics => {
-                let settings_guard = core.settings.read_settings();
-                self.isotopics_tab
-                    .render(ui, &core.spectrum_manager, &settings_guard)
-            }
-            BottomTab::Console => {
-                self.console_tab
-                    .render(ui, &core.run_manager, &core.spectrum_manager);
-            }
-            BottomTab::SystemLog => self.log_tab.render(ui, &core.log_buffer),
-        }
-    }
-
-    fn render_windows(&mut self, ui: &egui::Ui, core: &AppCore) {
-        // Each StubWindow no-ops when `.open == false`. Real windows keep
-        // the same contract: `render` checks its own `open` flag.
-        self.data_library.render(
-            ui,
-            &core.io_manager,
-            &core.spectrum_manager,
-            &core.spectrogram_manager,
-            &core.settings,
-        );
-        let drivers_dir = core.settings
-            .read_settings()
-            .paths
-            .third_party_drivers_library
-            .clone();
-        self.driver_dialog.render(ui, &drivers_dir);
-        if self.settings_dialog.open {
-            self.settings_dialog.render(
-                ui,
-                &core.settings,
-                core.theme_manager.as_ref().expect("GUI AppCore has theme_manager"),
-                &mut self.modal_stack,
-            );
-            let tabbed = core.settings.read_settings().plotting.tabbed_spectrum_view;
-            if core.io_manager.importer.tabbed_spectrum_view != tabbed {
-                self.pending_commands.push(luracs_core::AppCommand::SetTabbedSpectrumView(tabbed));
-            }
-            let desired_mode = if tabbed {
-                PlotMode::Tabbed
-            } else {
-                PlotMode::Combined
-            };
-            self.spectrum_screen.set_mode(desired_mode);
-        }
-        let handle = core.run_manager.runtime_handle().clone();
-        self.bluetooth_window.render(ui, &handle);
-        self.usb_window.render(ui, &handle);
-        self.network_window.render(ui);
-        let gps_connected = core.run_manager.has_gps();
-        self.serial_gps_window.render(ui, gps_connected);
-        let (doc_dir, bib_path) = {
-            let s = core.settings.read_settings();
-            (
-                s.paths.documentation_dir.clone(),
-                s.paths.bibliography.clone(),
-            )
-        };
-        self.documentation_dialog.render(ui, &doc_dir);
-        self.bibliography_dialog.render(ui, &bib_path);
-        self.efficiency_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
-        self.calibration_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
-        self.resolution_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
-        self.deconvolution_window.render(
-            ui,
-            &core.spectrum_manager,
-            &core.io_manager,
-            &core.settings,
-        );
-        self.peak_features_window
-            .render(ui, &mut self.spectrum_screen);
-    }
-
-    fn handle_connection_command(&mut self, core: &AppCore, req: ConnectionCommand) {
-        use luracs_clients::{ConnectionType, DeviceAddress};
-
-        match req {
-            ConnectionCommand::Ble {
-                name,
-                address: _,
-                kind,
-            } => {
-                let Some(resolved) = kind.resolve(&name) else {
-                    self.modal_stack.push(Modal::root(crate::gui::ModalKind::Info(
-                        crate::gui::InfoModal {
-                            title: "Unknown Bluetooth Device".into(),
-                            message: format!(
-                                "Could not auto-detect driver for {name:?}. Please select a Device Type."
-                            ),
-                        },
-                    )));
-                    return;
-                };
-
-                let kind = match resolved {
-                    BleDeviceKind::Radiacode => luracs_clients::DeviceKind::Radiacode,
-                    BleDeviceKind::Raysid => luracs_clients::DeviceKind::Raysid,
-                    BleDeviceKind::Auto => return,
-                };
-
-                {
-                    let mut s = core.settings.write_settings();
-                    s.connections.push(name.clone());
+                GuiEvent::AutoSetIsotopicEmissions => {
+                    let matches = self
+                        .spectrum_screen
+                        .match_nuclide_to_rois(&core.spectrum_manager, 75.0);
+                    let message = format_match_result(&matches);
+                    self.modal_stack
+                        .push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "Nuclide match",
+                            message,
+                        ))));
                 }
-
-                self.pending_commands.push(luracs_core::AppCommand::ConnectDevice {
-                        address: DeviceAddress::Ble { name },
-                        kind,
-                        connection: ConnectionType::Ble,
-                    });
-            }
-            ConnectionCommand::Usb {
-                vendor_id,
-                product_id,
-                serial,
-                product,
-                kind,
-            } => {
-                let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
-                    self.modal_stack.push(Modal::root(crate::gui::ModalKind::Info(
-                        crate::gui::InfoModal {
-                            title: "Unknown USB Device".into(),
-                            message: format!(
-                                "Could not auto-detect driver for {product:?} ({vendor_id:04x}:{product_id:04x})."
-                            ),
-                        },
-                    )));
-                    return;
-                };
-
-                let kind = match resolved {
-                    UsbDeviceKind::Radiacode => luracs_clients::DeviceKind::Radiacode,
-                    UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => {
-                        luracs_clients::DeviceKind::DigiBase
-                    }
-                    UsbDeviceKind::DigiDart => luracs_clients::DeviceKind::DigiDart,
-                    UsbDeviceKind::Auto => return,
-                };
-
-                self.pending_commands.push(luracs_core::AppCommand::ConnectDevice {
-                        address: DeviceAddress::Usb {
-                            vendor_id,
-                            product_id,
-                            serial,
-                        },
-                        kind,
-                        connection: ConnectionType::Usb,
-                    });
-            }
-            ConnectionCommand::Network {
-                address,
-                kind,
-                use_gps,
-            } => {
-                {
-                    let mut s = core.settings.write_settings();
-                    s.session.last_network_ip = address.clone();
+                GuiEvent::Command(cmd) => {
+                    app_commands.push(cmd);
                 }
-
-                let kind = match kind {
-                    NetworkDeviceKind::DetectiveX => luracs_clients::DeviceKind::DetectiveX,
-                    NetworkDeviceKind::Identifinder400 => {
-                        luracs_clients::DeviceKind::Identifinder400
-                    }
-                };
-                if use_gps {
-                    tracing::info!(%address, "Network GPS requested for {kind}");
-                }
-
-                self.pending_commands.push(luracs_core::AppCommand::ConnectDevice {
-                        address: DeviceAddress::from_network_str(&address),
-                        kind,
-                        connection: ConnectionType::Network,
-                    });
-            }
-            ConnectionCommand::SerialGps { port, baud_rate } => {
-                self.pending_commands.push(luracs_core::AppCommand::ConnectSerialGps { port, baud_rate });
-            }
-            ConnectionCommand::MockGps => {
-                self.pending_commands.push(luracs_core::AppCommand::ConnectMockGps);
-            }
-            ConnectionCommand::DisconnectGps => {
-                self.pending_commands.push(luracs_core::AppCommand::DisconnectGps);
             }
         }
-    }
-
-    fn handle_confirm_action(&mut self, action: ConfirmAction) {
-        match action {
-            ConfirmAction::ResetAllSpectra => {
-                self.pending_commands.push(luracs_core::AppCommand::ResetAllSpectra);
-            }
-            ConfirmAction::DisconnectAll => {
-                self.pending_commands.push(luracs_core::AppCommand::RemoveAllDevices);
-            }
-            ConfirmAction::ClearAllRois => {
-                self.pending_commands.push(luracs_core::AppCommand::ClearAllRois);
-            }
-            ConfirmAction::EnterSiMode => self.set_si_mode(true),
-            ConfirmAction::ExitSiMode => self.set_si_mode(false),
-            ConfirmAction::DiscardSettingsChanges => {
-                self.settings_dialog.open = false;
-            }
-            ConfirmAction::MapOnlineSource {
-                url,
-                is_vector,
-                ctx,
-            } => {
-                self.map_screen.set_online_source(&url, is_vector, &ctx);
-            }
-            ConfirmAction::MeasureChangeDetector(new_det) => {
-                self.measure_screen.reset_all_measurements();
-                self.measure_screen.set_detector(new_det);
-            }
-            ConfirmAction::MeasureStartWithoutTimeLimit => {
-                self.measure_screen.start_measuring();
-            }
-            ConfirmAction::MeasureClear => {
-                self.measure_screen.clear_active_measurement();
-            }
-        }
-    }
-
-    fn poll_menu_file_dialog(&mut self) {
-        let Some(res) = self.menu_file_dialog.slot.take_ready() else {
-            return;
-        };
-        match res {
-            MenuFileResult::ExportLibrary(Some(zip_path)) => {
-                self.pending_commands.push(luracs_core::AppCommand::ExportDataLibrary { zip_path });
-            }
-            MenuFileResult::ImportLibrary(Some(zip_path)) => {
-                self.pending_commands.push(luracs_core::AppCommand::ImportDataLibrary { zip_path });
-            }
-            MenuFileResult::ImportDrivers(Some(files)) => {
-                self.pending_commands.push(luracs_core::AppCommand::ImportDriverFiles { files });
-            }
-            MenuFileResult::ImportFiles(Some(paths)) => {
-                self.pending_commands.push(luracs_core::AppCommand::ImportPaths { paths });
-            }
-            _ => {}
-        }
-    }
-
-    fn render_menu_bar(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        self.poll_menu_file_dialog();
-        let mut state = {
-            let s = core.settings.read_settings();
-            MenuBarViewState {
-                track_current_location: self.map_screen.track_current_location,
-                view_realtime_avg_line: self.view_realtime_avg_line,
-                view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
-                show_cursor_emissions: s.temp.spectrum_view_emission_lines_to_cursor,
-                show_roi_labels: s.temp.spectrum_view_show_roi_labels,
-                recent_connections: s.connections.recent.iter().cloned().collect(),
-                si_mode: self.si_mode,
-                tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
-                recent_files: s.session.recent_files.clone(),
-            }
-        };
-
-        let cmds = draw_menus(ui, &mut state);
-
-        self.map_screen.track_current_location = state.track_current_location;
-        self.view_realtime_avg_line = state.view_realtime_avg_line;
-        self.view_spectrogram_rois_compact = state.view_spectrogram_rois_compact;
-        {
-            let mut s = core.settings.write_settings();
-            s.temp.spectrum_view_emission_lines_to_cursor = state.show_cursor_emissions;
-            s.temp.spectrum_view_show_roi_labels = state.show_roi_labels;
-        }
-
-        for cmd in cmds {
-            self.handle_menu_command(ui.ctx(), core, cmd);
-        }
+        self.pending_commands.extend(app_commands);
     }
 
     fn handle_menu_command(&mut self, ctx: &egui::Context, core: &AppCore, cmd: MenuBarCommand) {
         match cmd {
             MenuBarCommand::Import => self.open_import_dialog(ctx, core),
             MenuBarCommand::OpenRecentFile(path) => {
-                self.pending_commands.push(luracs_core::AppCommand::ImportPaths { paths: vec![path] });
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths: vec![path] });
             }
             MenuBarCommand::ClearRecentFiles => {
                 core.settings.write_settings().session.recent_files.clear();
             }
             MenuBarCommand::OpenDataLibrary => self.data_library.open(),
             MenuBarCommand::ExportDataLibrary => {
-                let dlg = crate::gui::build_export_library_dialog(
-                    &core.io_manager.exporter.last_opened_dir,
-                );
+                let dlg = build_export_library_dialog(&core.io_manager.exporter.last_opened_dir);
                 self.menu_file_dialog
                     .slot
                     .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
             }
             MenuBarCommand::ImportDataLibrary => {
-                let dlg = crate::gui::build_import_library_dialog(
-                    &core.io_manager.importer.last_opened_dir,
-                );
+                let dlg = build_import_library_dialog(&core.io_manager.importer.last_opened_dir);
                 self.menu_file_dialog
                     .slot
                     .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
@@ -1103,10 +957,10 @@ impl Gui {
             MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
             MenuBarCommand::MapMoveToEnd => self.map_screen.move_to_end(),
             MenuBarCommand::StartAcquisition => {
-                self.pending_commands.push(luracs_core::AppCommand::StartAcquisitionAll);
+                self.pending_commands.push(AppCommand::StartAcquisitionAll);
             }
             MenuBarCommand::StopAcquisition => {
-                self.pending_commands.push(luracs_core::AppCommand::StopAcquisitionAll);
+                self.pending_commands.push(AppCommand::StopAcquisitionAll);
             }
             MenuBarCommand::ResetAllSpectra => {
                 self.modal_stack
@@ -1128,7 +982,8 @@ impl Gui {
                 .bluetooth_window
                 .open_and_scan(core.run_manager.runtime_handle(), ctx),
             MenuBarCommand::RetryBluetooth(name) => {
-                self.pending_commands.push(luracs_core::AppCommand::RetryBluetooth { name });
+                self.pending_commands
+                    .push(AppCommand::RetryBluetooth { name });
             }
             MenuBarCommand::ConnectUsb => self
                 .usb_window
@@ -1169,7 +1024,8 @@ impl Gui {
             }
             MenuBarCommand::SetSpectrumTabbed(tabbed) => {
                 core.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
-                self.pending_commands.push(luracs_core::AppCommand::SetTabbedSpectrumView(tabbed));
+                self.pending_commands
+                    .push(AppCommand::SetTabbedSpectrumView(tabbed));
                 let mode = if tabbed {
                     PlotMode::Tabbed
                 } else {
@@ -1194,89 +1050,232 @@ impl Gui {
         }
     }
 
-    fn open_import_dialog(&mut self, ctx: &egui::Context, core: &AppCore) {
-        let dlg = crate::gui::build_pick_files_dialog(
-            &core.io_manager.importer,
-            luracs_core::ImportFilter::All,
-        );
-        self.menu_file_dialog
-            .slot
-            .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
-    }
+    fn handle_connection_command(&mut self, core: &AppCore, req: ConnectionCommand) {
+        match req {
+            ConnectionCommand::Ble {
+                name,
+                address: _,
+                kind,
+            } => {
+                let Some(resolved) = kind.resolve(&name) else {
+                    self.modal_stack.push(Modal::root(ModalKind::Info(InfoModal {
+                        title: "Unknown Bluetooth Device".into(),
+                        message: format!(
+                            "Could not auto-detect driver for {name:?}. Please select a Device Type."
+                        ),
+                    })));
+                    return;
+                };
 
-    pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        // --- Theme version bump → retained widgets need re-theming ---
-        if let Some(tm) = core.theme_manager.as_ref()
-            && self.last_theme_version != tm.version()
-        {
-            tm.apply_visuals(ui.ctx());
-            self.last_theme_version = tm.version();
-            let colors = tm.current().resolved_plot();
-            self.spectrum_screen.retheme(&colors);
-            self.spectrogram_screen.retheme(&colors);
-            self.real_time_values_tab.retheme(&colors);
-            self.measure_screen.retheme(&colors);
-            self.isotopics_tab.retheme(&colors);
-            self.spectrogram_roi_tab.retheme(&colors);
-            self.efficiency_window.retheme(&colors);
-            self.calibration_window.retheme(&colors);
-            self.resolution_window.retheme(&colors);
-            tracing::debug!(version = self.last_theme_version, "theme version bumped");
-        }
+                let kind = match resolved {
+                    BleDeviceKind::Radiacode => DeviceKind::Radiacode,
+                    BleDeviceKind::Raysid => DeviceKind::Raysid,
+                    BleDeviceKind::Auto => return,
+                };
 
-        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect()
-        });
-        if !dropped.is_empty() {
-            self.pending_commands.push(luracs_core::AppCommand::ImportPaths { paths: dropped });
-        }
+                {
+                    let mut s = core.settings.write_settings();
+                    s.connections.push(name.clone());
+                }
 
-        // --- Menu bar ---
-        egui::Panel::top("menu_bar").show(ui, |ui| {
-            self.render_menu_bar(ui, core);
-        });
-
-        // --- Top / bottom areas ---
-        if self.si_mode {
-            egui::CentralPanel::default().show(ui, |ui| {
-                self.render_top_area(ui, core);
-            });
-        } else {
-            egui::Panel::top("top_area")
-                .resizable(true)
-                .default_size(ui.available_height() * 0.6)
-                .min_size(300.0)
-                .show(ui, |ui| {
-                    self.render_top_area(ui, core);
+                self.pending_commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::Ble { name },
+                    kind,
+                    connection: ConnectionType::Ble,
                 });
-            egui::CentralPanel::default().show(ui, |ui| {
-                self.render_bottom_area(ui, core);
-            });
+            }
+            ConnectionCommand::Usb {
+                vendor_id,
+                product_id,
+                serial,
+                product,
+                kind,
+            } => {
+                let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
+                    self.modal_stack.push(Modal::root(ModalKind::Info(InfoModal {
+                        title: "Unknown USB Device".into(),
+                        message: format!(
+                            "Could not auto-detect driver for {product:?} ({vendor_id:04x}:{product_id:04x})."
+                        ),
+                    })));
+                    return;
+                };
+
+                let kind = match resolved {
+                    UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
+                    UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
+                    UsbDeviceKind::DigiDart => DeviceKind::DigiDart,
+                    UsbDeviceKind::Auto => return,
+                };
+
+                self.pending_commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::Usb {
+                        vendor_id,
+                        product_id,
+                        serial,
+                    },
+                    kind,
+                    connection: ConnectionType::Usb,
+                });
+            }
+            ConnectionCommand::Network {
+                address,
+                kind,
+                use_gps,
+            } => {
+                {
+                    let mut s = core.settings.write_settings();
+                    s.session.last_network_ip = address.clone();
+                }
+
+                let kind = match kind {
+                    NetworkDeviceKind::DetectiveX => DeviceKind::DetectiveX,
+                    NetworkDeviceKind::Identifinder400 => DeviceKind::Identifinder400,
+                };
+                if use_gps {
+                    tracing::info!(%address, "Network GPS requested for {kind}");
+                }
+
+                self.pending_commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::from_network_str(&address),
+                    kind,
+                    connection: ConnectionType::Network,
+                });
+            }
+            ConnectionCommand::SerialGps { port, baud_rate } => {
+                self.pending_commands
+                    .push(AppCommand::ConnectSerialGps { port, baud_rate });
+            }
+            ConnectionCommand::MockGps => {
+                self.pending_commands.push(AppCommand::ConnectMockGps);
+            }
+            ConnectionCommand::DisconnectGps => {
+                self.pending_commands.push(AppCommand::DisconnectGps);
+            }
         }
-
-        // --- Floating windows ---
-        self.render_windows(ui, core);
-
-        // --- Unified GUI event dispatch ---
-        let gui_events = self.collect_gui_events();
-        self.handle_gui_events(ui.ctx(), core, gui_events);
-
-        // --- Modals for the main viewport ---
-        if let Some(action) = render_modals_in_stack(ui, &mut self.modal_stack, egui::ViewportId::ROOT)
-        {
-            self.handle_confirm_action(action);
-        }
-
-        // --- Transient status toasts ---
-        self.render_toasts(ui);
-
-        // Periodic redraw for live plots and device status.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
+
+    fn handle_spectrogram_commands(&mut self, core: &AppCore, commands: Vec<SpectrogramCommand>) {
+        for cmd in commands {
+            match cmd {
+                SpectrogramCommand::Start {
+                    db_name,
+                    device,
+                    interval,
+                    channel_truncation,
+                } => {
+                    self.pending_commands.push(AppCommand::StartSpectrogram {
+                        db_name,
+                        device,
+                        interval,
+                        channel_truncation,
+                    });
+                }
+                SpectrogramCommand::Pause { db_name } => {
+                    self.pending_commands.push(AppCommand::SetSpectrogramPaused {
+                        name: db_name,
+                        paused: true,
+                    });
+                }
+                SpectrogramCommand::Resume { db_name } => {
+                    self.pending_commands.push(AppCommand::SetSpectrogramPaused {
+                        name: db_name,
+                        paused: false,
+                    });
+                }
+                SpectrogramCommand::Close { db_name } => {
+                    self.spectrogram_data.remove(&db_name);
+                    self.pending_commands
+                        .push(AppCommand::CloseSpectrogram { name: db_name });
+                }
+                SpectrogramCommand::ExportAccumulated {
+                    db_name,
+                    spectrum_name,
+                    remark,
+                } => {
+                    // Route to IoManager::Exporter::export_spectrogram_to_spectrum
+                    tracing::info!(db_name, spectrum_name, remark, "export accumulated");
+                }
+                SpectrogramCommand::ExportSelection {
+                    db_name,
+                    spectrum_name,
+                    remark,
+                    row_range,
+                } => {
+                    tracing::info!(
+                        db_name,
+                        spectrum_name,
+                        remark,
+                        ?row_range,
+                        "export selection"
+                    );
+                }
+                SpectrogramCommand::ShowDataStore { tab } => {
+                    self.data_library.open_tab(tab);
+                }
+                SpectrogramCommand::AddRoi { e_region, alias } => {
+                    self.pending_commands.push(AppCommand::AddSpectrogramRoi {
+                        e_region,
+                        alias,
+                        emission: None,
+                    });
+                }
+                SpectrogramCommand::ClearRois => {
+                    self.pending_commands.push(AppCommand::ClearSpectrogramRois);
+                }
+                SpectrogramCommand::ImportRois => {
+                    if let Some((path, _)) =
+                        pick_file(&core.io_manager.importer, ImportFilter::Rois)
+                        && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
+                    {
+                        let rois: Vec<_> = parser.get_rois().to_vec();
+                        self.pending_commands
+                            .push(AppCommand::LoadRoisToSpectrogram(rois));
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_confirm_action(&mut self, action: ConfirmAction) {
+        match action {
+            ConfirmAction::ResetAllSpectra => {
+                self.pending_commands.push(AppCommand::ResetAllSpectra);
+            }
+            ConfirmAction::DisconnectAll => {
+                self.pending_commands.push(AppCommand::RemoveAllDevices);
+            }
+            ConfirmAction::ClearAllRois => {
+                self.pending_commands.push(AppCommand::ClearAllRois);
+            }
+            ConfirmAction::EnterSiMode => self.set_si_mode(true),
+            ConfirmAction::ExitSiMode => self.set_si_mode(false),
+            ConfirmAction::DiscardSettingsChanges => {
+                self.settings_dialog.open = false;
+            }
+            ConfirmAction::MapOnlineSource {
+                url,
+                is_vector,
+                ctx,
+            } => {
+                self.map_screen.set_online_source(&url, is_vector, &ctx);
+            }
+            ConfirmAction::MeasureChangeDetector(new_det) => {
+                self.measure_screen.reset_all_measurements();
+                self.measure_screen.set_detector(new_det);
+            }
+            ConfirmAction::MeasureStartWithoutTimeLimit => {
+                self.measure_screen.start_measuring();
+            }
+            ConfirmAction::MeasureClear => {
+                self.measure_screen.clear_active_measurement();
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Helpers
+    // -----------------------------------------------------------------------
 
     /// Push a transient status toast (auto-expires after 3.5 seconds).
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -1290,32 +1289,37 @@ impl Gui {
         }
     }
 
-    fn render_toasts(&mut self, ui: &egui::Ui) {
-        let now = std::time::Instant::now();
-        self.toasts.retain(|t| t.expires_at > now);
-        if self.toasts.is_empty() {
-            return;
-        }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
+    fn open_import_dialog(&mut self, ctx: &egui::Context, core: &AppCore) {
+        let dlg = build_pick_files_dialog(&core.io_manager.importer, ImportFilter::All);
+        self.menu_file_dialog
+            .slot
+            .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
+    }
 
-        egui::Area::new(ui.make_persistent_id("status_toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
-            .interactable(false)
-            .show(ui.ctx(), |ui| {
-                ui.vertical(|ui| {
-                    for toast in &self.toasts {
-                        egui::Frame::popup(ui.style())
-                            .inner_margin(egui::Margin::symmetric(10, 6))
-                            .show(ui, |ui| {
-                                ui.label(&toast.text);
-                            });
-                    }
-                });
-            });
+    fn poll_menu_file_dialog(&mut self) {
+        let Some(res) = self.menu_file_dialog.slot.take_ready() else {
+            return;
+        };
+        match res {
+            MenuFileResult::ExportLibrary(Some(zip_path)) => {
+                self.pending_commands
+                    .push(AppCommand::ExportDataLibrary { zip_path });
+            }
+            MenuFileResult::ImportLibrary(Some(zip_path)) => {
+                self.pending_commands
+                    .push(AppCommand::ImportDataLibrary { zip_path });
+            }
+            MenuFileResult::ImportDrivers(Some(files)) => {
+                self.pending_commands
+                    .push(AppCommand::ImportDriverFiles { files });
+            }
+            MenuFileResult::ImportFiles(Some(paths)) => {
+                self.pending_commands.push(AppCommand::ImportPaths { paths });
+            }
+            _ => {}
+        }
     }
 }
-
 
 // ===========================================================================
 // Helpers
@@ -1348,11 +1352,10 @@ pub mod tests {
     use std::path::Path;
 
     use egui_kittest::Harness;
-
-    use super::*;
     use luracs_clients::PollConfig;
     use luracs_core::settings::{PathOverrides, Paths, Settings};
-    use luracs_core::theme::ColorScheme;
+
+    use super::*;
 
     pub fn make_headless_app(dir: &Path) -> EguiApp {
         drop(std::fs::create_dir_all(dir));
@@ -1375,7 +1378,7 @@ pub mod tests {
             )),
         )
         .unwrap();
-        let io = luracs_core::IoManager::from_settings(&settings.read_settings());
+        let io = IoManager::from_settings(&settings.read_settings());
         let rm = RunManager::new(16, PollConfig::default()).unwrap();
         let sg = SpectrogramManager::new();
         let log_buffer = Arc::new(LogBuffer::new(100));

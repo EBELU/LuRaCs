@@ -3414,6 +3414,7 @@ dependencies = [
  "luracs-clients",
  "luracs-core",
  "luracs-domain",
+ "luracs-headless",
  "luracs-io",
  "luracs-numerics",
  "ndarray 0.17.2",
@@ -3438,7 +3439,10 @@ dependencies = [
 name = "luracs-headless"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "luracs-clients",
  "luracs-core",
+ "shlex",
  "tokio",
  "tracing",
 ]

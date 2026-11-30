@@ -1,10 +1,13 @@
-//! Console bottom tab: interactive command input with history and output log.
-//!
-//! Ported from `luracs/gui/tabs/console_tab.py`.
+//! Console bottom tab: interactive script-engine REPL with history,
+//! Tab autocomplete, and output log.
 
 use std::collections::VecDeque;
 
 use eframe::egui;
+use luracs_core::AppCore;
+use luracs_headless::ScriptEngine;
+
+use crate::gui::{GuiEvent, GuiEventQueue};
 
 const MAX_HISTORY: usize = 200;
 
@@ -13,6 +16,8 @@ pub struct ConsoleTab {
     history_idx: usize,
     input: String,
     output: Vec<String>,
+    engine: ScriptEngine,
+    pub gui_events: GuiEventQueue,
 }
 
 impl Default for ConsoleTab {
@@ -28,15 +33,16 @@ impl ConsoleTab {
             history_idx: 0,
             input: String::new(),
             output: vec!["LuRaCs Console — type 'help' for available commands.".to_string()],
+            engine: ScriptEngine::new(),
+            gui_events: GuiEventQueue::new(),
         }
     }
 
-    pub fn render(
-        &mut self,
-        ui: &mut egui::Ui,
-        run_manager: &luracs_core::RunManager,
-        spectrum_manager: &luracs_core::SpectrumManager,
-    ) {
+    pub fn push_output(&mut self, line: impl Into<String>) {
+        self.output.push(line.into());
+    }
+
+    pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
 
         egui::Panel::bottom("console_input_bar")
@@ -68,6 +74,14 @@ impl ConsoleTab {
                                 .get(self.history_idx)
                                 .cloned()
                                 .unwrap_or_default();
+                        } else if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                            let matches = self.engine.complete(&self.input, core);
+                            if matches.len() == 1 {
+                                self.input = format!("{} ", matches[0]);
+                            } else if matches.len() > 1 {
+                                self.input = longest_common_prefix(&matches);
+                                self.output.push(matches.join("  "));
+                            }
                         }
                     }
 
@@ -96,23 +110,14 @@ impl ConsoleTab {
         });
 
         if let Some(cmd) = submitted {
-            self.execute(run_manager.list_devices(), spectrum_manager, &cmd);
-            // Run side-effect commands that mutate managers.
-            match cmd.as_str() {
-                "start" => run_manager.start_acquisition_all(),
-                "stop" => run_manager.stop_acquisition_all(),
-                "reset" => run_manager.reset_all_spectra(),
-                _ => {}
+            let exit_requested = self.execute(core, &cmd);
+            if exit_requested {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
 
-    fn execute(
-        &mut self,
-        devices: Vec<String>,
-        spectrum_manager: &luracs_core::SpectrumManager,
-        cmd: &str,
-    ) {
+    fn execute(&mut self, core: &AppCore, cmd: &str) -> bool {
         if self.history.len() == MAX_HISTORY {
             self.history.pop_front();
         }
@@ -120,96 +125,114 @@ impl ConsoleTab {
         self.history_idx = self.history.len();
         self.output.push(format!("> {cmd}"));
 
-        match cmd {
-            "help" => {
-                self.output.push(
-                    "Commands: help, clear, devices, spectra, rois, start, stop, reset".to_string(),
-                );
-            }
-            "clear" => {
-                self.output.clear();
-            }
-            "devices" => {
-                if devices.is_empty() {
-                    self.output.push("(no devices connected)".to_string());
-                } else {
-                    self.output.push(devices.join(", "));
-                }
-            }
-            "spectra" => {
-                let mut names: Vec<&String> = spectrum_manager.spectrum_registry.keys().collect();
-                names.sort();
-                if names.is_empty() {
-                    self.output.push("(no spectra loaded)".to_string());
-                } else {
-                    self.output.push(
-                        names
-                            .into_iter()
-                            .map(String::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                }
-            }
-            "rois" => {
-                let mut tags: Vec<&String> =
-                    spectrum_manager.roi_manager.registry().keys().collect();
-                tags.sort();
-                if tags.is_empty() {
-                    self.output.push("(no ROIs defined)".to_string());
-                } else {
-                    self.output.push(
-                        tags.into_iter()
-                            .map(String::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                }
-            }
-            "start" => self
-                .output
-                .push("Started acquisition on all devices.".to_string()),
-            "stop" => self
-                .output
-                .push("Stopped acquisition on all devices.".to_string()),
-            "reset" => self
-                .output
-                .push("Reset spectra on all devices.".to_string()),
-            _ => self.output.push(format!("Unknown command: {cmd}")),
+        let result = self.engine.eval(cmd, core);
+        if result.clear_requested {
+            self.output.clear();
         }
+        self.output.extend(result.lines);
+        for app_cmd in result.commands {
+            self.gui_events.push(GuiEvent::Command(app_cmd));
+        }
+        result.exit_requested
     }
+}
+
+fn longest_common_prefix(items: &[String]) -> String {
+    let Some(first) = items.first() else {
+        return String::new();
+    };
+    let mut len = first.len();
+    for item in &items[1..] {
+        len = len.min(
+            first
+                .chars()
+                .zip(item.chars())
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a.len_utf8())
+                .sum(),
+        );
+    }
+    first[..len].to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use luracs_clients::PollConfig;
-    use luracs_core::{NewRoi, RunManager, SpectrumManager};
-    use luracs_core::theme::ColorScheme;
+    use std::path::Path;
+    use std::sync::Arc;
+
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use std::path::Path;
+    use luracs_clients::PollConfig;
+    use luracs_core::logging::LogBuffer;
+    use luracs_core::settings::{PathOverrides, Paths, Settings, SharedSettingsExt};
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::{
+        AppCommand, IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager,
+    };
+
+    use super::*;
+
+    fn make_test_core(dir: &Path) -> AppCore {
+        drop(std::fs::remove_dir_all(dir));
+        std::fs::create_dir_all(dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::default()
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.to_path_buf()),
+        )
+        .unwrap();
+        let settings = Arc::new(std::sync::RwLock::new(
+            Settings::builder().paths(paths).build().unwrap(),
+        ));
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.join("app").join("unique_instrument_library"),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let io = IoManager::from_settings(&settings.read_settings());
+        let rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let sg = SpectrogramManager::new();
+        AppCore::new(
+            settings,
+            rm,
+            sm,
+            sg,
+            io,
+            None,
+            Arc::new(LogBuffer::new(32)),
+        )
+    }
 
     #[test]
     fn test_console_tab_ui_commands_and_history() {
         let dir = std::env::temp_dir().join("luracs_test_console_tab");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let rm = RunManager::new(8, PollConfig::default()).unwrap();
-        let mut sm = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
-        )
-        .unwrap();
-        sm.roi_manager.add_roi(NewRoi::new(10.0, 20.0));
+        let mut core = make_test_core(&dir);
+        core.spectrum_manager
+            .roi_manager
+            .add_roi(NewRoi::new(10.0, 20.0));
 
         let mut harness = Harness::new_ui_state(
-            |ui, (tab, rm, sm): &mut (ConsoleTab, RunManager, SpectrumManager)| {
-                tab.render(ui, rm, sm);
+            |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
+                tab.render(ui, core);
+                let cmds: Vec<AppCommand> = tab
+                    .gui_events
+                    .drain()
+                    .into_iter()
+                    .filter_map(|e| match e {
+                        GuiEvent::Command(c) => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                if !cmds.is_empty() {
+                    core.step_with_commands(cmds);
+                }
             },
-            (ConsoleTab::default(), rm, sm),
+            (ConsoleTab::default(), core),
         );
         harness.run();
         assert!(
@@ -219,13 +242,37 @@ mod tests {
         );
 
         for cmd in [
-            "help", "devices", "spectra", "rois", "start", "stop", "reset", "bogus",
+            "help",
+            "devices",
+            "spectra",
+            "rois",
+            "roi add 30 40 --alias PeakX",
+            "start",
+            "stop",
+            "reset",
+            "bogus",
         ] {
             harness.state_mut().0.input = cmd.into();
             harness.get_by_label("Enter").click();
             harness.run();
         }
-        assert!(harness.query_by_label("Unknown command: bogus").is_some());
+        assert!(
+            harness
+                .state()
+                .0
+                .output
+                .iter()
+                .any(|l| l.contains("unrecognized subcommand 'bogus'"))
+        );
+        assert!(
+            harness
+                .state()
+                .1
+                .spectrum_manager
+                .roi_manager
+                .get_roi("ROI_1")
+                .is_some()
+        );
 
         // Clear output via "clear" command
         harness.state_mut().0.input = "clear".into();
@@ -245,13 +292,7 @@ mod tests {
         harness.run();
         assert!(harness.state().0.input.is_empty());
 
-        // Direct execute with populated devices + spectra
-        {
-            let (tab, _, sm) = harness.state_mut();
-            tab.execute(vec!["Det1".into()], sm, "devices");
-        }
-        assert!(harness.state().0.output.last().unwrap().contains("Det1"));
-
+        harness.state_mut().1.shutdown();
         drop(std::fs::remove_dir_all(&dir));
     }
 }

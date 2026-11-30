@@ -12,6 +12,7 @@ futures-util = { version = "0.3.34", default-features = false }
 luracs-clients = { path = "../luracs-clients" }
 luracs-core = { path = "../luracs-core" }
 luracs-domain = { path = "../luracs-domain" }
+luracs-headless = { path = "../luracs-headless" }
 luracs-io = { path = "../luracs-io" }
 luracs-numerics = { path = "../luracs-numerics" }
 ndarray = { version = "0.17.2", features = ["serde", "rayon"] }

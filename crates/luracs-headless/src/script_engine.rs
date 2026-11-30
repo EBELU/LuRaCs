@@ -1,0 +1,863 @@
+//! Typed CLI script engine shared by headless mode and the GUI console.
+//!
+//! Uses `shlex` for shell-like tokenization and `clap` derive subcommands for
+//! declarative command, flag, and `help` parsing. Reads state strictly through
+//! `&AppCore` and emits imperative [`AppCommand`]s instead of mutating
+//! managers directly.
+
+use std::path::Path;
+
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
+use luracs_core::settings::SharedSettingsExt;
+use luracs_core::{AppCommand, AppCore, NewRoi};
+
+const MAX_EXEC_DEPTH: usize = 8;
+
+/// Result of evaluating one command line or script file.
+#[derive(Debug, Default)]
+pub struct ScriptOutput {
+    pub lines: Vec<String>,
+    pub commands: Vec<AppCommand>,
+    pub clear_requested: bool,
+    pub exit_requested: bool,
+}
+
+impl ScriptOutput {
+    fn line(&mut self, msg: impl Into<String>) {
+        self.lines.push(msg.into());
+    }
+
+    fn push_multiline(&mut self, text: &str) {
+        for line in text.trim_end_matches('\n').lines() {
+            self.lines.push(line.to_string());
+        }
+    }
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "",
+    no_binary_name = true,
+    disable_version_flag = true,
+    about = "LuRaCs interactive console"
+)]
+struct ConsoleCli {
+    #[command(subcommand)]
+    command: ConsoleCmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConsoleCmd {
+    /// Clear console output
+    Clear,
+    /// Close the application
+    #[command(visible_aliases = ["quit", "shutdown"])]
+    Exit,
+    /// Start acquisition on all devices
+    Start,
+    /// Stop acquisition on all devices
+    Stop,
+    /// Reset spectra on all devices
+    Reset,
+    /// Shorthand for `list devices`
+    Devices,
+    /// Shorthand for `list spectra`
+    Spectra,
+    /// Shorthand for `list rois`
+    Rois,
+    /// List connected devices, spectra, ROIs, or spectrograms
+    List {
+        #[command(subcommand)]
+        target: ListTarget,
+    },
+    /// Manage Regions of Interest (ROIs)
+    Roi {
+        #[command(subcommand)]
+        action: RoiCmd,
+    },
+    /// Scan, connect, or disconnect detectors
+    Detector {
+        #[command(subcommand)]
+        action: DetectorCmd,
+    },
+    /// Connect or disconnect GPS
+    Gps {
+        #[command(subcommand)]
+        action: GpsCmd,
+    },
+    /// Start, pause, resume, or close spectrograms
+    Spectrogram {
+        #[command(subcommand)]
+        action: SpectrogramCmd,
+    },
+    /// Refresh the file index
+    Index {
+        #[arg(default_value = "all")]
+        scope: String,
+    },
+    /// Switch the UI theme
+    Theme { name: String },
+    /// Execute commands from a script file
+    Exec { script_path: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum ListTarget {
+    #[command(alias = "detectors")]
+    Devices,
+    Spectra,
+    Rois,
+    Spectrograms,
+}
+
+#[derive(Subcommand, Debug)]
+enum RoiCmd {
+    /// Add and fit a new ROI
+    Add {
+        lo: f64,
+        hi: f64,
+        #[arg(long)]
+        alias: Option<String>,
+    },
+    /// Remove an ROI by tag
+    Remove { tag: String },
+    /// Clear all ROIs
+    Clear,
+    /// Fit an ROI by tag
+    Fit { tag: String },
+    /// Enable or disable ROI CPS mode
+    Cps {
+        #[arg(value_enum)]
+        state: ToggleState,
+    },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ToggleState {
+    #[value(alias = "true", alias = "1")]
+    On,
+    #[value(alias = "false", alias = "0")]
+    Off,
+}
+
+#[derive(Subcommand, Debug)]
+enum DetectorCmd {
+    /// Scan for hardware devices
+    Scan {
+        #[command(subcommand)]
+        target: ScanTarget,
+    },
+    /// Connect a detector
+    Connect {
+        #[command(subcommand)]
+        target: ConnectTarget,
+    },
+    /// Disconnect a detector by name
+    Disconnect {
+        name: String,
+        #[arg(long)]
+        remove_spectrum: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ScanTarget {
+    /// Scan USB for connected detectors
+    Usb,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConnectTarget {
+    /// Connect a mock detector
+    Mock,
+    /// Connect a network detector
+    Network {
+        addr: String,
+        #[arg(value_enum, default_value_t = CliDeviceKind::DetectiveX)]
+        kind: CliDeviceKind,
+    },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum CliDeviceKind {
+    #[value(name = "detective_x")]
+    DetectiveX,
+    #[value(name = "identifinder", alias = "identifinder400")]
+    Identifinder,
+}
+
+#[derive(Subcommand, Debug)]
+enum GpsCmd {
+    /// Connect a mock GPS source
+    Mock,
+    /// Connect a serial GPS source
+    Serial {
+        port: String,
+        #[arg(default_value_t = 9600)]
+        baud: u32,
+    },
+    /// Disconnect GPS
+    Disconnect,
+}
+
+#[derive(Subcommand, Debug)]
+enum SpectrogramCmd {
+    /// Start a spectrogram recording
+    Start {
+        db_name: String,
+        device: String,
+        #[arg(default_value_t = 1.0)]
+        interval_s: f64,
+        #[arg(default_value_t = 1)]
+        concat: usize,
+    },
+    /// Pause a spectrogram recording
+    Pause { db_name: String },
+    /// Resume a spectrogram recording
+    Resume { db_name: String },
+    /// Close a spectrogram recording
+    Close { db_name: String },
+}
+
+/// Typed CLI DSL and script-file evaluator for LuRaCs.
+#[derive(Debug, Default)]
+pub struct ScriptEngine;
+
+impl ScriptEngine {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Evaluate a single input line against `&AppCore`.
+    pub fn eval(&self, line: &str, core: &AppCore) -> ScriptOutput {
+        self.eval_with_depth(line, core, 0)
+    }
+
+    /// Return matching command, subcommand, flag, or runtime argument completions for `prefix`.
+    pub fn complete(&self, prefix: &str, core: &AppCore) -> Vec<String> {
+        let trimmed = prefix.trim_start();
+        let has_trailing_space = prefix.ends_with(' ');
+        let Ok(tokens) = tokenize(trimmed) else {
+            return Vec::new();
+        };
+
+        let partial = if has_trailing_space {
+            ""
+        } else {
+            tokens.last().map_or("", String::as_str)
+        };
+        let completed_tokens = if has_trailing_space || tokens.is_empty() {
+            &tokens[..]
+        } else {
+            &tokens[..tokens.len() - 1]
+        };
+
+        let root = ConsoleCli::command();
+        let mut cmd = &root;
+        let mut path: Vec<&str> = Vec::new();
+        let mut positional_idx = 0usize;
+
+        for tok in completed_tokens {
+            if let Some(sub) = find_subcommand(cmd, tok) {
+                cmd = sub;
+                path.push(cmd.get_name());
+                positional_idx = 0;
+            } else if !tok.starts_with('-') {
+                positional_idx += 1;
+            }
+        }
+
+        let mut candidates: Vec<String> = Vec::new();
+
+        if positional_idx == 0 {
+            for sub in cmd.get_subcommands() {
+                if !sub.is_hide_set() {
+                    candidates.push(sub.get_name().to_string());
+                    for alias in sub.get_visible_aliases() {
+                        candidates.push(alias.to_string());
+                    }
+                }
+            }
+            if cmd.get_subcommands().any(|s| !s.is_hide_set()) && !cmd.is_disable_help_subcommand_set()
+            {
+                candidates.push("help".to_string());
+            }
+        }
+
+        if partial.starts_with('-') {
+            for arg in cmd.get_arguments() {
+                if let Some(long) = arg.get_long() {
+                    candidates.push(format!("--{long}"));
+                }
+            }
+        }
+
+        candidates.extend(dynamic_candidates(&path, positional_idx, core));
+
+        let prefix_base = if has_trailing_space {
+            trimmed.to_string()
+        } else if let Some(pos) = trimmed.rfind(char::is_whitespace) {
+            trimmed[..=pos].to_string()
+        } else {
+            String::new()
+        };
+
+        candidates
+            .into_iter()
+            .filter(|c| c.starts_with(partial))
+            .map(|c| format!("{prefix_base}{c}"))
+            .collect()
+    }
+
+    fn eval_with_depth(&self, line: &str, core: &AppCore, depth: usize) -> ScriptOutput {
+        let mut out = ScriptOutput::default();
+        let tokens = match tokenize(line) {
+            Ok(t) => t,
+            Err(e) => {
+                out.line(format!("Parse error: {e}"));
+                return out;
+            }
+        };
+        if tokens.is_empty() {
+            return out;
+        }
+
+        let cli = match ConsoleCli::try_parse_from(&tokens) {
+            Ok(cli) => cli,
+            Err(err) => {
+                let text = err.render().to_string();
+                match err.kind() {
+                    ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                        out.push_multiline(&text);
+                    }
+                    _ => {
+                        out.push_multiline(&text);
+                    }
+                }
+                return out;
+            }
+        };
+
+        match cli.command {
+            ConsoleCmd::Clear => out.clear_requested = true,
+            ConsoleCmd::Exit => {
+                out.line("Shutting down…");
+                out.exit_requested = true;
+            }
+            ConsoleCmd::Start => {
+                out.commands.push(AppCommand::StartAcquisitionAll);
+                out.line("Started acquisition on all devices.");
+            }
+            ConsoleCmd::Stop => {
+                out.commands.push(AppCommand::StopAcquisitionAll);
+                out.line("Stopped acquisition on all devices.");
+            }
+            ConsoleCmd::Reset => {
+                out.commands.push(AppCommand::ResetAllSpectra);
+                out.line("Reset spectra on all devices.");
+            }
+            ConsoleCmd::Devices => list_devices(core, &mut out),
+            ConsoleCmd::Spectra => list_spectra(core, &mut out),
+            ConsoleCmd::Rois => list_rois(core, &mut out),
+            ConsoleCmd::List { target } => match target {
+                ListTarget::Devices => list_devices(core, &mut out),
+                ListTarget::Spectra => list_spectra(core, &mut out),
+                ListTarget::Rois => list_rois(core, &mut out),
+                ListTarget::Spectrograms => list_spectrograms(core, &mut out),
+            },
+            ConsoleCmd::Roi { action } => handle_roi(action, &mut out),
+            ConsoleCmd::Detector { action } => handle_detector(action, core, &mut out),
+            ConsoleCmd::Gps { action } => handle_gps(action, &mut out),
+            ConsoleCmd::Spectrogram { action } => handle_spectrogram(action, &mut out),
+            ConsoleCmd::Index { scope } => {
+                if scope == "all" {
+                    out.commands.push(AppCommand::RunFileIndex);
+                    out.line("Triggered file index refresh.");
+                } else {
+                    out.line("Usage: index [all]");
+                }
+            }
+            ConsoleCmd::Theme { name } => {
+                out.commands.push(AppCommand::SetTheme { name: name.clone() });
+                out.line(format!("Requested theme '{name}'."));
+            }
+            ConsoleCmd::Exec { script_path } => {
+                self.handle_exec(&script_path, core, depth, &mut out);
+            }
+        }
+
+        out
+    }
+
+    fn handle_exec(
+        &self,
+        raw_path: &str,
+        core: &AppCore,
+        depth: usize,
+        out: &mut ScriptOutput,
+    ) {
+        if depth >= MAX_EXEC_DEPTH {
+            out.line(format!("exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"));
+            return;
+        }
+
+        let candidate = Path::new(raw_path);
+        let resolved = if candidate.is_file() {
+            candidate.to_path_buf()
+        } else {
+            let appdata_path = core.settings.read_settings().paths.appdata.join(candidate);
+            if appdata_path.is_file() {
+                appdata_path
+            } else {
+                out.line(format!("exec: file not found: {raw_path}"));
+                return;
+            }
+        };
+
+        let content = match std::fs::read_to_string(&resolved) {
+            Ok(c) => c,
+            Err(e) => {
+                out.line(format!("exec: failed to read {}: {e}", resolved.display()));
+                return;
+            }
+        };
+
+        out.line(format!("Executing {}…", resolved.display()));
+        for (idx, line) in content.lines().enumerate() {
+            let step = self.eval_with_depth(line, core, depth + 1);
+            for l in step.lines {
+                out.line(format!("  [{}:{}] {l}", resolved.display(), idx + 1));
+            }
+            out.commands.extend(step.commands);
+            out.clear_requested |= step.clear_requested;
+            out.exit_requested |= step.exit_requested;
+            if out.exit_requested {
+                break;
+            }
+        }
+    }
+}
+
+/// Shell-like tokenizer backed by `shlex`, supporting quotes, escapes, and `#` comments.
+pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
+    let stripped = strip_unquoted_comment(line);
+    shlex::split(stripped).ok_or_else(|| "unclosed quote or trailing backslash".to_string())
+}
+
+fn strip_unquoted_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_whitespace = true;
+    let mut escaped = false;
+
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            prev_whitespace = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else if ch == '\\' && q == '"' {
+                    escaped = true;
+                }
+                prev_whitespace = false;
+            }
+            None => match ch {
+                '#' if prev_whitespace => return &line[..idx],
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    prev_whitespace = false;
+                }
+                '\\' => {
+                    escaped = true;
+                    prev_whitespace = false;
+                }
+                c if c.is_whitespace() => prev_whitespace = true,
+                _ => prev_whitespace = false,
+            },
+        }
+    }
+    line
+}
+
+fn find_subcommand<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::Command> {
+    cmd.get_subcommands()
+        .find(|sub| sub.get_name() == token || sub.get_all_aliases().any(|a| a == token))
+}
+
+fn dynamic_candidates(path: &[&str], positional_idx: usize, core: &AppCore) -> Vec<String> {
+    match (path, positional_idx) {
+        (["help"], 0) => ConsoleCli::command()
+            .get_subcommands()
+            .filter(|s| !s.is_hide_set())
+            .map(|s| s.get_name().to_string())
+            .collect(),
+        (["roi", "remove" | "fit"], 0) => {
+            let mut tags: Vec<String> = core
+                .spectrum_manager
+                .roi_manager
+                .registry()
+                .keys()
+                .cloned()
+                .collect();
+            tags.sort();
+            tags
+        }
+        (["roi", "cps"], 0) => vec!["on".into(), "off".into()],
+        (["detector", "disconnect"], 0) => core.run_manager.list_devices(),
+        (["detector", "connect", "network"], 1) => {
+            vec!["detective_x".into(), "identifinder".into()]
+        }
+        (["spectrogram", "pause" | "resume" | "close"], 0) => {
+            let mut names: Vec<String> = core
+                .spectrogram_manager
+                .spectrogram_registry
+                .iter()
+                .cloned()
+                .collect();
+            names.sort();
+            names
+        }
+        (["spectrogram", "start"], 1) => core.run_manager.list_devices(),
+        (["index"], 0) => vec!["all".into()],
+        (["theme"], 0) => core.theme_manager.as_ref().map_or_else(Vec::new, |tm| {
+            tm.registry().names().map(str::to_string).collect()
+        }),
+        _ => Vec::new(),
+    }
+}
+
+fn list_devices(core: &AppCore, out: &mut ScriptOutput) {
+    let devices = core.run_manager.list_devices();
+    if devices.is_empty() {
+        out.line("(no devices connected)");
+    } else {
+        out.line(devices.join(", "));
+    }
+}
+
+fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
+    let mut names: Vec<&String> = core.spectrum_manager.spectrum_registry.keys().collect();
+    names.sort();
+    if names.is_empty() {
+        out.line("(no spectra loaded)");
+    } else {
+        out.line(
+            names
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
+    let mut tags: Vec<&String> = core.spectrum_manager.roi_manager.registry().keys().collect();
+    tags.sort();
+    if tags.is_empty() {
+        out.line("(no ROIs defined)");
+    } else {
+        out.line(
+            tags.into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn list_spectrograms(core: &AppCore, out: &mut ScriptOutput) {
+    let mut names: Vec<&String> = core
+        .spectrogram_manager
+        .spectrogram_registry
+        .iter()
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        out.line("(no spectrograms open)");
+    } else {
+        out.line(
+            names
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
+    match action {
+        RoiCmd::Add { lo, hi, alias } => {
+            let (lo, hi) = (lo.min(hi), lo.max(hi));
+            let mut spec = NewRoi::new(lo, hi);
+            spec.alias = alias;
+            out.commands.push(AppCommand::AddAndFitRoi(Box::new(spec)));
+            out.line(format!("Queued ROI [{lo}, {hi}]."));
+        }
+        RoiCmd::Remove { tag } => {
+            out.commands.push(AppCommand::RemoveRoi { tag: tag.clone() });
+            out.line(format!("Queued removal of ROI '{tag}'."));
+        }
+        RoiCmd::Clear => {
+            out.commands.push(AppCommand::ClearAllRois);
+            out.line("Cleared all ROIs.");
+        }
+        RoiCmd::Fit { tag } => {
+            out.commands.push(AppCommand::FitRoi {
+                tag: tag.clone(),
+                update_all: true,
+            });
+            out.line(format!("Queued fit for ROI '{tag}'."));
+        }
+        RoiCmd::Cps { state } => {
+            let enabled = matches!(state, ToggleState::On);
+            out.commands.push(AppCommand::SetRoiCps(enabled));
+            out.line(if enabled {
+                "ROI CPS mode enabled."
+            } else {
+                "ROI CPS mode disabled."
+            });
+        }
+    }
+}
+
+fn handle_detector(action: DetectorCmd, core: &AppCore, out: &mut ScriptOutput) {
+    match action {
+        DetectorCmd::Scan {
+            target: ScanTarget::Usb,
+        } => {
+            let found = core.run_manager.scan_all_usb();
+            if found.is_empty() {
+                out.line("(no USB devices found)");
+            } else {
+                for dev in found {
+                    out.line(format!(
+                        "{:04x}:{:04x} (bus {}, addr {})",
+                        dev.vendor_id, dev.product_id, dev.bus, dev.address
+                    ));
+                }
+            }
+        }
+        DetectorCmd::Connect { target } => match target {
+            ConnectTarget::Mock => {
+                out.commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::Other("None".into()),
+                    kind: DeviceKind::Mock,
+                    connection: ConnectionType::Ble,
+                });
+                out.line("Connecting mock device…");
+            }
+            ConnectTarget::Network { addr, kind } => {
+                let kind = match kind {
+                    CliDeviceKind::DetectiveX => DeviceKind::DetectiveX,
+                    CliDeviceKind::Identifinder => DeviceKind::Identifinder400,
+                };
+                out.commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::from_network_str(&addr),
+                    kind,
+                    connection: ConnectionType::Network,
+                });
+                out.line(format!("Connecting network device at {addr}…"));
+            }
+        },
+        DetectorCmd::Disconnect {
+            name,
+            remove_spectrum,
+        } => {
+            out.commands.push(AppCommand::DisconnectDevice {
+                name: name.clone(),
+                remove_spectrum,
+            });
+            out.line(format!("Disconnecting '{name}'…"));
+        }
+    }
+}
+
+fn handle_gps(action: GpsCmd, out: &mut ScriptOutput) {
+    match action {
+        GpsCmd::Mock => {
+            out.commands.push(AppCommand::ConnectMockGps);
+            out.line("Connecting mock GPS…");
+        }
+        GpsCmd::Serial { port, baud } => {
+            out.commands.push(AppCommand::ConnectSerialGps {
+                port: port.clone(),
+                baud_rate: baud,
+            });
+            out.line(format!("Connecting serial GPS on {port} @ {baud}…"));
+        }
+        GpsCmd::Disconnect => {
+            out.commands.push(AppCommand::DisconnectGps);
+            out.line("Disconnected GPS.");
+        }
+    }
+}
+
+fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
+    match action {
+        SpectrogramCmd::Start {
+            db_name,
+            device,
+            interval_s,
+            concat,
+        } => {
+            out.commands.push(AppCommand::StartSpectrogram {
+                db_name: db_name.clone(),
+                device: device.clone(),
+                interval: interval_s,
+                channel_truncation: concat,
+            });
+            out.line(format!("Starting spectrogram '{db_name}' for '{device}'…"));
+        }
+        SpectrogramCmd::Pause { db_name } => {
+            out.commands.push(AppCommand::SetSpectrogramPaused {
+                name: db_name.clone(),
+                paused: true,
+            });
+            out.line(format!("Paused spectrogram '{db_name}'."));
+        }
+        SpectrogramCmd::Resume { db_name } => {
+            out.commands.push(AppCommand::SetSpectrogramPaused {
+                name: db_name.clone(),
+                paused: false,
+            });
+            out.line(format!("Resumed spectrogram '{db_name}'."));
+        }
+        SpectrogramCmd::Close { db_name } => {
+            out.commands
+                .push(AppCommand::CloseSpectrogram { name: db_name.clone() });
+            out.line(format!("Closed spectrogram '{db_name}'."));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use luracs_clients::PollConfig;
+    use luracs_core::logging::LogBuffer;
+    use luracs_core::settings::{PathOverrides, Paths, Settings};
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
+
+    fn make_test_core(dir: &Path) -> AppCore {
+        drop(std::fs::remove_dir_all(dir));
+        std::fs::create_dir_all(dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::default()
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.to_path_buf()),
+        )
+        .unwrap();
+        let settings = Arc::new(std::sync::RwLock::new(
+            Settings::builder().paths(paths).build().unwrap(),
+        ));
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.join("app").join("unique_instrument_library"),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let io = IoManager::from_settings(&settings.read_settings());
+        let rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let sg = SpectrogramManager::new();
+        AppCore::new(
+            settings,
+            rm,
+            sm,
+            sg,
+            io,
+            None,
+            Arc::new(LogBuffer::new(32)),
+        )
+    }
+
+    #[test]
+    fn test_tokenize_quotes_comments_and_errors() {
+        assert_eq!(
+            tokenize("roi add 10 20 --alias \"Cs 137\" # comment").unwrap(),
+            vec!["roi", "add", "10", "20", "--alias", "Cs 137"]
+        );
+        assert!(tokenize("# full comment").unwrap().is_empty());
+        assert!(tokenize("roi add \"unclosed").is_err());
+    }
+
+    #[test]
+    fn test_script_engine_commands_completion_and_exec() {
+        let dir = std::env::temp_dir().join("luracs_test_script_engine");
+        let mut core = make_test_core(&dir);
+        let engine = ScriptEngine::new();
+
+        let help_out = engine.eval("help", &core);
+        assert!(help_out.lines.iter().any(|l| l.contains("Commands:")));
+        let roi_help = engine.eval("help roi", &core);
+        assert!(roi_help.lines.iter().any(|l| l.contains("roi")));
+        assert!(!engine.eval("unknown_cmd", &core).lines.is_empty());
+
+        assert!(engine.eval("clear", &core).clear_requested);
+        assert!(engine.eval("quit", &core).exit_requested);
+
+        let roi_out = engine.eval("roi add 50 100 --alias PeakA", &core);
+        assert!(matches!(
+            roi_out.commands.as_slice(),
+            [AppCommand::AddAndFitRoi(_)]
+        ));
+        core.step_with_commands(roi_out.commands);
+        assert!(engine.eval("rois", &core).lines[0].contains("ROI_0"));
+
+        assert!(matches!(
+            engine.eval("start", &core).commands.as_slice(),
+            [AppCommand::StartAcquisitionAll]
+        ));
+        assert!(matches!(
+            engine.eval("gps mock", &core).commands.as_slice(),
+            [AppCommand::ConnectMockGps]
+        ));
+        assert!(matches!(
+            engine.eval("spectrogram start sg0 dev0 2.0 1", &core)
+                .commands
+                .as_slice(),
+            [AppCommand::StartSpectrogram { .. }]
+        ));
+        assert!(matches!(
+            engine.eval("theme catppuccin-mocha", &core)
+                .commands
+                .as_slice(),
+            [AppCommand::SetTheme { .. }]
+        ));
+
+        // Autocomplete derived from clap Command + runtime core
+        assert!(engine.complete("sp", &core).contains(&"spectra".into()));
+        assert!(engine.complete("roi ", &core).contains(&"roi add".into()));
+        assert_eq!(
+            engine.complete("roi fit R", &core),
+            vec!["roi fit ROI_0".to_string()]
+        );
+
+        // exec script file
+        let script_path = dir.join("test.luracs");
+        std::fs::write(
+            &script_path,
+            "# comment\n\nroi cps on\ntheme light-catppuccin\n",
+        )
+        .unwrap();
+        let exec_out = engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
+        assert_eq!(exec_out.commands.len(), 2);
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}
