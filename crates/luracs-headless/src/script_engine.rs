@@ -987,10 +987,12 @@ fn handle_plot(
 
     let mut chart = Chart::new(120, 40, xmin, xmax);
     let shapes: Vec<Shape<'_>> = series.iter().map(|(_, pts, _)| Shape::Lines(pts)).collect();
-    let rendered = shapes
+    let chart = shapes
         .iter()
-        .fold(&mut chart, |c, shape| c.lineplot(shape))
-        .to_string();
+        .fold(&mut chart, |c, shape| c.lineplot(shape));
+    chart.axis();
+    chart.figures();
+    let rendered = chart.to_string();
     out.push_multiline(&rendered);
 }
 
@@ -1194,6 +1196,13 @@ mod tests {
         assert!(out.lines.len() > 2);
         assert!(out.lines[0].contains("TestSpec"));
         assert!(out.lines[0].contains("cps, log10"));
+        assert!(
+            out.lines[1..]
+                .iter()
+                .any(|l| l.chars().any(|c| ('\u{2801}'..='\u{28FF}').contains(&c))),
+            "expected non-empty braille plot points, got:\n{}",
+            out.lines.join("\n")
+        );
 
         let all_out = headless.eval("plot all", &core);
         assert!(all_out.lines.len() > 2);

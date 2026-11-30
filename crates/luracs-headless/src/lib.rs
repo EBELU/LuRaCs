@@ -51,6 +51,9 @@ impl HeadlessUi {
                 StdinInput::Line(line) => {
                     handled_any = true;
                     let out = self.engine.eval(&line, core);
+                    if out.clear_requested {
+                        print!("\x1B[2J\x1B[1;1H");
+                    }
                     for l in out.lines {
                         println!("{l}");
                     }
