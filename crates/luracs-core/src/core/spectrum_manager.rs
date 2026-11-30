@@ -27,16 +27,16 @@ use chrono::{Duration, Utc};
 use luracs_domain::Color;
 use thiserror::Error;
 
-use luracs_clients::WrappedSpectrumPackage;
-use luracs_domain::UniqueInstrument;
-use luracs_domain::Roi;
-use luracs_domain::{Spectrum, SpectrumData};
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
 use crate::core::run_manager::RunManagerEvent;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
 use crate::settings::Settings;
 use crate::theme::{ColorRotator, ColorScheme};
+use luracs_clients::WrappedSpectrumPackage;
+use luracs_domain::Roi;
+use luracs_domain::UniqueInstrument;
+use luracs_domain::{Spectrum, SpectrumData};
 use luracs_io::{InstrumentData, N42Error, ParsedData};
 
 // ---------------------------------------------------------------------------
@@ -76,7 +76,10 @@ pub enum SpectrumManagerEvent {
     SpectrumUpdated(String),
     SpectrumRemoved(String),
     /// Emitted after a rename with both old and new spectrum names.
-    SpectrumRenamed { old_name: String, new_name: String },
+    SpectrumRenamed {
+        old_name: String,
+        new_name: String,
+    },
     /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
     /// for parity with the original signal signature.
     BackgroundRemoved(String, String),
@@ -265,6 +268,50 @@ impl SpectrumManager {
                     tracing::warn!("import_spectrum failed: {e}");
                 }
             }
+            AppEvent::Command(AppCommand::LoadLibrarySpectrum { bundle, options }) => {
+                if let Err(e) = self.import_spectrum(bundle.as_ref().clone(), *options) {
+                    tracing::warn!("import_spectrum failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::SetSpectrumVisibility { name, visible }) => {
+                if let Err(e) = self.update_visibility(name, *visible) {
+                    tracing::warn!(spectrum = %name, "update_visibility failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::SetSpectrumColor { name, role, color }) => {
+                if let Err(e) = self.set_color(name, role, *color) {
+                    tracing::warn!(spectrum = %name, "set_color failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::ClearSpectrumBackground { name }) => {
+                if let Err(e) = self.clear_background(name) {
+                    tracing::warn!(spectrum = %name, "clear_background failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::TrackSelectedNuclide { id, show, color }) => {
+                self.nuclide_library
+                    .track_selected_nuclide(*id, *show, *color);
+            }
+            AppEvent::Command(AppCommand::CreateDeconvolvedSpectrum {
+                name,
+                channels,
+                x_axis,
+                data,
+            }) => match self.create_spectrum(name, *channels, None, false) {
+                Ok(_) => {
+                    if let Some(spec) = self.spectrum_registry.get_mut(name) {
+                        spec.x_axis = x_axis.clone();
+                    }
+                    if let Err(e) =
+                        self.set_foreground_spectrum(name, ForegroundInput::Raw(data.clone()))
+                    {
+                        tracing::warn!(spectrum = %name, "deconvolved foreground failed: {e}");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(spectrum = %name, "deconvolved create_spectrum failed: {e}");
+                }
+            },
             _ => {}
         }
     }
@@ -634,7 +681,10 @@ mod tests {
         let mut mgr = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
 
@@ -828,12 +878,14 @@ mod tests {
             .unwrap();
 
         // From<ParsedData> for SpectrumImportBundle
-        let parser =
-            luracs_io::XmlParser::open(
-                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml")),
-                false,
-            )
-                .unwrap();
+        let parser = luracs_io::XmlParser::open(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/Raysid-GRF-Eu152.xml"
+            )),
+            false,
+        )
+        .unwrap();
         let converted = SpectrumImportBundle::from(parser.into_data());
         mgr.handle_event(
             &AppEvent::Command(AppCommand::ImportSpectrumBundle(Box::new(converted))),

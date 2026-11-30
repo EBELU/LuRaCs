@@ -9,8 +9,8 @@ use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis, leastsq};
 
-use luracs_domain::CountField;
 use luracs_core::{IoManager, SpectrumManager};
+use luracs_domain::CountField;
 use luracs_numerics::ResolutionSignature;
 use luracs_numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
 
@@ -46,6 +46,7 @@ pub struct ResolutionWindow {
     result_text: String,
     status_msg: String,
     plot: Option<Plot1D>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl ResolutionWindow {
@@ -69,6 +70,7 @@ impl ResolutionWindow {
             result_text: String::new(),
             status_msg: String::new(),
             plot,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -83,21 +85,15 @@ impl ResolutionWindow {
         &mut self,
         ui: &egui::Ui,
         spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
     ) {
         if !self.open {
             return;
         }
 
         let peaks = Self::collect_peaks(spectrum_manager);
-        let mut instruments = io_manager
-            .unique_instrument_library
-            .get_instrument_names();
-        instruments.extend(
-            io_manager
-                .generic_instrument_library
-                .get_instrument_names(),
-        );
+        let mut instruments = io_manager.unique_instrument_library.get_instrument_names();
+        instruments.extend(io_manager.generic_instrument_library.get_instrument_names());
         if self.selected_instrument.is_empty()
             && let Some(first) = instruments.first()
         {
@@ -331,98 +327,22 @@ impl ResolutionWindow {
         }
         plot.set_auto_reset_zoom(true);
     }
-    fn assign_to_instruments(
-        &mut self,
-        io_manager: &mut IoManager,
-        include_all_of_model: bool,
-    ) {
+    fn assign_to_instruments(&mut self, io_manager: &IoManager, include_all_of_model: bool) {
         if self.params.is_empty() {
             self.status_msg = "Calculate a resolution fit first.".into();
             return;
         }
         let target_key = self.selected_instrument.clone();
-        let mut count = 0usize;
-
-        if let Some(instr) = io_manager
-            .unique_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .unique_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .unique_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .unique_instrument_library
-                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
-            if include_all_of_model {
-                let g_keys: Vec<String> = io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect();
-                for k in &g_keys {
-                    if io_manager
-                        .generic_instrument_library
-                        .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                        .is_ok()
-                    {
-                        count += 1;
-                    }
-                }
-            }
-        } else if let Some(instr) = io_manager
-            .generic_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .generic_instrument_library
-                    .set_resolution(k, &self.params, &self.energy_points, &self.fwhm_points)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
+        let count = count_matching_instruments(io_manager, &target_key, include_all_of_model);
+        if count > 0 {
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::SetInstrumentResolution {
+                    instrument_name: target_key,
+                    include_all_of_model,
+                    params: self.params.clone(),
+                    energies: self.energy_points.clone(),
+                    fwhms: self.fwhm_points.clone(),
+                });
         }
         self.status_msg = format!("Assigned resolution curve to {count} instrument(s).");
     }
@@ -473,11 +393,7 @@ impl ResolutionWindow {
         ui.horizontal(|ui| {
             ui.label("Plot option:");
             let prev_mode = self.plot_mode;
-            ui.radio_value(
-                &mut self.plot_mode,
-                ResolutionPlotMode::FwhmVsE,
-                "FWHM / E",
-            );
+            ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::FwhmVsE, "FWHM / E");
             ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
             ui.radio_value(
                 &mut self.plot_mode,
@@ -510,6 +426,48 @@ pub fn r_squared(observed: &[f64], predicted: &[f64]) -> f64 {
     }
 }
 
+pub(super) fn count_matching_instruments(
+    io_manager: &IoManager,
+    target_key: &str,
+    include_all_of_model: bool,
+) -> usize {
+    let count_in = |lib: &luracs_core::InstrumentLibrary, model: &str| -> usize {
+        lib.get_instrument_names()
+            .into_iter()
+            .filter(|k| {
+                lib.get_instrument_by_name(k)
+                    .is_some_and(|i| i.model() == model)
+            })
+            .count()
+    };
+    io_manager
+        .unique_instrument_library
+        .get_instrument_by_name(target_key)
+        .map_or_else(
+            || {
+                io_manager
+                    .generic_instrument_library
+                    .get_instrument_by_name(target_key)
+                    .map_or(0, |instr| {
+                        if include_all_of_model {
+                            count_in(&io_manager.generic_instrument_library, instr.model())
+                        } else {
+                            1
+                        }
+                    })
+            },
+            |instr| {
+                if include_all_of_model {
+                    let model = instr.model();
+                    count_in(&io_manager.unique_instrument_library, model)
+                        + count_in(&io_manager.generic_instrument_library, model)
+                } else {
+                    1
+                }
+            },
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,12 +490,12 @@ mod tests {
 
     #[test]
     fn test_resolution_window_kittest_workflow() {
-        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
-        use luracs_numerics::FitType;
-        use luracs_core::{ForegroundInput, NewRoi};
-        use luracs_core::theme::ColorScheme;
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
+        use luracs_core::theme::ColorScheme;
+        use luracs_core::{ForegroundInput, NewRoi};
+        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
+        use luracs_numerics::FitType;
         use ndarray::Array1;
         use std::path::Path;
 
@@ -548,7 +506,10 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         sm.create_spectrum("ResSpec", 100, None, false).unwrap();
@@ -583,15 +544,7 @@ mod tests {
         sm.roi_manager
             .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = IoManager::new(
-            &dir,
-            dir.clone(),
-            false,
-            noop(),
-            noop(),
-            noop(),
-            noop(),
-        );
+        let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let g = GenericInstrument {
             model: "ResGeneric".into(),
             ..GenericInstrument::default()

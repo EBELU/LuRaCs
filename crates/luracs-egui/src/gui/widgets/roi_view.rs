@@ -16,12 +16,13 @@ pub fn draw_rois(
     ui: &Ui,
     plot_response: &egui::Response,
     plot_area: Rect,
-    roi_manager: &mut RoiManager,
+    roi_manager: &RoiManager,
     owned_spectrum: Option<&str>,
     view: &mut RoiViewState,
     x_to_px: impl Fn(f64) -> f32,
     px_to_x: impl Fn(f32) -> f64,
     editable: bool,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) -> Vec<RoiEvent> {
     let mut events = Vec::new();
     let painter = ui.painter_at(plot_area);
@@ -30,7 +31,7 @@ pub fn draw_rois(
     };
 
     if editable && view.interaction.is_active() {
-        update_active_drag(plot_response, roi_manager, view, &px_to_x, &mut events);
+        update_active_drag(plot_response, roi_manager, view, &px_to_x, &mut events, commands);
     }
 
     let (hovered_tag, hovered_edge) = handle_roi_pointer(
@@ -44,6 +45,7 @@ pub fn draw_rois(
         &px_to_x,
         editable,
         &mut events,
+        commands,
     );
 
     render_roi_bands(
@@ -68,10 +70,11 @@ pub fn draw_rois(
 
 fn update_active_drag(
     plot_response: &egui::Response,
-    roi_manager: &mut RoiManager,
+    roi_manager: &RoiManager,
     view: &mut RoiViewState,
     px_to_x: &impl Fn(f32) -> f64,
     events: &mut Vec<RoiEvent>,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     if plot_response.dragged_by(egui::PointerButton::Primary)
         && let Some(pointer) = plot_response.interact_pointer_pos()
@@ -81,7 +84,7 @@ fn update_active_drag(
             if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
                 *current_x = data_x;
             } else {
-                apply_drag(roi_manager, view, data_x);
+                apply_drag(roi_manager, view, data_x, commands);
             }
         }
     }
@@ -109,13 +112,14 @@ fn handle_roi_pointer(
     ui: &Ui,
     plot_response: &egui::Response,
     plot_area: Rect,
-    roi_manager: &mut RoiManager,
+    roi_manager: &RoiManager,
     is_visible: &impl Fn(&Roi) -> bool,
     view: &mut RoiViewState,
     x_to_px: &impl Fn(f64) -> f32,
     px_to_x: &impl Fn(f32) -> f64,
     editable: bool,
     events: &mut Vec<RoiEvent>,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) -> (Option<String>, Option<(String, Edge)>) {
     let mut hovered_tag: Option<String> = None;
     let mut hovered_edge: Option<(String, Edge)> = None;
@@ -161,18 +165,19 @@ fn handle_roi_pointer(
             x_to_px,
             px_to_x,
             events,
+            commands,
         );
     }
 
     if plot_response.clicked_by(egui::PointerButton::Primary) && !view.interaction.is_active() {
         match &hit {
             Some((tag, _, _)) => {
-                roi_manager.select_roi(tag);
+                commands.push(luracs_core::AppCommand::SelectRoi(Some(tag.clone())));
                 events.push(RoiEvent::Selected(tag.clone()));
             }
             None => {
                 if roi_manager.selected_roi().is_some() {
-                    roi_manager.clear_selection();
+                    commands.push(luracs_core::AppCommand::SelectRoi(None));
                     events.push(RoiEvent::Deselected);
                 }
             }
@@ -222,12 +227,13 @@ fn start_roi_drag(
     ui: &Ui,
     plot_response: &egui::Response,
     press_pos: egui::Pos2,
-    roi_manager: &mut RoiManager,
+    roi_manager: &RoiManager,
     is_visible: &impl Fn(&Roi) -> bool,
     view: &mut RoiViewState,
     x_to_px: &impl Fn(f64) -> f32,
     px_to_x: &impl Fn(f32) -> f64,
     events: &mut Vec<RoiEvent>,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     if ui.input(|i| i.modifiers.shift) {
         let start_x = px_to_x(press_pos.x);
@@ -255,7 +261,7 @@ fn start_roi_drag(
             if let Some(cur_pos) = plot_response.interact_pointer_pos() {
                 let data_x = px_to_x(cur_pos.x);
                 if data_x.is_finite() {
-                    apply_drag(roi_manager, view, data_x);
+                    apply_drag(roi_manager, view, data_x, commands);
                 }
             }
         }
@@ -270,7 +276,7 @@ fn start_roi_drag(
                 if let Some(cur_pos) = plot_response.interact_pointer_pos() {
                     let data_x = px_to_x(cur_pos.x);
                     if data_x.is_finite() {
-                        apply_drag(roi_manager, view, data_x);
+                        apply_drag(roi_manager, view, data_x, commands);
                     }
                 }
             }
@@ -278,7 +284,7 @@ fn start_roi_drag(
         Some(_) => {} // ROI is locked (`movable == false`)
         None => {
             if roi_manager.selected_roi().is_some() {
-                roi_manager.clear_selection();
+                commands.push(luracs_core::AppCommand::SelectRoi(None));
                 events.push(RoiEvent::Deselected);
             }
         }
@@ -456,7 +462,12 @@ fn hit_test_rois(
     interior_hit.map(|(tag, movable)| (tag, None, movable))
 }
 
-fn apply_drag(roi_manager: &mut RoiManager, view: &RoiViewState, data_x: f64) {
+fn apply_drag(
+    roi_manager: &RoiManager,
+    view: &RoiViewState,
+    data_x: f64,
+    commands: &mut Vec<luracs_core::AppCommand>,
+) {
     match &view.interaction {
         RoiInteraction::DraggingEdge { tag, edge } => {
             if let Some(roi) = roi_manager.get_roi(tag) {
@@ -465,7 +476,11 @@ fn apply_drag(roi_manager: &mut RoiManager, view: &RoiViewState, data_x: f64) {
                     Edge::Lower => b.0 = data_x.min(b.1 - MIN_ROI_WIDTH),
                     Edge::Upper => b.1 = data_x.max(b.0 + MIN_ROI_WIDTH),
                 }
-                roi_manager.set_roi_bound_raw(tag, b);
+                commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
+                    tag: tag.clone(),
+                    bounds: b,
+                    refit: false,
+                });
             }
         }
         RoiInteraction::DraggingRegion {
@@ -476,7 +491,11 @@ fn apply_drag(roi_manager: &mut RoiManager, view: &RoiViewState, data_x: f64) {
             let delta = data_x - grab_x;
             let width = initial_bound.1 - initial_bound.0;
             let new_lo = (initial_bound.0 + delta).max(0.0);
-            roi_manager.set_roi_bound_raw(tag, (new_lo, new_lo + width));
+            commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
+                tag: tag.clone(),
+                bounds: (new_lo, new_lo + width),
+                refit: false,
+            });
         }
         _ => {}
     }
@@ -564,6 +583,16 @@ mod tests {
         spec.emission = Some(Emission::annihilation());
         let tag = mgr.add_roi(spec);
 
+        fn apply_test_drag(mgr: &mut RoiManager, view: &RoiViewState, x: f64) {
+            let mut cmds = Vec::new();
+            apply_drag(mgr, view, x, &mut cmds);
+            for cmd in cmds {
+                if let luracs_core::AppCommand::SetRoiBoundRaw { tag, bounds, .. } = cmd {
+                    mgr.set_roi_bound_raw(&tag, bounds);
+                }
+            }
+        }
+
         let view_lo = RoiViewState {
             interaction: RoiInteraction::DraggingEdge {
                 tag: tag.clone(),
@@ -571,7 +600,7 @@ mod tests {
             },
             ..Default::default()
         };
-        apply_drag(&mut mgr, &view_lo, 120.0);
+        apply_test_drag(&mut mgr, &view_lo, 120.0);
         assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 200.0));
 
         let view_hi = RoiViewState {
@@ -581,7 +610,7 @@ mod tests {
             },
             ..Default::default()
         };
-        apply_drag(&mut mgr, &view_hi, 250.0);
+        apply_test_drag(&mut mgr, &view_hi, 250.0);
         assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 250.0));
 
         let view_reg = RoiViewState {
@@ -592,16 +621,16 @@ mod tests {
             },
             ..Default::default()
         };
-        apply_drag(&mut mgr, &view_reg, 170.0);
+        apply_test_drag(&mut mgr, &view_reg, 170.0);
         assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (140.0, 270.0));
 
         // Clamping to MIN_ROI_WIDTH (1e-3) on both edges
-        apply_drag(&mut mgr, &view_lo, 500.0);
+        apply_test_drag(&mut mgr, &view_lo, 500.0);
         assert_eq!(
             mgr.get_roi(&tag).unwrap().roi_bound,
             (270.0 - MIN_ROI_WIDTH, 270.0)
         );
-        apply_drag(&mut mgr, &view_hi, 10.0);
+        apply_test_drag(&mut mgr, &view_hi, 10.0);
         assert_eq!(
             mgr.get_roi(&tag).unwrap().roi_bound,
             (270.0 - MIN_ROI_WIDTH, 270.0)
@@ -617,6 +646,7 @@ mod tests {
         editable: bool,
     ) -> (Vec<RoiEvent>, egui::FullOutput) {
         let mut events = Vec::new();
+        let mut commands = Vec::new();
         let mut out = ctx.run_ui(raw_input, |ui| {
             let plot_area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
             let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
@@ -630,8 +660,19 @@ mod tests {
                 |x| x as f32,
                 f64::from,
                 editable,
+                &mut commands,
             );
         });
+        for cmd in commands {
+            match cmd {
+                luracs_core::AppCommand::SelectRoi(Some(tag)) => mgr.select_roi(&tag),
+                luracs_core::AppCommand::SelectRoi(None) => mgr.clear_selection(),
+                luracs_core::AppCommand::SetRoiBoundRaw { tag, bounds, .. } => {
+                    mgr.set_roi_bound_raw(&tag, bounds);
+                }
+                _ => {}
+            }
+        }
         out.textures_delta.clear();
         (events, out)
     }

@@ -6,18 +6,21 @@
 
 use std::collections::VecDeque;
 
-use luracs_clients::WrappedSpectrumPackage;
 use crate::core::instrument_library::InstrumentLibraryEvent;
 use crate::core::io_manager::{FileIndexEvent, IoManager};
 use crate::core::nuclide_library::NuclideLibraryEvent;
 use crate::core::roi_manager::{NewRoi, RoiManagerEvent};
 use crate::core::run_manager::{RunManager, RunManagerEvent};
 use crate::core::spectogram_manager::SpectrogramManagerEvent;
-use crate::core::spectrum_manager::{
-    SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent,
-};
+use crate::core::spectrum_manager::{SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent};
 use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
+use crate::{
+    ImportOptions, IndexKind, Instrument, SpectrogramConfig, SpectrogramMode,
+    spectogram::Spectrogram,
+};
+use luracs_clients::WrappedSpectrumPackage;
+use luracs_domain::Emission;
 
 // ===========================================================================
 // Application Commands
@@ -39,10 +42,22 @@ pub enum AppCommand {
         name: String,
         package: WrappedSpectrumPackage,
     },
+    FitRoi {
+        tag: String,
+        update_all: bool,
+    },
+    SetRoiEmission {
+        tag: String,
+        emission: Option<Emission>,
+    },
     RefitRois {
         spectrum_name: Option<String>,
         roi_tag: Option<String>,
         use_chi2: bool,
+    },
+    SetRoiOwner {
+        tag: String,
+        owner: Option<String>,
     },
     AddRoi(Box<NewRoi>),
     RemoveRoi {
@@ -55,6 +70,108 @@ pub enum AppCommand {
     ImportSpectrumBundle(Box<SpectrumImportBundle>),
     SetTheme {
         name: String,
+    },
+    SetSpectrumVisibility {
+        name: String,
+        visible: bool,
+    },
+    SetSpectrumColor {
+        name: String,
+        role: String,
+        color: luracs_domain::Color,
+    },
+    ClearSpectrumBackground {
+        name: String,
+    },
+    DisconnectDevice {
+        name: String,
+        remove_spectrum: bool,
+    },
+    SetRoiCps(bool),
+    TrackSelectedNuclide {
+        id: nucleide_nuclei::NuclideId,
+        show: bool,
+        color: luracs_domain::Color,
+    },
+    AddAndSelectRoi(Box<NewRoi>),
+    AddAndFitRoi(Box<NewRoi>),
+    PasteRoiAt {
+        center_x: f64,
+        owner_spectrum: Option<String>,
+        width: f64,
+    },
+    ClearAllRois,
+    SelectRoi(Option<String>),
+    SetRoiBoundRaw {
+        tag: String,
+        bounds: (f64, f64),
+        refit: bool,
+    },
+    OnRoiChange {
+        tag: String,
+        update_all: bool,
+    },
+    SetRoiBkgSub(bool),
+    SetInstrumentCalibration {
+        instrument_name: String,
+        degree: u32,
+        coefficients: Vec<f64>,
+        ref_channels: Vec<f64>,
+        ref_energies: Vec<f64>,
+    },
+    SetInstrumentResolution {
+        instrument_name: String,
+        include_all_of_model: bool,
+        params: Vec<f64>,
+        energies: Vec<f64>,
+        fwhms: Vec<(f64, f64)>,
+    },
+    SetInstrumentEfficiency {
+        instrument_name: String,
+        include_all_of_model: bool,
+        params: Vec<(f64, f64)>,
+        energies: Vec<f64>,
+        efficiencies: Vec<(f64, f64)>,
+    },
+    CreateDeconvolvedSpectrum {
+        name: String,
+        channels: usize,
+        x_axis: ndarray::Array1<f64>,
+        data: luracs_domain::SpectrumData,
+    },
+    RunFileIndex,
+    LoadLibrarySpectrum {
+        bundle: Box<SpectrumImportBundle>,
+        options: ImportOptions,
+    },
+    LoadLibrarySpectrogram {
+        name: String,
+        library_dir: std::path::PathBuf,
+        config: SpectrogramConfig,
+    },
+    LoadRoisToSpectrum(Vec<luracs_domain::Roi>),
+    LoadRoisToSpectrogram(Vec<luracs_domain::Roi>),
+    DeleteLibraryFile {
+        kind: IndexKind,
+        path: std::path::PathBuf,
+        instrument_key: Option<String>,
+    },
+    UpdateLibrarySpectrum {
+        old_path: std::path::PathBuf,
+        spectrum: Box<luracs_domain::Spectrum>,
+    },
+    RenameLibrarySpectrogram {
+        old_path: std::path::PathBuf,
+        new_path: std::path::PathBuf,
+    },
+    UpdateLibraryRois {
+        old_path: std::path::PathBuf,
+        name: String,
+        rois: Vec<luracs_domain::Roi>,
+    },
+    SaveLibraryInstrument {
+        old_key: Option<String>,
+        instrument: Box<Instrument>,
     },
 }
 
@@ -298,6 +415,36 @@ impl EventDispatcher {
                 tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
             }
 
+            // Run manager ingests DisconnectDevice and library spectrogram commands
+            match ev {
+                AppEvent::Command(AppCommand::DisconnectDevice {
+                    name,
+                    remove_spectrum,
+                }) => {
+                    run_mgr.remove_device(name.clone(), *remove_spectrum);
+                }
+                AppEvent::Command(AppCommand::LoadLibrarySpectrogram {
+                    name,
+                    library_dir,
+                    config,
+                }) => {
+                    match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
+                        Ok(sp) => {
+                            if let Err(e) = run_mgr.add_spectrogram(name.clone(), sp) {
+                                tracing::warn!(spectrogram = %name, "add_spectrogram failed: {e}");
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
+                        }
+                    }
+                }
+                AppEvent::Command(AppCommand::LoadRoisToSpectrogram(rois)) => {
+                    run_mgr.spectrogram_manager_mut().load_rois(rois);
+                }
+                _ => {}
+            }
+
             // Theme persistence
             if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
                 let mut s = settings.write_settings();
@@ -365,11 +512,10 @@ impl EventDispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::IndexKind;
-    use luracs_clients::PollConfig;
     use crate::core::io_manager::SaveFn;
-    use crate::theme::ColorScheme;
     use crate::settings::Settings;
+    use crate::theme::ColorScheme;
+    use luracs_clients::PollConfig;
 
     #[test]
     fn test_event_dispatcher_queue() {
@@ -576,9 +722,11 @@ mod tests {
             widget_q.drain(),
         );
         assert!(widget_q.is_empty());
-        assert!(widget_batch
-            .iter()
-            .any(|e| matches!(e, AppEvent::Command(AppCommand::AddRoi(_)))));
+        assert!(
+            widget_batch
+                .iter()
+                .any(|e| matches!(e, AppEvent::Command(AppCommand::AddRoi(_))))
+        );
 
         run_mgr.shutdown();
         drop(std::fs::remove_dir_all(&dir));

@@ -34,7 +34,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
-use crate::core::events::AppEvent;
+use crate::core::events::{AppCommand, AppEvent};
 use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
 use crate::core::spectrum_manager::SpectrumManagerEvent;
 use crate::settings::{Paths, Settings};
@@ -907,7 +907,203 @@ impl IoManager {
                     tracing::warn!(instrument = %instr.name, "register instrument failed: {e}");
                 }
             }
+            AppEvent::Command(AppCommand::SetInstrumentCalibration {
+                instrument_name,
+                degree,
+                coefficients,
+                ref_channels,
+                ref_energies,
+            }) => {
+                if let Err(e) = self.unique_instrument_library.set_calibration(
+                    instrument_name,
+                    *degree,
+                    coefficients,
+                    ref_channels,
+                    ref_energies,
+                ) {
+                    tracing::warn!(instrument = %instrument_name, "set_calibration failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::SetInstrumentResolution {
+                instrument_name,
+                include_all_of_model,
+                params,
+                energies,
+                fwhms,
+            }) => {
+                self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
+                    drop(lib.set_resolution(key, params, energies, fwhms));
+                });
+            }
+            AppEvent::Command(AppCommand::SetInstrumentEfficiency {
+                instrument_name,
+                include_all_of_model,
+                params,
+                energies,
+                efficiencies,
+            }) => {
+                self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
+                    drop(lib.set_efficiency(key, params, energies, efficiencies));
+                });
+            }
+            AppEvent::Command(AppCommand::RunFileIndex) => {
+                self.file_index.run_index_all();
+            }
+            AppEvent::Command(AppCommand::DeleteLibraryFile {
+                kind,
+                path,
+                instrument_key,
+            }) => match kind {
+                IndexKind::Spectrum => {
+                    drop(self.file_index.spectrum.delete_file(path));
+                }
+                IndexKind::Spectrogram => {
+                    drop(self.file_index.spectrogram.delete_file(path));
+                }
+                IndexKind::Roi => {
+                    drop(self.file_index.roi.delete_file(path));
+                }
+                IndexKind::UniqueInstrument => {
+                    if let Some(key) = instrument_key {
+                        self.unique_instrument_library.remove_instrument(key);
+                    }
+                    if path.exists() {
+                        drop(self.file_index.unique_instrument.delete_file(path));
+                    }
+                }
+                IndexKind::GenericInstrument => {
+                    if let Some(key) = instrument_key {
+                        self.generic_instrument_library.remove_instrument(key);
+                    }
+                    if path.exists() {
+                        drop(self.file_index.generic_instrument.delete_file(path));
+                    }
+                }
+            },
+            AppEvent::Command(AppCommand::UpdateLibrarySpectrum { old_path, spectrum }) => {
+                drop(self.file_index.spectrum.delete_file(old_path));
+                drop(
+                    self.file_index
+                        .spectrum
+                        .save_file(SaveInput::Spectrum(spectrum)),
+                );
+            }
+            AppEvent::Command(AppCommand::RenameLibrarySpectrogram { old_path, new_path }) => {
+                if let Err(e) = self.file_index.spectrogram.rename_file(old_path, new_path) {
+                    tracing::warn!("rename spectrogram failed: {e}");
+                }
+            }
+            AppEvent::Command(AppCommand::UpdateLibraryRois {
+                old_path,
+                name,
+                rois,
+            }) => {
+                drop(self.file_index.roi.delete_file(old_path));
+                drop(self.file_index.roi.save_file(SaveInput::Rois { rois, name }));
+            }
+            AppEvent::Command(AppCommand::SaveLibraryInstrument {
+                old_key,
+                instrument,
+            }) => match instrument.as_ref() {
+                Instrument::Unique(u) => {
+                    if let Some(old) = old_key {
+                        drop(
+                            self.unique_instrument_library
+                                .rename_instrument(old, Instrument::Unique(u.clone())),
+                        );
+                        drop(
+                            self.file_index
+                                .unique_instrument
+                                .delete_file(Path::new(old)),
+                        );
+                    } else {
+                        drop(
+                            self.unique_instrument_library
+                                .add_instrument(Instrument::Unique(u.clone())),
+                        );
+                    }
+                    drop(
+                        self.file_index
+                            .unique_instrument
+                            .save_file(SaveInput::UniqueInstrument(u)),
+                    );
+                }
+                Instrument::Generic(g) => {
+                    if let Some(old) = old_key {
+                        drop(
+                            self.generic_instrument_library
+                                .rename_instrument(old, Instrument::Generic(g.clone())),
+                        );
+                        drop(
+                            self.file_index
+                                .generic_instrument
+                                .delete_file(Path::new(old)),
+                        );
+                    } else {
+                        drop(
+                            self.generic_instrument_library
+                                .add_instrument(Instrument::Generic(g.clone())),
+                        );
+                    }
+                    drop(
+                        self.file_index
+                            .generic_instrument
+                            .save_file(SaveInput::GenericInstrument(g)),
+                    );
+                }
+            },
             _ => {}
+        }
+    }
+
+    fn apply_to_instruments(
+        &mut self,
+        target_key: &str,
+        include_all_of_model: bool,
+        mut f: impl FnMut(&mut InstrumentLibrary, &str),
+    ) {
+        let model_matching = |lib: &InstrumentLibrary, model: &str| -> Vec<String> {
+            lib.get_instrument_names()
+                .into_iter()
+                .filter(|k| {
+                    lib.get_instrument_by_name(k)
+                        .is_some_and(|i| i.model() == model)
+                })
+                .collect()
+        };
+
+        if let Some(instr) = self
+            .unique_instrument_library
+            .get_instrument_by_name(target_key)
+        {
+            let model = instr.model().to_string();
+            let u_keys = if include_all_of_model {
+                model_matching(&self.unique_instrument_library, &model)
+            } else {
+                vec![target_key.to_string()]
+            };
+            for k in &u_keys {
+                f(&mut self.unique_instrument_library, k);
+            }
+            if include_all_of_model {
+                let g_keys = model_matching(&self.generic_instrument_library, &model);
+                for k in &g_keys {
+                    f(&mut self.generic_instrument_library, k);
+                }
+            }
+        } else if let Some(instr) = self
+            .generic_instrument_library
+            .get_instrument_by_name(target_key)
+        {
+            let model = instr.model().to_string();
+            let g_keys = if include_all_of_model {
+                model_matching(&self.generic_instrument_library, &model)
+            } else {
+                vec![target_key.to_string()]
+            };
+            for k in &g_keys {
+                f(&mut self.generic_instrument_library, k);
+            }
         }
     }
 }

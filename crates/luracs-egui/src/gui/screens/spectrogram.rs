@@ -34,8 +34,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Local, TimeZone};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
+use chrono::{DateTime, Local, TimeZone};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
@@ -255,7 +255,7 @@ impl SpectrogramScreen {
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: &Settings,
         theme_def: &ThemeDefinition,
-        devices: &[String], // ← was `run_manager: &mut RunManager`
+        devices: &[String],
     ) {
         let mut events = Vec::new();
 
@@ -362,8 +362,7 @@ impl SpectrogramScreen {
         self.render_confirm_clear_rois(spectrogram_manager, &mut events, ui);
 
         for ev in events {
-            self.gui_events
-                .push(crate::gui::GuiEvent::Spectrogram(ev));
+            self.gui_events.push(crate::gui::GuiEvent::Spectrogram(ev));
         }
     }
     fn render_controls(
@@ -1165,7 +1164,8 @@ impl SpectrogramScreen {
                     open = false;
                 }
                 _ => {
-                    self.pending_message = Some("Enter valid distinct low/high energies (keV)".into());
+                    self.pending_message =
+                        Some("Enter valid distinct low/high energies (keV)".into());
                 }
             }
         }
@@ -1269,8 +1269,8 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use luracs_core::spectogram::SpectrogramState;
     use luracs_core::settings::{PathOverrides, Paths};
+    use luracs_core::spectogram::SpectrogramState;
 
     fn make_test_settings(dir: &std::path::Path) -> Settings {
         let paths = Paths::with_overrides(
@@ -1352,14 +1352,8 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    st.screen.render(
-                        ui,
-                        &st.mgr,
-                        &st.data,
-                        &st.settings,
-                        &st.theme,
-                        &st.devices,
-                    );
+                    st.screen
+                        .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
                     for ev in st.screen.gui_events.drain() {
                         if let crate::gui::GuiEvent::Spectrogram(s_ev) = ev {
                             st.events.push(s_ev);

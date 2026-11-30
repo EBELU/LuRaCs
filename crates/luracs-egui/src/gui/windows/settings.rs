@@ -16,7 +16,6 @@
 //! (`logging.buffer_length` today) trigger a restart-required modal on
 //! Apply.
 
-use crate::theme_egui::ThemeManagerExt;
 use eframe::egui;
 use serde_json::Value;
 
@@ -243,7 +242,7 @@ impl SettingsDialog {
         &mut self,
         ui: &egui::Ui,
         settings: &SharedSettings,
-        theme_manager: &mut ThemeManager,
+        theme_manager: &ThemeManager,
         modal_stack: &mut Vec<Modal>,
     ) {
         let mut effects = SettingsSideEffects::default();
@@ -282,7 +281,7 @@ impl SettingsDialog {
                 egui::Panel::bottom("settings_buttons").show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
                         close_from_buttons =
-                            self.render_buttons(ui, settings, theme_manager, modal_stack, &mut effects);
+                            self.render_buttons(ui, settings, modal_stack, &mut effects);
                     });
                 });
 
@@ -548,10 +547,9 @@ impl SettingsDialog {
     }
 
     fn render_buttons(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         settings: &SharedSettings,
-        theme_manager: &mut ThemeManager,
         modal_stack: &mut Vec<Modal>,
         effects: &mut SettingsSideEffects,
     ) -> bool {
@@ -560,7 +558,7 @@ impl SettingsDialog {
         let cancel_label = if dirty { "Cancel" } else { "Close" };
         ui.horizontal(|ui| {
             if ui.button("Apply").clicked() {
-                *effects = self.apply(ui, settings, theme_manager, modal_stack);
+                *effects = self.apply(ui, settings, modal_stack);
             }
             if ui.button(cancel_label).clicked() {
                 close_requested = self.request_cancel(settings, modal_stack);
@@ -598,20 +596,18 @@ impl SettingsDialog {
     /// trigger the side-effects the old Python `edit_settings` /
     /// `edit_advanced_settings` performed on each change.
     fn apply(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         settings: &SharedSettings,
-        theme_manager: &mut ThemeManager,
         modal_stack: &mut Vec<Modal>,
     ) -> SettingsSideEffects {
         let mut effects = SettingsSideEffects::default();
-        // ---- 1. Theme (outside settings lock: ThemeManager::apply emits
-        //         ThemeChanged, and the app's event loop persists it) ----
+        // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
-            if let Err(e) = theme_manager.apply(ui, &self.draft.theme_name) {
-                tracing::warn!(theme = %self.draft.theme_name, "apply theme: {e}");
-            }
+            self.gui_events.push_cmd(luracs_core::AppCommand::SetTheme {
+                name: self.draft.theme_name.clone(),
+            });
             // Belt-and-braces: also persist here so `settings.theme.name`
             // is correct on this frame even before the event queue drains.
             let mut s = settings.write_settings();

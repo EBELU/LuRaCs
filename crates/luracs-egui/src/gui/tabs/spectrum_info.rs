@@ -8,24 +8,28 @@ use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
 
-pub struct SpectrumInfoTab;
+pub struct SpectrumInfoTab {
+    pub gui_events: crate::gui::GuiEventQueue,
+}
 
 impl Default for SpectrumInfoTab {
     fn default() -> Self {
-        Self
+        Self::new()
     }
 }
 
 impl SpectrumInfoTab {
     pub const fn new() -> Self {
-        Self
+        Self {
+            gui_events: crate::gui::GuiEventQueue::new(),
+        }
     }
 
     pub fn render(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &RunManager,
+        spectrum_manager: &SpectrumManager,
+        _run_manager: &RunManager,
     ) {
         let mut names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
         names.sort();
@@ -153,19 +157,31 @@ impl SpectrumInfoTab {
                     });
             });
 
-        if let Some((name, state)) = toggle_vis {
-            drop(spectrum_manager.update_visibility(&name, state));
+        if let Some((name, visible)) = toggle_vis {
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::SetSpectrumVisibility { name, visible });
         }
         if let Some((name, role, color)) = new_color {
-            drop(spectrum_manager.set_color(&name, role, color.to_domain()));
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::SetSpectrumColor {
+                    name,
+                    role: role.to_string(),
+                    color: color.to_domain(),
+                });
         }
         if let Some(name) = clear_bkg {
-            drop(spectrum_manager.clear_background(&name));
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::ClearSpectrumBackground { name });
         }
-        if let Some(conn) = disconnect_dev {
-            run_manager.remove_device(conn, true);
+        if let Some(name) = disconnect_dev {
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::DisconnectDevice {
+                    name,
+                    remove_spectrum: true,
+                });
         } else if let Some(name) = remove_spec {
-            spectrum_manager.remove_spectrum(&name);
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::RemoveSpectrum { name });
         }
     }
 }
@@ -244,7 +260,7 @@ mod tests {
             |ui, (tab, sm, rm): &mut (SpectrumInfoTab, SpectrumManager, RunManager)| {
                 tab.render(ui, sm, rm);
             },
-            (SpectrumInfoTab, sm, rm),
+            (SpectrumInfoTab::new(), sm, rm),
         );
         harness.run();
         assert!(harness.query_by_label("No spectra loaded.").is_some());

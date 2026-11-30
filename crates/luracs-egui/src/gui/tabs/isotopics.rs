@@ -303,7 +303,7 @@ impl IsotopicsTab {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         settings: &Settings,
     ) {
         self.ensure_rows(spectrum_manager);
@@ -337,7 +337,7 @@ impl IsotopicsTab {
 
     fn render_nuclide_list_pane(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         width: f32,
         height: f32,
         ui: &mut egui::Ui,
@@ -411,7 +411,7 @@ impl IsotopicsTab {
 
     fn render_peak_search_pane(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         settings: &Settings,
         width: f32,
         height: f32,
@@ -557,7 +557,7 @@ impl IsotopicsTab {
     fn render_row(
         &mut self,
         row: &RowItem,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         ui: &mut egui::Ui,
     ) {
         match row {
@@ -603,16 +603,24 @@ impl IsotopicsTab {
                     if color_changed {
                         self.nuclide_colors.insert(id, color);
                         if is_selected {
-                            spectrum_manager
-                                .nuclide_library
-                                .track_selected_nuclide(id, true, color.to_domain());
+                            self.gui_events.push_cmd(
+                                luracs_core::AppCommand::TrackSelectedNuclide {
+                                    id,
+                                    show: true,
+                                    color: color.to_domain(),
+                                },
+                            );
                         }
                     }
                     if check_changed {
                         self.nuclide_colors.insert(id, color);
-                        spectrum_manager
-                            .nuclide_library
-                            .track_selected_nuclide(id, checked, color.to_domain());
+                        self.gui_events.push_cmd(
+                            luracs_core::AppCommand::TrackSelectedNuclide {
+                                id,
+                                show: checked,
+                                color: color.to_domain(),
+                            },
+                        );
                     }
                 });
             }
@@ -639,9 +647,13 @@ impl IsotopicsTab {
                                 .get(&id)
                                 .copied()
                                 .unwrap_or(DEFAULT_ROW_COLOR);
-                            spectrum_manager
-                                .nuclide_library
-                                .track_selected_nuclide(id, checked, color.to_domain());
+                            self.gui_events.push_cmd(
+                                luracs_core::AppCommand::TrackSelectedNuclide {
+                                    id,
+                                    show: checked,
+                                    color: color.to_domain(),
+                                },
+                            );
                         }
                     }
                 }
@@ -649,7 +661,7 @@ impl IsotopicsTab {
         }
     }
 
-    fn run_peak_search(&mut self, spectrum_manager: &mut SpectrumManager, settings: &Settings) {
+    fn run_peak_search(&mut self, spectrum_manager: &SpectrumManager, settings: &Settings) {
         let Some(name) = self.search_spectrum.clone() else {
             tracing::warn!("Peak search: no spectrum selected");
             return;
@@ -686,7 +698,8 @@ impl IsotopicsTab {
                 for (left, _centre, right) in &result.peaks {
                     let (le_e, re_e) = (x_axis[*left], x_axis[*right]);
                     let nr = NewRoi::new(le_e, re_e);
-                    spectrum_manager.roi_manager.add_roi(nr);
+                    self.gui_events
+                        .push_cmd(luracs_core::AppCommand::AddRoi(Box::new(nr)));
                 }
             }
             Err(e) => {

@@ -25,12 +25,12 @@
 use eframe::egui;
 
 use crate::app::LuRaCsApp;
-use luracs_core::ImportOptions;
-use luracs_core::Instrument;
-use luracs_core::{ImportFilter, ImportOutcome};
 use crate::gui::modals::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use crate::gui::screens::plot::PlotMode;
+use luracs_core::ImportOptions;
+use luracs_core::Instrument;
 use luracs_core::settings::SharedSettingsExt;
+use luracs_core::{ImportFilter, ImportOutcome};
 use luracs_io::InstrumentData;
 
 // ===========================================================================
@@ -413,16 +413,18 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
         }
         MenuBarCommand::OpenDataLibrary => app.data_library.open(),
         MenuBarCommand::ExportDataLibrary => {
-            let dlg = crate::gui::build_export_library_dialog(&app.io_manager.exporter.last_opened_dir);
-            app.menu_file_dialog
-                .slot
-                .spawn(ui.ctx(), move || MenuFileResult::ExportLibrary(dlg.save_file()));
+            let dlg =
+                crate::gui::build_export_library_dialog(&app.io_manager.exporter.last_opened_dir);
+            app.menu_file_dialog.slot.spawn(ui.ctx(), move || {
+                MenuFileResult::ExportLibrary(dlg.save_file())
+            });
         }
         MenuBarCommand::ImportDataLibrary => {
-            let dlg = crate::gui::build_import_library_dialog(&app.io_manager.importer.last_opened_dir);
-            app.menu_file_dialog
-                .slot
-                .spawn(ui.ctx(), move || MenuFileResult::ImportLibrary(dlg.pick_file()));
+            let dlg =
+                crate::gui::build_import_library_dialog(&app.io_manager.importer.last_opened_dir);
+            app.menu_file_dialog.slot.spawn(ui.ctx(), move || {
+                MenuFileResult::ImportLibrary(dlg.pick_file())
+            });
         }
         MenuBarCommand::ShowFileLocation => {
             let appdata = app.settings.read().unwrap().paths.appdata.clone();
@@ -512,8 +514,7 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
             } else {
                 PlotMode::Combined
             };
-            app.spectrum_screen
-                .set_mode(mode, &mut app.spectrum_manager);
+            app.spectrum_screen.set_mode(mode);
         }
         MenuBarCommand::OpenDocumentation => app.documentation_dialog.open(),
         MenuBarCommand::OpenBibliography => app.bibliography_dialog.open(),

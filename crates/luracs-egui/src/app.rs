@@ -38,23 +38,24 @@ use crate::theme_egui::ThemeManagerExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 
-use luracs_core::IoManager;
-use luracs_core::{EventDispatcher, SpectrumManager};
-use luracs_core::{RunManager, RunManagerEvent};
 use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
-    DetectorsTab, DocumentationWindow,
-    DriverLibraryDialog, EfficiencyWindow, InfoModal, IsotopicsTab, MapScreen,
-    MeasureScreen, MenuFileDialog, Modal, ModalKind, NetworkDeviceKind, NetworkWindow,
-    PeakFeaturesWindow,
+    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest,
+    ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow,
+    DriverLibraryDialog, EfficiencyWindow, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
+    MenuFileDialog, Modal, ModalKind, NetworkDeviceKind, NetworkWindow, PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramRoisTab,
     SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
     UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
 };
+use luracs_core::IoManager;
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
-use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData};
+use luracs_core::spectogram::{
+    Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData,
+};
 use luracs_core::theme::ThemeManager;
+use luracs_core::{EventDispatcher, SpectrumManager};
+use luracs_core::{RunManager, RunManagerEvent};
 
 // ===========================================================================
 // Tab enums
@@ -202,7 +203,7 @@ impl LuRaCsApp {
         egui_ctx: Option<&egui::Context>,
         settings: SharedSettings,
         run_manager: RunManager,
-        mut spectrum_manager: SpectrumManager,
+        spectrum_manager: SpectrumManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
@@ -248,7 +249,7 @@ impl LuRaCsApp {
         let rs = render_state.as_ref();
         let mut spectrum_screen = SpectrumScreen::new(rs);
         if tabbed {
-            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed, &mut spectrum_manager);
+            spectrum_screen.set_mode(crate::gui::PlotMode::Tabbed);
         }
         let mut spectrogram_screen = SpectrogramScreen::new(rs);
         let mut real_time_values_tab = RealTimeValuesTab::new(rs, real_time_scheme);
@@ -358,6 +359,12 @@ impl LuRaCsApp {
         let mut out = self.spectrum_screen.gui_events.drain();
         out.extend(self.spectrogram_screen.gui_events.drain());
         out.extend(self.isotopics_tab.gui_events.drain());
+        out.extend(self.spectrum_info_tab.gui_events.drain());
+        out.extend(self.spectrum_roi_tab.gui_events.drain());
+        out.extend(self.calibration_window.gui_events.drain());
+        out.extend(self.resolution_window.gui_events.drain());
+        out.extend(self.efficiency_window.gui_events.drain());
+        out.extend(self.deconvolution_window.gui_events.drain());
         out.extend(self.data_library.gui_events.drain());
         out.extend(self.settings_dialog.gui_events.drain());
         out.extend(self.bluetooth_window.gui_events.drain());
@@ -370,6 +377,7 @@ impl LuRaCsApp {
     fn handle_gui_events(&mut self, ctx: &egui::Context, events: Vec<crate::gui::GuiEvent>) {
         use crate::gui::GuiEvent;
 
+        let mut app_commands: Vec<luracs_core::AppEvent> = Vec::new();
         for ev in events {
             match ev {
                 GuiEvent::OpenImportDialog => menu_bar::open_import_dialog(self, ctx),
@@ -402,23 +410,34 @@ impl LuRaCsApp {
                     }
                 }
                 GuiEvent::AutoSetIsotopicEmissions => {
-                    let use_chi2 = self.settings.read_settings().optimizer.use_chi2_weight;
-                    let matches = self.spectrum_screen.match_nuclide_to_rois(
-                        &mut self.spectrum_manager,
-                        75.0,
-                        use_chi2,
-                    );
+                    let matches = self
+                        .spectrum_screen
+                        .match_nuclide_to_rois(&mut self.spectrum_manager, 75.0);
                     let message = crate::gui::format_match_result(&matches);
                     self.modal_stack
                         .push(crate::gui::Modal::root(crate::gui::ModalKind::Info(
                             crate::gui::InfoModal::new("Nuclide match", message),
                         )));
                 }
+                GuiEvent::Command(cmd) => {
+                    app_commands.push(luracs_core::AppEvent::Command(cmd));
+                }
             }
+        }
+        if !app_commands.is_empty() {
+            self.dispatch_app_events(ctx, app_commands);
         }
     }
 
     fn dispatch_all_events(&mut self, ctx: &egui::Context) {
+        self.dispatch_app_events(ctx, Vec::new());
+    }
+
+    fn dispatch_app_events(
+        &mut self,
+        ctx: &egui::Context,
+        widget_events: Vec<luracs_core::AppEvent>,
+    ) {
         use luracs_core::{AppEvent, RoiManagerEvent};
 
         // Run the central event dispatch cycle across all managers
@@ -428,19 +447,15 @@ impl LuRaCsApp {
             &mut self.io_manager,
             Some(&mut self.theme_manager),
             &self.settings,
-            Vec::new(),
+            widget_events,
         );
 
         // React to events emitted during this frame to update UI views
         for ev in &frame_events {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
-                    let settings_guard = self.settings.read_settings();
-                    self.spectrum_screen.on_roi_created(
-                        tag,
-                        &mut self.spectrum_manager,
-                        &settings_guard,
-                    );
+                    self.spectrum_screen
+                        .on_roi_created(tag, &mut self.spectrum_manager);
                 }
                 AppEvent::Run(RunManagerEvent::SpectrogramStarted { name }) => {
                     self.map_screen.on_spectrogram_added(name);
@@ -565,7 +580,7 @@ impl LuRaCsApp {
                 let settings_guard = self.settings.read_settings();
                 self.spectrum_screen.render(
                     ui,
-                    &mut self.spectrum_manager,
+                    &self.spectrum_manager,
                     &settings_guard,
                     theme_def,
                     self.render_state.as_ref(),
@@ -587,9 +602,10 @@ impl LuRaCsApp {
             TopTab::Map => self
                 .map_screen
                 .render(ui, &self.settings, &mut self.modal_stack),
-            TopTab::Measure => self
-                .measure_screen
-                .render(ui, &self.settings, &mut self.modal_stack),
+            TopTab::Measure => {
+                self.measure_screen
+                    .render(ui, &self.settings, &mut self.modal_stack)
+            }
         }
     }
 
@@ -653,9 +669,7 @@ impl LuRaCsApp {
 
                     match Spectrogram::open(&db_name, &library_dir, config, mode) {
                         Ok(sp) => {
-                            if let Err(e) =
-                                self.run_manager.add_spectrogram(db_name.clone(), sp)
-                            {
+                            if let Err(e) = self.run_manager.add_spectrogram(db_name.clone(), sp) {
                                 tracing::error!(name = %db_name, "add_spectrogram failed: {e}");
                             } else {
                                 tracing::info!(name = %db_name, "spectrogram started");
@@ -726,8 +740,7 @@ impl LuRaCsApp {
                     if let Some((path, _)) = crate::gui::pick_file(
                         &mut self.io_manager.importer,
                         luracs_core::ImportFilter::Rois,
-                    )
-                        && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
+                    ) && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
                         self.run_manager.spectrogram_manager_mut().load_rois(&rois);
@@ -769,13 +782,13 @@ impl LuRaCsApp {
         match self.bottom_tab {
             BottomTab::SpectrumInfo => {
                 self.spectrum_info_tab
-                    .render(ui, &mut self.spectrum_manager, &self.run_manager)
+                    .render(ui, &self.spectrum_manager, &self.run_manager)
             }
             BottomTab::SpectrumRois => {
                 let use_chi2 = self.settings.read_settings().optimizer.use_chi2_weight;
                 self.spectrum_roi_tab.render(
                     ui,
-                    &mut self.spectrum_manager,
+                    &self.spectrum_manager,
                     &mut self.modal_stack,
                     use_chi2,
                 );
@@ -802,7 +815,7 @@ impl LuRaCsApp {
             BottomTab::Isotopics => {
                 let settings_guard = self.settings.read_settings();
                 self.isotopics_tab
-                    .render(ui, &mut self.spectrum_manager, &settings_guard)
+                    .render(ui, &self.spectrum_manager, &settings_guard)
             }
             BottomTab::Console => {
                 self.console_tab
@@ -833,7 +846,7 @@ impl LuRaCsApp {
             self.settings_dialog.render(
                 ui,
                 &self.settings,
-                &mut self.theme_manager,
+                &self.theme_manager,
                 &mut self.modal_stack,
             );
             let tabbed = self.settings.read_settings().plotting.tabbed_spectrum_view;
@@ -843,8 +856,7 @@ impl LuRaCsApp {
             } else {
                 crate::gui::PlotMode::Combined
             };
-            self.spectrum_screen
-                .set_mode(desired_mode, &mut self.spectrum_manager);
+            self.spectrum_screen.set_mode(desired_mode);
         }
         let handle = self.run_manager.runtime_handle().clone();
         self.bluetooth_window.render(ui, &handle);
@@ -862,14 +874,14 @@ impl LuRaCsApp {
         self.documentation_dialog.render(ui, &doc_dir);
         self.bibliography_dialog.render(ui, &bib_path);
         self.efficiency_window
-            .render(ui, &self.spectrum_manager, &mut self.io_manager);
+            .render(ui, &self.spectrum_manager, &self.io_manager);
         self.calibration_window
-            .render(ui, &mut self.spectrum_manager, &mut self.io_manager);
+            .render(ui, &self.spectrum_manager, &self.io_manager);
         self.resolution_window
-            .render(ui, &self.spectrum_manager, &mut self.io_manager);
+            .render(ui, &self.spectrum_manager, &self.io_manager);
         self.deconvolution_window.render(
             ui,
-            &mut self.spectrum_manager,
+            &self.spectrum_manager,
             &self.io_manager,
             &self.settings,
         );
@@ -1146,8 +1158,8 @@ pub mod tests {
 
     use super::*;
     use luracs_clients::PollConfig;
-    use luracs_core::theme::ColorScheme;
     use luracs_core::settings::{PathOverrides, Paths, Settings};
+    use luracs_core::theme::ColorScheme;
 
     pub fn make_headless_app(dir: &Path) -> LuRaCsApp {
         drop(std::fs::create_dir_all(dir));
@@ -1164,7 +1176,10 @@ pub mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.join("app").join("unique_instrument_library"),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         let io = luracs_core::IoManager::from_settings(&settings.read_settings());

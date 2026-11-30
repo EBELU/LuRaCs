@@ -31,6 +31,7 @@ pub struct CalibrationWindow {
     ref_energies: Vec<f64>,
     status_msg: String,
     plot: Option<Plot1D>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl CalibrationWindow {
@@ -52,6 +53,7 @@ impl CalibrationWindow {
             ref_energies: Vec::new(),
             status_msg: String::new(),
             plot,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -74,8 +76,8 @@ impl CalibrationWindow {
     pub fn render(
         &mut self,
         ui: &egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
-        io_manager: &mut IoManager,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
     ) {
         if !self.open {
             return;
@@ -258,26 +260,30 @@ impl CalibrationWindow {
             }
         }
     }
-    fn assign_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager) {
+    fn assign_to_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
             self.status_msg = "No calibration coefficients to assign.".into();
             return;
         }
-        match spectrum_manager.calibrate_spectrum(&self.selected_spectrum, coeffs) {
-            Ok(()) => {
-                self.populate_table(spectrum_manager);
-                self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
-            }
-            Err(e) => {
-                self.status_msg = format!("Assign failed: {e}");
-            }
+        if !spectrum_manager
+            .spectrum_registry
+            .contains_key(&self.selected_spectrum)
+        {
+            self.status_msg = format!("Assign failed: unknown spectrum '{}'.", self.selected_spectrum);
+            return;
         }
+        self.gui_events
+            .push_cmd(luracs_core::AppCommand::CalibrateSpectrum {
+                name: self.selected_spectrum.clone(),
+                coefficients: coeffs,
+            });
+        self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
     }
     fn assign_to_instrument(
         &mut self,
         spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
     ) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
@@ -296,20 +302,23 @@ impl CalibrationWindow {
             return;
         };
         let instr_name = instr.name.clone();
-        match io_manager.unique_instrument_library.set_calibration(
-            &instr_name,
-            self.poly_degree as u32,
-            &coeffs,
-            &self.ref_channels,
-            &self.ref_energies,
-        ) {
-            Ok(()) => {
-                self.status_msg = format!("Assigned calibration to '{instr_name}'.");
-            }
-            Err(e) => {
-                self.status_msg = format!("Instrument assign failed: {e}");
-            }
+        if io_manager
+            .unique_instrument_library
+            .get_instrument_by_name(&instr_name)
+            .is_none()
+        {
+            self.status_msg = format!("Instrument assign failed: '{instr_name}' not found.");
+            return;
         }
+        self.gui_events
+            .push_cmd(luracs_core::AppCommand::SetInstrumentCalibration {
+                instrument_name: instr_name.clone(),
+                degree: self.poly_degree as u32,
+                coefficients: coeffs,
+                ref_channels: self.ref_channels.clone(),
+                ref_energies: self.ref_energies.clone(),
+            });
+        self.status_msg = format!("Assigned calibration to '{instr_name}'.");
     }
     fn render_spectrum_bar(
         &mut self,

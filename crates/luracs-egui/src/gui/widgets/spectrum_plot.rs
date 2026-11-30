@@ -48,14 +48,14 @@ use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Marker, Plot1D, YAxis};
 
-use luracs_domain::RoiEvent;
-use luracs_numerics::BkgType;
 use crate::gui::draw_rois;
-use luracs_domain::{EmissionType, RoiViewState};
 use luracs_core::NewRoi;
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
 use luracs_core::theme::ThemeDefinition;
+use luracs_domain::RoiEvent;
+use luracs_domain::{EmissionType, RoiViewState};
+use luracs_numerics::BkgType;
 use luracs_numerics::{multi_gaussian, polyval};
 
 // ===========================================================================
@@ -210,13 +210,14 @@ fn plot_id_from(name: &str) -> u64 {
 pub fn render(
     ui: &mut egui::Ui,
     state: &mut SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
+    spectrum_manager: &SpectrumManager,
     settings: &Settings,
     theme_def: &ThemeDefinition,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     state.sync_settings(settings);
 
-    render_toolbar(state, spectrum_manager, settings, ui);
+    render_toolbar(state, spectrum_manager, settings, ui, commands);
 
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
@@ -247,13 +248,12 @@ pub fn render(
 
     let response = plot.show(ui);
     let transform = &response.transform;
-    let use_chi2 = settings.optimizer.use_chi2_weight;
 
     let roi_events = draw_rois(
         ui,
         &response.response,
         transform.area,
-        &mut spectrum_manager.roi_manager,
+        &spectrum_manager.roi_manager,
         state.owned_spectrum.as_deref(),
         &mut state.roi_view,
         |x| transform.data_to_pixel(x, 0.0).x,
@@ -263,8 +263,9 @@ pub fn render(
                 .0
         },
         true,
+        commands,
     );
-    handle_roi_events(roi_events, state, spectrum_manager, use_chi2);
+    handle_roi_events(roi_events, state, commands);
 
     let hover_data_x = response
         .response
@@ -273,9 +274,15 @@ pub fn render(
         .map(|p| transform.pixel_to_data(p).0)
         .filter(|x| x.is_finite());
 
-    handle_plot_shortcuts(ui, state, spectrum_manager, use_chi2, hover_data_x);
-    handle_double_click_peak_snap(&response.response, transform, state, spectrum_manager, use_chi2);
-    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, use_chi2);
+    handle_plot_shortcuts(ui, state, spectrum_manager, hover_data_x, commands);
+    handle_double_click_peak_snap(
+        &response.response,
+        transform,
+        state,
+        spectrum_manager,
+        commands,
+    );
+    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, commands);
 
     sync_bounds_and_cursor(&response, state, spectrum_manager, settings);
 }
@@ -360,49 +367,33 @@ fn configure_and_rebuild_plot(
 
 fn create_and_select_roi(
     state: &SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
     lo: f64,
     hi: f64,
-    use_chi2: bool,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     let mut nr = luracs_core::NewRoi::new(lo, hi);
     nr.owner_spectrum = state.owned_spectrum.clone();
-    let tag = spectrum_manager.roi_manager.add_roi(nr);
-    spectrum_manager.roi_manager.select_roi(&tag);
-    spectrum_manager.roi_manager.on_roi_change(
-        &mut spectrum_manager.spectrum_registry,
-        &tag,
-        use_chi2,
-        true,
-    );
+    commands.push(luracs_core::AppCommand::AddAndSelectRoi(Box::new(nr)));
 }
 
 fn handle_roi_events(
     roi_events: Vec<RoiEvent>,
     state: &SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
-    use_chi2: bool,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     for event in roi_events {
         match event {
             RoiEvent::SettingsUpdated(tag) => {
-                spectrum_manager.roi_manager.on_roi_change(
-                    &mut spectrum_manager.spectrum_registry,
-                    &tag,
-                    use_chi2,
-                    true,
-                );
+                commands.push(luracs_core::AppCommand::OnRoiChange {
+                    tag,
+                    update_all: true,
+                });
             }
             RoiEvent::CreateRequested { lo, hi } => {
-                create_and_select_roi(state, spectrum_manager, lo, hi, use_chi2);
+                create_and_select_roi(state, lo, hi, commands);
             }
             RoiEvent::DeleteRequested(tag) => {
-                spectrum_manager.roi_manager.remove_roi(
-                    &mut spectrum_manager.spectrum_registry,
-                    &tag,
-                    true,
-                    use_chi2,
-                );
+                commands.push(luracs_core::AppCommand::RemoveRoi { tag });
             }
             RoiEvent::Selected(_) | RoiEvent::Deselected => {}
         }
@@ -413,8 +404,8 @@ fn handle_double_click_peak_snap(
     response: &egui::Response,
     transform: &rsplot::Transform,
     state: &SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
-    use_chi2: bool,
+    spectrum_manager: &SpectrumManager,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     if !response.double_clicked() {
         return;
@@ -430,7 +421,7 @@ fn handle_double_click_peak_snap(
         && let Some((lo, hi)) = primary_spectrum_for_view(state, spectrum_manager)
             .and_then(|spec| snap_peak_bounds(spec, click_x))
     {
-        create_and_select_roi(state, spectrum_manager, lo, hi, use_chi2);
+        create_and_select_roi(state, lo, hi, commands);
     }
 }
 
@@ -480,9 +471,10 @@ fn sync_bounds_and_cursor(
 
 fn render_toolbar(
     state: &mut SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
+    spectrum_manager: &SpectrumManager,
     settings: &Settings,
     ui: &mut egui::Ui,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     ui.horizontal_wrapped(|ui| {
         if ui.button("Reset Zoom").clicked() {
@@ -554,14 +546,7 @@ fn render_toolbar(
             let (lo, hi) = roi_bounds_from_view(state);
             let mut nr = NewRoi::new(lo, hi);
             nr.owner_spectrum = state.owned_spectrum.clone();
-            let tag = spectrum_manager.roi_manager.add_roi(nr);
-            let use_chi2 = settings.optimizer.use_chi2_weight;
-            spectrum_manager.roi_manager.on_roi_change(
-                &mut spectrum_manager.spectrum_registry,
-                &tag,
-                use_chi2,
-                true,
-            );
+            commands.push(luracs_core::AppCommand::AddAndFitRoi(Box::new(nr)));
         }
 
         let mut new_mode = state.bkg_mode;
@@ -578,7 +563,7 @@ fn render_toolbar(
                 }
             });
         if new_mode != state.bkg_mode {
-            set_bkg_mode(state, spectrum_manager, new_mode);
+            set_bkg_mode(state, spectrum_manager, new_mode, commands);
         }
         if state.bkg_mode != BkgDisplayMode::None {
             ui.label("Bkg ×");
@@ -740,7 +725,8 @@ fn collect_primary_curves(
             x: x.to_vec(),
             y: y.to_vec(),
             stroke: pen.then_some(spectrum.color_foreground.to_egui()),
-            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
+            fill: (brush && !state.log)
+                .then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
             width: 2.0,
             legend: Some(name.clone()),
         });
@@ -780,7 +766,8 @@ fn collect_background_curves(
             x: x.to_vec(),
             y: y.to_vec(),
             stroke: pen.then_some(spectrum.color_background.to_egui()),
-            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
+            fill: (brush && !state.log)
+                .then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
             width: 2.0,
             legend: Some(format!("{name} (bkg)")),
         });
@@ -995,8 +982,8 @@ fn update_cursor(
     spectrum_manager: &SpectrumManager,
     settings: &Settings,
 ) {
-    use luracs_domain::{Emission, EmissionOrigin};
     use luracs_core::MatchOptions;
+    use luracs_domain::{Emission, EmissionOrigin};
 
     let x = state.cursor_x;
     let matched = spectrum_manager.nuclide_library.match_energy_with(
@@ -1120,34 +1107,28 @@ fn update_cursor(
 
 fn set_bkg_mode(
     state: &mut SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
+    spectrum_manager: &SpectrumManager,
     mode: BkgDisplayMode,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     match mode {
         BkgDisplayMode::None => {
             state.cps = state.user_cps_pref;
-            spectrum_manager.roi_manager.set_bkg_sub(false);
+            commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
         }
         BkgDisplayMode::Overlay => {
             state.user_cps_pref = state.cps;
             state.cps = true;
-            spectrum_manager.roi_manager.set_bkg_sub(false);
+            commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
         }
         BkgDisplayMode::Subtract => {
             state.user_cps_pref = state.cps;
             state.cps = true;
-            spectrum_manager.roi_manager.set_bkg_sub(true);
+            commands.push(luracs_core::AppCommand::SetRoiBkgSub(true));
         }
     }
     state.bkg_mode = mode;
     refit_y_preserving_x(state, spectrum_manager);
-
-    let SpectrumManager {
-        roi_manager,
-        spectrum_registry,
-        ..
-    } = spectrum_manager;
-    roi_manager.update_roi(spectrum_registry, None, None, true);
 }
 
 // ===========================================================================
@@ -1337,8 +1318,8 @@ fn draw_live_drag_readout(
     ui: &egui::Ui,
     plot_area: egui::Rect,
     state: &mut SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
-    use_chi2: bool,
+    spectrum_manager: &SpectrumManager,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     let dragged_tag = match &state.roi_view.interaction {
         luracs_domain::RoiInteraction::DraggingEdge { tag, .. }
@@ -1356,12 +1337,10 @@ fn draw_live_drag_readout(
     if let Some(bounds) = current_bounds
         && state.last_live_drag_eval.as_ref() != Some(&(dragged_tag.clone(), bounds))
     {
-        spectrum_manager.roi_manager.on_roi_change(
-            &mut spectrum_manager.spectrum_registry,
-            &dragged_tag,
-            use_chi2,
-            true,
-        );
+        commands.push(luracs_core::AppCommand::OnRoiChange {
+            tag: dragged_tag.clone(),
+            update_all: true,
+        });
         state.last_live_drag_eval = Some((dragged_tag.clone(), bounds));
     }
 
@@ -1417,9 +1396,9 @@ fn draw_live_drag_readout(
 fn handle_plot_shortcuts(
     ui: &egui::Ui,
     state: &mut SpectrumPlotState,
-    spectrum_manager: &mut SpectrumManager,
-    use_chi2: bool,
+    spectrum_manager: &SpectrumManager,
     hover_data_x: Option<f64>,
+    commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     if ui.ctx().egui_wants_keyboard_input() {
         return;
@@ -1446,18 +1425,13 @@ fn handle_plot_shortcuts(
             .selected_roi()
             .map(str::to_string)
     {
-        spectrum_manager.roi_manager.remove_roi(
-            &mut spectrum_manager.spectrum_registry,
-            &tag,
-            true,
-            use_chi2,
-        );
+        commands.push(luracs_core::AppCommand::RemoveRoi { tag });
     }
     if esc_pressed {
         if state.roi_view.interaction.is_active() {
             state.roi_view.interaction = Default::default();
         } else {
-            spectrum_manager.roi_manager.clear_selection();
+            commands.push(luracs_core::AppCommand::SelectRoi(None));
         }
     }
     if r_pressed {
@@ -1467,21 +1441,25 @@ fn handle_plot_shortcuts(
         state.log = !state.log;
         refit_y_preserving_x(state, spectrum_manager);
     }
-    if c_pressed && let Some(width) = spectrum_manager.roi_manager.copy_selection_width() {
+    if c_pressed && let Some(width) = spectrum_manager.roi_manager.selected_roi_width() {
         ui.ctx().copy_text(format!("roi:{width}"));
     }
-    if v_pressed
-        && let Some(center_x) = hover_data_x
-        && let Some(tag) = spectrum_manager
-            .roi_manager
-            .paste_roi_at(center_x, state.owned_spectrum.clone())
-    {
-        spectrum_manager.roi_manager.on_roi_change(
-            &mut spectrum_manager.spectrum_registry,
-            &tag,
-            use_chi2,
-            true,
-        );
+    if v_pressed && let Some(center_x) = hover_data_x {
+        ui.input(|i| {
+            for event in &i.events {
+                if let egui::Event::Paste(paste) = event
+                    && let Some(width) = paste
+                        .strip_prefix("roi:")
+                        .and_then(|value| value.parse::<f64>().ok())
+                {
+                    commands.push(luracs_core::AppCommand::PasteRoiAt {
+                        center_x,
+                        owner_spectrum: state.owned_spectrum.clone(),
+                        width,
+                    });
+                }
+            }
+        });
     }
 }
 
@@ -1511,10 +1489,10 @@ mod tests {
 
     use super::*;
     use luracs_core::ForegroundInput;
-    use luracs_domain::SpectrumData;
-    use luracs_core::theme::ColorScheme;
     use luracs_core::settings::{PathOverrides, Paths};
     use luracs_core::theme;
+    use luracs_core::theme::ColorScheme;
+    use luracs_domain::SpectrumData;
 
     fn make_test_settings(dir: &Path) -> Settings {
         let paths = Paths::with_overrides(
@@ -1539,7 +1517,10 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         sm.create_spectrum("CalSpec", 128, None, false).unwrap();
@@ -1589,7 +1570,26 @@ mod tests {
                 |ui, st: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    render(ui, &mut st.plot_state, &mut st.sm, &st.settings, &st.theme);
+                    let mut cmds = Vec::new();
+                    render(
+                        ui,
+                        &mut st.plot_state,
+                        &st.sm,
+                        &st.settings,
+                        &st.theme,
+                        &mut cmds,
+                    );
+                    for cmd in cmds {
+                        if let luracs_core::AppCommand::AddAndFitRoi(roi) = cmd {
+                            let tag = st.sm.roi_manager.add_roi(*roi);
+                            st.sm.roi_manager.on_roi_change(
+                                &mut st.sm.spectrum_registry,
+                                &tag,
+                                true,
+                                true,
+                            );
+                        }
+                    }
                 },
                 State {
                     plot_state,

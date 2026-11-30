@@ -460,6 +460,7 @@ pub struct EfficiencyWindow {
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     export_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl EfficiencyWindow {
@@ -485,7 +486,7 @@ impl EfficiencyWindow {
         &mut self,
         ui: &egui::Ui,
         spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
     ) {
         if !self.open {
             return;
@@ -514,7 +515,7 @@ impl EfficiencyWindow {
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
     ) {
         let peaks = self.collect_peaks(spectrum_manager);
         let nuclides = spectrum_manager.nuclide_library.sorted_nuclide_names(false);
@@ -568,6 +569,7 @@ impl EfficiencyWindow {
             plot,
             import_slot: crate::gui::PendingFileSlot::default(),
             export_slot: crate::gui::PendingFileSlot::default(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
     fn collect_peaks(&self, spectrum_manager: &SpectrumManager) -> Vec<PeakRow> {
@@ -739,7 +741,7 @@ impl EfficiencyWindow {
     }
     fn assign_to_instruments(
         &mut self,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
         include_all_of_model: bool,
     ) {
         if self.fit_params.len() != 4 {
@@ -759,87 +761,20 @@ impl EfficiencyWindow {
             .collect();
 
         let target_key = self.selected_instrument.clone();
-        let mut count = 0usize;
-        if let Some(instr) = io_manager
-            .unique_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .unique_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .unique_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .unique_instrument_library
-                    .set_efficiency(k, &params, &self.energies, &self.efficiencies)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
-            if include_all_of_model {
-                let g_keys: Vec<String> = io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect();
-                for k in &g_keys {
-                    if io_manager
-                        .generic_instrument_library
-                        .set_efficiency(k, &params, &self.energies, &self.efficiencies)
-                        .is_ok()
-                    {
-                        count += 1;
-                    }
-                }
-            }
-        } else if let Some(instr) = io_manager
-            .generic_instrument_library
-            .get_instrument_by_name(&target_key)
-        {
-            let model = instr.model().to_string();
-            let keys: Vec<String> = if include_all_of_model {
-                io_manager
-                    .generic_instrument_library
-                    .get_instrument_names()
-                    .into_iter()
-                    .filter(|k| {
-                        io_manager
-                            .generic_instrument_library
-                            .get_instrument_by_name(k)
-                            .is_some_and(|i| i.model() == model)
-                    })
-                    .collect()
-            } else {
-                vec![target_key]
-            };
-            for k in &keys {
-                if io_manager
-                    .generic_instrument_library
-                    .set_efficiency(k, &params, &self.energies, &self.efficiencies)
-                    .is_ok()
-                {
-                    count += 1;
-                }
-            }
+        let count = crate::gui::windows::resolution::count_matching_instruments(
+            io_manager,
+            &target_key,
+            include_all_of_model,
+        );
+        if count > 0 {
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::SetInstrumentEfficiency {
+                    instrument_name: target_key,
+                    include_all_of_model,
+                    params,
+                    energies: self.energies.clone(),
+                    efficiencies: self.efficiencies.clone(),
+                });
         }
         self.status_msg = format!("Assigned efficiency curve to {count} instrument(s).");
     }
@@ -1079,7 +1014,7 @@ impl EfficiencyWindow {
         ui: &mut egui::Ui,
         instruments: &[String],
         peaks: &[PeakRow],
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
     ) {
         ui.horizontal(|ui| {
             ui.label("Instrument:");

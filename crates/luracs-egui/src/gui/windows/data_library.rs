@@ -19,14 +19,14 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, Vec2};
 
-use luracs_domain::{GenericInstrument, UniqueInstrument};
-use luracs_core::{
-    FileIndex, ImportOptions, Instrument, IoManager, RunManager, SaveInput, SpectrumImportBundle,
-    SpectrumManager,
-};
-use crate::gui::PendingFileSlot;
+use crate::gui::{GuiEvent, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
+use luracs_core::{
+    AppCommand, FileIndex, ImportOptions, Instrument, IoManager, RunManager, SaveInput,
+    SpectrumImportBundle, SpectrumManager,
+};
+use luracs_domain::{GenericInstrument, UniqueInstrument};
 use luracs_io::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
 
 enum PendingExport {
@@ -200,9 +200,9 @@ impl DataLibraryWindow {
     pub fn render(
         &mut self,
         ui: &egui::Ui,
-        io_manager: &mut IoManager,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &mut RunManager,
+        io_manager: &IoManager,
+        spectrum_manager: &SpectrumManager,
+        run_manager: &RunManager,
         settings: &SharedSettings,
     ) {
         if !self.open {
@@ -212,7 +212,8 @@ impl DataLibraryWindow {
         self.poll_export();
 
         if self.needs_refresh {
-            io_manager.file_index.run_index_all();
+            self.gui_events
+                .push(GuiEvent::Command(AppCommand::RunFileIndex)); // Ensure file index is up-to-date before rendering
             self.needs_refresh = false;
         }
 
@@ -327,14 +328,14 @@ impl DataLibraryWindow {
         &mut self,
         ui: &mut egui::Ui,
         io_manager: &IoManager,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &mut RunManager,
+        spectrum_manager: &SpectrumManager,
+        run_manager: &RunManager,
         settings: &SharedSettings,
     ) {
         let quick = self.render_tabs_table(ui, io_manager);
         match quick {
             Some(QuickLoad::Spectrum(p)) => {
-                self.load_spectrums(io_manager, spectrum_manager, &[p]);
+                self.load_spectrums(io_manager, &[p]);
             }
             Some(QuickLoad::Spectrogram(p)) => {
                 self.load_spectrograms(run_manager, settings, &[p]);
@@ -814,8 +815,8 @@ impl DataLibraryWindow {
         &mut self,
         ui: &mut egui::Ui,
         io_manager: &IoManager,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &mut RunManager,
+        spectrum_manager: &SpectrumManager,
+        run_manager: &RunManager,
         settings: &SharedSettings,
     ) {
         ui.horizontal(|ui| {
@@ -863,14 +864,14 @@ impl DataLibraryWindow {
         &mut self,
         ui: &mut egui::Ui,
         io_manager: &IoManager,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
     ) {
         let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
             .clicked()
         {
-            self.load_spectrums(io_manager, spectrum_manager, &sel);
+            self.load_spectrums(io_manager, &sel);
         }
 
         ui.menu_button("Export", |ui| {
@@ -898,7 +899,7 @@ impl DataLibraryWindow {
     fn render_spectrogram_actions(
         &mut self,
         ui: &mut egui::Ui,
-        run_manager: &mut RunManager,
+        run_manager: &RunManager,
         settings: &SharedSettings,
     ) {
         let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
@@ -930,8 +931,8 @@ impl DataLibraryWindow {
     fn render_roi_actions(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
-        run_manager: &mut RunManager,
+        spectrum_manager: &SpectrumManager,
+        run_manager: &RunManager,
     ) {
         let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
         if ui
@@ -994,12 +995,7 @@ impl DataLibraryWindow {
             self.start_edit_instrument(io_manager, is_unique, &sel[0]);
         }
     }
-    fn load_spectrums(
-        &mut self,
-        io_manager: &IoManager,
-        spectrum_manager: &mut SpectrumManager,
-        paths: &[PathBuf],
-    ) {
+    fn load_spectrums(&mut self, io_manager: &IoManager, paths: &[PathBuf]) {
         for path in paths {
             if let Some(parsed) = io_manager.importer.parse_spectrum(path) {
                 let mut bundle = SpectrumImportBundle::from(parsed);
@@ -1016,12 +1012,11 @@ impl DataLibraryWindow {
                     tabbed_spectrum_view: io_manager.importer.tabbed_spectrum_view,
                     load_calibration_from_instrument: true,
                 };
-                if let Err(e) = spectrum_manager.import_spectrum(bundle, opts) {
-                    self.status_message = Some((format!("Failed to import spectrum: {e}"), true));
-                } else {
-                    self.gui_events
-                        .push(crate::gui::GuiEvent::SwitchToSpectrumTab);
-                }
+                self.gui_events
+                    .push(GuiEvent::Command(AppCommand::LoadLibrarySpectrum {
+                        bundle: Box::new(bundle.clone()),
+                        options: opts,
+                    }));
             } else {
                 self.status_message = Some((format!("Failed to parse {}", path.display()), true));
             }
@@ -1029,7 +1024,7 @@ impl DataLibraryWindow {
     }
     fn load_spectrograms(
         &mut self,
-        run_manager: &mut RunManager,
+        run_manager: &RunManager,
         settings: &SharedSettings,
         paths: &[PathBuf],
     ) {
@@ -1037,11 +1032,7 @@ impl DataLibraryWindow {
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            let library_dir = settings
-                .read_settings()
-                .paths
-                .spectrogram_library
-                .clone();
+            let library_dir = settings.read_settings().paths.spectrogram_library.clone();
             let config = {
                 let s = settings.read_settings();
                 SpectrogramConfig {
@@ -1053,12 +1044,17 @@ impl DataLibraryWindow {
 
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
+                    self.gui_events
+                        .push(GuiEvent::Command(AppCommand::Specto {
+                            name: name.clone(),
+                            spectrogram: sp.clone(),
+                        }));
+
                     if let Err(e) = run_manager.add_spectrogram(name.clone(), sp) {
                         self.status_message =
                             Some((format!("Failed to add spectrogram: {e}"), true));
                     } else {
-                        self.gui_events
-                            .push(crate::gui::GuiEvent::SelectSpectrogram(name));
+                        self.gui_events.push(GuiEvent::SelectSpectrogram(name));
                     }
                 }
                 Err(e) => {
@@ -1067,7 +1063,7 @@ impl DataLibraryWindow {
             }
         }
     }
-    fn load_rois_to_spectrum(&mut self, spectrum_manager: &mut SpectrumManager, paths: &[PathBuf]) {
+    fn load_rois_to_spectrum(&mut self, spectrum_manager: &SpectrumManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
@@ -1077,7 +1073,7 @@ impl DataLibraryWindow {
             }
         }
     }
-    fn load_rois_to_spectrogram(&mut self, run_manager: &mut RunManager, paths: &[PathBuf]) {
+    fn load_rois_to_spectrogram(&mut self, run_manager: &RunManager, paths: &[PathBuf]) {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
@@ -1128,7 +1124,7 @@ impl DataLibraryWindow {
     }
     fn perform_delete(
         &mut self,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
         run_manager: &RunManager,
         pending: PendingDelete,
     ) {
@@ -1317,7 +1313,7 @@ impl DataLibraryWindow {
     fn render_modals(
         &mut self,
         ctx: &egui::Context,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
         run_manager: &RunManager,
     ) {
         self.render_confirm_delete_modal(ctx, io_manager, run_manager);
@@ -1329,7 +1325,7 @@ impl DataLibraryWindow {
     fn render_confirm_delete_modal(
         &mut self,
         ctx: &egui::Context,
-        io_manager: &mut IoManager,
+        io_manager: &IoManager,
         run_manager: &RunManager,
     ) {
         let Some(pending) = self.pending_delete.clone() else {
@@ -1365,7 +1361,7 @@ impl DataLibraryWindow {
             self.pending_delete = None;
         }
     }
-    fn render_edit_spectrum_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
+    fn render_edit_spectrum_modal(&mut self, ctx: &egui::Context, io_manager: &IoManager) {
         let Some(mut state) = self.edit_spectrum.clone() else {
             return;
         };
@@ -1416,7 +1412,7 @@ impl DataLibraryWindow {
 
         self.edit_spectrum = if close_dialog { None } else { Some(state) };
     }
-    fn render_edit_spectrogram_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
+    fn render_edit_spectrogram_modal(&mut self, ctx: &egui::Context, io_manager: &IoManager) {
         let Some(mut state) = self.edit_spectrogram.clone() else {
             return;
         };
@@ -1462,7 +1458,7 @@ impl DataLibraryWindow {
 
         self.edit_spectrogram = if close_dialog { None } else { Some(state) };
     }
-    fn render_edit_roi_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
+    fn render_edit_roi_modal(&mut self, ctx: &egui::Context, io_manager: &IoManager) {
         let Some(mut state) = self.edit_roi.clone() else {
             return;
         };
@@ -1506,7 +1502,7 @@ impl DataLibraryWindow {
 
         self.edit_roi = if close_dialog { None } else { Some(state) };
     }
-    fn render_edit_instrument_modal(&mut self, ctx: &egui::Context, io_manager: &mut IoManager) {
+    fn render_edit_instrument_modal(&mut self, ctx: &egui::Context, io_manager: &IoManager) {
         let Some(mut state) = self.edit_instrument.clone() else {
             return;
         };
@@ -1545,9 +1541,10 @@ impl DataLibraryWindow {
                                     {
                                         state.selected_generic_template = None;
                                     }
-                                    for (key, inst) in io_manager.generic_instrument_library.iter() {
-                                        let selected = state.selected_generic_template.as_deref()
-                                            == Some(key);
+                                    for (key, inst) in io_manager.generic_instrument_library.iter()
+                                    {
+                                        let selected =
+                                            state.selected_generic_template.as_deref() == Some(key);
                                         if ui
                                             .selectable_label(selected, inst.name_or_model())
                                             .clicked()
@@ -1594,7 +1591,7 @@ impl DataLibraryWindow {
 
         self.edit_instrument = if close_dialog { None } else { Some(state) };
     }
-    fn save_edited_instrument(&mut self, io_manager: &mut IoManager, state: &EditInstrumentState) {
+    fn save_edited_instrument(&mut self, io_manager: &IoManager, state: &EditInstrumentState) {
         if state.is_unique {
             if state.name.trim().is_empty() {
                 return;
@@ -1835,7 +1832,10 @@ fn run_copy_export(selected: &[PathBuf], ext: &str, dest: &Path) -> (String, boo
                 count += 1;
             }
         }
-        (format!("Exported {count} items to {}", dest.display()), false)
+        (
+            format!("Exported {count} items to {}", dest.display()),
+            false,
+        )
     }
 }
 
@@ -1970,8 +1970,8 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
 
-        use luracs_domain::Spectrum;
         use luracs_core::theme::ColorScheme;
+        use luracs_domain::Spectrum;
         use luracs_io::{N42Writer, WriteOptions};
 
         let dir = std::env::temp_dir().join("luracs_data_lib_ui_test");
@@ -1998,7 +1998,10 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         let tmpl = GenericInstrument {
@@ -2007,15 +2010,8 @@ mod tests {
             ..Default::default()
         };
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = luracs_core::IoManager::new(
-            &dir,
-            dir.clone(),
-            false,
-            noop(),
-            noop(),
-            noop(),
-            noop(),
-        );
+        let mut io =
+            luracs_core::IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         io.file_index = file_index;
         io.generic_instrument_library
             .set_raw("GenX", Instrument::Generic(tmpl.clone()))
@@ -2142,11 +2138,7 @@ mod tests {
         let mut win = DataLibraryWindow::new();
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
-        win.load_spectrums(
-            &app.io_manager,
-            &mut app.spectrum_manager,
-            std::slice::from_ref(&spec_path),
-        );
+        win.load_spectrums(&app.io_manager, std::slice::from_ref(&spec_path));
         assert!(!app.spectrum_manager.spectrum_registry.is_empty());
 
         // Test render_bottom_bar across tabs + modal rendering via Harness

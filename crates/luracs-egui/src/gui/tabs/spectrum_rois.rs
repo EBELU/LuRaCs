@@ -14,6 +14,7 @@ pub struct SpectrumRoisTab {
     cps: bool,
     info_open: bool,
     info_selected_tag: String,
+    pub gui_events: crate::gui::GuiEventQueue,
 }
 
 impl Default for SpectrumRoisTab {
@@ -28,13 +29,14 @@ impl SpectrumRoisTab {
             cps: false,
             info_open: false,
             info_selected_tag: String::new(),
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         modal_stack: &mut Vec<Modal>,
         use_chi2_weight: bool,
     ) {
@@ -51,12 +53,13 @@ impl SpectrumRoisTab {
     fn render_toolbar(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         modal_stack: &mut Vec<Modal>,
     ) {
         ui.horizontal(|ui| {
             if ui.checkbox(&mut self.cps, "CPS").changed() {
-                spectrum_manager.roi_manager.set_cps(self.cps);
+                self.gui_events
+                    .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
             }
             if ui.button("Clear ROIs").clicked() {
                 modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(

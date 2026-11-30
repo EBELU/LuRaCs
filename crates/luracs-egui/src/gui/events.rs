@@ -19,6 +19,7 @@ pub enum GuiEvent {
     Connection(ConnectionRequest),
     SettingsApplied(SettingsSideEffects),
     AutoSetIsotopicEmissions,
+    Command(luracs_core::AppCommand),
 }
 
 #[derive(Debug, Default)]
@@ -34,6 +35,10 @@ impl GuiEventQueue {
 
     pub fn push(&mut self, event: GuiEvent) {
         self.events.push(event);
+    }
+
+    pub fn push_cmd(&mut self, cmd: luracs_core::AppCommand) {
+        self.events.push(GuiEvent::Command(cmd));
     }
 
     pub fn drain(&mut self) -> Vec<GuiEvent> {

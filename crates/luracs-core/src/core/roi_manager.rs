@@ -120,7 +120,6 @@ pub struct RoiManager {
 
     roi_groupings: Vec<HashSet<String>>,
     selected_roi: Option<String>,
-    copied_width: Option<f64>,
 
     events: VecDeque<RoiManagerEvent>,
 }
@@ -140,7 +139,6 @@ impl RoiManager {
             spectrum_is_bkg_sub: false,
             roi_groupings: Vec::new(),
             selected_roi: None,
-            copied_width: None,
             events: VecDeque::new(),
         }
     }
@@ -178,27 +176,20 @@ impl RoiManager {
     }
     /// Copy the currently selected ROI's width (`hi - lo`).
     /// Does nothing and returns `None` when no ROI is selected.
-    pub fn copy_selection_width(&mut self) -> Option<f64> {
+    pub fn selected_roi_width(&self) -> Option<f64> {
         let tag = self.selected_roi.as_deref()?;
         let roi = self.roi_registry.get(tag)?;
         let width = (roi.roi_bound.1 - roi.roi_bound.0).abs();
-        if width.is_finite() && width > 0.0 {
-            self.copied_width = Some(width);
-            Some(width)
-        } else {
-            None
-        }
+        (width.is_finite() && width > 0.0).then_some(width)
     }
-    pub const fn copied_width(&self) -> Option<f64> {
-        self.copied_width
-    }
+
     /// Create a new ROI with [`Self::copied_width`] centered on `center_x` and select it.
     pub fn paste_roi_at(
         &mut self,
         center_x: f64,
         owner_spectrum: Option<String>,
+        width: f64,
     ) -> Option<String> {
-        let width = self.copied_width?;
         if !center_x.is_finite() || !width.is_finite() || width <= 0.0 {
             return None;
         }
@@ -246,8 +237,62 @@ impl RoiManager {
             AppEvent::Command(AppCommand::AddRoi(roi)) => {
                 self.add_roi(*roi.clone());
             }
+            AppEvent::Command(AppCommand::AddAndSelectRoi(roi)) => {
+                let tag = self.add_roi(*roi.clone());
+                self.select_roi(&tag);
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppEvent::Command(AppCommand::AddAndFitRoi(roi)) => {
+                let tag = self.add_roi(*roi.clone());
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppEvent::Command(AppCommand::PasteRoiAt {
+                center_x,
+                owner_spectrum,
+                width,
+            }) => {
+                if let Some(tag) = self.paste_roi_at(*center_x, owner_spectrum.clone(), *width) {
+                    self.on_roi_change(spectra, &tag, use_chi2, true);
+                }
+            }
+            AppEvent::Command(AppCommand::ClearAllRois) => {
+                self.clear_all(spectra, use_chi2);
+            }
+            AppEvent::Command(AppCommand::SelectRoi(Some(tag))) => {
+                self.select_roi(tag);
+            }
+            AppEvent::Command(AppCommand::SelectRoi(None)) => {
+                self.clear_selection();
+            }
+            AppEvent::Command(AppCommand::SetRoiBoundRaw { tag, bounds, refit }) => {
+                self.set_roi_bound_raw(tag, *bounds);
+                if *refit {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppEvent::Command(AppCommand::OnRoiChange { tag, update_all }) => {
+                self.on_roi_change(spectra, tag, use_chi2, *update_all);
+            }
             AppEvent::Command(AppCommand::RemoveRoi { tag }) => {
                 self.remove_roi(spectra, tag, true, use_chi2);
+            }
+            AppEvent::Command(AppCommand::SetRoiBkgSub(on)) => {
+                self.set_bkg_sub(*on);
+                self.update_roi(spectra, None, None, true);
+            }
+            AppEvent::Command(AppCommand::LoadRoisToSpectrum(rois)) => {
+                self.load_rois(rois);
+            }
+            AppEvent::Command(AppCommand::FitRoi { tag, update_all }) => {
+                self.on_roi_change(spectra, &tag, use_chi2, *update_all);
+            }
+            AppEvent::Command(AppCommand::SetRoiOwner { tag, owner }) => {
+                if self.set_owner_spectrum(tag, owner.clone()) {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppEvent::Command(AppCommand::SetRoiEmission { tag, emission }) => {
+                self.set_roi_emission(spectra, tag, emission.clone(), use_chi2);
             }
             AppEvent::Command(AppCommand::RefitRois {
                 spectrum_name,
@@ -261,16 +306,16 @@ impl RoiManager {
                     *cmd_chi2,
                 );
             }
+            AppEvent::Command(AppCommand::SetRoiCps(cps)) => {
+                self.set_cps(*cps);
+            }
             AppEvent::Spectrum(
                 SpectrumManagerEvent::SpectrumCreated(name)
                 | SpectrumManagerEvent::SpectrumUpdated(name),
             ) => {
                 self.refit_roi(spectra, Some(name), None, use_chi2);
             }
-            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed {
-                old_name,
-                new_name,
-            }) => {
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed { old_name, new_name }) => {
                 self.rename_owner_spectrum(old_name, new_name);
             }
             AppEvent::Spectrum(SpectrumManagerEvent::PeaksImported(peaks)) => {
@@ -1071,17 +1116,14 @@ mod tests {
         let _ = mgr.get_roi_color(&tag0);
         mgr.clear_selection();
         assert!(mgr.selected_roi().is_none());
-        assert!(mgr.copy_selection_width().is_none());
 
         // Copy selected ROI width and paste centered at mouse X without width blowup
         mgr.select_roi(&tag0);
-        assert_eq!(mgr.copy_selection_width(), Some(20.0));
-        let pasted1 = mgr.paste_roi_at(200.0, None).unwrap();
+        let pasted1 = mgr.paste_roi_at(200.0, None, 20.0).unwrap();
         assert_eq!(mgr.selected_roi(), Some(pasted1.as_str()));
         assert_eq!(mgr.get_roi(&pasted1).unwrap().roi_bound, (190.0, 210.0));
         // Repeated copy-paste preserves exact width (20.0)
-        assert_eq!(mgr.copy_selection_width(), Some(20.0));
-        let pasted2 = mgr.paste_roi_at(3.0, None).unwrap();
+        let pasted2 = mgr.paste_roi_at(3.0, None, 20.0).unwrap();
         assert_eq!(mgr.get_roi(&pasted2).unwrap().roi_bound, (0.0, 20.0));
 
         // Overlapping ROI forms a group

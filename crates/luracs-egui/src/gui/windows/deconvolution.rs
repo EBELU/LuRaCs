@@ -103,6 +103,7 @@ pub struct DeconvolutionWindow {
     rx: Option<Receiver<Event>>,
     pending_source_key: Option<String>,
     is_calculating: bool,
+    pub gui_events: crate::gui::GuiEventQueue,
 
     // Deferred calculate request (set in draw, acted on in render)
     calculate_requested: bool,
@@ -147,6 +148,7 @@ impl DeconvolutionWindow {
             confirmed_algorithm: None,
             pending_confirmation: None,
             error_message: None,
+            gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
 
@@ -166,7 +168,7 @@ impl DeconvolutionWindow {
     pub fn render(
         &mut self,
         ui: &egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
         settings: &SharedSettings,
     ) {
@@ -258,7 +260,7 @@ impl DeconvolutionWindow {
     // Event polling
     // -----------------------------------------------------------------------
 
-    fn poll_events(&mut self, spectrum_manager: &mut SpectrumManager) {
+    fn poll_events(&mut self, spectrum_manager: &SpectrumManager) {
         let Some(rx) = self.rx.take() else { return };
         let mut keep = true;
         while let Ok(ev) = rx.try_recv() {
@@ -293,12 +295,11 @@ impl DeconvolutionWindow {
 
     fn catch_result(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         source_key: &str,
         data: Array1<f64>,
     ) {
         use luracs_domain::SpectrumData;
-        use luracs_core::ForegroundInput;
 
         let deconv_name = format!("{source_key}_deconvolved");
         let n = data.len();
@@ -325,23 +326,13 @@ impl DeconvolutionWindow {
             instrument: None,
         };
 
-        // Create the spectrum slot, then set its foreground data and x-axis.
-        match spectrum_manager.create_spectrum(&deconv_name, channels, None, false) {
-            Ok(_) => {
-                // Overwrite the x-axis (create_spectrum uses channel indices).
-                if let Some(spec) = spectrum_manager.spectrum_registry.get_mut(&deconv_name) {
-                    spec.x_axis = x_axis;
-                }
-                if let Err(e) =
-                    spectrum_manager.set_foreground_spectrum(&deconv_name, ForegroundInput::Raw(sd))
-                {
-                    self.set_error(format!("Could not set deconvolved foreground: {e}"));
-                }
-            }
-            Err(e) => {
-                self.set_error(format!("Could not create deconvolved spectrum slot: {e}"));
-            }
-        }
+        self.gui_events
+            .push_cmd(luracs_core::AppCommand::CreateDeconvolvedSpectrum {
+                name: deconv_name,
+                channels,
+                x_axis,
+                data: sd,
+            });
 
         self.lists_dirty = true;
     }

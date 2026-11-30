@@ -42,12 +42,12 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
-use luracs_domain::Emission;
-use luracs_domain::Roi;
-use luracs_core::SpectrumManager;
 use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
+use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
 use luracs_core::theme;
+use luracs_domain::Emission;
+use luracs_domain::Roi;
 
 fn render_empty_state(ui: &mut egui::Ui, gui_events: &mut crate::gui::GuiEventQueue) {
     let rect = ui.available_rect_before_wrap();
@@ -171,15 +171,14 @@ impl SpectrumScreen {
     /// Switch modes. Clears all ROIs (Python's `sigModeChanged → clear_all`)
     /// because ROI ownership is mode-specific: combined uses `None`, tabbed
     /// uses `Some(name)`.
-    pub fn set_mode(&mut self, mode: PlotMode, spectrum_manager: &mut SpectrumManager) {
+    pub fn set_mode(&mut self, mode: PlotMode) {
         if self.mode == mode {
             return;
         }
         self.mode = mode;
 
-        spectrum_manager
-            .roi_manager
-            .clear_all(&mut spectrum_manager.spectrum_registry, true);
+        self.gui_events
+            .push_cmd(luracs_core::AppCommand::ClearAllRois);
 
         if mode == PlotMode::Combined {
             self.combined.request_reset();
@@ -193,7 +192,7 @@ impl SpectrumScreen {
     /// spectrum registry. Safe to call every frame.
     pub fn sync_spectra(
         &mut self,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         render_state: Option<&RenderState>,
     ) {
         let alive: HashSet<String> = spectrum_manager
@@ -224,12 +223,8 @@ impl SpectrumScreen {
                 .collect();
 
             for tag in doomed {
-                spectrum_manager.roi_manager.remove_roi(
-                    &mut spectrum_manager.spectrum_registry,
-                    &tag,
-                    false, // update_state = false: the tab is going away entirely
-                    true,  // optimizer_use_chi2_weight
-                );
+                self.gui_events
+                    .push_cmd(luracs_core::AppCommand::RemoveRoi { tag });
             }
         }
 
@@ -294,12 +289,7 @@ impl SpectrumScreen {
     ///
     /// (Button-created ROIs already carry `owner_spectrum = current tab`,
     /// so the adoption step is a no-op for them — harmless.)
-    pub fn on_roi_created(
-        &self,
-        tag: &str,
-        spectrum_manager: &mut SpectrumManager,
-        settings: &Settings,
-    ) {
+    pub fn on_roi_created(&mut self, tag: &str, spectrum_manager: &SpectrumManager) {
         if self.mode == PlotMode::Tabbed {
             if spectrum_manager.spectrum_registry.is_empty() {
                 return;
@@ -311,19 +301,18 @@ impl SpectrumScreen {
                 .unwrap_or(false);
 
             if needs_owner && let Some(current) = self.current_tab.clone() {
-                spectrum_manager
-                    .roi_manager
-                    .set_owner_spectrum(tag, Some(current));
+                self.gui_events
+                    .push_cmd(luracs_core::AppCommand::SetRoiOwner {
+                        tag: tag.to_string(),
+                        owner: Some(current.clone()),
+                    });
             }
         }
 
-        let use_chi2 = settings.optimizer.use_chi2_weight;
-        spectrum_manager.roi_manager.on_roi_change(
-            &mut spectrum_manager.spectrum_registry,
-            tag,
-            use_chi2,
-            true,
-        );
+        self.gui_events.push_cmd(luracs_core::AppCommand::FitRoi {
+            tag: tag.to_string(),
+            update_all: true,
+        });
     }
     /// Current owner spectrum in tabbed mode; `None` in combined mode.
     pub fn current_owner(&self) -> Option<&str> {
@@ -342,10 +331,9 @@ impl SpectrumScreen {
     /// The caller formats via `format_match_result` and pushes a
     /// `Modal::root(ModalKind::Info(...))`.
     pub fn match_nuclide_to_rois(
-        &self,
-        spectrum_manager: &mut SpectrumManager,
+        &mut self,
+        spectrum_manager: &SpectrumManager,
         energy_search_window: f64,
-        optimizer_use_chi2_weight: bool,
     ) -> Vec<NuclideMatch> {
         let current_owner: Option<String> = self.current_owner().map(String::from);
 
@@ -413,12 +401,11 @@ impl SpectrumScreen {
 
         // Apply in a second pass (mutable borrow of spectrum_manager).
         for (tag, em) in pending {
-            spectrum_manager.roi_manager.set_roi_emission(
-                &mut spectrum_manager.spectrum_registry,
-                &tag,
-                Some(em),
-                optimizer_use_chi2_weight,
-            );
+            self.gui_events
+                .push_cmd(luracs_core::AppCommand::SetRoiEmission {
+                    tag: tag.clone(),
+                    emission: Some(em.clone()),
+                });
         }
 
         results
@@ -428,7 +415,7 @@ impl SpectrumScreen {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &mut SpectrumManager,
+        spectrum_manager: &SpectrumManager,
         settings: &Settings,
         theme_def: &theme::ThemeDefinition,
         render_state: Option<&RenderState>,
@@ -440,6 +427,7 @@ impl SpectrumScreen {
             return;
         }
 
+        let mut commands = Vec::new();
         match self.mode {
             PlotMode::Combined => {
                 spectrum_plot::render(
@@ -448,6 +436,7 @@ impl SpectrumScreen {
                     spectrum_manager,
                     settings,
                     theme_def,
+                    &mut commands,
                 );
             }
             PlotMode::Tabbed => {
@@ -457,7 +446,14 @@ impl SpectrumScreen {
                 match self.current_tab.clone() {
                     Some(current) => {
                         if let Some(state) = self.tabs.get_mut(&current) {
-                            spectrum_plot::render(ui, state, spectrum_manager, settings, theme_def);
+                            spectrum_plot::render(
+                                ui,
+                                state,
+                                spectrum_manager,
+                                settings,
+                                theme_def,
+                                &mut commands,
+                            );
                         } else {
                             ui.label("Selected tab is stale — please reload");
                         }
@@ -467,6 +463,9 @@ impl SpectrumScreen {
                     }
                 }
             }
+        }
+        for cmd in commands {
+            self.gui_events.push_cmd(cmd);
         }
     }
 }
