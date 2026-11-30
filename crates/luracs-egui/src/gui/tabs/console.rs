@@ -53,16 +53,19 @@ impl ConsoleTab {
                         egui::TextEdit::singleline(&mut self.input)
                             .desired_width(ui.available_width() - 70.0)
                             .hint_text("Enter command…")
-                            .font(egui::TextStyle::Monospace),
+                            .font(egui::TextStyle::Monospace)
+                            .lock_focus(true),
                     );
 
                     if resp.has_focus() {
+                        let mut input_updated = false;
                         if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
                             && !self.history.is_empty()
                         {
                             self.history_idx = self.history_idx.saturating_sub(1);
                             if let Some(cmd) = self.history.get(self.history_idx) {
                                 self.input = cmd.clone();
+                                input_updated = true;
                             }
                         } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
                             && !self.history.is_empty()
@@ -74,14 +77,30 @@ impl ConsoleTab {
                                 .get(self.history_idx)
                                 .cloned()
                                 .unwrap_or_default();
-                        } else if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                            input_updated = true;
+                        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+                        {
                             let matches = self.engine.complete(&self.input, core);
                             if matches.len() == 1 {
                                 self.input = format!("{} ", matches[0]);
+                                input_updated = true;
                             } else if matches.len() > 1 {
-                                self.input = longest_common_prefix(&matches);
+                                let lcp = longest_common_prefix(&matches);
+                                if lcp.len() > self.input.len() {
+                                    self.input = lcp;
+                                    input_updated = true;
+                                }
                                 self.output.push(matches.join("  "));
                             }
+                        }
+                        if input_updated
+                            && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), resp.id)
+                        {
+                            let ccursor = egui::text::CCursor::new(self.input.chars().count());
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
+                            state.store(ui.ctx(), resp.id);
                         }
                     }
 
@@ -291,6 +310,27 @@ mod tests {
         harness.key_press(egui::Key::ArrowDown);
         harness.run();
         assert!(harness.state().0.input.is_empty());
+
+        // Tab autocomplete keeps focus in the TextEdit instead of jumping UI elements
+        harness.state_mut().0.input = "sto".into();
+        harness.run();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert_eq!(harness.state().0.input, "stop ");
+
+        // A second Tab still reaches the TextEdit (proving focus did not jump to another widget)
+        harness.state_mut().0.input = "roi ".into();
+        harness.run();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .0
+                .output
+                .iter()
+                .any(|l| l.contains("roi add"))
+        );
 
         harness.state_mut().1.shutdown();
         drop(std::fs::remove_dir_all(&dir));
