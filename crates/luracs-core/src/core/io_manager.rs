@@ -34,9 +34,10 @@ use serde_json::Value;
 use thiserror::Error;
 
 use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
-use crate::core::events::{AppCommand, AppEvent};
+use crate::core::events::{
+    AppCommand, AppEvent, FileIndexEvent, IndexKind, SpectrumManagerEvent,
+};
 use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
-use crate::core::spectrum_manager::SpectrumManagerEvent;
 use crate::settings::{Paths, Settings};
 use luracs_io::{
     DbParseError, DbParser, InstrumentData, InstrumentRef, LibraryZipError, ParsedData,
@@ -318,21 +319,6 @@ impl Indexer {
 // ---------------------------------------------------------------------------
 // FileIndex
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IndexKind {
-    Spectrum,
-    Spectrogram,
-    Roi,
-    UniqueInstrument,
-    GenericInstrument,
-}
-
-#[derive(Debug, Clone)]
-pub enum FileIndexEvent {
-    ItemAdded { which: IndexKind, path: PathBuf },
-    IndexUpdated { which: IndexKind },
-}
 
 pub struct FileIndex {
     pub spectrum: Indexer,

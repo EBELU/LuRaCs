@@ -22,34 +22,11 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use luracs_domain::Color;
 use serde_json::{Map, Value};
 
-use crate::core::events::{AppCommand, AppEvent};
-use crate::core::spectrum_manager::SpectrumManagerEvent;
+use crate::core::events::{AppCommand, AppEvent, NewRoi, RoiManagerEvent, SpectrumManagerEvent};
 use luracs_domain::{Emission, Roi, Spectrum, SpectrumData};
 use luracs_numerics::{BkgType, Fit, FitType, fit_gaussians};
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
-
-// ---------------------------------------------------------------------------
-// Events (replace Qt signals)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub enum RoiManagerEvent {
-    /// A new ROI was added to the registry.
-    Created { tag: String },
-    /// An ROI's computed data was updated for a specific spectrum.
-    Updated {
-        tag: String,
-        spectrum: String,
-        data: Box<Roi>,
-    },
-    /// An ROI was removed from the registry.
-    Deleted { tag: String },
-    /// "Show spectrum as CPS" toggle changed.
-    CpsChanged(bool),
-    /// "Subtract background" toggle changed.
-    BkgSubChanged(bool),
-}
 
 // ---------------------------------------------------------------------------
 // Settings patch
@@ -64,45 +41,6 @@ pub struct RoiSettingsPatch {
     pub merge: Option<bool>,
     pub movable: Option<bool>,
     pub poisson_weights: Option<bool>,
-}
-
-// ---------------------------------------------------------------------------
-// New ROI specification
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct NewRoi {
-    pub x_low: f64,
-    pub x_high: f64,
-    pub alias: Option<String>,
-    pub owner_spectrum: Option<String>,
-    pub fit_type: FitType,
-    pub bkg_type: BkgType,
-    pub bkg_est_channels: usize,
-    pub merge: bool,
-    pub movable: bool,
-    pub poisson_weights: bool,
-    pub emission: Option<Emission>,
-    pub meta: Map<String, Value>,
-}
-
-impl NewRoi {
-    pub fn new(x_low: f64, x_high: f64) -> Self {
-        Self {
-            x_low,
-            x_high,
-            alias: None,
-            owner_spectrum: None,
-            fit_type: FitType::Gaussian,
-            bkg_type: BkgType::Linear,
-            bkg_est_channels: 3,
-            merge: true,
-            movable: true,
-            poisson_weights: false,
-            emission: None,
-            meta: Map::new(),
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

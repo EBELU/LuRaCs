@@ -6,11 +6,12 @@
 pub mod rate_estimator;
 
 use async_trait::async_trait;
+use ndarray::Array1;
 use thiserror::Error;
 
 use crate::device_wrapper_base::{
-    ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, DeviceAddress, SupportedSetting, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::gps::GpsData;
 use crate::link::LinkError;
@@ -111,6 +112,67 @@ pub trait DeviceDriver: Send + Sync {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Example concrete driver (skeleton)
+// ---------------------------------------------------------------------------
+
+/// Bare-minimum concrete `DeviceDriver`, useful as a test driver and template.
+pub struct DummyDevice {
+    name: String,
+    connection: ConnectionType,
+    connected_timestamp: f64,
+}
+
+impl DummyDevice {
+    #[must_use]
+    pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
+        Self {
+            name: address.display_name(),
+            connection,
+            connected_timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64()),
+        }
+    }
+}
+
+#[async_trait]
+impl DeviceDriver for DummyDevice {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            name: self.name.clone(),
+            model: "Dummy".to_string(),
+            channels: 1024,
+            connection_type: self.connection,
+            supported_settings: Vec::new(),
+        }
+    }
+
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        Ok(WrappedRealTimePackage {
+            cps: 12.3,
+            dr: 0.045,
+            timestamp: self.connected_timestamp,
+            ..Default::default()
+        })
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(WrappedStatusPackage {
+            timestamp: self.connected_timestamp,
+            ..Default::default()
+        })
+    }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        Ok(WrappedSpectrumPackage {
+            y_axis: Array1::zeros(1024),
+            timestamp: self.connected_timestamp,
+            ..Default::default()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +214,24 @@ mod tests {
             drv.set_calibration(&[0.0, 1.0]).await,
             Err(DeviceError::NotSupported(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_dummy_device_driver() {
+        let dev = DummyDevice::new(
+            DeviceAddress::Other("dummy0".to_string()),
+            ConnectionType::Network,
+        );
+        let info = dev.info();
+        assert_eq!(info.model, "Dummy");
+        assert_eq!(info.name, "dummy0");
+        assert_eq!(info.connection_type, ConnectionType::Network);
+        assert_eq!(info.channels, 1024);
+        assert!(info.supported_settings.is_empty());
+
+        assert!(dev.read_realtime().await.is_ok());
+        assert!(dev.read_status().await.is_ok());
+        assert!(dev.read_spectrum().await.is_ok());
+        assert!(dev.set_calibration(&[0.0, 1.0]).await.is_err());
     }
 }

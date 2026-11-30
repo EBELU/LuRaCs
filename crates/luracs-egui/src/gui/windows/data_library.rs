@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, Vec2};
 
+use crate::gui::events::DataLibraryTab;
 use crate::gui::{GuiEvent, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
@@ -47,20 +48,6 @@ enum PendingExport {
 }
 
 pub const VIEWPORT_ID: &str = "data_library_window";
-
-// ---------------------------------------------------------------------------
-// Tabs
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DataLibraryTab {
-    #[default]
-    Spectrum,
-    Spectrogram,
-    Roi,
-    UniqueInstruments,
-    GenericInstruments,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickLoad {

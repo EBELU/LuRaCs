@@ -8,6 +8,7 @@ mod device_wrapper_base;
 pub mod devices;
 pub mod driver;
 mod gps;
+mod gps_data;
 pub mod link;
 mod mock_client;
 mod mock_gps;

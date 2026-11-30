@@ -27,17 +27,18 @@ use chrono::{Duration, Utc};
 use luracs_domain::Color;
 use thiserror::Error;
 
-use crate::core::events::{AppCommand, AppEvent};
-use crate::core::roi_manager::{NewRoi, RoiManager};
-use crate::core::run_manager::RunManagerEvent;
+use crate::core::events::{
+    AppCommand, AppEvent, ImportOptions, NewRoi, RunManagerEvent, SpectrumImportBundle,
+    SpectrumManagerEvent,
+};
+use crate::core::roi_manager::RoiManager;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
 use crate::settings::Settings;
 use crate::theme::{ColorRotator, ColorScheme};
 use luracs_clients::WrappedSpectrumPackage;
-use luracs_domain::Roi;
 use luracs_domain::UniqueInstrument;
 use luracs_domain::{Spectrum, SpectrumData};
-use luracs_io::{InstrumentData, N42Error, ParsedData};
+use luracs_io::N42Error;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -65,33 +66,6 @@ pub enum SpectrumManagerError {
 }
 
 pub type Result<T> = std::result::Result<T, SpectrumManagerError>;
-
-// ---------------------------------------------------------------------------
-// Events (replace Qt signals)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub enum SpectrumManagerEvent {
-    SpectrumCreated(String),
-    SpectrumUpdated(String),
-    SpectrumRemoved(String),
-    /// Emitted after a rename with both old and new spectrum names.
-    SpectrumRenamed {
-        old_name: String,
-        new_name: String,
-    },
-    /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
-    /// for parity with the original signal signature.
-    BackgroundRemoved(String, String),
-    VisibilityChanged(String, bool),
-    /// Emitted when an unknown-instrument import had to be saved to disk.
-    NewInstrumentLoaded(PathBuf),
-    ColorUpdated(String),
-    /// Emitted when imported spectrum peaks should be registered as ROIs.
-    PeaksImported(Vec<NewRoi>),
-    /// Emitted when an imported spectrum carries an instrument for IoManager to persist/register.
-    InstrumentDiscovered(Box<UniqueInstrument>),
-}
 
 // ---------------------------------------------------------------------------
 // Wrapped spectrum (device output)
@@ -127,47 +101,6 @@ pub fn spectrum_data_from_wrapped(
 pub enum ForegroundInput {
     Wrapped(WrappedSpectrumPackage),
     Raw(SpectrumData),
-}
-
-// ---------------------------------------------------------------------------
-// Import bundle
-// ---------------------------------------------------------------------------
-
-/// Parameter bundle for `import_spectrum`, replacing Python's loosely-typed
-/// `data_dict`. The `XmlParser::ParsedData` struct can be converted into one
-/// of these (see the note at the end of the module).
-#[derive(Debug, Clone, Default)]
-pub struct SpectrumImportBundle {
-    pub name: String,
-    pub foreground: Option<SpectrumData>,
-    pub background: Option<SpectrumData>,
-    pub calibration: Option<Vec<f64>>,
-    pub peaks: Vec<Roi>,
-    pub instrument: Option<UniqueInstrument>,
-    pub remark: Option<String>,
-    pub instrument_model: Option<String>,
-    pub instrument_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ImportOptions {
-    pub external_import: bool,
-    pub load_rois_on_import: bool,
-    pub load_instrument_on_import: bool,
-    pub tabbed_spectrum_view: bool,
-    pub load_calibration_from_instrument: bool,
-}
-
-impl Default for ImportOptions {
-    fn default() -> Self {
-        Self {
-            external_import: false,
-            load_rois_on_import: true,
-            load_instrument_on_import: true,
-            tabbed_spectrum_view: false,
-            load_calibration_from_instrument: true,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -651,34 +584,10 @@ impl SpectrumManager {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Conversion helpers
-// ---------------------------------------------------------------------------
-
-impl From<ParsedData> for SpectrumImportBundle {
-    fn from(p: ParsedData) -> Self {
-        let instrument = match p.instrument {
-            Some(InstrumentData::Unique(u)) => Some(u),
-            _ => None,
-        };
-        Self {
-            name: p.name,
-            foreground: p.foreground,
-            background: p.background,
-            calibration: p.calibration,
-            peaks: p.peaks,
-            instrument,
-            remark: p.remark,
-            instrument_model: p.instrument_model,
-            instrument_id: p.instrument_id,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_domain::GenericInstrument;
+    use luracs_domain::{GenericInstrument, Roi};
     use ndarray::Array1;
 
     #[test]

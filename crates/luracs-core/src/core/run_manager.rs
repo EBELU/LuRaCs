@@ -33,14 +33,14 @@ use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
+use crate::core::events::{BleDeviceInfo, RunManagerEvent};
 use crate::settings::Settings;
 use crate::spectogram::BoundedDeque;
 use luracs_clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
-    DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
-    WrappedSpectrumPackage, WrappedStatusPackage, connect_device,
+    DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, connect_device,
 };
-use luracs_clients::{Gps, GpsData, GpsError};
+use luracs_clients::{Gps, GpsError};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -67,88 +67,11 @@ pub type Result<T> = std::result::Result<T, RunManagerError>;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub struct BleDeviceInfo {
-    pub name: Option<String>,
-    pub address: String,
-    pub rssi: Option<i16>,
-}
-
-#[derive(Debug, Clone)]
 pub struct UsbDeviceInfo {
     pub vendor_id: u16,
     pub product_id: u16,
     pub bus: u8,
     pub address: u8,
-}
-
-#[derive(Debug, Clone)]
-pub enum RunManagerEvent {
-    // ---- Device data ---------------------------------------------------
-    CurrentUpdated {
-        name: String,
-        data: WrappedRealTimePackage,
-    },
-    StatusUpdated {
-        name: String,
-        data: WrappedStatusPackage,
-    },
-    SpectrumUpdated {
-        name: String,
-        data: WrappedSpectrumPackage,
-    },
-    RealTimeBuffersUpdated {
-        name: String,
-        cps: Vec<f64>,
-        dr: Vec<f64>,
-    },
-
-    // ---- Device lifecycle ---------------------------------------------
-    /// A new device wrapper was constructed (before connecting).
-    DeviceWrapped {
-        name: String,
-    },
-    DeviceStateUpdated {
-        name: String,
-        state: DeviceState,
-    },
-    DeviceConnected {
-        name: String,
-    },
-    DeviceRemoved {
-        name: String,
-    },
-    DeviceError {
-        name: String,
-        error: String,
-    },
-
-    /// Emitted after a device connects so `SpectrumManager` can create the
-    /// matching live spectrum.
-    DeviceSpectrumRequested {
-        device_name: String,
-        channels: usize,
-        connection: String,
-    },
-    /// Emitted on device removal so `SpectrumManager` can drop the matching spectrum.
-    DeviceSpectrumRemovalRequested {
-        name: String,
-    },
-
-    // ---- GPS -----------------------------------------------------------
-    GpsConnection(bool),
-    GpsUpdated(GpsData),
-    DeviceGpsUpdated {
-        name: String,
-        data: GpsData,
-    },
-
-    // ---- Shutdown ------------------------------------------------------
-    ShutdownStarted,
-    ShutdownFinished,
-
-    // ---- Bluetooth -----------------------------------------------------
-    BluetoothFound(Vec<BleDeviceInfo>),
-    BluetoothError(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -779,7 +702,10 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
 mod tests {
     use super::*;
     use luracs_clients::link::MockLink;
-    use luracs_clients::{ConnectedDriver, DeviceDriver, register_driver};
+    use luracs_clients::{
+        ConnectedDriver, DeviceDriver, WrappedRealTimePackage, WrappedSpectrumPackage,
+        WrappedStatusPackage, register_driver,
+    };
 
     struct TestDriver {
         info: DeviceInfo,

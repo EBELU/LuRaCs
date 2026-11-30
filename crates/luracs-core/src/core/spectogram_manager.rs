@@ -24,10 +24,10 @@ use std::sync::Arc;
 use ndarray::{Array1, s};
 use thiserror::Error;
 
-use crate::core::events::{AppCommand, AppEvent};
-use crate::core::run_manager::RunManagerEvent;
+use crate::core::events::{
+    AppCommand, AppEvent, MappingBuffer, RunManagerEvent, SpectrogramManagerEvent, SpectrogramRoi,
+};
 use crate::spectogram::{Spectrogram, SpectrogramEvent, SpectrogramMode, WrappedSpectrogramData};
-use luracs_clients::GpsData;
 use luracs_domain::Emission;
 use luracs_domain::Roi;
 use luracs_numerics::{polyval, searchsorted_left_arr};
@@ -59,19 +59,6 @@ pub type Result<T> = std::result::Result<T, SpectrogramManagerError>;
 // SpectrogramROI (energy-space, distinct from Roi)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub struct SpectrogramRoi {
-    pub tag: String,
-    pub alias: String,
-    /// Energy bounds in keV.
-    pub e_region: (f64, f64),
-    /// Captured from `roi_edit_mode` at add time (Python parity).
-    /// View code should consult `SpectrogramManager::roi_edit_mode` for the
-    /// live toggle rather than this field.
-    pub movable: bool,
-    pub emission: Option<Emission>,
-}
-
 /// Parameters for `add_roi`. Replaces Python's `**kwargs`.
 #[derive(Debug, Clone, Default)]
 pub struct NewSpectrogramRoi {
@@ -79,56 +66,6 @@ pub struct NewSpectrogramRoi {
     pub e_region: (f64, f64),
     pub alias: Option<String>,
     pub emission: Option<Emission>,
-}
-
-// ---------------------------------------------------------------------------
-// Mapping buffer (replaces the mixed dict in Python)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct MappingBuffer {
-    pub timestamps: Vec<f64>,
-    pub gps: Vec<Option<GpsData>>,
-    pub count_rate: Vec<f64>,
-    pub dose_rate: Vec<f64>,
-    /// Per-ROI count rate history, keyed by `SpectrogramRoi::tag`.
-    /// Shared via `Arc` with the paired `RoiCountsUpdated` event so the
-    /// same arrays aren't duplicated.
-    pub roi_counts: Arc<HashMap<String, Vec<f64>>>,
-}
-
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub enum SpectrogramManagerEvent {
-    Started {
-        name: String,
-    },
-    Closed {
-        name: String,
-    },
-    DequeResized,
-    /// Forwarded snapshot from a `Spectrogram`.
-    DataUpdated {
-        name: String,
-        data: Arc<WrappedSpectrogramData>,
-    },
-    RoiAdded {
-        roi: SpectrogramRoi,
-    },
-    RoiRemoved {
-        roi: SpectrogramRoi,
-    },
-    RoiCountsUpdated {
-        logger_name: String,
-        counts: Arc<HashMap<String, Vec<f64>>>,
-    },
-    MapBufferUpdated {
-        logger_name: String,
-        buffer: MappingBuffer,
-    },
 }
 
 // ---------------------------------------------------------------------------

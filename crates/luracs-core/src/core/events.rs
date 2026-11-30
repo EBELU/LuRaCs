@@ -1,23 +1,316 @@
-//! Centralized event system and dispatcher.
+//! Centralized event and command types.
 //!
 //! Replaces direct cross-manager mutable borrows with an asynchronous
 //! inbox/outbox event-driven architecture (EDA). Both Headless mode
 //! and the GUI share this exact same event pipeline.
+//!
+//! This module is a pure leaf module with zero imports from manager modules.
 
-use std::collections::VecDeque;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use crate::core::instrument_library::InstrumentLibraryEvent;
-use crate::core::io_manager::{FileIndexEvent, IoManager};
+use serde_json::{Map, Value};
+
+use crate::core::instrument_library::{Instrument, InstrumentLibraryEvent};
 use crate::core::nuclide_library::NuclideLibraryEvent;
-use crate::core::roi_manager::{NewRoi, RoiManagerEvent};
-use crate::core::run_manager::{RunManager, RunManagerEvent};
-use crate::core::spectogram_manager::{SpectrogramManager, SpectrogramManagerEvent};
-use crate::core::spectrum_manager::{SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent};
-use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
-use crate::theme::{ThemeManager, ThemeManagerEvent};
-use crate::{ImportOptions, IndexKind, Instrument, SpectrogramConfig, spectogram::Spectrogram};
-use luracs_clients::WrappedSpectrumPackage;
-use luracs_domain::Emission;
+use crate::settings::SettingsEvent;
+use crate::spectogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
+use crate::theme::ThemeManagerEvent;
+use luracs_clients::{
+    DeviceState, GpsData, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
+};
+use luracs_domain::{Emission, Roi, SpectrumData, UniqueInstrument};
+use luracs_io::{InstrumentData, ParsedData};
+use luracs_numerics::{BkgType, FitType};
+
+// ===========================================================================
+// Shared Event Payloads & Supporting Types
+// ===========================================================================
+
+#[derive(Debug, Clone)]
+pub struct BleDeviceInfo {
+    pub name: Option<String>,
+    pub address: String,
+    pub rssi: Option<i16>,
+}
+
+/// New ROI specification.
+#[derive(Debug, Clone)]
+pub struct NewRoi {
+    pub x_low: f64,
+    pub x_high: f64,
+    pub alias: Option<String>,
+    pub owner_spectrum: Option<String>,
+    pub fit_type: FitType,
+    pub bkg_type: BkgType,
+    pub bkg_est_channels: usize,
+    pub merge: bool,
+    pub movable: bool,
+    pub poisson_weights: bool,
+    pub emission: Option<Emission>,
+    pub meta: Map<String, Value>,
+}
+
+impl NewRoi {
+    pub fn new(x_low: f64, x_high: f64) -> Self {
+        Self {
+            x_low,
+            x_high,
+            alias: None,
+            owner_spectrum: None,
+            fit_type: FitType::Gaussian,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            merge: true,
+            movable: true,
+            poisson_weights: false,
+            emission: None,
+            meta: Map::new(),
+        }
+    }
+}
+
+/// Parameter bundle for `import_spectrum`, replacing Python's loosely-typed
+/// `data_dict`.
+#[derive(Debug, Clone, Default)]
+pub struct SpectrumImportBundle {
+    pub name: String,
+    pub foreground: Option<SpectrumData>,
+    pub background: Option<SpectrumData>,
+    pub calibration: Option<Vec<f64>>,
+    pub peaks: Vec<Roi>,
+    pub instrument: Option<UniqueInstrument>,
+    pub remark: Option<String>,
+    pub instrument_model: Option<String>,
+    pub instrument_id: Option<String>,
+}
+
+impl From<ParsedData> for SpectrumImportBundle {
+    fn from(p: ParsedData) -> Self {
+        let instrument = match p.instrument {
+            Some(InstrumentData::Unique(u)) => Some(u),
+            _ => None,
+        };
+        Self {
+            name: p.name,
+            foreground: p.foreground,
+            background: p.background,
+            calibration: p.calibration,
+            peaks: p.peaks,
+            instrument,
+            remark: p.remark,
+            instrument_model: p.instrument_model,
+            instrument_id: p.instrument_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ImportOptions {
+    pub external_import: bool,
+    pub load_rois_on_import: bool,
+    pub load_instrument_on_import: bool,
+    pub tabbed_spectrum_view: bool,
+    pub load_calibration_from_instrument: bool,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            external_import: false,
+            load_rois_on_import: true,
+            load_instrument_on_import: true,
+            tabbed_spectrum_view: false,
+            load_calibration_from_instrument: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SpectrogramRoi {
+    pub tag: String,
+    pub alias: String,
+    /// Energy bounds in keV.
+    pub e_region: (f64, f64),
+    /// Captured from `roi_edit_mode` at add time (Python parity).
+    /// View code should consult `SpectrogramManager::roi_edit_mode` for the
+    /// live toggle rather than this field.
+    pub movable: bool,
+    pub emission: Option<Emission>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MappingBuffer {
+    pub timestamps: Vec<f64>,
+    pub gps: Vec<Option<GpsData>>,
+    pub count_rate: Vec<f64>,
+    pub dose_rate: Vec<f64>,
+    /// Per-ROI count rate history, keyed by `SpectrogramRoi::tag`.
+    /// Shared via `Arc` with the paired `RoiCountsUpdated` event so the
+    /// same arrays aren't duplicated.
+    pub roi_counts: Arc<HashMap<String, Vec<f64>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IndexKind {
+    Spectrum,
+    Spectrogram,
+    Roi,
+    UniqueInstrument,
+    GenericInstrument,
+}
+
+// ===========================================================================
+// Manager Events (past-tense notifications emitted by managers)
+// ===========================================================================
+
+#[derive(Debug, Clone)]
+pub enum RunManagerEvent {
+    // ---- Device data ---------------------------------------------------
+    CurrentUpdated {
+        name: String,
+        data: WrappedRealTimePackage,
+    },
+    StatusUpdated {
+        name: String,
+        data: WrappedStatusPackage,
+    },
+    SpectrumUpdated {
+        name: String,
+        data: WrappedSpectrumPackage,
+    },
+    RealTimeBuffersUpdated {
+        name: String,
+        cps: Vec<f64>,
+        dr: Vec<f64>,
+    },
+
+    // ---- Device lifecycle ---------------------------------------------
+    /// A new device wrapper was constructed (before connecting).
+    DeviceWrapped {
+        name: String,
+    },
+    DeviceStateUpdated {
+        name: String,
+        state: DeviceState,
+    },
+    DeviceConnected {
+        name: String,
+    },
+    DeviceRemoved {
+        name: String,
+    },
+    DeviceError {
+        name: String,
+        error: String,
+    },
+
+    /// Emitted after a device connects so `SpectrumManager` can create the
+    /// matching live spectrum.
+    DeviceSpectrumRequested {
+        device_name: String,
+        channels: usize,
+        connection: String,
+    },
+    /// Emitted on device removal so `SpectrumManager` can drop the matching spectrum.
+    DeviceSpectrumRemovalRequested {
+        name: String,
+    },
+
+    // ---- GPS -----------------------------------------------------------
+    GpsConnection(bool),
+    GpsUpdated(GpsData),
+    DeviceGpsUpdated {
+        name: String,
+        data: GpsData,
+    },
+
+    // ---- Shutdown ------------------------------------------------------
+    ShutdownStarted,
+    ShutdownFinished,
+
+    // ---- Bluetooth -----------------------------------------------------
+    BluetoothFound(Vec<BleDeviceInfo>),
+    BluetoothError(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum SpectrumManagerEvent {
+    SpectrumCreated(String),
+    SpectrumUpdated(String),
+    SpectrumRemoved(String),
+    /// Emitted after a rename with both old and new spectrum names.
+    SpectrumRenamed {
+        old_name: String,
+        new_name: String,
+    },
+    /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
+    /// for parity with the original signal signature.
+    BackgroundRemoved(String, String),
+    VisibilityChanged(String, bool),
+    /// Emitted when an unknown-instrument import had to be saved to disk.
+    NewInstrumentLoaded(PathBuf),
+    ColorUpdated(String),
+    /// Emitted when imported spectrum peaks should be registered as ROIs.
+    PeaksImported(Vec<NewRoi>),
+    /// Emitted when an imported spectrum carries an instrument for IoManager to persist/register.
+    InstrumentDiscovered(Box<UniqueInstrument>),
+}
+
+#[derive(Debug, Clone)]
+pub enum RoiManagerEvent {
+    /// A new ROI was added to the registry.
+    Created { tag: String },
+    /// An ROI's computed data was updated for a specific spectrum.
+    Updated {
+        tag: String,
+        spectrum: String,
+        data: Box<Roi>,
+    },
+    /// An ROI was removed from the registry.
+    Deleted { tag: String },
+    /// "Show spectrum as CPS" toggle changed.
+    CpsChanged(bool),
+    /// "Subtract background" toggle changed.
+    BkgSubChanged(bool),
+}
+
+#[derive(Debug, Clone)]
+pub enum SpectrogramManagerEvent {
+    Started {
+        name: String,
+    },
+    Closed {
+        name: String,
+    },
+    DequeResized,
+    /// Forwarded snapshot from a `Spectrogram`.
+    DataUpdated {
+        name: String,
+        data: Arc<WrappedSpectrogramData>,
+    },
+    RoiAdded {
+        roi: SpectrogramRoi,
+    },
+    RoiRemoved {
+        roi: SpectrogramRoi,
+    },
+    RoiCountsUpdated {
+        logger_name: String,
+        counts: Arc<HashMap<String, Vec<f64>>>,
+    },
+    MapBufferUpdated {
+        logger_name: String,
+        buffer: MappingBuffer,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum FileIndexEvent {
+    ItemAdded { which: IndexKind, path: PathBuf },
+    IndexUpdated { which: IndexKind },
+}
 
 // ===========================================================================
 // Application Commands
@@ -272,461 +565,5 @@ impl From<NuclideLibraryEvent> for AppEvent {
 impl From<SettingsEvent> for AppEvent {
     fn from(ev: SettingsEvent) -> Self {
         Self::Settings(ev)
-    }
-}
-
-// ===========================================================================
-// Event Dispatcher
-// ===========================================================================
-
-/// Central dispatcher routing commands to managers and events between managers
-/// and the GUI/Headless runner.
-pub struct EventDispatcher {
-    command_inbox: VecDeque<AppCommand>,
-    event_inbox: VecDeque<AppEvent>,
-}
-
-impl Default for EventDispatcher {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl EventDispatcher {
-    pub const fn new() -> Self {
-        Self {
-            command_inbox: VecDeque::new(),
-            event_inbox: VecDeque::new(),
-        }
-    }
-    /// Enqueue a single imperative command.
-    pub fn send_command(&mut self, cmd: AppCommand) {
-        self.command_inbox.push_back(cmd);
-    }
-    /// Enqueue a batch of imperative commands.
-    pub fn send_commands<I: IntoIterator<Item = AppCommand>>(&mut self, cmds: I) {
-        self.command_inbox.extend(cmds);
-    }
-    /// Enqueue a single event.
-    pub fn send_event(&mut self, event: impl Into<AppEvent>) {
-        self.event_inbox.push_back(event.into());
-    }
-    /// Enqueue a batch of events.
-    pub fn send_events<I: IntoIterator<Item = AppEvent>>(&mut self, events: I) {
-        self.event_inbox.extend(events);
-    }
-    /// Run a single-frame dispatch cycle without extra commands (used by headless mode).
-    pub fn dispatch(
-        &mut self,
-        spectrum_mgr: &mut SpectrumManager,
-        spectrogram_mgr: &mut SpectrogramManager,
-        run_mgr: &mut RunManager,
-        io_mgr: &mut IoManager,
-        theme_mgr: Option<&mut ThemeManager>,
-        settings: &SharedSettings,
-    ) -> Vec<AppEvent> {
-        self.dispatch_with_commands(
-            spectrum_mgr,
-            spectrogram_mgr,
-            run_mgr,
-            io_mgr,
-            theme_mgr,
-            settings,
-            std::iter::empty(),
-        )
-    }
-    /// Run a single-frame dispatch cycle:
-    /// 1. Execute queued and incoming [`AppCommand`]s on their target managers.
-    /// 2. Collect pending [`AppEvent`]s from background services and manager outboxes.
-    /// 3. Dispatch this frame's event batch once across cross-manager listeners.
-    /// 4. Queue any follow-up events emitted during step 3 for the next frame.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "coordinator dispatches across all top-level managers"
-    )]
-    pub fn dispatch_with_commands(
-        &mut self,
-        spectrum_mgr: &mut SpectrumManager,
-        spectrogram_mgr: &mut SpectrogramManager,
-        run_mgr: &mut RunManager,
-        io_mgr: &mut IoManager,
-        mut theme_mgr: Option<&mut ThemeManager>,
-        settings: &SharedSettings,
-        commands: impl IntoIterator<Item = AppCommand>,
-    ) -> Vec<AppEvent> {
-        let (use_chi2, load_calibration) = {
-            let s = settings.read_settings();
-            (s.optimizer.use_chi2_weight, s.importing.load_calibration)
-        };
-
-        // 1. Execute imperative commands on their target managers.
-        self.command_inbox.extend(commands);
-        let cmd_batch: Vec<AppCommand> = self.command_inbox.drain(..).collect();
-        for cmd in &cmd_batch {
-            tracing::trace!(target: "luracs::commands", command = ?cmd, "executing command");
-            io_mgr.handle_command(cmd);
-            spectrum_mgr.handle_command(cmd, load_calibration);
-            spectrum_mgr.roi_manager.handle_command(
-                cmd,
-                &mut spectrum_mgr.spectrum_registry,
-                use_chi2,
-            );
-            spectrogram_mgr.handle_command(cmd);
-            run_mgr.handle_command(cmd);
-            if let AppCommand::SetTheme { name } = cmd
-                && let Some(tm) = theme_mgr.as_deref_mut()
-                && let Err(e) = tm.set_theme_by_name(name)
-            {
-                tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
-            }
-        }
-
-        // 2. Ingest asynchronous events from background sources and manager outboxes.
-        self.event_inbox
-            .extend(run_mgr.poll().into_iter().map(AppEvent::Run));
-        self.event_inbox.extend(Self::collect_manager_events(
-            spectrum_mgr,
-            spectrogram_mgr,
-            io_mgr,
-            theme_mgr.as_deref_mut(),
-            settings,
-        ));
-
-        if self.event_inbox.is_empty() {
-            return Vec::new();
-        }
-
-        // 3. Dispatch this frame's event batch once (no in-frame cascade).
-        let current_batch: Vec<AppEvent> = self.event_inbox.drain(..).collect();
-
-        for ev in &current_batch {
-            tracing::trace!(target: "luracs::events", event = ?ev, "dispatching event");
-
-            // IO manager handles file-index instrument additions and discovered instruments
-            io_mgr.handle_event(ev);
-
-            // Spectrum manager ingests device / spectrum command events
-            spectrum_mgr.handle_event(ev, load_calibration);
-
-            // Attach matching library instrument when a new device spectrum is created
-            if let AppEvent::Spectrum(SpectrumManagerEvent::SpectrumCreated(name)) = ev
-                && let Some(dev) = spectrum_mgr
-                    .get_spectrum(name)
-                    .filter(|s| s.instrument.is_none())
-                    .and_then(|s| s.connection.clone())
-                && let Some(u) = io_mgr
-                    .unique_instrument_library
-                    .get_instrument_by_name(&dev)
-                    .and_then(|i| i.as_unique())
-                    .cloned()
-            {
-                let coeffs = if load_calibration {
-                    u.calibration_coefficients.clone()
-                } else {
-                    None
-                };
-                drop(spectrum_mgr.set_spectrum_instrument(name, u));
-                if let Some(c) = coeffs {
-                    drop(spectrum_mgr.calibrate_spectrum(name, c));
-                }
-            }
-
-            // ROI manager ingests ROI commands and spectrum lifecycle events
-            spectrum_mgr.roi_manager.handle_event(
-                ev,
-                &mut spectrum_mgr.spectrum_registry,
-                use_chi2,
-            );
-
-            // Spectrogram manager ingests device/GPS updates
-            spectrogram_mgr.handle_event(ev);
-
-            // Theme persistence
-            if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
-                let mut s = settings.write_settings();
-                if let Err(e) = s.update(
-                    Category::Theme,
-                    "name",
-                    serde_json::Value::String(name.clone()),
-                ) {
-                    tracing::warn!("could not persist theme choice: {e}");
-                }
-            }
-        }
-
-        // 4. Queue any events emitted while handling this batch for the next frame.
-        self.event_inbox.extend(Self::collect_manager_events(
-            spectrum_mgr,
-            spectrogram_mgr,
-            io_mgr,
-            theme_mgr,
-            settings,
-        ));
-
-        current_batch
-    }
-    fn collect_manager_events(
-        spectrum_mgr: &mut SpectrumManager,
-        spectrogram_mgr: &mut SpectrogramManager,
-        io_mgr: &mut IoManager,
-        theme_mgr: Option<&mut ThemeManager>,
-        settings: &SharedSettings,
-    ) -> Vec<AppEvent> {
-        let mut collected = Vec::new();
-        for ev in io_mgr.file_index.drain_events() {
-            collected.push(AppEvent::FileIndex(ev));
-        }
-        for ev in spectrum_mgr.drain_events() {
-            collected.push(AppEvent::Spectrum(ev));
-        }
-        for ev in spectrum_mgr.roi_manager.drain_events() {
-            collected.push(AppEvent::Roi(ev));
-        }
-        for ev in spectrogram_mgr.drain_events() {
-            collected.push(AppEvent::Spectrogram(ev));
-        }
-        for ev in io_mgr.unique_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
-        }
-        for ev in io_mgr.generic_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
-        }
-        for ev in spectrum_mgr.nuclide_library.drain_events() {
-            collected.push(AppEvent::Nuclide(ev));
-        }
-        let settings_events = settings.write_settings().drain_events();
-        for ev in settings_events {
-            collected.push(AppEvent::Settings(ev));
-        }
-        if let Some(tm) = theme_mgr {
-            for ev in tm.drain_events() {
-                collected.push(AppEvent::Theme(ev));
-            }
-        }
-        collected
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::io_manager::SaveFn;
-    use crate::settings::Settings;
-    use crate::theme::ColorScheme;
-    use luracs_clients::PollConfig;
-
-    #[test]
-    fn test_event_dispatcher_queue() {
-        let mut dispatcher = EventDispatcher::default();
-
-        dispatcher.send_command(AppCommand::RemoveSpectrum {
-            name: "test".to_string(),
-        });
-        dispatcher.send_commands([AppCommand::CreateSpectrum {
-            name: "s1".to_string(),
-            channels: 8,
-            connection: None,
-            load_calibration: false,
-        }]);
-        assert_eq!(dispatcher.command_inbox.len(), 2);
-
-        let dir = std::env::temp_dir().join("luracs_test_dispatcher");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let mut spec_mgr = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            std::path::Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        let mut run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
-        let mut sg_mgr = SpectrogramManager::new();
-        let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
-
-        // Populate file_index with a UniqueInstrument XML and Spectrum XML before dispatch
-        let ui_dir = dir.join("unique_instrument_library");
-        let sp_dir = dir.join("spectrum_library");
-        std::fs::create_dir_all(&ui_dir).unwrap();
-        std::fs::create_dir_all(&sp_dir).unwrap();
-        let mut tmp_spec = luracs_domain::Spectrum::new(4, "IdxSpec");
-        tmp_spec.set_foreground(
-            luracs_domain::SpectrumData {
-                y_axis: ndarray::Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
-                channels: 4,
-                total_counts: 10,
-                live_time: 1.0,
-                real_time: None,
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-        let mut u = luracs_domain::UniqueInstrument::from_template(
-            "IdxDet",
-            &luracs_domain::GenericInstrument::default(),
-        );
-        u.name = "IdxDet".to_string();
-        tmp_spec.set_instrument(u);
-        luracs_io::N42Writer::new(
-            &tmp_spec,
-            ui_dir.join("IdxDet"),
-            luracs_io::WriteOptions {
-                export_spectrum: false,
-                export_rois: false,
-                export_instrument: true,
-                comment: None,
-            },
-        )
-        .unwrap()
-        .write_out()
-        .unwrap();
-        luracs_io::N42Writer::new(
-            &tmp_spec,
-            sp_dir.join("IdxSpec"),
-            luracs_io::WriteOptions::default(),
-        )
-        .unwrap()
-        .write_out()
-        .unwrap();
-        io_mgr.file_index.run_index_all();
-
-        // Queue a SpectrogramManagerEvent and a ThemeManagerEvent
-        sg_mgr.resize_spectrogram_deque(8);
-        let mut theme_mgr = ThemeManager::new(&dir, &dir, Some("dark-catppuccin"));
-        drop(theme_mgr.set_theme_by_name("light-catppuccin"));
-
-        let paths = crate::settings::Paths::with_overrides(
-            crate::settings::PathOverrides::new()
-                .base(dir.clone())
-                .config(dir.join("cfg.json"))
-                .appdata(dir.join("app"))
-                .last_opened_dir(dir.clone()),
-        )
-        .unwrap();
-        let settings = std::sync::Arc::new(std::sync::RwLock::new(
-            Settings::builder()
-                .headless(true)
-                .paths(paths)
-                .load_from_disk(false)
-                .build()
-                .unwrap(),
-        ));
-
-        dispatcher.send_command(AppCommand::CalibrateSpectrum {
-            name: "s1".to_string(),
-            coefficients: vec![2.0, 0.0],
-        });
-        dispatcher.send_command(AppCommand::AddRoi(Box::new(NewRoi::new(2.0, 6.0))));
-        let frame_events = dispatcher.dispatch(
-            &mut spec_mgr,
-            &mut sg_mgr,
-            &mut run_mgr,
-            &mut io_mgr,
-            Some(&mut theme_mgr),
-            &settings,
-        );
-
-        assert!(!frame_events.is_empty());
-        assert!(spec_mgr.get_spectrum("s1").is_some());
-        assert_eq!(spec_mgr.roi_manager.registry().len(), 1);
-
-        // Exercise From<...> impls, ThemeChanged persistence, and remaining AppCommands
-        drop(AppEvent::from(RunManagerEvent::DeviceRemoved {
-            name: "d".into(),
-        }));
-        drop(AppEvent::from(SpectrumManagerEvent::SpectrumRemoved(
-            "s".into(),
-        )));
-        drop(AppEvent::from(RoiManagerEvent::Deleted { tag: "t".into() }));
-        drop(AppEvent::from(SpectrogramManagerEvent::RoiCountsUpdated {
-            logger_name: "l".into(),
-            counts: std::sync::Arc::new(std::collections::HashMap::new()),
-        }));
-        drop(AppEvent::from(FileIndexEvent::IndexUpdated {
-            which: IndexKind::Spectrum,
-        }));
-        dispatcher.send_event(ThemeManagerEvent::ThemeChanged {
-            name: "light-catppuccin".into(),
-        });
-        dispatcher.send_command(AppCommand::UpdateForeground {
-            name: "s1".into(),
-            package: WrappedSpectrumPackage {
-                y_axis: ndarray::Array1::from_vec(vec![1.0; 8]),
-                live_time: 2.0,
-                real_time: Some(2.0),
-                calib_coeff: None,
-                timestamp: 1.0,
-            },
-        });
-        dispatcher.send_command(AppCommand::RemoveRoi {
-            tag: "ROI_0".into(),
-        });
-        dispatcher.send_command(AppCommand::RemoveSpectrum { name: "s1".into() });
-        dispatcher.dispatch(
-            &mut spec_mgr,
-            &mut sg_mgr,
-            &mut run_mgr,
-            &mut io_mgr,
-            None,
-            &settings,
-        );
-        assert!(spec_mgr.get_spectrum("s1").is_none());
-
-        // Direct manager mutations (with empty inbox) must still be harvested and dispatched.
-        let direct_tag = spec_mgr.roi_manager.add_roi(NewRoi::new(1.0, 3.0));
-        let direct_events = dispatcher.dispatch(
-            &mut spec_mgr,
-            &mut sg_mgr,
-            &mut run_mgr,
-            &mut io_mgr,
-            Some(&mut theme_mgr),
-            &settings,
-        );
-        assert!(direct_events.iter().any(|e| matches!(
-            e,
-            AppEvent::Roi(RoiManagerEvent::Created { tag }) if tag == &direct_tag
-        )));
-
-        // AppCommand::SetTheme updates ThemeManager and persists ThemeChanged in the same frame.
-        dispatcher.send_command(AppCommand::SetTheme {
-            name: "catppuccin-mocha".into(),
-        });
-        dispatcher.dispatch(
-            &mut spec_mgr,
-            &mut sg_mgr,
-            &mut run_mgr,
-            &mut io_mgr,
-            Some(&mut theme_mgr),
-            &settings,
-        );
-        assert_eq!(settings.read_settings().theme.name, "catppuccin-mocha");
-
-        // Extra commands passed to dispatch_with_commands execute and emit events.
-        let cmd_events = dispatcher.dispatch_with_commands(
-            &mut spec_mgr,
-            &mut sg_mgr,
-            &mut run_mgr,
-            &mut io_mgr,
-            Some(&mut theme_mgr),
-            &settings,
-            [AppCommand::AddRoi(Box::new(NewRoi::new(4.0, 5.0)))],
-        );
-        assert!(
-            cmd_events
-                .iter()
-                .any(|e| matches!(e, AppEvent::Roi(RoiManagerEvent::Created { .. })))
-        );
-
-        run_mgr.shutdown();
-        drop(std::fs::remove_dir_all(&dir));
     }
 }

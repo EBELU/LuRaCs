@@ -19,15 +19,10 @@
 use eframe::egui;
 use serde_json::Value;
 
+use crate::gui::events::SettingsSideEffects;
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::theme::{ColorScheme, ThemeManager};
-
-#[derive(Debug, Clone, Default)]
-pub struct SettingsSideEffects {
-    pub color_scheme: Option<ColorScheme>,
-    pub spectrogram_history_len: Option<usize>,
-}
 
 // ===========================================================================
 // Draw-mode helper

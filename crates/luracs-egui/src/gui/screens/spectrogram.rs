@@ -34,6 +34,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::gui::events::SpectrogramCommand;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use chrono::{DateTime, Local, TimeZone};
 use eframe::egui::{self, Color32};
@@ -49,53 +50,6 @@ use luracs_core::settings::Settings;
 use luracs_core::spectogram::WrappedSpectrogramData;
 use luracs_core::theme::{self, ThemeDefinition};
 use luracs_numerics::{polyval, searchsorted_left_arr};
-
-// ===========================================================================
-// Events
-// ===========================================================================
-
-#[derive(Debug, Clone)]
-pub enum SpectrogramCommand {
-    Start {
-        db_name: String,
-        device: String,
-        interval: f64,
-        channel_truncation: usize,
-    },
-    Resume {
-        db_name: String,
-    },
-    Pause {
-        db_name: String,
-    },
-    Close {
-        db_name: String,
-    },
-    /// Export the accumulated spectrum of a spectrogram to a new spectrum.
-    ExportAccumulated {
-        db_name: String,
-        spectrum_name: String,
-        remark: String,
-    },
-    /// Export a slice of a spectrogram (bounded by `selector_range`).
-    ExportSelection {
-        db_name: String,
-        spectrum_name: String,
-        remark: String,
-        /// Reversed-row indices: `0` = newest row.
-        row_range: (usize, usize),
-    },
-    /// Open the Data Library on the given tab (1 = Spectrograms, 2 = ROI data).
-    ShowDataStore {
-        tab: usize,
-    },
-    AddRoi {
-        e_region: (f64, f64),
-        alias: Option<String>,
-    },
-    ClearRois,
-    ImportRois,
-}
 
 #[derive(Debug, Clone)]
 pub struct AddRoiDialogState {

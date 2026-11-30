@@ -4,7 +4,7 @@ pub mod tabs;
 pub mod widgets;
 pub mod windows;
 
-pub use events::{GuiEvent, GuiEventQueue};
+pub use events::*;
 pub use screens::*;
 pub use tabs::*;
 pub use widgets::*;

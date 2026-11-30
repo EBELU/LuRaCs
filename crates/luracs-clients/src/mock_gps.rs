@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::gps::GpsData;
+use crate::gps_data::GpsData;
 
 pub const DEFAULT_CENTER_LAT: f64 = 55.589_443_533_631_39;
 pub const DEFAULT_CENTER_LON: f64 = 13.001_056_311_555_528;
