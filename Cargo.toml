@@ -19,7 +19,7 @@ edition = "2024"
 clap = { version = "4.6.10", features = ["derive"] }
 luracs-core = { path = "crates/luracs-core" }
 luracs-egui = { path = "crates/luracs-egui" }
-luracs-headless = { path = "crates/luracs-headless" }
+luracs-headless = { path = "crates/luracs-headless", features = ["repl"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tracing = "0.1.44"
 

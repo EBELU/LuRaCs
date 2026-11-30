@@ -221,6 +221,49 @@ enum SpectrogramCmd {
     Close { db_name: String },
 }
 
+/// Snapshot of runtime `&AppCore` values used for tab completion.
+#[derive(Debug, Default, Clone)]
+pub struct CompletionSnapshot {
+    pub devices: Vec<String>,
+    pub rois: Vec<String>,
+    pub spectrograms: Vec<String>,
+    pub themes: Vec<String>,
+}
+
+impl CompletionSnapshot {
+    /// Capture current completion candidates from `&AppCore`.
+    #[must_use]
+    pub fn from_core(core: &AppCore) -> Self {
+        let mut rois: Vec<String> = core
+            .spectrum_manager
+            .roi_manager
+            .registry()
+            .keys()
+            .cloned()
+            .collect();
+        rois.sort();
+
+        let mut spectrograms: Vec<String> = core
+            .spectrogram_manager
+            .spectrogram_registry
+            .iter()
+            .cloned()
+            .collect();
+        spectrograms.sort();
+
+        let themes = core.theme_manager.as_ref().map_or_else(Vec::new, |tm| {
+            tm.registry().names().map(str::to_string).collect()
+        });
+
+        Self {
+            devices: core.run_manager.list_devices(),
+            rois,
+            spectrograms,
+            themes,
+        }
+    }
+}
+
 /// Typed CLI DSL and script-file evaluator for LuRaCs.
 #[derive(Debug, Default)]
 pub struct ScriptEngine;
@@ -238,6 +281,11 @@ impl ScriptEngine {
 
     /// Return matching command, subcommand, flag, or runtime argument completions for `prefix`.
     pub fn complete(&self, prefix: &str, core: &AppCore) -> Vec<String> {
+        self.complete_with(prefix, &CompletionSnapshot::from_core(core))
+    }
+
+    /// Return matching completions for `prefix` using a pre-captured [`CompletionSnapshot`].
+    pub fn complete_with(&self, prefix: &str, snapshot: &CompletionSnapshot) -> Vec<String> {
         let trimmed = prefix.trim_start();
         let has_trailing_space = prefix.ends_with(' ');
         let Ok(tokens) = tokenize(trimmed) else {
@@ -295,7 +343,7 @@ impl ScriptEngine {
             }
         }
 
-        candidates.extend(dynamic_candidates(&path, positional_idx, core));
+        candidates.extend(dynamic_candidates(&path, positional_idx, snapshot));
 
         let prefix_base = if has_trailing_space {
             trimmed.to_string()
@@ -490,44 +538,27 @@ fn find_subcommand<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::
         .find(|sub| sub.get_name() == token || sub.get_all_aliases().any(|a| a == token))
 }
 
-fn dynamic_candidates(path: &[&str], positional_idx: usize, core: &AppCore) -> Vec<String> {
+fn dynamic_candidates(
+    path: &[&str],
+    positional_idx: usize,
+    snapshot: &CompletionSnapshot,
+) -> Vec<String> {
     match (path, positional_idx) {
         (["help"], 0) => ConsoleCli::command()
             .get_subcommands()
             .filter(|s| !s.is_hide_set())
             .map(|s| s.get_name().to_string())
             .collect(),
-        (["roi", "remove" | "fit"], 0) => {
-            let mut tags: Vec<String> = core
-                .spectrum_manager
-                .roi_manager
-                .registry()
-                .keys()
-                .cloned()
-                .collect();
-            tags.sort();
-            tags
-        }
+        (["roi", "remove" | "fit"], 0) => snapshot.rois.clone(),
         (["roi", "cps"], 0) => vec!["on".into(), "off".into()],
-        (["detector", "disconnect"], 0) => core.run_manager.list_devices(),
+        (["detector", "disconnect"], 0) => snapshot.devices.clone(),
         (["detector", "connect", "network"], 1) => {
             vec!["detective_x".into(), "identifinder".into()]
         }
-        (["spectrogram", "pause" | "resume" | "close"], 0) => {
-            let mut names: Vec<String> = core
-                .spectrogram_manager
-                .spectrogram_registry
-                .iter()
-                .cloned()
-                .collect();
-            names.sort();
-            names
-        }
-        (["spectrogram", "start"], 1) => core.run_manager.list_devices(),
+        (["spectrogram", "pause" | "resume" | "close"], 0) => snapshot.spectrograms.clone(),
+        (["spectrogram", "start"], 1) => snapshot.devices.clone(),
         (["index"], 0) => vec!["all".into()],
-        (["theme"], 0) => core.theme_manager.as_ref().map_or_else(Vec::new, |tm| {
-            tm.registry().names().map(str::to_string).collect()
-        }),
+        (["theme"], 0) => snapshot.themes.clone(),
         _ => Vec::new(),
     }
 }
