@@ -970,7 +970,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths::with_overrides(
             PathOverrides::new()
-                .base(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .base(std::path::PathBuf::from(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../.."
+                )))
                 .config(dir.join("cfg"))
                 .appdata(dir.join("app"))
                 .last_opened_dir(dir.clone()),

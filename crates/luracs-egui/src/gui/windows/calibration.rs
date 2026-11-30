@@ -455,7 +455,7 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
         sm.create_spectrum("CalSpec", 1024, None, false).unwrap();

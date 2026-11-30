@@ -235,7 +235,7 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
 

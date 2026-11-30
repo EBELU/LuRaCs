@@ -17,3 +17,28 @@ pub use roi_manager::*;
 pub use run_manager::*;
 pub use spectogram_manager::*;
 pub use spectrum_manager::*;
+
+use crate::settings::SharedSettings;
+
+/// Persist settings, close every loaded spectrogram, and stop the run manager.
+pub fn shutdown_all(run_manager: &mut RunManager, shared_settings: &SharedSettings) {
+    let value = shared_settings.read().unwrap().save();
+    if let Err(e) = value {
+        tracing::error!("Save settings failed: {e}");
+    }
+
+    // Close spectrograms first — they hold SQLite handles that must be
+    // released before the runtime stops.
+    let names: Vec<String> = run_manager
+        .spectrogram_manager()
+        .spectrogram_registry
+        .iter()
+        .cloned()
+        .collect();
+    for name in names {
+        run_manager.close_spectrogram(&name);
+    }
+
+    run_manager.shutdown();
+    tracing::info!("Shutdown complete");
+}

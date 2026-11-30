@@ -117,22 +117,14 @@
 //!   relevant without the script engine.
 //! - `ascii_art.logo(...)` welcome banner — cosmetic. Add later if wanted.
 
-mod app;
-mod gui;
-
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use clap::Parser;
-use eframe::egui;
 
-use crate::app::LuRaCsApp;
-use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
-use luracs_core::{
-    FileIndexEvent, IndexKind, IoManager, NewRoi, RunManager, SpectrumManager,
-};
+use luracs_core::{FileIndexEvent, IndexKind, IoManager, NewRoi, RunManager, SpectrumManager};
 
 // ---------------------------------------------------------------------------
 // CLI
@@ -294,16 +286,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut spectrum_manager,
     )?;
 
-    // --- 8. GUI or headless ---
+    // --- 8. Delegate to UI or headless ---
     if cli.headless {
-        run_headless(run_manager, spectrum_manager, io_manager, shared_settings)?;
+        luracs_headless::run_headless(
+            run_manager,
+            spectrum_manager,
+            io_manager,
+            shared_settings,
+        )?;
     } else {
         let (map_url, map_file) = if cli.map_url.is_some() && cli.map_file.is_some() {
             (None, None)
         } else {
             (cli.map_url, cli.map_file)
         };
-        run_gui(
+        luracs_egui::run_gui(
             shared_settings,
             run_manager,
             spectrum_manager,
@@ -315,138 +312,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// GUI
-// ---------------------------------------------------------------------------
-
-// Opens a native eframe/wgpu window; requires a display and GPU.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn run_gui(
-    shared_settings: SharedSettings,
-    run_manager: RunManager,
-    spectrum_manager: SpectrumManager,
-    io_manager: IoManager,
-    log_buffer: Arc<LogBuffer>,
-    map_url: Option<String>,
-    map_file: Option<PathBuf>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let title = app_title();
-
-    let options = eframe::NativeOptions {
-        // rsplot needs wgpu for its paint callback. Set explicitly so that
-        // `CreationContext::wgpu_render_state` is populated in `App::new`.
-        renderer: eframe::Renderer::Wgpu,
-        viewport: egui::ViewportBuilder::default()
-            .with_title(&title)
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 600.0])
-            .with_app_id("luracs"),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        &title,
-        options,
-        Box::new(move |cc| {
-            walkers::install_renderer(cc.wgpu_render_state.as_ref());
-            let mut app = LuRaCsApp::new(
-                cc,
-                shared_settings,
-                run_manager,
-                spectrum_manager,
-                io_manager,
-                log_buffer,
-            );
-            if let Some(url) = map_url {
-                let is_vector = url.contains(".pbf");
-                app.map_screen
-                    .set_online_source(&url, is_vector, &cc.egui_ctx);
-            } else if let Some(path) = map_file {
-                app.map_screen.set_offline_pmtiles(&path, &cc.egui_ctx);
-            }
-            Ok(Box::new(app))
-        }),
-    )?;
-
-    Ok(())
-}
-
-fn app_title() -> String {
-    "LuRaCs".to_string()
-}
-
-// ---------------------------------------------------------------------------
-// Headless
-// ---------------------------------------------------------------------------
-
-// Installs a process-wide Ctrl+C handler and blocks until it fires.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn run_headless(
-    mut run_manager: RunManager,
-    mut spectrum_manager: SpectrumManager,
-    mut io_manager: IoManager,
-    shared_settings: SharedSettings,
-) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Headless mode active — Ctrl+C to exit");
-
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    run_manager.runtime_handle().spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = stop_tx.send(());
-        }
-    });
-
-    let mut dispatcher = luracs_core::EventDispatcher::new();
-
-    loop {
-        dispatcher.dispatch(
-            &mut spectrum_manager,
-            &mut run_manager,
-            &mut io_manager,
-            None,
-            &shared_settings,
-        );
-
-        if stop_rx.recv_timeout(Duration::from_millis(50)).is_ok() {
-            break;
-        }
-    }
-
-    tracing::info!("Headless mode stopping");
-    shutdown_all(&mut run_manager, &shared_settings);
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Shutdown
-// ---------------------------------------------------------------------------
-
-/// Persist settings, close every loaded spectrogram, and stop the run manager.
-///
-/// Called from `LuRaCsApp::on_exit` in the GUI path (via `App::shutdown`) and
-/// from `run_headless` on Ctrl+C.
-fn shutdown_all(run_manager: &mut RunManager, shared_settings: &SharedSettings) {
-    let value = shared_settings.read().unwrap().save();
-    if let Err(e) = value {
-        tracing::error!("Save settings failed: {e}");
-    }
-
-    // Close spectrograms first — they hold SQLite handles that must be
-    // released before the runtime stops.
-    let names: Vec<String> = run_manager
-        .spectrogram_manager()
-        .spectrogram_registry
-        .iter()
-        .cloned()
-        .collect();
-    for name in names {
-        run_manager.close_spectrogram(&name);
-    }
-
-    run_manager.shutdown();
-    tracing::info!("Shutdown complete");
 }
 
 // ---------------------------------------------------------------------------
@@ -579,7 +444,6 @@ mod tests {
         assert_eq!(kebab.map_file, Some(PathBuf::from("tiles.pmtiles")));
         assert_eq!(kebab.serial_gps.as_deref(), Some("/dev/ttyUSB0"));
         assert!(kebab.clear_local_cache);
-        assert_eq!(app_title(), "LuRaCs");
     }
 
     #[test]
@@ -633,7 +497,7 @@ mod tests {
         io_manager.file_index.run_index_all();
         dispatch_file_index_events(&mut io_manager, &spectrum_manager);
 
-        shutdown_all(&mut run_manager, &shared);
+        luracs_core::shutdown_all(&mut run_manager, &shared);
         assert!(shared.read_settings().paths.settings_file.exists());
 
         drop(std::fs::remove_dir_all(&dir));

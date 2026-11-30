@@ -259,9 +259,16 @@ mod tests {
 
     #[test]
     fn test_collect_doc_entries_and_bibliography() {
-        let docs = collect_doc_entries(Path::new("resources/docs/documentation"));
+        let docs = collect_doc_entries(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/docs/documentation"
+        )));
         assert!(docs.iter().any(|e| e.label == "Welcome"));
-        assert!(Path::new("resources/docs/bibliography.md").is_file());
+        assert!(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/docs/bibliography.md"
+        ))
+        .is_file());
     }
 
     #[test]

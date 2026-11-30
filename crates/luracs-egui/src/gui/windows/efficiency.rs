@@ -1186,7 +1186,7 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir,
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
         sm.create_spectrum("spec_a", 128, None, false).unwrap();
@@ -1314,7 +1314,7 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir,
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };

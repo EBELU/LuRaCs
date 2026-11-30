@@ -1,0 +1,12 @@
+[package]
+name = "luracs-headless"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+luracs-core = { path = "../luracs-core" }
+tokio = { version = "1.54.1", features = ["signal"] }
+tracing = "0.1.44"
+
+[lints]
+workspace = true

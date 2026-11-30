@@ -18,7 +18,7 @@ pub use data_library::*;
 pub use deconvolution::DeconvolutionWindow;
 pub use documentation::{BibliographyWindow, DocumentationWindow};
 pub use efficiency::EfficiencyWindow;
-pub use peak_features::PeakFeaturesWindow;
+pub use peak_features::{PeakFeatureRow, PeakFeaturesWindow};
 pub use resolution::ResolutionWindow;
 pub use settings::*;
 #[allow(unused_imports)]

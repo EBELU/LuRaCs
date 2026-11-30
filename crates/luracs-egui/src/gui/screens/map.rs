@@ -1285,8 +1285,11 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
         assert!((parsed_tsv.timestamps[0] - 1_764_885_426.193).abs() < 0.01);
 
         // Radiacode JSON .rctrk fixture (tests/data/simple_track.rctrk)
-        let fixture =
-            MapTrack::import_from_file(Path::new("tests/data/simple_track.rctrk")).unwrap();
+        let fixture = MapTrack::import_from_file(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/simple_track.rctrk"
+        )))
+        .unwrap();
         assert_eq!(fixture.timestamps.len(), 7);
         assert_eq!(fixture.timestamps[0], 1_754_311_653.0);
         assert_eq!(fixture.timestamps[6], 1_754_311_773.0);

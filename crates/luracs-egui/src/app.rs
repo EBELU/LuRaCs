@@ -346,7 +346,7 @@ impl LuRaCsApp {
             return;
         }
         self.closing = true;
-        crate::shutdown_all(&mut self.run_manager, &self.settings);
+        luracs_core::shutdown_all(&mut self.run_manager, &self.settings);
     }
 
     // -----------------------------------------------------------------------
@@ -1163,7 +1163,7 @@ pub mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.join("app").join("unique_instrument_library"),
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
         let io = luracs_core::IoManager::from_settings(&settings.read_settings());
