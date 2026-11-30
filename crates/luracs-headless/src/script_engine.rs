@@ -120,13 +120,30 @@ impl ConsoleCmd {
         None
     }
 
+    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::GuiConsole`].
+    const fn gui_only_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Theme { .. } => Some("themes are only supported in the GUI"),
+            _ => None,
+        }
+    }
+
     fn check_context(&self, ctx: ScriptContext) -> Result<(), String> {
-        if ctx == ScriptContext::GuiConsole
-            && let Some(reason) = self.headless_only_reason()
-        {
-            return Err(format!(
-                "Command is not available in the GUI console (headless only: {reason})."
-            ));
+        match ctx {
+            ScriptContext::GuiConsole => {
+                if let Some(reason) = self.headless_only_reason() {
+                    return Err(format!(
+                        "Command is not available in the GUI console (headless only: {reason})."
+                    ));
+                }
+            }
+            ScriptContext::Headless => {
+                if let Some(reason) = self.gui_only_reason() {
+                    return Err(format!(
+                        "Command is not available in headless mode (GUI only: {reason})."
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -924,8 +941,13 @@ mod tests {
                 .as_slice(),
             [AppCommand::StartSpectrogram { .. }]
         ));
+        let gui_engine = ScriptEngine::gui_console();
+        let headless_theme_out = engine.eval("theme catppuccin-mocha", &core);
+        assert!(headless_theme_out.commands.is_empty());
+        assert!(headless_theme_out.lines[0].contains("GUI only"));
         assert!(matches!(
-            engine.eval("theme catppuccin-mocha", &core)
+            gui_engine
+                .eval("theme catppuccin-mocha", &core)
                 .commands
                 .as_slice(),
             [AppCommand::SetTheme { .. }]
@@ -946,8 +968,16 @@ mod tests {
             "# comment\n\nroi cps on\ntheme light-catppuccin\n",
         )
         .unwrap();
-        let exec_out = engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
+        let exec_out = gui_engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
         assert_eq!(exec_out.commands.len(), 2);
+        let headless_exec_out = engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
+        assert_eq!(headless_exec_out.commands.len(), 1);
+        assert!(
+            headless_exec_out
+                .lines
+                .iter()
+                .any(|l| l.contains("GUI only"))
+        );
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
