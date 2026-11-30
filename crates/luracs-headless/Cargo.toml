@@ -10,6 +10,7 @@ repl = ["dep:rustyline"]
 clap = { version = "4.6.10", features = ["derive"] }
 luracs-clients = { path = "../luracs-clients" }
 luracs-core = { path = "../luracs-core" }
+rgb = "0.8.53"
 rustyline = { version = "18.0.1", optional = true }
 shlex = "2.0.1"
 textplots = "0.8.7"

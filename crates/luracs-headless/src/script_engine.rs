@@ -12,7 +12,8 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, AppCore, NewRoi};
-use textplots::{Chart, Plot, Shape};
+use rgb::RGB8;
+use textplots::{Chart, ColorPlot, Shape};
 
 const MAX_EXEC_DEPTH: usize = 8;
 
@@ -922,7 +923,7 @@ fn handle_plot(
         return;
     };
 
-    let mut series: Vec<(String, Vec<(f32, f32)>, u64)> = Vec::new();
+    let mut series: Vec<(String, Vec<(f32, f32)>, u64, RGB8)> = Vec::new();
     for spec_name in names {
         let Some(spectrum) = registry.get(&spec_name) else {
             continue;
@@ -956,7 +957,9 @@ fn handle_plot(
             .collect();
 
         if !points.is_empty() {
-            series.push((spec_name, points, data.total_counts));
+            let c = spectrum.color_foreground;
+            let color = RGB8::new(c.r, c.g, c.b);
+            series.push((spec_name, points, data.total_counts, color));
         }
     }
 
@@ -967,7 +970,7 @@ fn handle_plot(
 
     let (data_xmin, data_xmax) = series
         .iter()
-        .flat_map(|(_, pts, _)| pts.iter())
+        .flat_map(|(_, pts, _, _)| pts.iter())
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(x, _)| {
             (lo.min(x), hi.max(x))
         });
@@ -981,15 +984,26 @@ fn handle_plot(
     let scale = if log_scale { "log10" } else { "linear" };
     let summary: Vec<String> = series
         .iter()
-        .map(|(n, pts, total)| format!("{n} ({} pts, {total} total)", pts.len()))
+        .map(|(n, pts, total, c)| {
+            format!(
+                "\x1B[38;2;{};{};{}m{n}\x1B[0m ({} pts, {total} total)",
+                c.r,
+                c.g,
+                c.b,
+                pts.len()
+            )
+        })
         .collect();
     out.line(format!("[{unit}, {scale}] {}", summary.join(" | ")));
 
     let mut chart = Chart::new(120, 40, xmin, xmax);
-    let shapes: Vec<Shape<'_>> = series.iter().map(|(_, pts, _)| Shape::Lines(pts)).collect();
+    let shapes: Vec<(Shape<'_>, RGB8)> = series
+        .iter()
+        .map(|(_, pts, _, color)| (Shape::Lines(pts), *color))
+        .collect();
     let chart = shapes
         .iter()
-        .fold(&mut chart, |c, shape| c.lineplot(shape));
+        .fold(&mut chart, |c, (shape, color)| c.linecolorplot(shape, *color));
     chart.axis();
     chart.figures();
     let rendered = chart.to_string();
