@@ -29,7 +29,7 @@ use crate::core::ImportOptions;
 use crate::core::Instrument;
 use crate::core::{ImportFilter, ImportOutcome};
 use crate::gui::modals::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
-use crate::gui::plot_screen::PlotMode;
+use crate::gui::screens::plot::PlotMode;
 use crate::settings::SharedSettingsExt;
 use crate::utils::InstrumentData;
 
