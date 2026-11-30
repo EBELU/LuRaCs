@@ -630,7 +630,7 @@ fn home_dir() -> SettingsResult<PathBuf> {
 }
 
 /// Bundled-release exe directory (if `resources/` sits next to the exe),
-/// otherwise the crate root (development).
+/// otherwise the nearest ancestor of the crate root containing `resources/` (development).
 fn runtime_base() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
@@ -638,7 +638,12 @@ fn runtime_base() -> PathBuf {
     {
         return parent.to_path_buf();
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .ancestors()
+        .find(|p| p.join("resources").is_dir())
+        .unwrap_or(manifest_dir)
+        .to_path_buf()
 }
 
 // ===========================================================================
