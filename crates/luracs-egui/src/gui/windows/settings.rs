@@ -915,7 +915,7 @@ fn color_scheme_label(scheme: ColorScheme) -> &'static str {
 
 /// Rebuild the text-style table at `size`, matching the private
 /// `apply_font_size` in `application.rs`. Exposed here so the dialog can
-/// react to a font-size change without touching `LuRaCsApp`.
+/// react to a font-size change without touching `EguiApp`.
 fn apply_font_size_to_ctx(ctx: &egui::Context, size: u32) {
     let px = size as f32;
     ctx.all_styles_mut(move |style| {

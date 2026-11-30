@@ -1,7 +1,7 @@
 //! Main menu bar.
 //!
 //! Port of `luracs.gui.main_menu_bar.MainMenuBar`. Every Qt signal becomes a
-//! direct call into `LuRaCsApp` or a modal push, and every `QAction` becomes
+//! direct call into `EguiApp` or a modal push, and every `QAction` becomes
 //! a `ui.button` / `ui.checkbox` / `ui.menu_button`.
 //!
 //! ## Patterns

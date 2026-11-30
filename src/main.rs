@@ -101,7 +101,7 @@
 //! 5. Run the file indexer once and dispatch discovered instruments to the
 //!    libraries (startup discovery).
 //! 6. Either:
-//!    - GUI: `eframe::run_native` with `LuRaCsApp` (shutdown via `on_exit`).
+//!    - GUI: `eframe::run_native` with `EguiApp` (shutdown via `on_exit`).
 //!    - Headless: a tokio poll loop until Ctrl+C (shutdown inline).
 //!
 //! ## Splash screen

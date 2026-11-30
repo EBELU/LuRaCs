@@ -2,13 +2,13 @@
 //! and [`luracs_core::AppCommand`].
 //!
 //! Widgets only read manager/app state (`&...`) and push [`GuiEvent`]s into
-//! their [`GuiEventQueue`] during `render()`; `LuRaCsApp` drains and dispatches
+//! their [`GuiEventQueue`] during `render()`; `EguiApp` drains and dispatches
 //! them once per frame in `handle_gui_events`.
 
 use crate::gui::{ConfirmAction, MenuBarCommand};
 use luracs_core::theme::ColorScheme;
 
-/// UI-layer requests and notifications emitted by widgets to `LuRaCsApp`.
+/// UI-layer requests and notifications emitted by widgets to `EguiApp`.
 #[derive(Debug)]
 pub enum GuiEvent {
     OpenImportDialog,

@@ -1,5 +1,6 @@
 #![allow(dead_code, reason = "core manager API used by tests and staged UI")]
 
+mod app_core;
 mod dispatcher;
 mod events;
 mod instrument_library;
@@ -10,6 +11,7 @@ mod run_manager;
 mod spectogram_manager;
 mod spectrum_manager;
 
+pub use app_core::*;
 pub use dispatcher::*;
 pub use events::*;
 pub use instrument_library::*;

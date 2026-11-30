@@ -1847,7 +1847,7 @@ fn run_spectrogram_xlsx_export(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::LuRaCsApp;
+    use crate::app::EguiApp;
 
     #[test]
     fn test_data_library_initial_state() {
@@ -2035,7 +2035,7 @@ mod tests {
         let mut app = make_headless_app(&dir);
 
         // Save a valid N42 XML spectrum into spectrum_library and index it.
-        let spec_dir = app.settings.read_settings().paths.spectrum_library.clone();
+        let spec_dir = app.core.settings.read_settings().paths.spectrum_library.clone();
         std::fs::create_dir_all(&spec_dir).unwrap();
         let spec_path = spec_dir.join("SpecOne.xml");
         let mut spec = Spectrum::new(32, "SpecOne");
@@ -2059,24 +2059,24 @@ mod tests {
             .unwrap()
             .write_out()
             .unwrap();
-        app.io_manager.file_index.run_index_all();
+        app.core.io_manager.file_index.run_index_all();
 
         // Test load_spectrums
         let mut win = DataLibraryWindow::new();
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
-        win.load_spectrums(&app.io_manager, std::slice::from_ref(&spec_path));
+        win.load_spectrums(&app.core.io_manager, std::slice::from_ref(&spec_path));
         for ev in win.gui_events.drain() {
             if let GuiEvent::Command(cmd) = ev {
-                app.spectrum_manager.handle_command(&cmd, false);
+                app.core.spectrum_manager.handle_command(&cmd, false);
             }
         }
-        assert!(!app.spectrum_manager.spectrum_registry.is_empty());
+        assert!(!app.core.spectrum_manager.spectrum_registry.is_empty());
 
         // Test render_bottom_bar across tabs + modal rendering via Harness
         struct AppState {
             win: DataLibraryWindow,
-            app: LuRaCsApp,
+            app: EguiApp,
         }
         let mut harness = Harness::builder()
             .with_size(egui::vec2(820.0, 200.0))
@@ -2085,18 +2085,18 @@ mod tests {
                 |ui, st: &mut AppState| {
                     st.win.render_bottom_bar(
                         ui,
-                        &st.app.io_manager,
-                        &st.app.spectrogram_manager,
-                        &st.app.settings,
+                        &st.app.core.io_manager,
+                        &st.app.core.spectrogram_manager,
+                        &st.app.core.settings,
                     );
                     st.win.render_modals(
                         ui.ctx(),
-                        &st.app.io_manager,
-                        &st.app.spectrogram_manager,
+                        &st.app.core.io_manager,
+                        &st.app.core.spectrogram_manager,
                     );
                     for ev in st.win.gui_events.drain() {
                         if let GuiEvent::Command(cmd) = ev {
-                            st.app.io_manager.handle_command(&cmd);
+                            st.app.core.io_manager.handle_command(&cmd);
                         }
                     }
                 },

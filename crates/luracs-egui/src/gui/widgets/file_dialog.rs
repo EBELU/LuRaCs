@@ -33,15 +33,11 @@ pub fn build_pick_files_dialog(importer: &Importer, filter: ImportFilter) -> Fil
 
 /// Open a single-file picker for `filter` and update `importer.last_opened_dir` on pick.
 #[cfg_attr(coverage_nightly, coverage(off))]
-pub fn pick_file(importer: &mut Importer, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
+pub fn pick_file(importer: &Importer, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
     let dlg = FileDialog::new()
         .set_directory(&importer.last_opened_dir)
         .add_filter(filter.label(), filter.extensions());
     let path = dlg.pick_file()?;
-    importer.last_opened_dir = path
-        .parent()
-        .unwrap_or_else(|| Path::new("/"))
-        .to_path_buf();
     Some((path, filter))
 }
 

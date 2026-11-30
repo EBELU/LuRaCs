@@ -13,7 +13,7 @@ pub mod app;
 pub mod gui;
 pub mod theme_egui;
 
-pub use app::LuRaCsApp;
+pub use app::{Gui, EguiApp};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,7 +58,7 @@ pub fn run_gui(
         options,
         Box::new(move |cc| {
             walkers::install_renderer(cc.wgpu_render_state.as_ref());
-            let mut app = LuRaCsApp::new(
+            let mut app = EguiApp::new(
                 cc,
                 shared_settings,
                 run_manager,
@@ -69,10 +69,11 @@ pub fn run_gui(
             );
             if let Some(url) = map_url {
                 let is_vector = url.contains(".pbf");
-                app.map_screen
+                app.gui
+                    .map_screen
                     .set_online_source(&url, is_vector, &cc.egui_ctx);
             } else if let Some(path) = map_file {
-                app.map_screen.set_offline_pmtiles(&path, &cc.egui_ctx);
+                app.gui.map_screen.set_offline_pmtiles(&path, &cc.egui_ctx);
             }
             Ok(Box::new(app))
         }),

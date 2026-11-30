@@ -116,9 +116,9 @@ pub enum ConfirmAction {
     DisconnectAll,
     /// `AppCommand::ClearAllRois`.
     ClearAllRois,
-    /// Enter Si-mode. Dispatched via `LuRaCsApp::set_si_mode(true)`.
+    /// Enter Si-mode. Dispatched via `EguiApp::set_si_mode(true)`.
     EnterSiMode,
-    /// Exit Si-mode. Dispatched via `LuRaCsApp::set_si_mode(false)`.
+    /// Exit Si-mode. Dispatched via `EguiApp::set_si_mode(false)`.
     ExitSiMode,
     /// The user clicked Cancel in the settings dialog with pending
     /// unapplied changes and confirmed the discard prompt.
