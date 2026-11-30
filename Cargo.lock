@@ -19,6 +19,7 @@ dependencies = [
  "egui_kittest",
  "flate2",
  "futures-util",
+ "luracs-clients",
  "mendeleev",
  "nalgebra 0.35.0",
  "ndarray 0.17.2",
@@ -3370,6 +3371,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9f71e3591c7ec44d3e563e87bf14ddc2bada8519dca046e5b0e560cd004e2d"
 dependencies = [
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "luracs-clients"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "btleplug",
+ "chrono",
+ "futures-util",
+ "ndarray 0.17.2",
+ "nusb",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serialport",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

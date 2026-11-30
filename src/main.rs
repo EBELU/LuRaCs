@@ -118,7 +118,7 @@
 //! - `ascii_art.logo(...)` welcome banner — cosmetic. Add later if wanted.
 
 mod app;
-mod clients;
+pub(crate) use luracs_clients as clients;
 mod containers;
 mod core;
 mod gui;

@@ -1,9 +1,13 @@
+[workspace]
+members = [".", "crates/luracs-clients"]
+
 [package]
 name = "LuRaCs"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+luracs-clients = { path = "crates/luracs-clients" }
 rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
 async-trait = "0.1.92"
@@ -52,7 +56,10 @@ ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
 [dev-dependencies]
 egui_kittest = "0.37.0"
 
-[lints.clippy]
+[lints]
+workspace = true
+
+[workspace.lints.clippy]
 cargo = "warn"
 complexity = "deny"
 correctness = "deny"
@@ -68,7 +75,7 @@ cognitive_complexity = { level = "allow", priority = 1 }
 fn_to_numeric_cast_any = { level = "allow", priority = 1 }
 multiple_unsafe_ops_per_block = { level = "allow", priority = 1 }
 
-[lints.rust]
+[workspace.lints.rust]
 closure_returning_async_block = "warn"
 elided_lifetimes_in_paths = "warn"
 explicit_outlives_requirements = "warn"
