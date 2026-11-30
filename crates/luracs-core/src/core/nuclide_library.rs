@@ -387,7 +387,11 @@ mod tests {
 
     #[test]
     fn test_nuclide_library_load_query_chains_and_matching() {
-        let lib = NuclideLibrary::load_from_dir(Path::new("resources/nuclide_data")).unwrap();
+        let lib = NuclideLibrary::load_from_dir(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data"
+        )))
+        .unwrap();
         let cs = lib.get_nuclide_by_name("Cs-137").unwrap().clone();
         assert!(lib.get_nuclide(cs.nuclide).is_some());
         assert!(lib.get_nuclide_by_name("InvalidNuclide999").is_none());

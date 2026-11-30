@@ -119,14 +119,9 @@
 
 mod app;
 pub(crate) use luracs_clients as clients;
+pub(crate) use luracs_core::{core, logging, settings, spectogram, theme, theme_manager};
 pub(crate) use luracs_domain as containers;
-mod core;
 mod gui;
-mod logging;
-mod settings;
-mod spectogram;
-mod theme;
-pub(crate) use theme as theme_manager;
 mod utils;
 
 use std::path::PathBuf;

@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/luracs-clients",
+    "crates/luracs-core",
     "crates/luracs-domain",
     "crates/luracs-io",
     "crates/luracs-numerics",
@@ -14,6 +15,7 @@ edition = "2024"
 
 [dependencies]
 luracs-clients = { path = "crates/luracs-clients" }
+luracs-core = { path = "crates/luracs-core" }
 luracs-domain = { path = "crates/luracs-domain" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }

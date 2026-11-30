@@ -626,7 +626,10 @@ mod tests {
 
         // Parser with no instrument attached + parser with UniqueInstrument
         let p = XmlParser::open(
-            std::path::Path::new("tests/data/Raysid-GRF-Eu152.xml"),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/Raysid-GRF-Eu152.xml"
+            )),
             false,
         )
         .unwrap();

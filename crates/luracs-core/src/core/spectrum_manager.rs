@@ -624,7 +624,7 @@ mod tests {
         let mut mgr = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new("resources/nuclide_data"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
         )
         .unwrap();
 
@@ -819,7 +819,10 @@ mod tests {
 
         // From<ParsedData> for SpectrumImportBundle
         let parser =
-            crate::utils::XmlParser::open(Path::new("tests/data/Raysid-GRF-Eu152.xml"), false)
+            crate::utils::XmlParser::open(
+                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml")),
+                false,
+            )
                 .unwrap();
         let converted = SpectrumImportBundle::from(parser.into_data());
         mgr.handle_event(

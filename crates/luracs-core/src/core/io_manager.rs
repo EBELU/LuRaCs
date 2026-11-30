@@ -986,7 +986,7 @@ impl IoManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save_spectrum_to_library;
+    use crate::utils::save_spectrum_to_library;
     use crate::containers::SpectrumData;
     use ndarray::Array1;
 
@@ -1095,10 +1095,10 @@ mod tests {
         // Importer on real test fixtures across filters
         let outcomes = io.importer.import_paths(
             &[
-                PathBuf::from("tests/data/HPGeEU152.TKA"),
-                PathBuf::from("tests/data/fontan.Spe"),
-                PathBuf::from("tests/data/Raysid-GRF-Eu152.xml"),
-                PathBuf::from("tests/data/Debug_Sg.db"),
+                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/HPGeEU152.TKA")),
+                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/fontan.Spe")),
+                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml")),
+                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db")),
             ],
             ImportFilter::All,
             &dir,
@@ -1106,24 +1106,24 @@ mod tests {
         assert_eq!(outcomes.len(), 4);
         assert!(
             io.importer
-                .parse_spectrum(Path::new("tests/data/HPGeEU152.TKA"))
+                .parse_spectrum(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/HPGeEU152.TKA")))
                 .is_some()
         );
 
         let roi_outcomes = io.importer.import_paths(
-            &[PathBuf::from("tests/data/Raysid-GRF-Eu152.xml")],
+            &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
             ImportFilter::Rois,
             &dir,
         );
         assert_eq!(roi_outcomes.len(), 1);
         let inst_outcomes = io.importer.import_paths(
-            &[PathBuf::from("tests/data/Raysid-GRF-Eu152.xml")],
+            &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
             ImportFilter::Instrument,
             &dir,
         );
         assert!(inst_outcomes.is_empty());
         let sg_outcomes = io.importer.import_paths(
-            &[PathBuf::from("tests/data/Debug_Sg.db")],
+            &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db"))],
             ImportFilter::Spectrogram,
             &dir,
         );
@@ -1132,7 +1132,7 @@ mod tests {
         // Exercise Db indexer & IndexedFile accessors
         let sg_dir = dir.join("spectrogram_library");
         std::fs::create_dir_all(&sg_dir).unwrap();
-        std::fs::copy("tests/data/Debug_Sg.db", sg_dir.join("Debug_Sg.db")).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db"), sg_dir.join("Debug_Sg.db")).unwrap();
         io.file_index.run_index_all();
         let sg_idx = io.file_index.indexer_mut(IndexKind::Spectrogram);
         assert_eq!(sg_idx.len(), 1);
@@ -1205,7 +1205,12 @@ mod tests {
         let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
 
         // tabbed_spectrum_view = true
-        assert_eq!(initial_dialog_dir(Path::new("")), Path::new("tests/data"));
+        let expected_fallback = if Path::new("tests/data").is_dir() {
+            Path::new("tests/data")
+        } else {
+            Path::new("/")
+        };
+        assert_eq!(initial_dialog_dir(Path::new("")), expected_fallback);
         assert_eq!(initial_dialog_dir(&dir), dir.as_path());
         let mut io = IoManager::new(&dir, dir.clone(), true, save_spec, noop(), noop(), noop());
         io.importer.set_last_opened_dir(dir.clone());
@@ -1258,7 +1263,7 @@ mod tests {
 
         // Import XML with ROIs while tabbed_spectrum_view = true -> owner_spectrum populated
         let roi_outcomes = io.importer.import_paths(
-            &[PathBuf::from("tests/data/Raysid-GRF-Eu152.xml")],
+            &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
             ImportFilter::Rois,
             &dir,
         );

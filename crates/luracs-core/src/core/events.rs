@@ -365,7 +365,7 @@ impl EventDispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::IndexKind;
+    use crate::core::IndexKind;
     use crate::clients::PollConfig;
     use crate::core::io_manager::SaveFn;
     use crate::theme::ColorScheme;
@@ -393,7 +393,10 @@ mod tests {
         let mut spec_mgr = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            std::path::Path::new("resources/nuclide_data"),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         let mut run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
