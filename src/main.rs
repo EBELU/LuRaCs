@@ -128,15 +128,10 @@ use clap::Parser;
 use eframe::egui;
 
 use crate::app::LuRaCsApp;
-use luracs_clients::PollConfig;
-use luracs_core::{FileIndexEvent, IndexKind, IoManager, NewRoi, SaveFn, SaveInput};
-use luracs_core::SpectrumManager;
-use luracs_core::RunManager;
-use luracs_core::theme::ColorScheme;
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
-use luracs_io::{
-    InstrumentRef, save_instrument_to_library, save_rois_to_library, save_spectrum_to_library,
+use luracs_core::{
+    FileIndexEvent, IndexKind, IoManager, NewRoi, RunManager, SpectrumManager,
 };
 
 // ---------------------------------------------------------------------------
@@ -278,15 +273,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_settings = load_settings(cli.headless)?;
 
     // --- 4. Managers ---
-    let poll_cfg = poll_config_from(&shared_settings.read().unwrap());
-    let queue_len = shared_settings
-        .read_settings()
-        .real_time
-        .values_buffer_length;
-
-    let mut run_manager = RunManager::new(queue_len, poll_cfg)?;
-    let mut spectrum_manager = build_spectrum_manager(&shared_settings)?;
-    let mut io_manager = build_io_manager(&shared_settings)?;
+    let (mut run_manager, mut spectrum_manager, mut io_manager) = {
+        let s = shared_settings.read_settings();
+        (
+            RunManager::from_settings(&s)?,
+            SpectrumManager::from_settings(&s)?,
+            IoManager::from_settings(&s),
+        )
+    };
 
     // --- 5. Startup file discovery ---
     io_manager.file_index.run_index_all();
@@ -471,85 +465,6 @@ fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::E
     Ok(Arc::new(RwLock::new(settings)))
 }
 
-const fn poll_config_from(s: &Settings) -> PollConfig {
-    PollConfig {
-        update_loop_delay: s.scanning.update_loop_delay_s,
-        spectrum_update_delay: s.scanning.spectrum_update_delay_s,
-    }
-}
-
-fn build_spectrum_manager(
-    settings: &SharedSettings,
-) -> Result<SpectrumManager, Box<dyn std::error::Error>> {
-    let s = settings.read_settings();
-    let scheme: ColorScheme = s.theme.color_rotator_scheme;
-    Ok(SpectrumManager::new(
-        scheme,
-        s.paths.unique_instrument_library.clone(),
-        &s.paths.nuclide_data,
-    )?)
-}
-
-fn build_io_manager(settings: &SharedSettings) -> Result<IoManager, Box<dyn std::error::Error>> {
-    let s = settings.read().unwrap();
-    let (spectrum_save, roi_save, unique_save, generic_save) = make_save_fns(&s.paths);
-
-    Ok(IoManager::new(
-        &s.paths.appdata,
-        s.paths.last_opened_dir.clone(),
-        s.plotting.tabbed_spectrum_view,
-        spectrum_save,
-        roi_save,
-        unique_save,
-        generic_save,
-    ))
-}
-
-/// Build the four library save callbacks (spectrum, ROI, unique, generic).
-fn make_save_fns(paths: &luracs_core::settings::Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
-    let spectrum_lib = paths.spectrum_library.clone();
-    let roi_lib = paths.roi_library.clone();
-    let unique_lib = paths.unique_instrument_library.clone();
-    let generic_lib = paths.generic_instrument_library.clone();
-    let unique_lib_for_generic = unique_lib.clone();
-    let generic_lib_for_generic = generic_lib.clone();
-
-    let spectrum_save: SaveFn = Box::new(move |input| match input {
-        SaveInput::Spectrum(spec) => {
-            save_spectrum_to_library(spec, &spectrum_lib).map_err(|e| e.to_string())
-        }
-        _ => Err("wrong input for spectrum indexer".into()),
-    });
-    let roi_save: SaveFn = Box::new(move |input| match input {
-        SaveInput::Rois { rois, name } => {
-            let mut dummy = luracs_domain::Spectrum::new(1, name);
-            for r in rois {
-                dummy.set_roi(r.clone());
-            }
-            save_rois_to_library(&dummy, &roi_lib).map_err(|e| e.to_string())
-        }
-        _ => Err("wrong input for roi indexer".into()),
-    });
-    let unique_save: SaveFn = Box::new(move |input| match input {
-        SaveInput::UniqueInstrument(u) => {
-            save_instrument_to_library(InstrumentRef::Unique(u), &unique_lib, &generic_lib)
-                .map_err(|e| e.to_string())
-        }
-        _ => Err("wrong input for unique-instrument indexer".into()),
-    });
-    let generic_save: SaveFn = Box::new(move |input| match input {
-        SaveInput::GenericInstrument(g) => save_instrument_to_library(
-            InstrumentRef::Generic(g),
-            &unique_lib_for_generic,
-            &generic_lib_for_generic,
-        )
-        .map_err(|e| e.to_string()),
-        _ => Err("wrong input for generic-instrument indexer".into()),
-    });
-
-    (spectrum_save, roi_save, unique_save, generic_save)
-}
-
 /// Forward indexer discoveries into the instrument libraries.
 ///
 /// On startup, this loads every saved instrument so `run_manager` can find
@@ -597,6 +512,7 @@ fn dispatch_file_index_events(io: &mut IoManager, _spectrum_manager: &SpectrumMa
 mod tests {
     use super::*;
     use luracs_core::settings::{PathOverrides, Paths};
+    use luracs_core::{SaveInput, library_save_fns};
 
     fn test_settings(tag: &str) -> (SharedSettings, PathBuf) {
         let dir = std::env::temp_dir().join(format!("luracs_test_main_{tag}"));
@@ -670,19 +586,14 @@ mod tests {
     fn test_bootstrap_helpers_dispatch_cli_and_shutdown() {
         let (shared, dir) = test_settings("bootstrap");
 
-        let poll = poll_config_from(&shared.read().unwrap());
-        {
+        let (mut spectrum_manager, mut io_manager, mut run_manager) = {
             let s = shared.read_settings();
-            assert_eq!(poll.update_loop_delay, s.scanning.update_loop_delay_s);
-            assert_eq!(
-                poll.spectrum_update_delay,
-                s.scanning.spectrum_update_delay_s
-            );
-        }
-
-        let mut spectrum_manager = build_spectrum_manager(&shared).unwrap();
-        let mut io_manager = build_io_manager(&shared).unwrap();
-        let mut run_manager = RunManager::new(8, poll).unwrap();
+            (
+                SpectrumManager::from_settings(&s).unwrap(),
+                IoManager::from_settings(&s),
+                RunManager::from_settings(&s).unwrap(),
+            )
+        };
 
         let spectrum_file = dir.join("dummy.n42");
         std::fs::write(&spectrum_file, b"").unwrap();
@@ -732,7 +643,7 @@ mod tests {
     fn test_save_fns_and_file_index_dispatch_loads_instruments() {
         let (shared, dir) = test_settings("save_fns");
         let paths = shared.read_settings().paths.clone();
-        let (spectrum_save, roi_save, unique_save, generic_save) = make_save_fns(&paths);
+        let (spectrum_save, roi_save, unique_save, generic_save) = library_save_fns(&paths);
 
         let generic = luracs_domain::GenericInstrument::default();
         let mut unique = luracs_domain::UniqueInstrument::from_template("MainDet", &generic);
@@ -765,8 +676,13 @@ mod tests {
         )));
 
         // The freshly-written unique instrument is picked up on startup discovery
-        let spectrum_manager = build_spectrum_manager(&shared).unwrap();
-        let mut io_manager = build_io_manager(&shared).unwrap();
+        let (spectrum_manager, mut io_manager) = {
+            let s = shared.read_settings();
+            (
+                SpectrumManager::from_settings(&s).unwrap(),
+                IoManager::from_settings(&s),
+            )
+        };
         let before = io_manager.unique_instrument_library.len();
         io_manager.file_index.run_index_all();
         dispatch_file_index_events(&mut io_manager, &spectrum_manager);

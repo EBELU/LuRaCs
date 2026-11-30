@@ -1166,7 +1166,7 @@ pub mod tests {
             Path::new("resources/nuclide_data"),
         )
         .unwrap();
-        let io = crate::build_io_manager(&settings).unwrap();
+        let io = luracs_core::IoManager::from_settings(&settings.read_settings());
         let rm = RunManager::new(16, PollConfig::default()).unwrap();
         let log_buffer = Arc::new(LogBuffer::new(100));
         LuRaCsApp::new_headless(settings, rm, sm, io, log_buffer)

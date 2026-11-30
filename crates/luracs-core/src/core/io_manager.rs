@@ -38,11 +38,13 @@ use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
 use crate::core::events::AppEvent;
 use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
 use crate::core::spectrum_manager::SpectrumManagerEvent;
-use luracs_io::{DbParseError, DbParser};
-use luracs_io::{InstrumentData, ParsedData, XmlParseError, XmlParser};
-use luracs_io::{LibraryZipError, unzip_library, zip_library};
-use luracs_io::{SpeParseError, SpeParser};
-use luracs_io::{TkaParseError, TkaParser};
+use crate::settings::{Paths, Settings};
+use luracs_io::{
+    DbParseError, DbParser, InstrumentData, InstrumentRef, LibraryZipError, ParsedData,
+    SpeParseError, SpeParser, TkaParseError, TkaParser, XmlParseError, XmlParser,
+    save_instrument_to_library, save_rois_to_library, save_spectrum_to_library, unzip_library,
+    zip_library,
+};
 
 
 // ---------------------------------------------------------------------------
@@ -877,7 +879,67 @@ pub struct IoManager {
     unique_instrument_library_dir: PathBuf,
 }
 
+/// Build the four library save callbacks (spectrum, ROI, unique, generic).
+pub fn library_save_fns(paths: &Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
+    let spectrum_lib = paths.spectrum_library.clone();
+    let roi_lib = paths.roi_library.clone();
+    let unique_lib = paths.unique_instrument_library.clone();
+    let generic_lib = paths.generic_instrument_library.clone();
+    let unique_lib_for_generic = unique_lib.clone();
+    let generic_lib_for_generic = generic_lib.clone();
+
+    let spectrum_save: SaveFn = Box::new(move |input| match input {
+        SaveInput::Spectrum(spec) => {
+            save_spectrum_to_library(spec, &spectrum_lib).map_err(|e| e.to_string())
+        }
+        _ => Err("wrong input for spectrum indexer".into()),
+    });
+    let roi_save: SaveFn = Box::new(move |input| match input {
+        SaveInput::Rois { rois, name } => {
+            let mut dummy = Spectrum::new(1, name);
+            for r in rois {
+                dummy.set_roi(r.clone());
+            }
+            save_rois_to_library(&dummy, &roi_lib).map_err(|e| e.to_string())
+        }
+        _ => Err("wrong input for roi indexer".into()),
+    });
+    let unique_save: SaveFn = Box::new(move |input| match input {
+        SaveInput::UniqueInstrument(u) => {
+            save_instrument_to_library(InstrumentRef::Unique(u), &unique_lib, &generic_lib)
+                .map_err(|e| e.to_string())
+        }
+        _ => Err("wrong input for unique-instrument indexer".into()),
+    });
+    let generic_save: SaveFn = Box::new(move |input| match input {
+        SaveInput::GenericInstrument(g) => save_instrument_to_library(
+            InstrumentRef::Generic(g),
+            &unique_lib_for_generic,
+            &generic_lib_for_generic,
+        )
+        .map_err(|e| e.to_string()),
+        _ => Err("wrong input for generic-instrument indexer".into()),
+    });
+
+    (spectrum_save, roi_save, unique_save, generic_save)
+}
+
 impl IoManager {
+    /// Construct an [`IoManager`] from application [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Self {
+        let (spectrum_save, roi_save, unique_save, generic_save) =
+            library_save_fns(&settings.paths);
+        Self::new(
+            &settings.paths.appdata,
+            settings.paths.last_opened_dir.clone(),
+            settings.plotting.tabbed_spectrum_view,
+            spectrum_save,
+            roi_save,
+            unique_save,
+            generic_save,
+        )
+    }
+
     pub fn new(
         appdata: &Path,
         last_opened_dir: PathBuf,
@@ -986,7 +1048,6 @@ impl IoManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_io::save_spectrum_to_library;
     use luracs_domain::SpectrumData;
     use ndarray::Array1;
 

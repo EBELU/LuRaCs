@@ -42,6 +42,7 @@ use luracs_clients::{Gps, GpsData, GpsError};
 use crate::core::{
     MappingBuffer, SpectrogramManager, SpectrogramManagerEvent, SpectrogramRoi, energy_axis_for,
 };
+use crate::settings::Settings;
 use crate::spectogram::{
     BoundedDeque, Spectrogram, SpectrogramError, SpectrogramEvent, WrappedSpectrogramData,
 };
@@ -234,6 +235,15 @@ pub struct RunManager {
 }
 
 impl RunManager {
+    /// Construct a [`RunManager`] from application [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Result<Self> {
+        let poll_config = PollConfig {
+            update_loop_delay: settings.scanning.update_loop_delay_s,
+            spectrum_update_delay: settings.scanning.spectrum_update_delay_s,
+        };
+        Self::new(settings.real_time.values_buffer_length, poll_config)
+    }
+
     pub fn new(queue_len: usize, poll_config: PollConfig) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

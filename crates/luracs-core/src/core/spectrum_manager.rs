@@ -35,6 +35,7 @@ use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
 use crate::core::run_manager::RunManagerEvent;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
+use crate::settings::Settings;
 use crate::theme::{ColorRotator, ColorScheme};
 use luracs_io::{InstrumentData, N42Error, ParsedData};
 
@@ -180,6 +181,15 @@ pub struct SpectrumManager {
 }
 
 impl SpectrumManager {
+    /// Construct a [`SpectrumManager`] from application [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Result<Self> {
+        Self::new(
+            settings.theme.color_rotator_scheme,
+            settings.paths.unique_instrument_library.clone(),
+            &settings.paths.nuclide_data,
+        )
+    }
+
     pub fn new(
         color_scheme: ColorScheme,
         unique_instrument_library_dir: PathBuf,
