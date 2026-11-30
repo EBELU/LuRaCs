@@ -18,7 +18,8 @@ use crate::settings::SettingsEvent;
 use crate::spectogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
 use crate::theme::ThemeManagerEvent;
 use luracs_clients::{
-    DeviceState, GpsData, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, DeviceAddress, DeviceKind, DeviceState, GpsData, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use luracs_domain::{Emission, Roi, SpectrumData, UniqueInstrument};
 use luracs_io::{InstrumentData, ParsedData};
@@ -225,6 +226,10 @@ pub enum RunManagerEvent {
         name: String,
         data: GpsData,
     },
+    GpsError {
+        title: String,
+        message: String,
+    },
 
     // ---- Shutdown ------------------------------------------------------
     ShutdownStarted,
@@ -310,6 +315,12 @@ pub enum SpectrogramManagerEvent {
 pub enum FileIndexEvent {
     ItemAdded { which: IndexKind, path: PathBuf },
     IndexUpdated { which: IndexKind },
+}
+
+#[derive(Debug, Clone)]
+pub enum IoManagerEvent {
+    StatusMessage(String),
+    Error { title: String, message: String },
 }
 
 // ===========================================================================
@@ -494,6 +505,38 @@ pub enum AppCommand {
         instrument: Box<Instrument>,
     },
     SetTabbedSpectrumView(bool),
+    ConnectDevice {
+        address: DeviceAddress,
+        kind: DeviceKind,
+        connection: ConnectionType,
+    },
+    RetryBluetooth {
+        name: String,
+    },
+    ConnectSerialGps {
+        port: String,
+        baud_rate: u32,
+    },
+    ConnectMockGps,
+    DisconnectGps,
+    StartSpectrogram {
+        db_name: String,
+        device: String,
+        interval: f64,
+        channel_truncation: usize,
+    },
+    ExportDataLibrary {
+        zip_path: PathBuf,
+    },
+    ImportDataLibrary {
+        zip_path: PathBuf,
+    },
+    ImportDriverFiles {
+        files: Vec<PathBuf>,
+    },
+    ImportPaths {
+        paths: Vec<PathBuf>,
+    },
 }
 
 // ===========================================================================
@@ -508,6 +551,7 @@ pub enum AppEvent {
     Roi(RoiManagerEvent),
     Spectrogram(SpectrogramManagerEvent),
     FileIndex(FileIndexEvent),
+    Io(IoManagerEvent),
     Theme(ThemeManagerEvent),
     Instrument(InstrumentLibraryEvent),
     Nuclide(NuclideLibraryEvent),
@@ -541,6 +585,12 @@ impl From<SpectrogramManagerEvent> for AppEvent {
 impl From<FileIndexEvent> for AppEvent {
     fn from(ev: FileIndexEvent) -> Self {
         Self::FileIndex(ev)
+    }
+}
+
+impl From<IoManagerEvent> for AppEvent {
+    fn from(ev: IoManagerEvent) -> Self {
+        Self::Io(ev)
     }
 }
 

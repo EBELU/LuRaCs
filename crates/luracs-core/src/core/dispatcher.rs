@@ -2,13 +2,18 @@
 
 use std::collections::VecDeque;
 
-use crate::core::events::{AppCommand, AppEvent, SpectrumManagerEvent};
-use crate::core::io_manager::IoManager;
+use crate::core::events::{
+    AppCommand, AppEvent, ImportOptions, IoManagerEvent, SpectrumManagerEvent,
+};
+use crate::core::instrument_library::Instrument;
+use crate::core::io_manager::{ImportFilter, ImportOutcome, IoManager};
 use crate::core::run_manager::RunManager;
 use crate::core::spectogram_manager::SpectrogramManager;
 use crate::core::spectrum_manager::SpectrumManager;
 use crate::settings::{Category, SharedSettings, SharedSettingsExt};
+use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
+use luracs_io::InstrumentData;
 
 /// Central dispatcher routing commands to managers and events between managers
 /// and the GUI/Headless runner.
@@ -110,6 +115,14 @@ impl EventDispatcher {
             {
                 tracing::warn!(theme = %name, "set_theme_by_name failed: {e}");
             }
+            Self::handle_coordinated_command(
+                cmd,
+                spectrum_mgr,
+                spectrogram_mgr,
+                run_mgr,
+                io_mgr,
+                settings,
+            );
         }
 
         // 2. Ingest asynchronous events from background sources and manager outboxes.
@@ -207,6 +220,9 @@ impl EventDispatcher {
         for ev in io_mgr.file_index.drain_events() {
             collected.push(AppEvent::FileIndex(ev));
         }
+        for ev in io_mgr.drain_events() {
+            collected.push(AppEvent::Io(ev));
+        }
         for ev in spectrum_mgr.drain_events() {
             collected.push(AppEvent::Spectrum(ev));
         }
@@ -235,6 +251,190 @@ impl EventDispatcher {
             }
         }
         collected
+    }
+
+    fn handle_coordinated_command(
+        cmd: &AppCommand,
+        spectrum_mgr: &mut SpectrumManager,
+        spectrogram_mgr: &mut SpectrogramManager,
+        run_mgr: &RunManager,
+        io_mgr: &mut IoManager,
+        settings: &SharedSettings,
+    ) {
+        match cmd {
+            AppCommand::StartSpectrogram {
+                db_name,
+                device,
+                interval,
+                channel_truncation,
+            } => {
+                let Some(device_obj) = run_mgr.get_device(device) else {
+                    tracing::warn!(device = %device, "spectrogram start: device not connected");
+                    return;
+                };
+                let channels = device_obj.channels;
+
+                let mut calibration = Vec::new();
+                let mut device_id = device.clone();
+                for spectrum in spectrum_mgr.get_spectra_dict().values() {
+                    if spectrum.connection.as_deref() == Some(device.as_str()) {
+                        calibration = spectrum
+                            .calibration_coefficients
+                            .clone()
+                            .unwrap_or_default();
+                        if let Some(instr) = &spectrum.instrument {
+                            device_id = instr.name.clone();
+                        }
+                        break;
+                    }
+                }
+
+                let (config, library_dir) = {
+                    let s = settings.read_settings();
+                    (
+                        SpectrogramConfig {
+                            deque_length: s.spectrogram.history_length,
+                            map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                            map_save_extra_measurement_time_data: s
+                                .gps
+                                .save_extra_measurement_time_data,
+                        },
+                        s.paths.spectrogram_library.clone(),
+                    )
+                };
+
+                let mode = SpectrogramMode::New {
+                    save_interval: *interval,
+                    spect_channels: channels,
+                    device_id,
+                    calibration_coeff: calibration,
+                    concat_factor: *channel_truncation,
+                    header_meta: serde_json::json!({"version": 1, "gps_version": 1}),
+                };
+
+                match Spectrogram::open(db_name, &library_dir, config, mode) {
+                    Ok(sp) => {
+                        spectrogram_mgr.add_spectrogram(db_name.clone(), sp);
+                        tracing::info!(name = %db_name, "spectrogram started");
+                    }
+                    Err(e) => {
+                        tracing::error!(name = %db_name, "spectrogram open failed: {e}");
+                    }
+                }
+            }
+            AppCommand::ExportDataLibrary { zip_path } => {
+                let appdata = settings.read_settings().paths.appdata.clone();
+                io_mgr.export_data_library(&appdata, zip_path);
+            }
+            AppCommand::ImportDataLibrary { zip_path } => {
+                let appdata = settings.read_settings().paths.appdata.clone();
+                io_mgr.import_data_library(zip_path, &appdata);
+            }
+            AppCommand::ImportDriverFiles { files } => {
+                let library = settings
+                    .read_settings()
+                    .paths
+                    .third_party_drivers_library
+                    .clone();
+                io_mgr.import_driver_files(files, &library);
+            }
+            AppCommand::ImportPaths { paths } => {
+                if paths.is_empty() {
+                    return;
+                }
+                if let Some(parent) = paths[0].parent() {
+                    io_mgr.importer.set_last_opened_dir(parent.to_path_buf());
+                    settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+                }
+                {
+                    let mut s = settings.write_settings();
+                    for p in paths {
+                        s.session.record_recent_file(p);
+                    }
+                }
+                let spec_lib = settings.read_settings().paths.spectrogram_library.clone();
+                let outcomes = io_mgr
+                    .importer
+                    .import_paths(paths, ImportFilter::All, &spec_lib);
+                let total = outcomes.len();
+                let mut had_toast = false;
+
+                for outcome in outcomes {
+                    match outcome {
+                        ImportOutcome::Spectrum(bundle) => {
+                            if let Err(e) = spectrum_mgr.import_spectrum(
+                                bundle.into(),
+                                ImportOptions {
+                                    external_import: true,
+                                    ..Default::default()
+                                },
+                            ) {
+                                tracing::error!("Spectrum import failed: {e}");
+                                io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                                    "Spectrum import failed: {e}"
+                                )));
+                                had_toast = true;
+                            }
+                        }
+                        ImportOutcome::Spectrogram(name) => {
+                            let (library_dir, config) = {
+                                let s = settings.read_settings();
+                                (
+                                    s.paths.spectrogram_library.clone(),
+                                    SpectrogramConfig {
+                                        deque_length: s.spectrogram.history_length,
+                                        map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                                        map_save_extra_measurement_time_data: s
+                                            .gps
+                                            .save_extra_measurement_time_data,
+                                    },
+                                )
+                            };
+                            match Spectrogram::open(
+                                &name,
+                                &library_dir,
+                                config,
+                                SpectrogramMode::Resume,
+                            ) {
+                                Ok(sp) => {
+                                    spectrogram_mgr.add_spectrogram(name, sp);
+                                }
+                                Err(e) => {
+                                    tracing::error!(
+                                        name = %name,
+                                        "Spectrogram::open(Resume) failed: {e}"
+                                    );
+                                    io_mgr.emit(IoManagerEvent::Error {
+                                        title: "Import failed".into(),
+                                        message: format!("Could not open {name}: {e}"),
+                                    });
+                                }
+                            }
+                        }
+                        ImportOutcome::Rois(rois) => {
+                            spectrum_mgr.roi_manager.load_rois(&rois);
+                            tracing::info!(count = rois.len(), "Imported ROIs");
+                        }
+                        ImportOutcome::Instrument(inst) => {
+                            if let InstrumentData::Unique(u) = inst
+                                && let Err(e) = io_mgr
+                                    .unique_instrument_library
+                                    .add_instrument(Instrument::Unique(u))
+                            {
+                                tracing::error!("Instrument import failed: {e}");
+                            }
+                        }
+                        ImportOutcome::SpectrumAsBackground(_) => {}
+                    }
+                }
+                if total > 0 && !had_toast {
+                    io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                        "Imported {total} item(s)"
+                    )));
+                }
+            }
+            _ => {}
+        }
     }
 }
 

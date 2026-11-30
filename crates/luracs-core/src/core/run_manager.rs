@@ -250,6 +250,40 @@ impl RunManager {
             AppCommand::StopAcquisitionAll => self.stop_acquisition_all(),
             AppCommand::ResetAllSpectra => self.reset_all_spectra(),
             AppCommand::RemoveAllDevices => self.remove_all_devices(),
+            AppCommand::ConnectDevice {
+                address,
+                kind,
+                connection,
+            } => {
+                drop(self.add_device(address.clone(), kind.clone(), *connection));
+            }
+            AppCommand::RetryBluetooth { name } => {
+                if let Err(e) = self.connect_bluetooth_list(
+                    std::slice::from_ref(name),
+                    std::time::Duration::from_secs(5),
+                ) {
+                    tracing::warn!(name, error = %e, "Bluetooth reconnect failed");
+                }
+            }
+            AppCommand::ConnectSerialGps { port, baud_rate } => {
+                if let Err(e) = self.connect_serial_gps(port, *baud_rate) {
+                    self.shared.emit(RunManagerEvent::GpsError {
+                        title: "Serial GPS Error".into(),
+                        message: format!("Failed to open {port} at {baud_rate} baud: {e}"),
+                    });
+                }
+            }
+            AppCommand::ConnectMockGps => {
+                if let Err(e) = self.connect_mock_gps() {
+                    self.shared.emit(RunManagerEvent::GpsError {
+                        title: "Mock GPS Error".into(),
+                        message: format!("Failed to start Mock GPS: {e}"),
+                    });
+                }
+            }
+            AppCommand::DisconnectGps => {
+                self.set_gps(false);
+            }
             _ => {}
         }
     }

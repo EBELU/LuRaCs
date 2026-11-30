@@ -35,7 +35,7 @@ use thiserror::Error;
 
 use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
 use crate::core::events::{
-    AppCommand, AppEvent, FileIndexEvent, IndexKind, SpectrumManagerEvent,
+    AppCommand, AppEvent, FileIndexEvent, IndexKind, IoManagerEvent, SpectrumManagerEvent,
 };
 use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
 use crate::settings::{Paths, Settings};
@@ -691,6 +691,7 @@ pub struct IoManager {
     pub unique_instrument_library: InstrumentLibrary,
     pub generic_instrument_library: InstrumentLibrary,
     unique_instrument_library_dir: PathBuf,
+    events: VecDeque<IoManagerEvent>,
 }
 
 /// Build the four library save callbacks (spectrum, ROI, unique, generic).
@@ -777,6 +778,66 @@ impl IoManager {
             unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
             generic_instrument_library: InstrumentLibrary::new(LibraryKind::Generic),
             unique_instrument_library_dir: appdata.join("unique_instrument_library"),
+            events: VecDeque::new(),
+        }
+    }
+
+    pub fn drain_events(&mut self) -> Vec<IoManagerEvent> {
+        self.events.drain(..).collect()
+    }
+
+    pub fn emit(&mut self, ev: IoManagerEvent) {
+        self.events.push_back(ev);
+    }
+
+    pub fn export_data_library(&mut self, appdata: &Path, zip_path: &Path) {
+        if let Some(parent) = zip_path.parent() {
+            self.exporter.set_last_opened_dir(parent.to_path_buf());
+        }
+        match self.exporter.do_export_library(appdata, zip_path) {
+            Ok(()) => self.emit(IoManagerEvent::StatusMessage(format!(
+                "Exported library to {}",
+                zip_path.display()
+            ))),
+            Err(e) => {
+                tracing::error!("Library export failed: {e}");
+                self.emit(IoManagerEvent::StatusMessage(format!(
+                    "Library export failed: {e}"
+                )));
+            }
+        }
+    }
+
+    pub fn import_data_library(&mut self, zip_path: &Path, appdata: &Path) {
+        match self.importer.do_import_library(zip_path, appdata) {
+            Ok(()) => self.emit(IoManagerEvent::StatusMessage(
+                "Imported data library".into(),
+            )),
+            Err(e) => {
+                tracing::error!("Library import failed: {e}");
+                self.emit(IoManagerEvent::StatusMessage(format!(
+                    "Library import failed: {e}"
+                )));
+            }
+        }
+    }
+
+    pub fn import_driver_files(&self, files: &[PathBuf], library_dir: &Path) {
+        if let Err(e) = std::fs::create_dir_all(library_dir) {
+            tracing::error!("Could not create driver library: {e}");
+            return;
+        }
+        for src in files {
+            if !src.is_file() {
+                continue;
+            }
+            let Some(file_name) = src.file_name() else {
+                continue;
+            };
+            let dst = library_dir.join(file_name);
+            if let Err(e) = std::fs::copy(src, &dst) {
+                tracing::error!("Could not copy {}: {e}", src.display());
+            }
         }
     }
 

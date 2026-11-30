@@ -51,11 +51,11 @@ use crate::gui::{
 use luracs_core::IoManager;
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
-use luracs_core::spectogram::{
-    Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData,
-};
+use luracs_core::spectogram::WrappedSpectrogramData;
 use luracs_core::theme::ThemeManager;
-use luracs_core::{EventDispatcher, SpectrogramManager, SpectrogramManagerEvent, SpectrumManager};
+use luracs_core::{
+    EventDispatcher, IoManagerEvent, SpectrogramManager, SpectrogramManagerEvent, SpectrumManager,
+};
 use luracs_core::{RunManager, RunManagerEvent};
 
 // ===========================================================================
@@ -481,7 +481,16 @@ impl LuRaCsApp {
                         .on_roi_created(tag, &self.spectrum_manager);
                 }
                 AppEvent::Spectrogram(SpectrogramManagerEvent::Started { name }) => {
+                    self.spectrogram_screen.selected_spectrogram = Some(name.clone());
                     self.map_screen.on_spectrogram_added(name);
+                }
+                AppEvent::Run(RunManagerEvent::GpsError { title, message })
+                | AppEvent::Io(IoManagerEvent::Error { title, message }) => {
+                    self.modal_stack
+                        .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
+                }
+                AppEvent::Io(IoManagerEvent::StatusMessage(msg)) => {
+                    self.toast(msg.clone());
                 }
                 AppEvent::Spectrogram(SpectrogramManagerEvent::Closed { name }) => {
                     self.map_screen.on_spectrogram_closed(name);
@@ -648,67 +657,13 @@ impl LuRaCsApp {
                     interval,
                     channel_truncation,
                 } => {
-                    // Resolve the connected device (source of channel count + identity).
-                    let Some(device_obj) = self.run_manager.get_device(&device) else {
-                        tracing::warn!(device = %device, "spectrogram start: device not connected");
-                        continue;
-                    };
-                    let channels = device_obj.channels;
-
-                    // Calibration + instrument name come from the spectrum whose connection
-                    // matches this device (first match wins, mirroring Python).
-                    let mut calibration = Vec::new();
-                    let mut device_id = device.clone();
-                    for spectrum in self.spectrum_manager.get_spectra_dict().values() {
-                        if spectrum.connection.as_deref() == Some(device.as_str()) {
-                            calibration = spectrum
-                                .calibration_coefficients
-                                .clone()
-                                .unwrap_or_default();
-                            if let Some(instr) = &spectrum.instrument {
-                                device_id = instr.name.clone();
-                            }
-                            break;
-                        }
-                    }
-
-                    // Snapshot the settings we need, then release the lock so the rest of
-                    // the handler (which mutates run_manager) isn't contending for it.
-                    let (config, library_dir) = {
-                        let s = self.settings.read_settings();
-                        (
-                            SpectrogramConfig {
-                                deque_length: s.spectrogram.history_length,
-                                map_save_extra_gps_data: s.gps.save_extra_gps_data,
-                                map_save_extra_measurement_time_data: s
-                                    .gps
-                                    .save_extra_measurement_time_data,
-                            },
-                            s.paths.spectrogram_library.clone(),
-                        )
-                    };
-
-                    let mode = SpectrogramMode::New {
-                        save_interval: interval,
-                        spect_channels: channels,
-                        device_id,
-                        calibration_coeff: calibration,
-                        concat_factor: channel_truncation,
-                        header_meta: serde_json::json!({"version": 1, "gps_version": 1}),
-                    };
-
-                    match Spectrogram::open(&db_name, &library_dir, config, mode) {
-                        Ok(sp) => {
-                            self.spectrogram_manager.add_spectrogram(db_name.clone(), sp);
-                            tracing::info!(name = %db_name, "spectrogram started");
-                            // Show it immediately; the screen otherwise picks it up next
-                            // frame from the registry.
-                            self.spectrogram_screen.selected_spectrogram = Some(db_name);
-                        }
-                        Err(e) => {
-                            tracing::error!(name = %db_name, "spectrogram open failed: {e}")
-                        }
-                    }
+                    self.dispatcher
+                        .send_command(luracs_core::AppCommand::StartSpectrogram {
+                            db_name,
+                            device,
+                            interval,
+                            channel_truncation,
+                        });
                 }
                 SpectrogramCommand::Pause { db_name } => {
                     self.dispatcher
@@ -954,11 +909,12 @@ impl LuRaCsApp {
                     s.connections.push(name.clone());
                 }
 
-                drop(self.run_manager.add_device(
-                    DeviceAddress::Ble { name },
-                    kind,
-                    ConnectionType::Ble,
-                ));
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ConnectDevice {
+                        address: DeviceAddress::Ble { name },
+                        kind,
+                        connection: ConnectionType::Ble,
+                    });
             }
             ConnectionCommand::Usb {
                 vendor_id,
@@ -988,15 +944,16 @@ impl LuRaCsApp {
                     UsbDeviceKind::Auto => return,
                 };
 
-                drop(self.run_manager.add_device(
-                    DeviceAddress::Usb {
-                        vendor_id,
-                        product_id,
-                        serial,
-                    },
-                    kind,
-                    ConnectionType::Usb,
-                ));
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ConnectDevice {
+                        address: DeviceAddress::Usb {
+                            vendor_id,
+                            product_id,
+                            serial,
+                        },
+                        kind,
+                        connection: ConnectionType::Usb,
+                    });
             }
             ConnectionCommand::Network {
                 address,
@@ -1018,36 +975,24 @@ impl LuRaCsApp {
                     tracing::info!(%address, "Network GPS requested for {kind}");
                 }
 
-                drop(self.run_manager.add_device(
-                    DeviceAddress::from_network_str(&address),
-                    kind,
-                    ConnectionType::Network,
-                ));
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ConnectDevice {
+                        address: DeviceAddress::from_network_str(&address),
+                        kind,
+                        connection: ConnectionType::Network,
+                    });
             }
             ConnectionCommand::SerialGps { port, baud_rate } => {
-                if let Err(e) = self.run_manager.connect_serial_gps(&port, baud_rate) {
-                    self.modal_stack
-                        .push(Modal::root(crate::gui::ModalKind::Info(
-                            crate::gui::InfoModal {
-                                title: "Serial GPS Error".into(),
-                                message: format!("Failed to open {port} at {baud_rate} baud: {e}"),
-                            },
-                        )));
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ConnectSerialGps { port, baud_rate });
             }
             ConnectionCommand::MockGps => {
-                if let Err(e) = self.run_manager.connect_mock_gps() {
-                    self.modal_stack
-                        .push(Modal::root(crate::gui::ModalKind::Info(
-                            crate::gui::InfoModal {
-                                title: "Mock GPS Error".into(),
-                                message: format!("Failed to start Mock GPS: {e}"),
-                            },
-                        )));
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ConnectMockGps);
             }
             ConnectionCommand::DisconnectGps => {
-                self.run_manager.set_gps(false);
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::DisconnectGps);
             }
         }
     }
@@ -1097,65 +1042,20 @@ impl LuRaCsApp {
         };
         match res {
             MenuFileResult::ExportLibrary(Some(zip_path)) => {
-                if let Some(parent) = zip_path.parent() {
-                    self.io_manager
-                        .exporter
-                        .set_last_opened_dir(parent.to_path_buf());
-                }
-                let appdata = self.settings.read().unwrap().paths.appdata.clone();
-                match self
-                    .io_manager
-                    .exporter
-                    .do_export_library(&appdata, &zip_path)
-                {
-                    Ok(()) => self.toast(format!("Exported library to {}", zip_path.display())),
-                    Err(e) => {
-                        tracing::error!("Library export failed: {e}");
-                        self.toast(format!("Library export failed: {e}"));
-                    }
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ExportDataLibrary { zip_path });
             }
             MenuFileResult::ImportLibrary(Some(zip_path)) => {
-                let appdata = self.settings.read().unwrap().paths.appdata.clone();
-                match self
-                    .io_manager
-                    .importer
-                    .do_import_library(&zip_path, &appdata)
-                {
-                    Ok(()) => self.toast("Imported data library"),
-                    Err(e) => {
-                        tracing::error!("Library import failed: {e}");
-                        self.toast(format!("Library import failed: {e}"));
-                    }
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ImportDataLibrary { zip_path });
             }
             MenuFileResult::ImportDrivers(Some(files)) => {
-                let library = self
-                    .settings
-                    .read()
-                    .unwrap()
-                    .paths
-                    .third_party_drivers_library
-                    .clone();
-                if let Err(e) = std::fs::create_dir_all(&library) {
-                    tracing::error!("Could not create driver library: {e}");
-                    return;
-                }
-                for src in files {
-                    if !src.is_file() {
-                        continue;
-                    }
-                    let Some(file_name) = src.file_name() else {
-                        continue;
-                    };
-                    let dst = library.join(file_name);
-                    if let Err(e) = std::fs::copy(&src, &dst) {
-                        tracing::error!("Could not copy {}: {e}", src.display());
-                    }
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ImportDriverFiles { files });
             }
             MenuFileResult::ImportFiles(Some(paths)) => {
-                self.import_files_from_paths(&paths);
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ImportPaths { paths });
             }
             _ => {}
         }
@@ -1197,7 +1097,10 @@ impl LuRaCsApp {
     fn handle_menu_command(&mut self, ctx: &egui::Context, cmd: MenuBarCommand) {
         match cmd {
             MenuBarCommand::Import => self.open_import_dialog(ctx),
-            MenuBarCommand::OpenRecentFile(path) => self.import_files_from_paths(&[path]),
+            MenuBarCommand::OpenRecentFile(path) => {
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::ImportPaths { paths: vec![path] });
+            }
             MenuBarCommand::ClearRecentFiles => {
                 self.settings.write_settings().session.recent_files.clear();
             }
@@ -1265,12 +1168,8 @@ impl LuRaCsApp {
                 .bluetooth_window
                 .open_and_scan(self.run_manager.runtime_handle(), ctx),
             MenuBarCommand::RetryBluetooth(name) => {
-                if let Err(e) = self.run_manager.connect_bluetooth_list(
-                    std::slice::from_ref(&name),
-                    std::time::Duration::from_secs(5),
-                ) {
-                    tracing::warn!(name, error = %e, "Bluetooth reconnect failed");
-                }
+                self.dispatcher
+                    .send_command(luracs_core::AppCommand::RetryBluetooth { name });
             }
             MenuBarCommand::ConnectUsb => self
                 .usb_window
@@ -1346,111 +1245,6 @@ impl LuRaCsApp {
             .slot
             .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
     }
-
-    fn import_files_from_paths(&mut self, paths: &[std::path::PathBuf]) {
-        if paths.is_empty() {
-            return;
-        }
-        if let Some(parent) = paths[0].parent() {
-            self.io_manager
-                .importer
-                .set_last_opened_dir(parent.to_path_buf());
-            self.settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
-        }
-        {
-            let mut s = self.settings.write_settings();
-            for p in paths {
-                s.session.record_recent_file(p);
-            }
-        }
-        let spec_lib = self
-            .settings
-            .read()
-            .unwrap()
-            .paths
-            .spectrogram_library
-            .clone();
-        let outcomes = self.io_manager.importer.import_paths(
-            paths,
-            luracs_core::ImportFilter::All,
-            &spec_lib,
-        );
-        let total = outcomes.len();
-        self.dispatch_import_outcomes(outcomes);
-        if total > 0 && self.toasts.is_empty() {
-            self.toast(format!("Imported {total} item(s)"));
-        }
-    }
-
-    fn dispatch_import_outcomes(&mut self, outcomes: Vec<luracs_core::ImportOutcome>) {
-        use luracs_core::{AppCommand, ImportOptions, ImportOutcome, Instrument};
-        use luracs_io::InstrumentData;
-
-        for outcome in outcomes {
-            match outcome {
-                ImportOutcome::Spectrum(bundle) => {
-                    self.dispatcher.send_command(AppCommand::LoadLibrarySpectrum {
-                        bundle: Box::new(bundle.into()),
-                        options: ImportOptions {
-                            external_import: true,
-                            ..Default::default()
-                        },
-                    });
-                }
-                ImportOutcome::Spectrogram(name) => {
-                    let library_dir = self
-                        .settings
-                        .read_settings()
-                        .paths
-                        .spectrogram_library
-                        .clone();
-                    let config = {
-                        let s = self.settings.read_settings();
-                        SpectrogramConfig {
-                            deque_length: s.spectrogram.history_length,
-                            map_save_extra_gps_data: s.gps.save_extra_gps_data,
-                            map_save_extra_measurement_time_data: s
-                                .gps
-                                .save_extra_measurement_time_data,
-                        }
-                    };
-
-                    match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
-                        Ok(sp) => {
-                            self.dispatcher.send_command(AppCommand::AddSpectrogram {
-                                name: name.clone(),
-                                spectrogram: std::sync::Arc::new(std::sync::Mutex::new(Some(sp))),
-                            });
-                            self.spectrogram_screen.selected_spectrogram = Some(name);
-                            self.top_tab = TopTab::Spectrogram;
-                        }
-                        Err(e) => {
-                            tracing::error!(name = %name, "Spectrogram::open(Resume) failed: {e}");
-                            self.modal_stack
-                                .push(Modal::root(ModalKind::Info(InfoModal::new(
-                                    "Import failed",
-                                    format!("Could not open {name}: {e}"),
-                                ))));
-                        }
-                    }
-                }
-                ImportOutcome::Rois(rois) => {
-                    self.dispatcher
-                        .send_command(AppCommand::LoadRoisToSpectrum(rois.clone()));
-                    tracing::info!(count = rois.len(), "Imported ROIs");
-                }
-                ImportOutcome::Instrument(inst) => {
-                    if let InstrumentData::Unique(u) = inst {
-                        self.dispatcher.send_command(AppCommand::SaveLibraryInstrument {
-                            old_key: None,
-                            instrument: Box::new(Instrument::Unique(u)),
-                        });
-                    }
-                }
-                ImportOutcome::SpectrumAsBackground(_) => {}
-            }
-        }
-    }
 }
 
 // ===========================================================================
@@ -1469,7 +1263,8 @@ impl LuRaCsApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            self.import_files_from_paths(&dropped);
+            self.dispatcher
+                .send_command(luracs_core::AppCommand::ImportPaths { paths: dropped });
         }
 
         // --- Menu bar ---
