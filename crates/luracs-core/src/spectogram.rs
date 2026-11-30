@@ -295,6 +295,7 @@ pub enum SpectrogramMode {
 // Spectrogram
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
 pub struct Spectrogram {
     pub db_name: String,
     pub db_path: PathBuf,

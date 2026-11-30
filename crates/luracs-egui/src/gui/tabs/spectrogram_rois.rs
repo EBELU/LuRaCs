@@ -551,7 +551,7 @@ mod tests {
         let tag = harness
             .state_mut()
             .1
-            .spectrogram_manager_mut()
+            .spectrogram_manager
             .add_roi(NewSpectrogramRoi {
                 e_region: (50.0, 150.0),
                 alias: Some("Cs137".into()),
@@ -560,7 +560,7 @@ mod tests {
         harness
             .state_mut()
             .1
-            .spectrogram_manager_mut()
+            .spectrogram_manager
             .spectrogram_registry
             .insert("sg1".into());
         let mut counts = HashMap::new();

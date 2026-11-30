@@ -27,7 +27,7 @@ use luracs_domain::Emission;
 // ===========================================================================
 
 /// Commands requesting state changes across managers or from UI/CLI.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum AppCommand {
     CreateSpectrum {
         name: String,
@@ -41,6 +41,10 @@ pub enum AppCommand {
     UpdateForeground {
         name: String,
         package: WrappedSpectrumPackage,
+    },
+    AddSpectrogram {
+        name: String,
+        spectrogram: Box<Spectrogram>,
     },
     FitRoi {
         tag: String,
@@ -180,7 +184,7 @@ pub enum AppCommand {
 // ===========================================================================
 
 /// Unified event envelope.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum AppEvent {
     Run(RunManagerEvent),
     Spectrum(SpectrumManagerEvent),
@@ -259,7 +263,7 @@ impl From<AppCommand> for AppEvent {
 // ===========================================================================
 
 /// Per-widget event outbox drained by the app and appended by `EventDispatcher`.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub struct WidgetEventQueue {
     events: VecDeque<AppEvent>,
 }
@@ -429,18 +433,14 @@ impl EventDispatcher {
                     config,
                 }) => {
                     match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
-                        Ok(sp) => {
-                            if let Err(e) = run_mgr.add_spectrogram(name.clone(), sp) {
-                                tracing::warn!(spectrogram = %name, "add_spectrogram failed: {e}");
-                            }
-                        }
+                        Ok(sp) => run_mgr.add_spectrogram(name.clone(), sp),
                         Err(e) => {
                             tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
                         }
                     }
                 }
                 AppEvent::Command(AppCommand::LoadRoisToSpectrogram(rois)) => {
-                    run_mgr.spectrogram_manager_mut().load_rois(rois);
+                    run_mgr.spectrogram_manager.load_rois(rois);
                 }
                 _ => {}
             }

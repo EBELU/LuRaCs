@@ -8,7 +8,7 @@ use crate::gui::{
     ConnectionRequest, DataLibraryTab, SettingsSideEffects, SpectrogramScreenEvent,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum GuiEvent {
     OpenImportDialog,
     OpenDataLibrary(Option<DataLibraryTab>),

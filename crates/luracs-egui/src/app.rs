@@ -669,14 +669,11 @@ impl LuRaCsApp {
 
                     match Spectrogram::open(&db_name, &library_dir, config, mode) {
                         Ok(sp) => {
-                            if let Err(e) = self.run_manager.add_spectrogram(db_name.clone(), sp) {
-                                tracing::error!(name = %db_name, "add_spectrogram failed: {e}");
-                            } else {
-                                tracing::info!(name = %db_name, "spectrogram started");
-                                // Show it immediately; the screen otherwise picks it up next
-                                // frame from the registry.
-                                self.spectrogram_screen.selected_spectrogram = Some(db_name);
-                            }
+                            self.run_manager.add_spectrogram(db_name.clone(), sp);
+                            tracing::info!(name = %db_name, "spectrogram started");
+                            // Show it immediately; the screen otherwise picks it up next
+                            // frame from the registry.
+                            self.spectrogram_screen.selected_spectrogram = Some(db_name);
                         }
                         Err(e) => {
                             tracing::error!(name = %db_name, "spectrogram open failed: {e}")
@@ -725,16 +722,16 @@ impl LuRaCsApp {
                     self.data_library.open_tab(tab);
                 }
                 crate::gui::SpectrogramScreenEvent::RequestAddRoi { e_region, alias } => {
-                    self.run_manager.spectrogram_manager_mut().add_roi(
-                        luracs_core::NewSpectrogramRoi {
+                    self.run_manager
+                        .spectrogram_manager
+                        .add_roi(luracs_core::NewSpectrogramRoi {
                             e_region,
                             alias,
                             emission: None,
-                        },
-                    );
+                        });
                 }
                 crate::gui::SpectrogramScreenEvent::RequestClearRois => {
-                    self.run_manager.spectrogram_manager_mut().clear_rois();
+                    self.run_manager.spectrogram_manager.clear_rois();
                 }
                 crate::gui::SpectrogramScreenEvent::RequestImportRois => {
                     if let Some((path, _)) = crate::gui::pick_file(
@@ -743,7 +740,7 @@ impl LuRaCsApp {
                     ) && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
-                        self.run_manager.spectrogram_manager_mut().load_rois(&rois);
+                        self.run_manager.spectrogram_manager.load_rois(&rois);
                     }
                 }
             }
@@ -830,9 +827,9 @@ impl LuRaCsApp {
         // the same contract: `render` checks its own `open` flag.
         self.data_library.render(
             ui,
-            &mut self.io_manager,
-            &mut self.spectrum_manager,
-            &mut self.run_manager,
+            &self.io_manager,
+            &self.spectrum_manager,
+            &self.run_manager,
             &self.settings,
         );
         let drivers_dir = self

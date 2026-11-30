@@ -1045,17 +1045,12 @@ impl DataLibraryWindow {
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
                     self.gui_events
-                        .push(GuiEvent::Command(AppCommand::Specto {
+                        .push(GuiEvent::Command(AppCommand::AddSpectrogram {
                             name: name.clone(),
-                            spectrogram: sp.clone(),
+                            spectrogram: Box::new(sp),
                         }));
 
-                    if let Err(e) = run_manager.add_spectrogram(name.clone(), sp) {
-                        self.status_message =
-                            Some((format!("Failed to add spectrogram: {e}"), true));
-                    } else {
-                        self.gui_events.push(GuiEvent::SelectSpectrogram(name));
-                    }
+                    self.gui_events.push(GuiEvent::SelectSpectrogram(name));
                 }
                 Err(e) => {
                     self.status_message = Some((format!("Failed to open spectrogram: {e}"), true));
@@ -1067,7 +1062,11 @@ impl DataLibraryWindow {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
-                spectrum_manager.roi_manager.load_rois(rois);
+
+                self.gui_events
+                    .push(GuiEvent::Command(AppCommand::LoadRoisToSpectrum(
+                        rois.to_vec(),
+                    )));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
             }
@@ -1077,7 +1076,10 @@ impl DataLibraryWindow {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
-                run_manager.spectrogram_manager_mut().load_rois(rois);
+                self.gui_events
+                    .push(GuiEvent::Command(AppCommand::LoadRoisToSpectrogram(
+                        rois.to_vec(),
+                    )));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
             }
