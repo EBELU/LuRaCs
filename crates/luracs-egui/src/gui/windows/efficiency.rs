@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::f64::consts::{LN_2, PI};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
+use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use physure_core::quantity::Quantity;

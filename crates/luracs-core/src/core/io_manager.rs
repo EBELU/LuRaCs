@@ -30,7 +30,6 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rfd::FileDialog;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -457,7 +456,7 @@ pub enum ImportFilter {
 }
 
 impl ImportFilter {
-    const fn rfd_name(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::All => "All supported files",
             Self::Spectrum => "Spectrum files",
@@ -466,7 +465,7 @@ impl ImportFilter {
             Self::Instrument => "LuRaCs instrument file",
         }
     }
-    const fn extensions(self) -> &'static [&'static str] {
+    pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::All => &["xml", "n42", "TKA", "Spe", "spe", "db"],
             Self::Spectrum => &["xml", "n42", "TKA", "Spe", "spe"],
@@ -520,51 +519,8 @@ impl Importer {
             tabbed_spectrum_view,
         }
     }
-    /// Build a `FileDialog` pre-configured for `filter` and `last_opened_dir`.
-    pub fn build_pick_files_dialog(&self, filter: ImportFilter) -> FileDialog {
-        let mut dlg = FileDialog::new()
-            .set_directory(initial_dialog_dir(&self.last_opened_dir))
-            .add_filter(filter.rfd_name(), filter.extensions());
-        if filter == ImportFilter::All {
-            for f in [
-                ImportFilter::Spectrum,
-                ImportFilter::Spectrogram,
-                ImportFilter::Rois,
-                ImportFilter::Instrument,
-            ] {
-                dlg = dlg.add_filter(f.rfd_name(), f.extensions());
-            }
-        }
-        dlg
-    }
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
-    }
-    /// Open a file dialog and return the picked paths + filter.
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn pick_files(&mut self, filter: ImportFilter) -> Option<(Vec<PathBuf>, ImportFilter)> {
-        let dlg = self.build_pick_files_dialog(filter);
-        let paths = dlg.pick_files()?;
-        if paths.is_empty() {
-            return None;
-        }
-        self.last_opened_dir = paths[0]
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .to_path_buf();
-        Some((paths, filter))
-    }
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn pick_file(&mut self, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
-        let dlg = FileDialog::new()
-            .set_directory(&self.last_opened_dir)
-            .add_filter(filter.rfd_name(), filter.extensions());
-        let path = dlg.pick_file()?;
-        self.last_opened_dir = path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .to_path_buf();
-        Some((path, filter))
     }
     /// Dispatch a set of already-picked paths into `ImportOutcome`s.
     /// The app drains the returned list and calls `SpectrumManager` etc.
@@ -629,33 +585,8 @@ impl Importer {
             _ => None,
         }
     }
-    /// Convenience: dialog → outcomes in one step.
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn import_generic(
-        &mut self,
-        filter: ImportFilter,
-        appdata_spectrogram_library: &Path,
-    ) -> Vec<ImportOutcome> {
-        let Some((paths, filter)) = self.pick_files(filter) else {
-            return Vec::new();
-        };
-        self.import_paths(&paths, filter, appdata_spectrogram_library)
-    }
-    pub fn build_import_library_dialog(&self) -> FileDialog {
-        FileDialog::new()
-            .set_directory(initial_dialog_dir(&self.last_opened_dir))
-            .set_title("Import zipped data library")
-            .add_filter("Zip file", &["zip"])
-    }
     pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
         unzip_library(zip_path, appdata)?;
-        Ok(())
-    }
-    pub fn import_library(&self, appdata: &Path) -> Result<()> {
-        let Some(zip_path) = self.build_import_library_dialog().pick_file() else {
-            return Ok(());
-        };
-        unzip_library(&zip_path, appdata)?;
         Ok(())
     }
     fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
@@ -696,7 +627,7 @@ pub enum ExportFilter {
 }
 
 impl ExportFilter {
-    const fn rfd_name(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Spectrum => "XML / CSV / Excel",
             Self::Spectrogram => "Spectrogram DB / Excel",
@@ -704,7 +635,7 @@ impl ExportFilter {
             Self::Instrument => "XML",
         }
     }
-    const fn extensions(self) -> &'static [&'static str] {
+    pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Spectrum => &["xml", "csv", "xlsx"],
             Self::Spectrogram => &["db", "xlsx"],
@@ -752,111 +683,8 @@ impl Exporter {
         Self { last_opened_dir }
     }
 
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn export_spectrum_dialog(&mut self, spectrum_name: &str) -> Option<ExportOutcome> {
-        let path = FileDialog::new()
-            .set_directory(&self.last_opened_dir)
-            .set_title("Export spectrum")
-            .add_filter("XML", &["xml"])
-            .add_filter("CSV", &["csv"])
-            .add_filter("Excel", &["xlsx"])
-            .save_file()?;
-        self.last_opened_dir = path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .to_path_buf();
-        let format = match path.extension().and_then(|s| s.to_str()) {
-            Some("csv") => ExportFormat::Csv,
-            Some("xlsx") => ExportFormat::Xlsx,
-            _ => ExportFormat::Xml,
-        };
-        Some(ExportOutcome::Spectrum {
-            spectrum_name: spectrum_name.to_string(),
-            path: path.with_extension(""),
-            format,
-        })
-    }
-
-    /// Ask for a source DB (if not currently loaded) and a target spectrum
-    /// name. Returns the outcome for the caller to fulfil via
-    /// `DbWriter::build_spectrum_from_db` + `FileIndex::save_file`.
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn export_spectrogram_to_spectrum_dialog(
-        &mut self,
-        spectrogram_name: Option<&str>,
-    ) -> Option<ExportOutcome> {
-        // If a name is provided the caller already has the DB loaded in the
-        // run manager; use it directly. Otherwise prompt for a file.
-        let db_path = match spectrogram_name {
-            Some(_) => PathBuf::new(), // sentinel; caller knows
-            None => {
-                let p = FileDialog::new()
-                    .set_directory(&self.last_opened_dir)
-                    .set_title("Select spectrogram database")
-                    .add_filter("Spectrogram DB", &["db"])
-                    .pick_file()?;
-                self.last_opened_dir = p.parent().unwrap_or_else(|| Path::new("/")).to_path_buf();
-                p
-            }
-        };
-
-        let spectrum_name = FileDialog::new()
-            .set_directory(&self.last_opened_dir)
-            .set_title("Save as spectrum name…")
-            .save_file()?;
-        let spectrum_name = spectrum_name
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "exported_spectrum".into());
-
-        Some(ExportOutcome::SpectrogramToSpectrum {
-            db_path,
-            spectrum_name,
-            remark: String::new(),
-            start_time: None,
-            stop_time: None,
-        })
-    }
-
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn export_rois_dialog(&mut self, rois: Vec<Roi>) -> Option<ExportOutcome> {
-        if rois.is_empty() {
-            return None;
-        }
-        let path = FileDialog::new()
-            .set_directory(&self.last_opened_dir)
-            .set_title("Export ROIs")
-            .add_filter("CSV", &["csv"])
-            .save_file()?;
-        self.last_opened_dir = path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .to_path_buf();
-        Some(ExportOutcome::Rois {
-            rois,
-            path: path.with_extension("csv"),
-        })
-    }
-
-    pub fn build_export_library_dialog(&self) -> FileDialog {
-        FileDialog::new()
-            .set_directory(initial_dialog_dir(&self.last_opened_dir))
-            .set_title("Export zipped data library")
-            .add_filter("Zip file", &["zip"])
-    }
-
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
-    }
-
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn export_library_dialog(&mut self) -> Option<ExportOutcome> {
-        let path = self.build_export_library_dialog().save_file()?;
-        self.last_opened_dir = path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .to_path_buf();
-        Some(ExportOutcome::Library(path))
     }
 
     /// Fulfil an `ExportOutcome::Library` by zipping the appdata directory.
@@ -1238,7 +1066,7 @@ mod tests {
             ImportFilter::Rois,
             ImportFilter::Instrument,
         ] {
-            assert!(!f.rfd_name().is_empty());
+            assert!(!f.label().is_empty());
             assert!(!f.extensions().is_empty());
         }
         for f in [
@@ -1276,9 +1104,6 @@ mod tests {
         let mut io = IoManager::new(&dir, dir.clone(), true, save_spec, noop(), noop(), noop());
         io.importer.set_last_opened_dir(dir.clone());
         io.exporter.set_last_opened_dir(dir.clone());
-        drop(io.importer.build_pick_files_dialog(ImportFilter::All));
-        drop(io.importer.build_pick_files_dialog(ImportFilter::Spectrum));
-        drop(io.exporter.build_export_library_dialog());
 
         assert_eq!(io.file_index.indexer(IndexKind::Roi).len(), 0);
         assert_eq!(io.file_index.indexer(IndexKind::UniqueInstrument).len(), 0);

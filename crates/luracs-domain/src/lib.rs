@@ -4,6 +4,7 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
+mod color;
 mod converters;
 mod instrument;
 mod nuclide;
@@ -13,6 +14,7 @@ mod roi;
 mod spectrum;
 
 #[allow(unused_imports)]
+pub use color::{Color, Stroke};
 pub use converters::convert_background_to_spectrum;
 pub use instrument::*;
 pub use nuclide::*;

@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use eframe::egui::Color32;
+use luracs_domain::Color;
 use nucleide_nuclei::NuclideId;
 use thiserror::Error;
 
@@ -56,7 +56,7 @@ pub enum NuclideLibraryEvent {
     ViewCheckChanged {
         nuclide: NuclideId,
         show: bool,
-        color: Color32,
+        color: Color,
     },
 }
 
@@ -283,7 +283,7 @@ impl NuclideLibrary {
     /// Add or remove a nuclide from the visible set and emit
     /// `ViewCheckChanged`. `color` is forwarded to the event without being
     /// stored — the receiver decides how to use it.
-    pub fn track_selected_nuclide(&mut self, nuclide: NuclideId, show: bool, color: Color32) {
+    pub fn track_selected_nuclide(&mut self, nuclide: NuclideId, show: bool, color: Color) {
         if show {
             self.selected.insert(nuclide);
         } else {
@@ -430,7 +430,7 @@ mod tests {
         });
         custom.add_nuclide(ann_nuclide.clone()).unwrap();
 
-        custom.track_selected_nuclide(ann_nuclide.nuclide, true, Color32::RED);
+        custom.track_selected_nuclide(ann_nuclide.nuclide, true, Color::RED);
         assert!(custom.selected().contains(&ann_nuclide.nuclide));
         let m511 = custom.match_energy_to_nuclide(511.0).unwrap();
         assert_eq!(m511.parent_nuclide, None);
@@ -488,7 +488,7 @@ mod tests {
         let matched = custom.match_roi_to_nuclide([&r1, &r2], 10.0).unwrap();
         assert_eq!(matched.parent_nuclide, Some(cs.nuclide));
 
-        custom.track_selected_nuclide(ann_nuclide.nuclide, false, Color32::RED);
+        custom.track_selected_nuclide(ann_nuclide.nuclide, false, Color::RED);
         assert!(!custom.selected().contains(&ann_nuclide.nuclide));
         assert_eq!(custom.drain_events().len(), 2);
     }

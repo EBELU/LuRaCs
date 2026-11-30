@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use eframe::egui::Color32;
+use luracs_domain::Color;
 use serde_json::{Map, Value};
 
 use crate::core::events::{AppCommand, AppEvent};
@@ -220,17 +220,17 @@ impl RoiManager {
     }
     /// Color for an ROI's plot region, derived from grouping size.
     /// (`set_brushes` in Python — computed lazily here.)
-    pub fn get_roi_color(&self, tag: &str) -> Color32 {
+    pub fn get_roi_color(&self, tag: &str) -> Color {
         for group in &self.roi_groupings {
             if group.contains(tag) {
                 return if group.len() == 1 {
-                    Color32::from_rgba_premultiplied(0, 0, 255, 20)
+                    Color::from_rgba_unmultiplied(0, 0, 255, 20)
                 } else {
-                    Color32::from_rgba_premultiplied(0, 255, 0, 20)
+                    Color::from_rgba_unmultiplied(0, 255, 0, 20)
                 };
             }
         }
-        Color32::TRANSPARENT
+        Color::TRANSPARENT
     }
     pub fn drain_events(&mut self) -> Vec<RoiManagerEvent> {
         self.events.drain(..).collect()
@@ -1182,7 +1182,7 @@ mod tests {
         let mut spectra = HashMap::new();
 
         // Missing ROI / spectrum early-return paths
-        assert_eq!(mgr.get_roi_color("missing"), Color32::TRANSPARENT);
+        assert_eq!(mgr.get_roi_color("missing"), Color::TRANSPARENT);
         mgr.remove_roi(&mut spectra, "missing", true, false);
         mgr.update_roi_settings(&mut spectra, "missing", RoiSettingsPatch::default(), false);
         mgr.set_roi_emission(&mut spectra, "missing", None, false);
@@ -1194,7 +1194,7 @@ mod tests {
         let mut none_spec = NewRoi::new(10.0, 20.0);
         none_spec.fit_type = FitType::None;
         let t_none = mgr.add_roi(none_spec);
-        assert_ne!(mgr.get_roi_color(&t_none), Color32::TRANSPARENT);
+        assert_ne!(mgr.get_roi_color(&t_none), Color::TRANSPARENT);
 
         let t_far = mgr.add_roi(NewRoi::new(70.0, 80.0));
         let groups = mgr.calculate_roi_groups();

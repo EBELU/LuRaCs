@@ -35,6 +35,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone};
+use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
@@ -620,7 +621,7 @@ impl SpectrogramScreen {
         plot.add_curve_with_interpolation(
             &x,
             &heights,
-            theme_def.colors.text,
+            theme_def.colors.text.to_egui(),
             CurveInterpolation::StepPost,
         );
 

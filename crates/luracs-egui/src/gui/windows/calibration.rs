@@ -2,6 +2,7 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
+use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};

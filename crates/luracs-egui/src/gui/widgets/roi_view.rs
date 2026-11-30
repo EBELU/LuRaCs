@@ -315,7 +315,8 @@ fn render_roi_bands(
         };
         let base_width = if is_selected { 1.5 } else { 1.0 };
 
-        let group_fill = roi_manager.get_roi_color(&roi.tag);
+        use crate::theme_egui::ToEguiColor;
+        let group_fill = roi_manager.get_roi_color(&roi.tag).to_egui();
         let fill_color = if is_selected || group_fill == Color32::TRANSPARENT {
             line_color.gamma_multiply(if is_selected { 0.14 } else { 0.07 })
         } else {
@@ -687,7 +688,8 @@ mod tests {
 
         // Put tag1 into a 1-element group so get_roi_color returns non-transparent blue tint
         mgr.calculate_roi_groups();
-        let group_color = mgr.get_roi_color(&tag1);
+        use crate::theme_egui::ToEguiColor;
+        let group_color = mgr.get_roi_color(&tag1).to_egui();
         assert_ne!(group_color, Color32::TRANSPARENT);
 
         let mut view = RoiViewState::default();

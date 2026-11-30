@@ -413,13 +413,13 @@ fn dispatch_command(app: &mut LuRaCsApp, ui: &egui::Ui, cmd: MenuBarCommand) {
         }
         MenuBarCommand::OpenDataLibrary => app.data_library.open(),
         MenuBarCommand::ExportDataLibrary => {
-            let dlg = app.io_manager.exporter.build_export_library_dialog();
+            let dlg = crate::gui::build_export_library_dialog(&app.io_manager.exporter.last_opened_dir);
             app.menu_file_dialog
                 .slot
                 .spawn(ui.ctx(), move || MenuFileResult::ExportLibrary(dlg.save_file()));
         }
         MenuBarCommand::ImportDataLibrary => {
-            let dlg = app.io_manager.importer.build_import_library_dialog();
+            let dlg = crate::gui::build_import_library_dialog(&app.io_manager.importer.last_opened_dir);
             app.menu_file_dialog
                 .slot
                 .spawn(ui.ctx(), move || MenuFileResult::ImportLibrary(dlg.pick_file()));
@@ -540,10 +540,7 @@ fn import_third_party_drivers(app: &mut LuRaCsApp, ctx: &egui::Context) {
 }
 
 pub fn open_import_dialog(app: &mut LuRaCsApp, ctx: &egui::Context) {
-    let dlg = app
-        .io_manager
-        .importer
-        .build_pick_files_dialog(ImportFilter::All);
+    let dlg = crate::gui::build_pick_files_dialog(&app.io_manager.importer, ImportFilter::All);
     app.menu_file_dialog
         .slot
         .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));

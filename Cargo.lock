@@ -3368,7 +3368,6 @@ dependencies = [
  "btleplug",
  "chrono",
  "directories",
- "eframe",
  "flate2",
  "luracs-clients",
  "luracs-domain",
@@ -3379,8 +3378,6 @@ dependencies = [
  "nusb",
  "physure",
  "quick-xml 0.42.0",
- "rfd 0.18.0",
- "rsplot",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3396,7 +3393,6 @@ name = "luracs-domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "eframe",
  "luracs-numerics",
  "mendeleev",
  "ndarray 0.17.2",

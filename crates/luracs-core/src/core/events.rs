@@ -457,11 +457,7 @@ mod tests {
         // Queue a RunManagerEvent and a ThemeManagerEvent
         run_mgr.resize_spectrogram_deque(8);
         let mut theme_mgr = ThemeManager::new(&dir, &dir, Some("dark-catppuccin"));
-        let ctx = eframe::egui::Context::default();
-        let mut out = ctx.run_ui(Default::default(), |ui| {
-            drop(theme_mgr.apply(ui, "light-catppuccin"));
-        });
-        out.textures_delta.clear();
+        drop(theme_mgr.set_theme_by_name("light-catppuccin"));
 
         let paths = crate::settings::Paths::with_overrides(
             crate::settings::PathOverrides::new()

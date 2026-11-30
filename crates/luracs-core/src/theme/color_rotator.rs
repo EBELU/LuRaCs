@@ -2,7 +2,7 @@
 
 //! Rotating colour palette for spectra, plots, and any repeated series.
 //!
-//! Port of `luracs.utils.color_rotator.ColorRotator`. Uses egui's `Color32`
+//! Port of `luracs.utils.color_rotator.ColorRotator`. Uses egui's `Color`
 //! and `Stroke` rather than `QColor` / `QPen` — `Stroke` is the closest egui
 //! concept to a "pen" (colour + width), and every drawing API in egui/rsplot
 //! takes one.
@@ -19,14 +19,13 @@
 //! ## Deviations from Python
 //!
 //! - `QColor.getHsv` returns hue `-1` for achromatic colours and Python has
-//!   an explicit early return for that. `Hsva::from(Color32)` returns `h = 0`
+//!   an explicit early return for that. `Hsva::from(Color)` returns `h = 0`
 //!   with `s = 0` for achromatic colours, so the shift is already a no-op
 //!   without the special case. No branch needed.
 //! - `next_pen` returns `Stroke` instead of `QPen`. Same callers, same
 //!   semantics.
 
-use eframe::egui::ecolor::Hsva;
-use eframe::egui::{Color32, Stroke};
+use luracs_domain::{Color, Stroke};
 use serde::{Deserialize, Serialize};
 
 // ===========================================================================
@@ -37,11 +36,44 @@ use serde::{Deserialize, Serialize};
 ///
 /// Achromatic colours (saturation 0) are returned unchanged — the shift
 /// affects hue only, and hue is irrelevant when saturation is zero.
-pub fn shift_hue(color: Color32, degrees: f32) -> Color32 {
-    let mut hsva = Hsva::from(color);
-    // Wrap into 0.0..1.0, handling negative degrees correctly.
-    hsva.h = (hsva.h + degrees / 360.0).rem_euclid(1.0);
-    Color32::from(hsva)
+pub fn shift_hue(color: Color, degrees: f32) -> Color {
+    let r = f32::from(color.r) / 255.0;
+    let g = f32::from(color.g) / 255.0;
+    let b = f32::from(color.b) / 255.0;
+
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return color;
+    }
+
+    let hue = if (max - r).abs() <= f32::EPSILON {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() <= f32::EPSILON {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    } / 6.0;
+    let sat = delta / max;
+    let val = max;
+
+    let h = (hue + degrees / 360.0).rem_euclid(1.0) * 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let p = val * (1.0 - sat);
+    let q = val * sat.mul_add(-f, 1.0);
+    let t = val * sat.mul_add(-(1.0 - f), 1.0);
+    let (nr, ng, nb) = match (i as i32) % 6 {
+        0 => (val, t, p),
+        1 => (q, val, p),
+        2 => (p, val, t),
+        3 => (p, q, val),
+        4 => (t, p, val),
+        _ => (val, p, q),
+    };
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color::from_rgba_unmultiplied(to_u8(nr), to_u8(ng), to_u8(nb), color.a)
 }
 
 // ===========================================================================
@@ -64,7 +96,7 @@ impl ColorScheme {
         }
     }
 
-    pub const fn palette(self) -> &'static [Color32] {
+    pub const fn palette(self) -> &'static [Color] {
         match self {
             Self::Mpl => &MPL,
             Self::LibreOffice => &LIBREOFFICE,
@@ -106,34 +138,34 @@ impl std::str::FromStr for ColorScheme {
 // ---------------------------------------------------------------------------
 
 /// Matplotlib tab10-style — first six.
-const MPL: [Color32; 6] = [
-    Color32::from_rgb(0x1f, 0x77, 0xb4), // #1f77b4
-    Color32::from_rgb(0xff, 0x7f, 0x0e), // #ff7f0e
-    Color32::from_rgb(0x2c, 0xa0, 0x2c), // #2ca02c
-    Color32::from_rgb(0xd6, 0x27, 0x28), // #d62728
-    Color32::from_rgb(0x94, 0x67, 0xbd), // #9467bd
-    Color32::from_rgb(0x8c, 0x56, 0x4b), // #8c564b
+const MPL: [Color; 6] = [
+    Color::from_rgb(0x1f, 0x77, 0xb4), // #1f77b4
+    Color::from_rgb(0xff, 0x7f, 0x0e), // #ff7f0e
+    Color::from_rgb(0x2c, 0xa0, 0x2c), // #2ca02c
+    Color::from_rgb(0xd6, 0x27, 0x28), // #d62728
+    Color::from_rgb(0x94, 0x67, 0xbd), // #9467bd
+    Color::from_rgb(0x8c, 0x56, 0x4b), // #8c564b
 ];
 
 /// LibreOffice chart preset.
-const LIBREOFFICE: [Color32; 6] = [
-    Color32::from_rgb(0x00, 0x45, 0x86), // #004586
-    Color32::from_rgb(0xff, 0x42, 0x0e), // #ff420e
-    Color32::from_rgb(0xff, 0xd3, 0x20), // #ffd320
-    Color32::from_rgb(0x57, 0x9d, 0x1c), // #579d1c
-    Color32::from_rgb(0x7e, 0x00, 0x21), // #7e0021
-    Color32::from_rgb(0x83, 0xca, 0xff), // #83caff
+const LIBREOFFICE: [Color; 6] = [
+    Color::from_rgb(0x00, 0x45, 0x86), // #004586
+    Color::from_rgb(0xff, 0x42, 0x0e), // #ff420e
+    Color::from_rgb(0xff, 0xd3, 0x20), // #ffd320
+    Color::from_rgb(0x57, 0x9d, 0x1c), // #579d1c
+    Color::from_rgb(0x7e, 0x00, 0x21), // #7e0021
+    Color::from_rgb(0x83, 0xca, 0xff), // #83caff
 ];
 
 /// Catppuccin Latte accent palette.
-const CATPPUCCIN: [Color32; 7] = [
-    Color32::from_rgb(0x1e, 0x66, 0xf5), // #1e66f5 blue
-    Color32::from_rgb(0xfe, 0x64, 0x0b), // #fe640b peach
-    Color32::from_rgb(0x40, 0xa0, 0x2b), // #40a02b green
-    Color32::from_rgb(0xe6, 0x45, 0x53), // #e64553 red
-    Color32::from_rgb(0x88, 0x39, 0xef), // #8839ef mauve
-    Color32::from_rgb(0x17, 0x92, 0x99), // #179299 teal
-    Color32::from_rgb(0xea, 0x76, 0xcb), // #ea76cb pink
+const CATPPUCCIN: [Color; 7] = [
+    Color::from_rgb(0x1e, 0x66, 0xf5), // #1e66f5 blue
+    Color::from_rgb(0xfe, 0x64, 0x0b), // #fe640b peach
+    Color::from_rgb(0x40, 0xa0, 0x2b), // #40a02b green
+    Color::from_rgb(0xe6, 0x45, 0x53), // #e64553 red
+    Color::from_rgb(0x88, 0x39, 0xef), // #8839ef mauve
+    Color::from_rgb(0x17, 0x92, 0x99), // #179299 teal
+    Color::from_rgb(0xea, 0x76, 0xcb), // #ea76cb pink
 ];
 
 // ===========================================================================
@@ -141,7 +173,7 @@ const CATPPUCCIN: [Color32; 7] = [
 // ===========================================================================
 
 pub struct ColorRotator {
-    palette: &'static [Color32],
+    palette: &'static [Color],
     width: f32,
     index: usize,
 }
@@ -159,7 +191,7 @@ impl ColorRotator {
 
     /// Construct from a custom palette. Useful for tests or user-supplied
     /// colour lists; the built-in schemes go through `new`.
-    pub const fn from_palette(palette: &'static [Color32], width: f32) -> Self {
+    pub const fn from_palette(palette: &'static [Color], width: f32) -> Self {
         Self {
             palette,
             width,
@@ -173,7 +205,7 @@ impl ColorRotator {
     }
 
     /// Advance and return the next colour.
-    pub const fn next_color(&mut self) -> Color32 {
+    pub const fn next_color(&mut self) -> Color {
         let c = self.palette[self.index % self.palette.len()];
         self.index += 1;
         c
@@ -188,12 +220,12 @@ impl ColorRotator {
 
     /// Next colour plus a hue-shifted companion (default shift is 15°,
     /// matching Python).
-    pub fn get_color_pair(&mut self) -> (Color32, Color32) {
+    pub fn get_color_pair(&mut self) -> (Color, Color) {
         self.get_color_pair_with(15.0)
     }
 
     /// Next colour plus a hue-shifted companion with an explicit shift.
-    pub fn get_color_pair_with(&mut self, hue_shift_degrees: f32) -> (Color32, Color32) {
+    pub fn get_color_pair_with(&mut self, hue_shift_degrees: f32) -> (Color, Color) {
         let first = self.next_color();
         let second = shift_hue(first, hue_shift_degrees);
         (first, second)
@@ -242,20 +274,20 @@ mod tests {
         assert!("unknown".parse::<ColorScheme>().is_err());
 
         // Hue shift (positive, negative, achromatic)
-        let red = Color32::from_rgb(255, 0, 0);
+        let red = Color::from_rgb(255, 0, 0);
         assert_ne!(shift_hue(red, 120.0), red);
         assert_ne!(shift_hue(red, -60.0), red);
-        let gray = Color32::from_rgb(128, 128, 128);
+        let gray = Color::from_rgb(128, 128, 128);
         assert_eq!(shift_hue(gray, 90.0), gray);
 
         // ColorRotator lifecycle
-        static CUSTOM: [Color32; 2] = [Color32::RED, Color32::BLUE];
+        static CUSTOM: [Color; 2] = [Color::RED, Color::BLUE];
         let mut custom = ColorRotator::from_palette(&CUSTOM, 1.5);
         assert_eq!(custom.palette_len(), 2);
         assert_eq!(custom.index(), 0);
-        assert_eq!(custom.next_color(), Color32::RED);
-        assert_eq!(custom.next_color(), Color32::BLUE);
-        assert_eq!(custom.next_color(), Color32::RED); // wraps around
+        assert_eq!(custom.next_color(), Color::RED);
+        assert_eq!(custom.next_color(), Color::BLUE);
+        assert_eq!(custom.next_color(), Color::RED); // wraps around
         assert_eq!(custom.index(), 3);
         custom.reset();
         assert_eq!(custom.index(), 0);

@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod gui;
+pub mod theme_egui;
 
 pub use app::LuRaCsApp;
 

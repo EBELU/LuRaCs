@@ -3,6 +3,7 @@
 //!
 //! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
 
+use crate::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
@@ -74,7 +75,7 @@ impl SpectrumInfoTab {
                             let connection = spect.connection.clone();
 
                             if let Some(fg) = spect.foreground.as_ref() {
-                                let mut fg_col = spect.color_foreground;
+                                let mut fg_col = spect.color_foreground.to_egui();
                                 ui.horizontal(|ui| {
                                     if egui::color_picker::color_edit_button_srgba(
                                         ui,
@@ -118,7 +119,7 @@ impl SpectrumInfoTab {
                             }
 
                             if let Some(bg) = spect.background.as_ref() {
-                                let mut bg_col = spect.color_background;
+                                let mut bg_col = spect.color_background.to_egui();
                                 ui.horizontal(|ui| {
                                     if egui::color_picker::color_edit_button_srgba(
                                         ui,
@@ -156,7 +157,7 @@ impl SpectrumInfoTab {
             drop(spectrum_manager.update_visibility(&name, state));
         }
         if let Some((name, role, color)) = new_color {
-            drop(spectrum_manager.set_color(&name, role, color));
+            drop(spectrum_manager.set_color(&name, role, color.to_domain()));
         }
         if let Some(name) = clear_bkg {
             drop(spectrum_manager.clear_background(&name));

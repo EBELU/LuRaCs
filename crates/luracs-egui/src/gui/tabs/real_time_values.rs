@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
@@ -204,7 +205,7 @@ impl RealTimeValuesTab {
         if let Some(&c) = self.colors.get(name) {
             return c;
         }
-        let c = self.color_rotator.next_color();
+        let c = self.color_rotator.next_color().to_egui();
         self.colors.insert(name.to_string(), c);
         c
     }

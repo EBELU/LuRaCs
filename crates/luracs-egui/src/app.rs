@@ -34,6 +34,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::theme_egui::ThemeManagerExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 
@@ -722,10 +723,10 @@ impl LuRaCsApp {
                     self.run_manager.spectrogram_manager_mut().clear_rois();
                 }
                 crate::gui::SpectrogramScreenEvent::RequestImportRois => {
-                    if let Some((path, _)) = self
-                        .io_manager
-                        .importer
-                        .pick_file(luracs_core::ImportFilter::Rois)
+                    if let Some((path, _)) = crate::gui::pick_file(
+                        &mut self.io_manager.importer,
+                        luracs_core::ImportFilter::Rois,
+                    )
                         && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();

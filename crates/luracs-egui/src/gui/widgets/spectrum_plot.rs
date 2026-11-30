@@ -40,6 +40,7 @@
 
 use std::collections::HashMap;
 
+use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use ndarray::Array1;
@@ -738,8 +739,8 @@ fn collect_primary_curves(
         out.push(CurveData {
             x: x.to_vec(),
             y: y.to_vec(),
-            stroke: pen.then_some(spectrum.color_foreground),
-            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_foreground, 96)),
+            stroke: pen.then_some(spectrum.color_foreground.to_egui()),
+            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
             width: 2.0,
             legend: Some(name.clone()),
         });
@@ -778,8 +779,8 @@ fn collect_background_curves(
         out.push(CurveData {
             x: x.to_vec(),
             y: y.to_vec(),
-            stroke: pen.then_some(spectrum.color_background),
-            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_background, 64)),
+            stroke: pen.then_some(spectrum.color_background.to_egui()),
+            fill: (brush && !state.log).then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
             width: 2.0,
             legend: Some(format!("{name} (bkg)")),
         });
@@ -878,7 +879,7 @@ fn collect_roi_curves(
                 gaussian: CurveData {
                     x: x_slice.clone(),
                     y: gauss_y,
-                    stroke: Some(theme_def.colors.text),
+                    stroke: Some(theme_def.colors.text.to_egui()),
                     fill: None,
                     width: 2.0,
                     legend: None,
@@ -887,7 +888,7 @@ fn collect_roi_curves(
                     Some(CurveData {
                         x: x_slice,
                         y: lin_y,
-                        stroke: Some(theme_def.colors.text),
+                        stroke: Some(theme_def.colors.text.to_egui()),
                         fill: None,
                         width: 1.0,
                         legend: None,

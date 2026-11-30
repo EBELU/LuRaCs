@@ -5,7 +5,6 @@ edition = "2024"
 
 [dependencies]
 chrono = { version = "=0.4.39", features = ["serde"] }
-eframe = { version = "0.37.0", features = ["persistence", "serde"] }
 luracs-numerics = { path = "../luracs-numerics" }
 mendeleev = { version = "0.8.4", features = ["serde"] }
 ndarray = { version = "0.17.2", features = ["serde", "rayon"] }

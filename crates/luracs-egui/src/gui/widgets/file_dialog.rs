@@ -6,9 +6,60 @@
 //! run `rfd::FileDialog` on a background thread and deliver the result back on
 //! the main thread via `std::sync::mpsc`, waking `egui` with `request_repaint()`.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use eframe::egui;
+use luracs_core::{ImportFilter, Importer, initial_dialog_dir};
+use rfd::FileDialog;
+
+/// Build an `rfd::FileDialog` pre-configured for `filter` and `importer.last_opened_dir`.
+pub fn build_pick_files_dialog(importer: &Importer, filter: ImportFilter) -> FileDialog {
+    let mut dlg = FileDialog::new()
+        .set_directory(initial_dialog_dir(&importer.last_opened_dir))
+        .add_filter(filter.label(), filter.extensions());
+    if filter == ImportFilter::All {
+        for f in [
+            ImportFilter::Spectrum,
+            ImportFilter::Spectrogram,
+            ImportFilter::Rois,
+            ImportFilter::Instrument,
+        ] {
+            dlg = dlg.add_filter(f.label(), f.extensions());
+        }
+    }
+    dlg
+}
+
+/// Open a single-file picker for `filter` and update `importer.last_opened_dir` on pick.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub fn pick_file(importer: &mut Importer, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
+    let dlg = FileDialog::new()
+        .set_directory(&importer.last_opened_dir)
+        .add_filter(filter.label(), filter.extensions());
+    let path = dlg.pick_file()?;
+    importer.last_opened_dir = path
+        .parent()
+        .unwrap_or_else(|| Path::new("/"))
+        .to_path_buf();
+    Some((path, filter))
+}
+
+/// Build an `rfd::FileDialog` for importing a zipped data library.
+pub fn build_import_library_dialog(last_opened_dir: &Path) -> FileDialog {
+    FileDialog::new()
+        .set_directory(initial_dialog_dir(last_opened_dir))
+        .set_title("Import zipped data library")
+        .add_filter("Zip file", &["zip"])
+}
+
+/// Build an `rfd::FileDialog` for exporting a zipped data library.
+pub fn build_export_library_dialog(last_opened_dir: &Path) -> FileDialog {
+    FileDialog::new()
+        .set_directory(initial_dialog_dir(last_opened_dir))
+        .set_title("Export zipped data library")
+        .add_filter("Zip file", &["zip"])
+}
 
 /// Lightweight single-slot async dialog receiver for windows and widgets.
 pub struct PendingFileSlot<T> {

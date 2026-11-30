@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use eframe::egui::Color32;
+use crate::Color;
 use ndarray::Array1;
 
 use super::instrument::UniqueInstrument;
@@ -60,8 +60,8 @@ pub struct Spectrum {
     pub rois: HashMap<String, Roi>,
 
     // --- Plot colours (egui rather than QColor) ---
-    pub color_foreground: Color32,
-    pub color_background: Color32,
+    pub color_foreground: Color,
+    pub color_background: Color,
 
     // --- Calibration (must be keV) ---
     pub calibration_coefficients: Option<Vec<f64>>,
@@ -90,8 +90,8 @@ impl Spectrum {
             background: None,
             x_axis: Array1::from_iter((0..channels).map(|i| i as f64)),
             rois: HashMap::new(),
-            color_foreground: Color32::WHITE,
-            color_background: Color32::WHITE,
+            color_foreground: Color::WHITE,
+            color_background: Color::WHITE,
             calibration_coefficients: None,
             calibrated: false,
             fit_rois: true,
@@ -104,7 +104,7 @@ impl Spectrum {
     // Foreground / background
     // -----------------------------------------------------------------------
 
-    pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color32>) {
+    pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color>) {
         assert_eq!(
             spectrum.channels, self.channels,
             "Number of channels in foreground does not match: {} vs {}",
@@ -128,7 +128,7 @@ impl Spectrum {
         self.foreground = Some(spectrum);
     }
 
-    pub fn set_background(&mut self, spectrum: SpectrumData, color: Option<Color32>) {
+    pub fn set_background(&mut self, spectrum: SpectrumData, color: Option<Color>) {
         assert_eq!(
             spectrum.channels, self.channels,
             "Number of channels in foreground does not match the number of \
@@ -333,9 +333,9 @@ mod tests {
         // Set foreground (adopts spectrum's instrument)
         spec.set_foreground(
             make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0),
-            Some(Color32::RED),
+            Some(Color::RED),
         );
-        assert_eq!(spec.color_foreground, Color32::RED);
+        assert_eq!(spec.color_foreground, Color::RED);
         assert!(spec.foreground.as_ref().unwrap().instrument.is_some());
 
         // Bkg-sub falls back to foreground cps when no background
@@ -352,9 +352,9 @@ mod tests {
         // Set background
         spec.set_background(
             make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0),
-            Some(Color32::BLUE),
+            Some(Color::BLUE),
         );
-        assert_eq!(spec.color_background, Color32::BLUE);
+        assert_eq!(spec.color_background, Color::BLUE);
         assert_eq!(
             spec.get_background(false, true)
                 .unwrap()

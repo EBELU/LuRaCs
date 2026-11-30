@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
@@ -431,7 +432,7 @@ impl SpectrogramRoisTab {
         if let Some(&c) = self.colors.get(spec_name) {
             return c;
         }
-        let c = self.color_rotator.next_color();
+        let c = self.color_rotator.next_color().to_egui();
         self.colors.insert(spec_name.to_string(), c);
         c
     }

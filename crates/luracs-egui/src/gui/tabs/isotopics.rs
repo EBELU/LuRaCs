@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 
+use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
@@ -604,14 +605,14 @@ impl IsotopicsTab {
                         if is_selected {
                             spectrum_manager
                                 .nuclide_library
-                                .track_selected_nuclide(id, true, color);
+                                .track_selected_nuclide(id, true, color.to_domain());
                         }
                     }
                     if check_changed {
                         self.nuclide_colors.insert(id, color);
                         spectrum_manager
                             .nuclide_library
-                            .track_selected_nuclide(id, checked, color);
+                            .track_selected_nuclide(id, checked, color.to_domain());
                     }
                 });
             }
@@ -640,7 +641,7 @@ impl IsotopicsTab {
                                 .unwrap_or(DEFAULT_ROW_COLOR);
                             spectrum_manager
                                 .nuclide_library
-                                .track_selected_nuclide(id, checked, color);
+                                .track_selected_nuclide(id, checked, color.to_domain());
                         }
                     }
                 }

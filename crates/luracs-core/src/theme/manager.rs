@@ -31,7 +31,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32};
+use luracs_domain::Color;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -61,21 +61,21 @@ pub enum ThemeError {
 
 pub type ThemeResult<T> = std::result::Result<T, ThemeError>;
 
-fn parse_hex(s: &str) -> Option<Color32> {
+fn parse_hex(s: &str) -> Option<Color> {
     let s = s.strip_prefix('#').unwrap_or(s);
     match s.len() {
         6 => {
             let r = u8::from_str_radix(&s[0..2], 16).ok()?;
             let g = u8::from_str_radix(&s[2..4], 16).ok()?;
             let b = u8::from_str_radix(&s[4..6], 16).ok()?;
-            Some(Color32::from_rgb(r, g, b))
+            Some(Color::from_rgb(r, g, b))
         }
         8 => {
             let r = u8::from_str_radix(&s[0..2], 16).ok()?;
             let g = u8::from_str_radix(&s[2..4], 16).ok()?;
             let b = u8::from_str_radix(&s[4..6], 16).ok()?;
             let a = u8::from_str_radix(&s[6..8], 16).ok()?;
-            Some(Color32::from_rgba_unmultiplied(r, g, b, a))
+            Some(Color::from_rgba_unmultiplied(r, g, b, a))
         }
         _ => None,
     }
@@ -115,34 +115,34 @@ impl ThemeMeta {
 pub struct ThemeColors {
     /// Main window / panel background.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub background: Color32,
+    pub background: Color,
     /// Secondary surfaces: inputs, inactive widgets
     #[serde(with = "crate::theme::serde_color::c")]
-    pub surface: Color32,
+    pub surface: Color,
     /// Elevated / hovered surfaces.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub surface_raised: Color32,
+    pub surface_raised: Color,
     /// Primary text.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub text: Color32,
+    pub text: Color,
     /// Secondary text, hints, disabled.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub text_muted: Color32,
+    pub text_muted: Color,
     /// Primary action / focus colour.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub accent: Color32,
+    pub accent: Color,
     /// Accent hover state.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub accent_hover: Color32,
+    pub accent_hover: Color,
     /// Dividers, outlines.
     #[serde(with = "crate::theme::serde_color::c")]
-    pub border: Color32,
+    pub border: Color,
     #[serde(with = "crate::theme::serde_color::c")]
-    pub error: Color32,
+    pub error: Color,
     #[serde(with = "crate::theme::serde_color::c")]
-    pub warning: Color32,
+    pub warning: Color,
     #[serde(with = "crate::theme::serde_color::c")]
-    pub success: Color32,
+    pub success: Color,
 }
 
 /// rsplot colours. Every field is optional — the applier falls back to
@@ -150,16 +150,16 @@ pub struct ThemeColors {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlotColors {
     #[serde(with = "crate::theme::serde_color::opt")]
-    pub background: Option<Color32>,
+    pub background: Option<Color>,
     #[serde(with = "crate::theme::serde_color::opt")]
-    pub grid: Option<Color32>,
+    pub grid: Option<Color>,
     #[serde(with = "crate::theme::serde_color::opt")]
-    pub axis: Option<Color32>,
+    pub axis: Option<Color>,
     /// Colour-rotator sequence. Defaults to a rotation over
     /// `accent`/`success`/`warning`/`error`/`text` when empty.
     #[serde(default)]
     #[serde(with = "crate::theme::serde_color::vec")]
-    pub series: Vec<Color32>,
+    pub series: Vec<Color>,
 }
 
 /// A complete theme. This is what users author in JSON/TOML/XML.
@@ -192,27 +192,10 @@ impl ThemeDefinition {
 /// Convenience accessor for retained widgets (rsplot's `Plot1D`, etc.).
 #[derive(Debug, Clone)]
 pub struct ResolvedPlotColors {
-    pub background: Color32,
-    pub grid: Color32,
-    pub axis: Color32,
-    pub series: Vec<Color32>,
-}
-
-impl ResolvedPlotColors {
-    /// Apply this palette to a retained `rsplot::Plot1D` widget.
-    pub fn apply_to(&self, plot: &mut rsplot::Plot1D) {
-        // `ThemeDefinition::resolved_plot` falls back to opaque `surface_raised`
-        // for `grid`, whereas rsplot's default chrome uses a faint tint (alpha 28)
-        // of the axis color. Keep that subtle grid unless a translucent color
-        // was explicitly configured.
-        let grid = if self.grid.a() == 255 {
-            Color32::from_rgba_unmultiplied(self.axis.r(), self.axis.g(), self.axis.b(), 28)
-        } else {
-            self.grid
-        };
-        plot.set_foreground_colors(self.axis, grid);
-        plot.set_background_colors(self.background, self.background);
-    }
+    pub background: Color,
+    pub grid: Color,
+    pub axis: Color,
+    pub series: Vec<Color>,
 }
 
 // ===========================================================================
@@ -238,17 +221,17 @@ pub fn catppuccin_latte() -> ThemeDefinition {
             variant: Variant::Light,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0xef, 0xf1, 0xf5, 255), // base
-            surface: Color32::from_rgba_unmultiplied(0xcc, 0xd0, 0xda, 255),    // surface0
-            surface_raised: Color32::from_rgba_unmultiplied(0xbc, 0xc0, 0xcc, 255), // surface1
-            text: Color32::from_rgba_unmultiplied(0x4c, 0x4f, 0x69, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0x6c, 0x6f, 0x85, 255), // subtext0
-            accent: Color32::from_rgba_unmultiplied(0x88, 0x39, 0xef, 255),     // mauve
-            accent_hover: Color32::from_rgba_unmultiplied(0x72, 0x87, 0xfd, 255), // lavender
-            border: Color32::from_rgba_unmultiplied(0xac, 0xb0, 0xbe, 255),     // surface2
-            error: Color32::from_rgba_unmultiplied(0xd2, 0x0f, 0x39, 255),
-            warning: Color32::from_rgba_unmultiplied(0xdf, 0x8e, 0x1d, 255),
-            success: Color32::from_rgba_unmultiplied(0x40, 0xa0, 0x2b, 255),
+            background: Color::from_rgba_unmultiplied(0xef, 0xf1, 0xf5, 255), // base
+            surface: Color::from_rgba_unmultiplied(0xcc, 0xd0, 0xda, 255),    // surface0
+            surface_raised: Color::from_rgba_unmultiplied(0xbc, 0xc0, 0xcc, 255), // surface1
+            text: Color::from_rgba_unmultiplied(0x4c, 0x4f, 0x69, 255),
+            text_muted: Color::from_rgba_unmultiplied(0x6c, 0x6f, 0x85, 255), // subtext0
+            accent: Color::from_rgba_unmultiplied(0x88, 0x39, 0xef, 255),     // mauve
+            accent_hover: Color::from_rgba_unmultiplied(0x72, 0x87, 0xfd, 255), // lavender
+            border: Color::from_rgba_unmultiplied(0xac, 0xb0, 0xbe, 255),     // surface2
+            error: Color::from_rgba_unmultiplied(0xd2, 0x0f, 0x39, 255),
+            warning: Color::from_rgba_unmultiplied(0xdf, 0x8e, 0x1d, 255),
+            success: Color::from_rgba_unmultiplied(0x40, 0xa0, 0x2b, 255),
         },
         plot: PlotColors::default(),
     }
@@ -262,17 +245,17 @@ pub fn catppuccin_frappe() -> ThemeDefinition {
             variant: Variant::Dark,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0x30, 0x34, 0x46, 255), // base
-            surface: Color32::from_rgba_unmultiplied(0x41, 0x45, 0x59, 255),    // surface0
-            surface_raised: Color32::from_rgba_unmultiplied(0x51, 0x56, 0x70, 255), // surface1
-            text: Color32::from_rgba_unmultiplied(0xc6, 0xd0, 0xf5, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0xa5, 0xad, 0xce, 255), // subtext0
-            accent: Color32::from_rgba_unmultiplied(0xca, 0x9e, 0xe6, 255),     // mauve
-            accent_hover: Color32::from_rgba_unmultiplied(0xba, 0xbb, 0xf5, 255), // lavender
-            border: Color32::from_rgba_unmultiplied(0x62, 0x68, 0x7e, 255),     // surface2
-            error: Color32::from_rgba_unmultiplied(0xe7, 0x82, 0x84, 255),
-            warning: Color32::from_rgba_unmultiplied(0xe5, 0xc8, 0x90, 255),
-            success: Color32::from_rgba_unmultiplied(0xa6, 0xd1, 0x89, 255),
+            background: Color::from_rgba_unmultiplied(0x30, 0x34, 0x46, 255), // base
+            surface: Color::from_rgba_unmultiplied(0x41, 0x45, 0x59, 255),    // surface0
+            surface_raised: Color::from_rgba_unmultiplied(0x51, 0x56, 0x70, 255), // surface1
+            text: Color::from_rgba_unmultiplied(0xc6, 0xd0, 0xf5, 255),
+            text_muted: Color::from_rgba_unmultiplied(0xa5, 0xad, 0xce, 255), // subtext0
+            accent: Color::from_rgba_unmultiplied(0xca, 0x9e, 0xe6, 255),     // mauve
+            accent_hover: Color::from_rgba_unmultiplied(0xba, 0xbb, 0xf5, 255), // lavender
+            border: Color::from_rgba_unmultiplied(0x62, 0x68, 0x7e, 255),     // surface2
+            error: Color::from_rgba_unmultiplied(0xe7, 0x82, 0x84, 255),
+            warning: Color::from_rgba_unmultiplied(0xe5, 0xc8, 0x90, 255),
+            success: Color::from_rgba_unmultiplied(0xa6, 0xd1, 0x89, 255),
         },
         plot: PlotColors::default(),
     }
@@ -286,17 +269,17 @@ pub fn catppuccin_macchiato() -> ThemeDefinition {
             variant: Variant::Dark,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0x24, 0x27, 0x3a, 255), // base
-            surface: Color32::from_rgba_unmultiplied(0x36, 0x3a, 0x4f, 255),
-            surface_raised: Color32::from_rgba_unmultiplied(0x49, 0x4d, 0x64, 255),
-            text: Color32::from_rgba_unmultiplied(0xca, 0xd3, 0xf5, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0xa5, 0xad, 0xcb, 255),
-            accent: Color32::from_rgba_unmultiplied(0xc6, 0xa0, 0xf6, 255),
-            accent_hover: Color32::from_rgba_unmultiplied(0xb7, 0xbd, 0xf8, 255),
-            border: Color32::from_rgba_unmultiplied(0x5b, 0x60, 0x78, 255),
-            error: Color32::from_rgba_unmultiplied(0xed, 0x87, 0x96, 255),
-            warning: Color32::from_rgba_unmultiplied(0xee, 0xd4, 0x9f, 255),
-            success: Color32::from_rgba_unmultiplied(0xa6, 0xda, 0x95, 255),
+            background: Color::from_rgba_unmultiplied(0x24, 0x27, 0x3a, 255), // base
+            surface: Color::from_rgba_unmultiplied(0x36, 0x3a, 0x4f, 255),
+            surface_raised: Color::from_rgba_unmultiplied(0x49, 0x4d, 0x64, 255),
+            text: Color::from_rgba_unmultiplied(0xca, 0xd3, 0xf5, 255),
+            text_muted: Color::from_rgba_unmultiplied(0xa5, 0xad, 0xcb, 255),
+            accent: Color::from_rgba_unmultiplied(0xc6, 0xa0, 0xf6, 255),
+            accent_hover: Color::from_rgba_unmultiplied(0xb7, 0xbd, 0xf8, 255),
+            border: Color::from_rgba_unmultiplied(0x5b, 0x60, 0x78, 255),
+            error: Color::from_rgba_unmultiplied(0xed, 0x87, 0x96, 255),
+            warning: Color::from_rgba_unmultiplied(0xee, 0xd4, 0x9f, 255),
+            success: Color::from_rgba_unmultiplied(0xa6, 0xda, 0x95, 255),
         },
         plot: PlotColors::default(),
     }
@@ -310,17 +293,17 @@ pub fn catppuccin_mocha() -> ThemeDefinition {
             variant: Variant::Dark,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0x1e, 0x1e, 0x2e, 255),
-            surface: Color32::from_rgba_unmultiplied(0x31, 0x32, 0x44, 255),
-            surface_raised: Color32::from_rgba_unmultiplied(0x45, 0x47, 0x5a, 255),
-            text: Color32::from_rgba_unmultiplied(0xcd, 0xd6, 0xf4, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0xa6, 0xad, 0xc8, 255),
-            accent: Color32::from_rgba_unmultiplied(0xcb, 0xa6, 0xf7, 255),
-            accent_hover: Color32::from_rgba_unmultiplied(0xb4, 0xbe, 0xfe, 255),
-            border: Color32::from_rgba_unmultiplied(0x58, 0x5b, 0x70, 255),
-            error: Color32::from_rgba_unmultiplied(0xf3, 0x8b, 0xa8, 255),
-            warning: Color32::from_rgba_unmultiplied(0xf9, 0xe2, 0xaf, 255),
-            success: Color32::from_rgba_unmultiplied(0xa6, 0xe3, 0xa1, 255),
+            background: Color::from_rgba_unmultiplied(0x1e, 0x1e, 0x2e, 255),
+            surface: Color::from_rgba_unmultiplied(0x31, 0x32, 0x44, 255),
+            surface_raised: Color::from_rgba_unmultiplied(0x45, 0x47, 0x5a, 255),
+            text: Color::from_rgba_unmultiplied(0xcd, 0xd6, 0xf4, 255),
+            text_muted: Color::from_rgba_unmultiplied(0xa6, 0xad, 0xc8, 255),
+            accent: Color::from_rgba_unmultiplied(0xcb, 0xa6, 0xf7, 255),
+            accent_hover: Color::from_rgba_unmultiplied(0xb4, 0xbe, 0xfe, 255),
+            border: Color::from_rgba_unmultiplied(0x58, 0x5b, 0x70, 255),
+            error: Color::from_rgba_unmultiplied(0xf3, 0x8b, 0xa8, 255),
+            warning: Color::from_rgba_unmultiplied(0xf9, 0xe2, 0xaf, 255),
+            success: Color::from_rgba_unmultiplied(0xa6, 0xe3, 0xa1, 255),
         },
         plot: PlotColors::default(),
     }
@@ -334,17 +317,17 @@ pub fn light() -> ThemeDefinition {
             variant: Variant::Light,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 255),
-            surface: Color32::from_rgba_unmultiplied(0xf2, 0xf2, 0xf2, 255),
-            surface_raised: Color32::from_rgba_unmultiplied(0xe6, 0xe6, 0xe6, 255),
-            text: Color32::from_rgba_unmultiplied(0x1a, 0x1a, 0x1a, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0x66, 0x66, 0x66, 255),
-            accent: Color32::from_rgba_unmultiplied(0x1e, 0x66, 0xf5, 255),
-            accent_hover: Color32::from_rgba_unmultiplied(0x00, 0x4f, 0xd4, 255),
-            border: Color32::from_rgba_unmultiplied(0xcc, 0xcc, 0xcc, 255),
-            error: Color32::from_rgba_unmultiplied(0xc6, 0x28, 0x28, 255),
-            warning: Color32::from_rgba_unmultiplied(0xb2, 0x6a, 0x00, 255),
-            success: Color32::from_rgba_unmultiplied(0x2e, 0x7d, 0x32, 255),
+            background: Color::from_rgba_unmultiplied(0xff, 0xff, 0xff, 255),
+            surface: Color::from_rgba_unmultiplied(0xf2, 0xf2, 0xf2, 255),
+            surface_raised: Color::from_rgba_unmultiplied(0xe6, 0xe6, 0xe6, 255),
+            text: Color::from_rgba_unmultiplied(0x1a, 0x1a, 0x1a, 255),
+            text_muted: Color::from_rgba_unmultiplied(0x66, 0x66, 0x66, 255),
+            accent: Color::from_rgba_unmultiplied(0x1e, 0x66, 0xf5, 255),
+            accent_hover: Color::from_rgba_unmultiplied(0x00, 0x4f, 0xd4, 255),
+            border: Color::from_rgba_unmultiplied(0xcc, 0xcc, 0xcc, 255),
+            error: Color::from_rgba_unmultiplied(0xc6, 0x28, 0x28, 255),
+            warning: Color::from_rgba_unmultiplied(0xb2, 0x6a, 0x00, 255),
+            success: Color::from_rgba_unmultiplied(0x2e, 0x7d, 0x32, 255),
         },
         plot: PlotColors::default(),
     }
@@ -358,17 +341,17 @@ pub fn dark() -> ThemeDefinition {
             variant: Variant::Dark,
         },
         colors: ThemeColors {
-            background: Color32::from_rgba_unmultiplied(0x12, 0x12, 0x12, 255),
-            surface: Color32::from_rgba_unmultiplied(0x1e, 0x1e, 0x1e, 255),
-            surface_raised: Color32::from_rgba_unmultiplied(0x2a, 0x2a, 0x2a, 255),
-            text: Color32::from_rgba_unmultiplied(0xe8, 0xe8, 0xe8, 255),
-            text_muted: Color32::from_rgba_unmultiplied(0x99, 0x99, 0x99, 255),
-            accent: Color32::from_rgba_unmultiplied(0x64, 0xb5, 0xf6, 255),
-            accent_hover: Color32::from_rgba_unmultiplied(0x9a, 0xd2, 0xff, 255),
-            border: Color32::from_rgba_unmultiplied(0x3a, 0x3a, 0x3a, 255),
-            error: Color32::from_rgba_unmultiplied(0xef, 0x53, 0x50, 255),
-            warning: Color32::from_rgba_unmultiplied(0xff, 0xb7, 0x4d, 255),
-            success: Color32::from_rgba_unmultiplied(0x81, 0xc7, 0x84, 255),
+            background: Color::from_rgba_unmultiplied(0x12, 0x12, 0x12, 255),
+            surface: Color::from_rgba_unmultiplied(0x1e, 0x1e, 0x1e, 255),
+            surface_raised: Color::from_rgba_unmultiplied(0x2a, 0x2a, 0x2a, 255),
+            text: Color::from_rgba_unmultiplied(0xe8, 0xe8, 0xe8, 255),
+            text_muted: Color::from_rgba_unmultiplied(0x99, 0x99, 0x99, 255),
+            accent: Color::from_rgba_unmultiplied(0x64, 0xb5, 0xf6, 255),
+            accent_hover: Color::from_rgba_unmultiplied(0x9a, 0xd2, 0xff, 255),
+            border: Color::from_rgba_unmultiplied(0x3a, 0x3a, 0x3a, 255),
+            error: Color::from_rgba_unmultiplied(0xef, 0x53, 0x50, 255),
+            warning: Color::from_rgba_unmultiplied(0xff, 0xb7, 0x4d, 255),
+            success: Color::from_rgba_unmultiplied(0x81, 0xc7, 0x84, 255),
         },
         plot: PlotColors::default(),
     }
@@ -598,7 +581,7 @@ impl ThemeManager {
     pub fn drain_events(&mut self) -> Vec<ThemeManagerEvent> {
         self.events.drain(..).collect()
     }
-    /// Update the active theme without an `egui::Context` (used by headless/command dispatch).
+    /// Update the active theme by name, bump `version`, and emit [`ThemeManagerEvent::ThemeChanged`].
     pub fn set_theme_by_name(&mut self, name: &str) -> ThemeResult<()> {
         let theme = self
             .registry
@@ -612,42 +595,20 @@ impl ThemeManager {
         });
         Ok(())
     }
-    /// Switch to `name`, apply it to `ctx`, bump the version, and emit a
-    /// [`ThemeManagerEvent::ThemeChanged`]. Errors if the name is unknown.
-    pub fn apply(&mut self, ui: &egui::Ui, name: &str) -> ThemeResult<()> {
-        let theme = self
-            .registry
-            .get(name)
-            .cloned()
-            .ok_or_else(|| ThemeError::UnknownTheme(name.to_string()))?;
-        self.apply_definition(ui, theme);
-        Ok(())
-    }
-    /// Re-apply the current theme to `ctx`. Useful after registry reload if
-    /// the current theme's file changed.
-    pub fn apply_current(&mut self, ctx: &egui::Context) -> ThemeResult<()> {
+    /// Refresh the active theme from the registry (used after `reload`).
+    pub fn refresh_current(&mut self) -> ThemeResult<()> {
         let name = self.current.meta.name.clone();
         let current = self
             .registry
             .get(&name)
             .cloned()
             .unwrap_or_else(|| self.current.clone());
-        self.apply_definition(ctx, current);
-        Ok(())
-    }
-    /// Apply the active theme's visuals to `ctx` without bumping `version` or emitting `ThemeChanged`.
-    pub fn apply_visuals(&self, ctx: &egui::Context) {
-        let visuals = build_visuals(&self.current);
-        let egui_theme = match self.current.meta.variant {
-            Variant::Dark => egui::Theme::Dark,
-            Variant::Light => egui::Theme::Light,
-        };
-        ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
-        ctx.set_visuals_of(egui::Theme::Light, visuals);
-        ctx.set_theme(match egui_theme {
-            egui::Theme::Dark => egui::ThemePreference::Dark,
-            egui::Theme::Light => egui::ThemePreference::Light,
+        self.current = current;
+        self.version = self.version.wrapping_add(1);
+        self.emit(ThemeManagerEvent::ThemeChanged {
+            name: self.current.meta.name.clone(),
         });
+        Ok(())
     }
     /// Rescan both theme directories. Built-in themes stay registered
     /// unconditionally; user themes are re-discovered. Returns per-file
@@ -662,105 +623,6 @@ impl ThemeManager {
     fn emit(&mut self, ev: ThemeManagerEvent) {
         self.events.push_back(ev);
     }
-    fn apply_definition(&mut self, ctx: &egui::Context, theme: ThemeDefinition) {
-        let visuals = build_visuals(&theme);
-        let egui_theme = match theme.meta.variant {
-            Variant::Dark => egui::Theme::Dark,
-            Variant::Light => egui::Theme::Light,
-        };
-
-        // Same visuals in both slots: an OS theme toggle mid-session can't
-        // drop the user back onto egui's defaults.
-        ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
-        ctx.set_visuals_of(egui::Theme::Light, visuals);
-
-        // And pin the active preference so `ctx.theme()` agrees with what
-        // the user just picked, regardless of system setting.
-        ctx.set_theme(match egui_theme {
-            egui::Theme::Dark => egui::ThemePreference::Dark,
-            egui::Theme::Light => egui::ThemePreference::Light,
-        });
-
-        self.current = theme;
-        self.version = self.version.wrapping_add(1);
-        self.emit(ThemeManagerEvent::ThemeChanged {
-            name: self.current.meta.name.clone(),
-        });
-    }
-}
-
-// ===========================================================================
-// egui applier
-// ===========================================================================
-
-/// Convert a [`ThemeDefinition`] into an `egui::Visuals`.
-///
-/// **This is the only function that knows about egui's visual slots.** If you
-/// adopt `modern_egui`'s theme type later, replace this body with a
-/// `modern_egui::Theme` builder and call `theme.apply(ctx)` from
-/// `apply_definition` instead of `ctx.set_style`. Nothing else in this file
-/// needs to change.
-pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
-    use egui::Stroke;
-
-    let c = &theme.colors;
-    let base = egui::Visuals {
-        dark_mode: matches!(theme.meta.variant, Variant::Dark),
-        ..if matches!(theme.meta.variant, Variant::Dark) {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        }
-    };
-
-    let mut v = base;
-
-    // Panel / window chrome
-    v.panel_fill = c.background;
-    v.window_fill = c.background;
-    v.faint_bg_color = c.surface;
-    v.extreme_bg_color = c.surface;
-    v.window_stroke = Stroke::new(1.0, c.border);
-    v.window_shadow = egui::epaint::Shadow::NONE;
-
-    // Text
-    v.override_text_color = Some(c.text);
-
-    // Widgets
-    v.widgets.noninteractive.bg_fill = c.background;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c.border);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, c.text);
-
-    v.widgets.inactive.bg_fill = c.surface;
-    v.widgets.inactive.weak_bg_fill = c.surface;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.border);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, c.text);
-
-    v.widgets.hovered.bg_fill = c.surface_raised;
-    v.widgets.hovered.weak_bg_fill = c.surface_raised;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, c.accent);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, c.text);
-
-    v.widgets.active.bg_fill = c.accent;
-    v.widgets.active.weak_bg_fill = c.accent;
-    v.widgets.active.bg_stroke = Stroke::new(1.0, c.accent_hover);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, c.text);
-
-    v.widgets.open.bg_fill = c.surface_raised;
-    v.widgets.open.weak_bg_fill = c.surface_raised;
-
-    // Selection (text edit, listbox highlight)
-    v.selection.bg_fill = c.accent.linear_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0, c.accent);
-
-    // Hyperlinks
-    v.hyperlink_color = c.accent;
-
-    // Warnings / errors
-    v.warn_fg_color = c.warning;
-    v.error_fg_color = c.error;
-
-    v
 }
 
 #[cfg(test)]
@@ -780,8 +642,6 @@ mod tests {
         for t in &builtins {
             assert!(!t.meta.label().is_empty());
             drop(t.resolved_plot());
-            let visuals = build_visuals(t);
-            assert_eq!(visuals.dark_mode, matches!(t.meta.variant, Variant::Dark));
         }
 
         let default_name = catppuccin_mocha().meta.name;
@@ -856,18 +716,14 @@ mod tests {
         assert_eq!(mgr.user_dir(), dir.as_path());
         assert!(mgr.registry().contains("custom-json"));
 
-        let ctx = egui::Context::default();
-        mgr.apply_current(&ctx).unwrap();
+        mgr.refresh_current().unwrap();
         assert_eq!(mgr.version(), 1);
 
-        let mut out = ctx.run_ui(Default::default(), |ui| {
-            mgr.apply(ui, &light_name).unwrap();
-            assert!(matches!(
-                mgr.apply(ui, "no-such-theme"),
-                Err(ThemeError::UnknownTheme(_))
-            ));
-        });
-        out.textures_delta.clear();
+        mgr.set_theme_by_name(&light_name).unwrap();
+        assert!(matches!(
+            mgr.set_theme_by_name("no-such-theme"),
+            Err(ThemeError::UnknownTheme(_))
+        ));
 
         assert_eq!(mgr.current().meta.name, light_name);
         assert_eq!(mgr.version(), 2);

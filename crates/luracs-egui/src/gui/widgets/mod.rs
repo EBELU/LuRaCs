@@ -4,7 +4,10 @@ pub mod modals;
 pub mod roi_view;
 pub mod spectrum_plot;
 
-pub use file_dialog::PendingFileSlot;
+pub use file_dialog::{
+    PendingFileSlot, build_export_library_dialog, build_import_library_dialog,
+    build_pick_files_dialog, pick_file,
+};
 pub use menu_bar::MenuFileDialog;
 pub use modals::*;
 pub use roi_view::draw_rois;

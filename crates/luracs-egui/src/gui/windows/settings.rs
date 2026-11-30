@@ -16,6 +16,7 @@
 //! (`logging.buffer_length` today) trigger a restart-required modal on
 //! Apply.
 
+use crate::theme_egui::ThemeManagerExt;
 use eframe::egui;
 use serde_json::Value;
 

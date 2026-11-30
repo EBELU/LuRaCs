@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use eframe::egui::Color32;
+use luracs_domain::Color;
 use thiserror::Error;
 
 use luracs_clients::WrappedSpectrumPackage;
@@ -433,7 +433,7 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
         Ok(())
     }
-    pub fn set_color(&mut self, name: &str, fg_bkg: &str, color: Color32) -> Result<()> {
+    pub fn set_color(&mut self, name: &str, fg_bkg: &str, color: Color) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
         };
@@ -657,8 +657,8 @@ mod tests {
             .unwrap();
         mgr.set_background_spectrum("spec1", sd.clone()).unwrap();
         mgr.calibrate_spectrum("spec1", vec![2.0, 0.0]).unwrap();
-        mgr.set_color("spec1", "fg", Color32::RED).unwrap();
-        mgr.set_color("spec1", "bkg", Color32::BLUE).unwrap();
+        mgr.set_color("spec1", "fg", Color::RED).unwrap();
+        mgr.set_color("spec1", "bkg", Color::BLUE).unwrap();
         mgr.update_visibility("spec1", false).unwrap();
 
         let mut u = UniqueInstrument::from_template("DetX", &GenericInstrument::default());
@@ -780,7 +780,7 @@ mod tests {
         );
         assert!(mgr.rename_spectrum("nope", "x").is_err());
         assert!(mgr.calibrate_spectrum("nope", vec![1.0]).is_err());
-        assert!(mgr.set_color("nope", "fg", Color32::RED).is_err());
+        assert!(mgr.set_color("nope", "fg", Color::RED).is_err());
         assert!(mgr.update_visibility("nope", true).is_err());
         assert!(mgr.clear_background("nope").is_err());
         assert!(mgr.clear_spectrum_instrument("nope").is_err());

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Local, Utc};
+use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use ndarray::Array1;
@@ -367,9 +368,9 @@ impl MeasureScreen {
             });
 
         let mut rotator = ColorRotator::new(scheme);
-        let fg_color = rotator.next_color();
+        let fg_color = rotator.next_color().to_egui();
         let _ = rotator.next_color(); // skip orange, matching Python
-        let bg_color = rotator.next_color();
+        let bg_color = rotator.next_color().to_egui();
 
         Self {
             detectors: Vec::new(),
