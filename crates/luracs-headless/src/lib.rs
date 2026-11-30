@@ -302,6 +302,7 @@ mod tests {
     fn test_repl_helper_completes_commands_and_dynamic_args() {
         let snapshot = Arc::new(RwLock::new(CompletionSnapshot {
             devices: vec!["MockDet".into()],
+            spectra: vec![],
             rois: vec!["ROI_0".into()],
             spectrograms: vec![],
             themes: vec!["catppuccin-mocha".into()],

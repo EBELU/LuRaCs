@@ -12,6 +12,7 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, AppCore, NewRoi};
+use textplots::{Chart, Plot, Shape};
 
 const MAX_EXEC_DEPTH: usize = 8;
 
@@ -109,6 +110,24 @@ enum ConsoleCmd {
     },
     /// Switch the UI theme
     Theme { name: String },
+    /// Plot one or all spectra in the terminal (headless mode only)
+    Plot {
+        /// Spectrum name, or "all" to plot all loaded spectra
+        #[arg(default_value = "all")]
+        target: String,
+        /// Minimum X-axis value (Emin <= x <= Emax)
+        #[arg(long = "Emin", alias = "emin")]
+        emin: Option<f64>,
+        /// Maximum X-axis value (Emin <= x <= Emax)
+        #[arg(long = "Emax", alias = "emax")]
+        emax: Option<f64>,
+        /// Use logarithmic Y scale (log10)
+        #[arg(long)]
+        log: bool,
+        /// Plot counts per second (counts / live_time)
+        #[arg(long)]
+        cps: bool,
+    },
     /// Execute commands from a script file
     Exec { script_path: String },
 }
@@ -116,8 +135,10 @@ enum ConsoleCmd {
 impl ConsoleCmd {
     /// Returns `Some(reason)` if this command may only run in [`ScriptContext::Headless`].
     const fn headless_only_reason(&self) -> Option<&'static str> {
-        let _ = self;
-        None
+        match self {
+            Self::Plot { .. } => Some("terminal plots are only supported in headless mode"),
+            _ => None,
+        }
     }
 
     /// Returns `Some(reason)` if this command may only run in [`ScriptContext::GuiConsole`].
@@ -271,6 +292,7 @@ enum SpectrogramCmd {
 #[derive(Debug, Default, Clone)]
 pub struct CompletionSnapshot {
     pub devices: Vec<String>,
+    pub spectra: Vec<String>,
     pub rois: Vec<String>,
     pub spectrograms: Vec<String>,
     pub themes: Vec<String>,
@@ -280,6 +302,14 @@ impl CompletionSnapshot {
     /// Capture current completion candidates from `&AppCore`.
     #[must_use]
     pub fn from_core(core: &AppCore) -> Self {
+        let mut spectra: Vec<String> = core
+            .spectrum_manager
+            .spectrum_registry
+            .keys()
+            .cloned()
+            .collect();
+        spectra.sort();
+
         let mut rois: Vec<String> = core
             .spectrum_manager
             .roi_manager
@@ -303,6 +333,7 @@ impl CompletionSnapshot {
 
         Self {
             devices: core.run_manager.list_devices(),
+            spectra,
             rois,
             spectrograms,
             themes,
@@ -510,6 +541,13 @@ impl ScriptEngine {
                 out.commands.push(AppCommand::SetTheme { name: name.clone() });
                 out.line(format!("Requested theme '{name}'."));
             }
+            ConsoleCmd::Plot {
+                target,
+                emin,
+                emax,
+                log,
+                cps,
+            } => handle_plot(&target, emin, emax, log, cps, core, &mut out),
             ConsoleCmd::Exec { script_path } => {
                 self.handle_exec(&script_path, core, depth, &mut out);
             }
@@ -637,6 +675,11 @@ fn dynamic_candidates(
         (["spectrogram", "start"], 1) => snapshot.devices.clone(),
         (["index"], 0) => vec!["all".into()],
         (["theme"], 0) => snapshot.themes.clone(),
+        (["plot"], 0) => {
+            let mut opts = vec!["all".to_string()];
+            opts.extend(snapshot.spectra.iter().cloned());
+            opts
+        }
         _ => Vec::new(),
     }
 }
@@ -847,6 +890,110 @@ fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
     }
 }
 
+fn handle_plot(
+    target: &str,
+    emin: Option<f64>,
+    emax: Option<f64>,
+    log_scale: bool,
+    cps: bool,
+    core: &AppCore,
+    out: &mut ScriptOutput,
+) {
+    if let (Some(lo), Some(hi)) = (emin, emax)
+        && lo >= hi
+    {
+        out.line(format!("Emin ({lo}) must be less than Emax ({hi})."));
+        return;
+    }
+
+    let registry = &core.spectrum_manager.spectrum_registry;
+    let names: Vec<String> = if target == "all" {
+        let mut keys: Vec<String> = registry.keys().cloned().collect();
+        keys.sort();
+        if keys.is_empty() {
+            out.line("(no spectra loaded)");
+            return;
+        }
+        keys
+    } else if registry.contains_key(target) {
+        vec![target.to_string()]
+    } else {
+        out.line(format!("Spectrum '{target}' not found."));
+        return;
+    };
+
+    let mut series: Vec<(String, Vec<(f32, f32)>, u64)> = Vec::new();
+    for spec_name in names {
+        let Some(spectrum) = registry.get(&spec_name) else {
+            continue;
+        };
+        let Some(data) = spectrum.foreground.as_ref() else {
+            continue;
+        };
+
+        let n = spectrum.x_axis.len().min(data.y_axis.len());
+        let divisor = if cps && data.live_time > 0.0 {
+            data.live_time
+        } else {
+            1.0
+        };
+
+        let points: Vec<(f32, f32)> = spectrum
+            .x_axis
+            .iter()
+            .zip(data.y_axis.iter())
+            .take(n)
+            .filter(|&(&x, _)| emin.is_none_or(|lo| x >= lo) && emax.is_none_or(|hi| x <= hi))
+            .map(|(&x, &y)| {
+                let scaled = y / divisor;
+                let y_val = if log_scale {
+                    (scaled.max(0.0) + 1.0).log10()
+                } else {
+                    scaled
+                };
+                (x as f32, y_val as f32)
+            })
+            .collect();
+
+        if !points.is_empty() {
+            series.push((spec_name, points, data.total_counts));
+        }
+    }
+
+    if series.is_empty() {
+        out.line("(no spectrum data in selected range)");
+        return;
+    }
+
+    let (data_xmin, data_xmax) = series
+        .iter()
+        .flat_map(|(_, pts, _)| pts.iter())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(x, _)| {
+            (lo.min(x), hi.max(x))
+        });
+    let xmin = emin.map_or(data_xmin, |v| v as f32);
+    let mut xmax = emax.map_or(data_xmax, |v| v as f32);
+    if (xmax - xmin).abs() < f32::EPSILON {
+        xmax = xmin + 1.0;
+    }
+
+    let unit = if cps { "cps" } else { "counts" };
+    let scale = if log_scale { "log10" } else { "linear" };
+    let summary: Vec<String> = series
+        .iter()
+        .map(|(n, pts, total)| format!("{n} ({} pts, {total} total)", pts.len()))
+        .collect();
+    out.line(format!("[{unit}, {scale}] {}", summary.join(" | ")));
+
+    let mut chart = Chart::new(120, 40, xmin, xmax);
+    let shapes: Vec<Shape<'_>> = series.iter().map(|(_, pts, _)| Shape::Lines(pts)).collect();
+    let rendered = shapes
+        .iter()
+        .fold(&mut chart, |c, shape| c.lineplot(shape))
+        .to_string();
+    out.push_multiline(&rendered);
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -994,5 +1141,74 @@ mod tests {
         let cmd = ConsoleCmd::Start;
         assert!(cmd.check_context(ScriptContext::Headless).is_ok());
         assert!(cmd.check_context(ScriptContext::GuiConsole).is_ok());
+    }
+
+    #[test]
+    fn test_plot_command_headless_and_gui_rejection() {
+        use luracs_domain::{Spectrum, SpectrumData};
+        use ndarray::Array1;
+
+        let dir = std::env::temp_dir().join("luracs_test_script_plot");
+        let mut core = make_test_core(&dir);
+
+        let mut spec = Spectrum::new(8, "TestSpec");
+        let y = Array1::from_vec(vec![1.0, 4.0, 12.0, 30.0, 18.0, 7.0, 2.0, 1.0]);
+        spec.foreground = Some(SpectrumData {
+            y_axis: y,
+            channels: 8,
+            total_counts: 75,
+            live_time: 10.0,
+            real_time: None,
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        });
+        core.spectrum_manager
+            .spectrum_registry
+            .insert("TestSpec".into(), spec);
+
+        let mut spec2 = Spectrum::new(8, "SecondSpec");
+        let y2 = Array1::from_vec(vec![2.0, 6.0, 10.0, 14.0, 9.0, 4.0, 2.0, 1.0]);
+        spec2.foreground = Some(SpectrumData {
+            y_axis: y2,
+            channels: 8,
+            total_counts: 48,
+            live_time: 5.0,
+            real_time: None,
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        });
+        core.spectrum_manager
+            .spectrum_registry
+            .insert("SecondSpec".into(), spec2);
+
+        let headless = ScriptEngine::headless();
+        let out = headless.eval("plot TestSpec --Emin 1 --Emax 6 --log --cps", &core);
+        assert!(out.lines.len() > 2);
+        assert!(out.lines[0].contains("TestSpec"));
+        assert!(out.lines[0].contains("cps, log10"));
+
+        let all_out = headless.eval("plot all", &core);
+        assert!(all_out.lines.len() > 2);
+        assert!(all_out.lines[0].contains("SecondSpec"));
+        assert!(all_out.lines[0].contains("TestSpec"));
+
+        let gui = ScriptEngine::gui_console();
+        let gui_out = gui.eval("plot TestSpec", &core);
+        assert!(gui_out.lines[0].contains("headless only"));
+
+        let completions = headless.complete("plot ", &core);
+        assert!(completions.contains(&"plot all".into()));
+        assert!(completions.contains(&"plot TestSpec".into()));
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
     }
 }
