@@ -118,11 +118,7 @@
 //! - `ascii_art.logo(...)` welcome banner — cosmetic. Add later if wanted.
 
 mod app;
-pub(crate) use luracs_clients as clients;
-pub(crate) use luracs_core::{core, logging, settings, spectogram, theme, theme_manager};
-pub(crate) use luracs_domain as containers;
 mod gui;
-mod utils;
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -132,14 +128,14 @@ use clap::Parser;
 use eframe::egui;
 
 use crate::app::LuRaCsApp;
-use crate::clients::PollConfig;
-use crate::core::{FileIndexEvent, IndexKind, IoManager, NewRoi, SaveFn, SaveInput};
-use crate::core::SpectrumManager;
-use crate::core::RunManager;
-use crate::theme::ColorScheme;
-use crate::logging::LogBuffer;
-use crate::settings::{Settings, SharedSettings, SharedSettingsExt};
-use crate::utils::{
+use luracs_clients::PollConfig;
+use luracs_core::{FileIndexEvent, IndexKind, IoManager, NewRoi, SaveFn, SaveInput};
+use luracs_core::SpectrumManager;
+use luracs_core::RunManager;
+use luracs_core::theme::ColorScheme;
+use luracs_core::logging::LogBuffer;
+use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
+use luracs_io::{
     InstrumentRef, save_instrument_to_library, save_rois_to_library, save_spectrum_to_library,
 };
 
@@ -201,9 +197,9 @@ fn dispatch_cli_args(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if cli.debug {
         run_manager.add_device(
-            crate::clients::DeviceAddress::Other("None".into()),
-            crate::clients::DeviceKind::Mock,
-            crate::clients::ConnectionType::Ble,
+            luracs_clients::DeviceAddress::Other("None".into()),
+            luracs_clients::DeviceKind::Mock,
+            luracs_clients::ConnectionType::Ble,
         );
         tracing::info!("--debug: mock device added");
     }
@@ -222,11 +218,11 @@ fn dispatch_cli_args(
 
     if let Some(ips) = &cli.network {
         for ip in ips {
-            let addr = crate::clients::DeviceAddress::from_network_str(ip);
+            let addr = luracs_clients::DeviceAddress::from_network_str(ip);
             drop(run_manager.add_device(
                 addr,
-                crate::clients::DeviceKind::DetectiveX,
-                crate::clients::ConnectionType::Network,
+                luracs_clients::DeviceKind::DetectiveX,
+                luracs_clients::ConnectionType::Network,
             ));
             tracing::info!(ip, "--network: added Detective-X device");
         }
@@ -271,7 +267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     // --- 1. Logging ---
-    let log_buffer = logging::init_logging(cli.debug)?;
+    let log_buffer = luracs_core::logging::init_logging(cli.debug)?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         headless = cli.headless,
@@ -408,7 +404,7 @@ fn run_headless(
         }
     });
 
-    let mut dispatcher = crate::core::EventDispatcher::new();
+    let mut dispatcher = luracs_core::EventDispatcher::new();
 
     loop {
         dispatcher.dispatch(
@@ -510,7 +506,7 @@ fn build_io_manager(settings: &SharedSettings) -> Result<IoManager, Box<dyn std:
 }
 
 /// Build the four library save callbacks (spectrum, ROI, unique, generic).
-fn make_save_fns(paths: &crate::settings::Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
+fn make_save_fns(paths: &luracs_core::settings::Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
     let spectrum_lib = paths.spectrum_library.clone();
     let roi_lib = paths.roi_library.clone();
     let unique_lib = paths.unique_instrument_library.clone();
@@ -526,7 +522,7 @@ fn make_save_fns(paths: &crate::settings::Paths) -> (SaveFn, SaveFn, SaveFn, Sav
     });
     let roi_save: SaveFn = Box::new(move |input| match input {
         SaveInput::Rois { rois, name } => {
-            let mut dummy = crate::containers::Spectrum::new(1, name);
+            let mut dummy = luracs_domain::Spectrum::new(1, name);
             for r in rois {
                 dummy.set_roi(r.clone());
             }
@@ -600,7 +596,7 @@ fn dispatch_file_index_events(io: &mut IoManager, _spectrum_manager: &SpectrumMa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{PathOverrides, Paths};
+    use luracs_core::settings::{PathOverrides, Paths};
 
     fn test_settings(tag: &str) -> (SharedSettings, PathBuf) {
         let dir = std::env::temp_dir().join(format!("luracs_test_main_{tag}"));
@@ -738,10 +734,10 @@ mod tests {
         let paths = shared.read_settings().paths.clone();
         let (spectrum_save, roi_save, unique_save, generic_save) = make_save_fns(&paths);
 
-        let generic = crate::containers::GenericInstrument::default();
-        let mut unique = crate::containers::UniqueInstrument::from_template("MainDet", &generic);
+        let generic = luracs_domain::GenericInstrument::default();
+        let mut unique = luracs_domain::UniqueInstrument::from_template("MainDet", &generic);
         unique.name = "MainDet".to_string();
-        let spectrum = crate::containers::Spectrum::new(4, "MainSpec");
+        let spectrum = luracs_domain::Spectrum::new(4, "MainSpec");
 
         // Each callback rejects inputs meant for another library
         let is_wrong_input =

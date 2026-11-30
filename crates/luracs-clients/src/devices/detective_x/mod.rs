@@ -11,7 +11,7 @@ pub use driver::{DetectiveXDriver, HttpLink};
 #[allow(unused_imports)]
 pub use protocol::DEFAULT_PORT;
 
-use crate::clients::driver::{DeviceDriver, DeviceError};
+use crate::driver::{DeviceDriver, DeviceError};
 
 /// Normalize a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
 /// or `"http://192.168.1.10:8080"`) into a base URL (`"http://..."`).

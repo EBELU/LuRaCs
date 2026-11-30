@@ -13,7 +13,7 @@ use ndarray::{Array1, Axis};
 use rust_xlsxwriter::{Workbook, Worksheet, XlsxError};
 use thiserror::Error;
 
-use crate::containers::{Spectrum, SpectrumData};
+use luracs_domain::{Spectrum, SpectrumData};
 
 use super::db_parser::{DbDataColumns, DbHeader, DbParseError, DbParser, DbSummary};
 

@@ -8,12 +8,12 @@ pub mod rate_estimator;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
 };
-use crate::clients::gps::GpsData;
-use crate::clients::link::LinkError;
+use crate::gps::GpsData;
+use crate::link::LinkError;
 pub use rate_estimator::CpsEstimator;
 
 /// Errors arising during protocol parsing or command processing.

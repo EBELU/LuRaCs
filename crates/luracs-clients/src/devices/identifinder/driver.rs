@@ -11,11 +11,11 @@ use ndarray::Array1;
 use tokio::task::JoinHandle;
 
 use super::protocol::{self, DEFAULT_CHANNELS, SignalRPayload, endpoints};
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::clients::driver::{DeviceDriver, DeviceError, DeviceInfo};
-use crate::clients::link::LinkError;
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::link::LinkError;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 

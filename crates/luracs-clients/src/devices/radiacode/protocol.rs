@@ -4,9 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::clients::device_wrapper_base::{WrappedRealTimePackage, WrappedStatusPackage};
-use crate::clients::driver::DeviceError;
-use crate::clients::link::{DeviceLink, LinkError};
+use crate::device_wrapper_base::{WrappedRealTimePackage, WrappedStatusPackage};
+use crate::driver::DeviceError;
+use crate::link::{DeviceLink, LinkError};
 
 /// Default hardware IDs for USB and BLE.
 pub const VENDOR_ID: u16 = 0x0483;

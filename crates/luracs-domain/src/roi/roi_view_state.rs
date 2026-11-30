@@ -1,6 +1,7 @@
 // src/roi_view_state.rs
 
-use crate::containers::{nuclide::Emission, roi::Roi};
+use crate::{nuclide::Emission, roi::Roi};
+use luracs_numerics::{BkgType, FitType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
@@ -46,8 +47,8 @@ pub struct RoiEditDraft {
     pub tag: String,
     pub alias: String,
     pub roi_bound: (f64, f64),
-    pub fit_type: super::roi_types::FitType,
-    pub bkg_type: super::roi_types::BkgType,
+    pub fit_type: FitType,
+    pub bkg_type: BkgType,
     pub bkg_est_channels: i32,
     pub merge: bool,
     pub poisson_weights: bool,
@@ -84,7 +85,6 @@ impl RoiEditDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::roi::roi_types::{BkgType, FitType};
 
     #[test]
     fn test_roi_interaction_and_edit_draft() {

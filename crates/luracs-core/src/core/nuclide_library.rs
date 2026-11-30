@@ -24,9 +24,8 @@ use eframe::egui::Color32;
 use nucleide_nuclei::NuclideId;
 use thiserror::Error;
 
-use crate::containers::Roi;
-use crate::containers::{Emission, Nuclide};
-use crate::utils::{NuclideLoadError, load_nuclide_data};
+use luracs_domain::{Emission, Nuclide, Roi};
+use luracs_io::{NuclideLoadError, load_nuclide_data};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -382,7 +381,8 @@ impl From<&Emission> for EmissionKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{Fit, kev, percent};
+    use luracs_domain::{kev, percent};
+    use luracs_numerics::Fit;
     use physure_core::quantity::Quantity;
 
     #[test]
@@ -453,8 +453,8 @@ mod tests {
             spectrum: "s".into(),
             roi_bound: (650.0, 670.0),
             region_bound: (640.0, 680.0),
-            fit_type: crate::containers::FitType::Gaussian,
-            bkg_type: crate::containers::BkgType::Linear,
+            fit_type: luracs_numerics::FitType::Gaussian,
+            bkg_type: luracs_numerics::BkgType::Linear,
             bkg_est_channels: 2,
             fit,
             roi_counts: 0.0,

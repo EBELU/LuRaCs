@@ -34,8 +34,8 @@ impl ConsoleTab {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        run_manager: &crate::core::RunManager,
-        spectrum_manager: &crate::core::SpectrumManager,
+        run_manager: &luracs_core::RunManager,
+        spectrum_manager: &luracs_core::SpectrumManager,
     ) {
         let mut submitted: Option<String> = None;
 
@@ -110,7 +110,7 @@ impl ConsoleTab {
     fn execute(
         &mut self,
         devices: Vec<String>,
-        spectrum_manager: &crate::core::SpectrumManager,
+        spectrum_manager: &luracs_core::SpectrumManager,
         cmd: &str,
     ) {
         if self.history.len() == MAX_HISTORY {
@@ -183,9 +183,9 @@ impl ConsoleTab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::PollConfig;
-    use crate::core::{NewRoi, RunManager, SpectrumManager};
-    use crate::theme::ColorScheme;
+    use luracs_clients::PollConfig;
+    use luracs_core::{NewRoi, RunManager, SpectrumManager};
+    use luracs_core::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use std::path::Path;

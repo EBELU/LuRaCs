@@ -40,10 +40,10 @@ use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
-use crate::clients::{
+use luracs_clients::{
     GpsData, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::utils::{CompressionError, compress_spectrum_f64, decompress_spectrum};
+use luracs_numerics::{CompressionError, compress_spectrum_f64, decompress_spectrum};
 
 // ---------------------------------------------------------------------------
 // Errors

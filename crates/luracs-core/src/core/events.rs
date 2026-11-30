@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use crate::clients::WrappedSpectrumPackage;
+use luracs_clients::WrappedSpectrumPackage;
 use crate::core::instrument_library::InstrumentLibraryEvent;
 use crate::core::io_manager::{FileIndexEvent, IoManager};
 use crate::core::nuclide_library::NuclideLibraryEvent;
@@ -17,7 +17,7 @@ use crate::core::spectrum_manager::{
     SpectrumImportBundle, SpectrumManager, SpectrumManagerEvent,
 };
 use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
-use crate::theme_manager::{ThemeManager, ThemeManagerEvent};
+use crate::theme::{ThemeManager, ThemeManagerEvent};
 
 // ===========================================================================
 // Application Commands
@@ -366,7 +366,7 @@ impl EventDispatcher {
 mod tests {
     use super::*;
     use crate::core::IndexKind;
-    use crate::clients::PollConfig;
+    use luracs_clients::PollConfig;
     use crate::core::io_manager::SaveFn;
     use crate::theme::ColorScheme;
     use crate::settings::Settings;
@@ -408,9 +408,9 @@ mod tests {
         let sp_dir = dir.join("spectrum_library");
         std::fs::create_dir_all(&ui_dir).unwrap();
         std::fs::create_dir_all(&sp_dir).unwrap();
-        let mut tmp_spec = crate::containers::Spectrum::new(4, "IdxSpec");
+        let mut tmp_spec = luracs_domain::Spectrum::new(4, "IdxSpec");
         tmp_spec.set_foreground(
-            crate::containers::SpectrumData {
+            luracs_domain::SpectrumData {
                 y_axis: ndarray::Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
                 channels: 4,
                 total_counts: 10,
@@ -425,16 +425,16 @@ mod tests {
             },
             None,
         );
-        let mut u = crate::containers::UniqueInstrument::from_template(
+        let mut u = luracs_domain::UniqueInstrument::from_template(
             "IdxDet",
-            &crate::containers::GenericInstrument::default(),
+            &luracs_domain::GenericInstrument::default(),
         );
         u.name = "IdxDet".to_string();
         tmp_spec.set_instrument(u);
-        crate::utils::N42Writer::new(
+        luracs_io::N42Writer::new(
             &tmp_spec,
             ui_dir.join("IdxDet"),
-            crate::utils::WriteOptions {
+            luracs_io::WriteOptions {
                 export_spectrum: false,
                 export_rois: false,
                 export_instrument: true,
@@ -444,10 +444,10 @@ mod tests {
         .unwrap()
         .write_out()
         .unwrap();
-        crate::utils::N42Writer::new(
+        luracs_io::N42Writer::new(
             &tmp_spec,
             sp_dir.join("IdxSpec"),
-            crate::utils::WriteOptions::default(),
+            luracs_io::WriteOptions::default(),
         )
         .unwrap()
         .write_out()

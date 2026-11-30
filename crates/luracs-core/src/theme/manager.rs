@@ -114,34 +114,34 @@ impl ThemeMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeColors {
     /// Main window / panel background.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub background: Color32,
     /// Secondary surfaces: inputs, inactive widgets
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub surface: Color32,
     /// Elevated / hovered surfaces.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub surface_raised: Color32,
     /// Primary text.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub text: Color32,
     /// Secondary text, hints, disabled.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub text_muted: Color32,
     /// Primary action / focus colour.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub accent: Color32,
     /// Accent hover state.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub accent_hover: Color32,
     /// Dividers, outlines.
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub border: Color32,
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub error: Color32,
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub warning: Color32,
-    #[serde(with = "crate::utils::serde_color::c")]
+    #[serde(with = "crate::theme::serde_color::c")]
     pub success: Color32,
 }
 
@@ -149,16 +149,16 @@ pub struct ThemeColors {
 /// [`ThemeColors`] when omitted.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlotColors {
-    #[serde(with = "crate::utils::serde_color::opt")]
+    #[serde(with = "crate::theme::serde_color::opt")]
     pub background: Option<Color32>,
-    #[serde(with = "crate::utils::serde_color::opt")]
+    #[serde(with = "crate::theme::serde_color::opt")]
     pub grid: Option<Color32>,
-    #[serde(with = "crate::utils::serde_color::opt")]
+    #[serde(with = "crate::theme::serde_color::opt")]
     pub axis: Option<Color32>,
     /// Colour-rotator sequence. Defaults to a rotation over
     /// `accent`/`success`/`warning`/`error`/`text` when empty.
     #[serde(default)]
-    #[serde(with = "crate::utils::serde_color::vec")]
+    #[serde(with = "crate::theme::serde_color::vec")]
     pub series: Vec<Color32>,
 }
 

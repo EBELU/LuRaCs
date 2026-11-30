@@ -12,11 +12,11 @@ use physure_core::quantity::Quantity;
 use rsplot::{Marker, Plot1D, YAxis, leastsq};
 use serde::{Deserialize, Serialize};
 
-use crate::containers::{CountField, dimensionless};
-use crate::core::{IoManager, SpectrumManager};
-use crate::utils::EfficiencySignature;
-use crate::utils::numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
-use crate::utils::numerics::calibration::u_intrinsic_efficiency;
+use luracs_domain::{CountField, dimensionless};
+use luracs_core::{IoManager, SpectrumManager};
+use luracs_numerics::EfficiencySignature;
+use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
+use luracs_numerics::calibration::u_intrinsic_efficiency;
 
 // ---------------------------------------------------------------------------
 // Units & Formatting
@@ -475,7 +475,7 @@ impl EfficiencyWindow {
     pub const fn open(&mut self) {
         self.open = true;
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
@@ -1144,9 +1144,10 @@ mod tests {
     use ndarray::Array1;
 
     use super::*;
-    use crate::core::ForegroundInput;
-    use crate::containers::{BkgType, Emission, FitType, Roi, SpectrumData};
-    use crate::theme::ColorScheme;
+    use luracs_core::ForegroundInput;
+    use luracs_domain::{Emission, Roi, SpectrumData};
+    use luracs_numerics::{BkgType, FitType};
+    use luracs_core::theme::ColorScheme;
 
     fn make_nuclide_roi(tag: &str, alias: &str, energy_kev: f64, counts: f64) -> Roi {
         let q_e = Quantity::new_scalar(energy_kev, 0.5, dimensionless(), None, None);
@@ -1316,7 +1317,7 @@ mod tests {
             Path::new("resources/nuclide_data"),
         )
         .unwrap();
-        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let mut io = IoManager::new(
             std::path::Path::new("."),
             std::path::PathBuf::from("."),
@@ -1344,7 +1345,7 @@ mod tests {
         let mut win = EfficiencyWindow::new(None);
         win.open();
         let sm = make_spectrum_manager_with_peaks();
-        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let io = IoManager::new(
             std::path::Path::new("."),
             std::path::PathBuf::from("."),

@@ -27,16 +27,16 @@ use chrono::{Duration, Utc};
 use eframe::egui::Color32;
 use thiserror::Error;
 
-use crate::clients::WrappedSpectrumPackage;
-use crate::containers::UniqueInstrument;
-use crate::containers::Roi;
-use crate::containers::{Spectrum, SpectrumData};
+use luracs_clients::WrappedSpectrumPackage;
+use luracs_domain::UniqueInstrument;
+use luracs_domain::Roi;
+use luracs_domain::{Spectrum, SpectrumData};
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::roi_manager::{NewRoi, RoiManager};
 use crate::core::run_manager::RunManagerEvent;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
 use crate::theme::{ColorRotator, ColorScheme};
-use crate::utils::{InstrumentData, N42Error, ParsedData};
+use luracs_io::{InstrumentData, N42Error, ParsedData};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -612,7 +612,7 @@ impl From<ParsedData> for SpectrumImportBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::GenericInstrument;
+    use luracs_domain::GenericInstrument;
     use ndarray::Array1;
 
     #[test]
@@ -684,8 +684,8 @@ mod tests {
                 spectrum: "imported".into(),
                 roi_bound: (1.0, 3.0),
                 region_bound: (0.0, 4.0),
-                fit_type: crate::containers::FitType::None,
-                bkg_type: crate::containers::BkgType::None,
+                fit_type: luracs_numerics::FitType::None,
+                bkg_type: luracs_numerics::BkgType::None,
                 bkg_est_channels: 1,
                 fit: None,
                 roi_counts: 0.0,
@@ -819,7 +819,7 @@ mod tests {
 
         // From<ParsedData> for SpectrumImportBundle
         let parser =
-            crate::utils::XmlParser::open(
+            luracs_io::XmlParser::open(
                 Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml")),
                 false,
             )

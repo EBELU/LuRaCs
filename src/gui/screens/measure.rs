@@ -12,13 +12,13 @@ use ndarray::Array1;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use crate::clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
-use crate::containers::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
-use crate::core::SpectrumManager;
-use crate::theme::{ColorRotator, ColorScheme};
+use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
+use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
+use luracs_core::SpectrumManager;
+use luracs_core::theme::{ColorRotator, ColorScheme};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
-use crate::settings::{SharedSettings, SharedSettingsExt};
-use crate::utils::N42ReportWriter;
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_io::N42ReportWriter;
 
 // ---------------------------------------------------------------------------
 // Measurement state (Foreground / Background)
@@ -394,7 +394,7 @@ impl MeasureScreen {
             completed_notified: false,
         }
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.spectrum_plot {
             colors.apply_to(plot);
         }
@@ -754,7 +754,7 @@ impl MeasureScreen {
             let dialog = rfd::FileDialog::new()
                 .add_filter("XML Report", &["xml"])
                 .set_file_name(&default_name)
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
             self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
         }
     }

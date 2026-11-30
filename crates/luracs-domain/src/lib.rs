@@ -4,8 +4,6 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
-pub(crate) use crate as containers;
-
 mod converters;
 mod instrument;
 mod nuclide;
@@ -16,7 +14,6 @@ mod spectrum;
 
 #[allow(unused_imports)]
 pub use converters::convert_background_to_spectrum;
-pub use luracs_numerics::Fit;
 pub use instrument::*;
 pub use nuclide::*;
 pub use physure_helper::*;

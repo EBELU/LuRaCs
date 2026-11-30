@@ -6,9 +6,9 @@ use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
 
-use crate::containers::CountField;
-use crate::core::{IoManager, SpectrumManager};
-use crate::utils::numerics::calibration::calibrate_x_axis;
+use luracs_domain::CountField;
+use luracs_core::{IoManager, SpectrumManager};
+use luracs_numerics::calibration::calibrate_x_axis;
 
 #[derive(Debug, Clone)]
 pub struct CalibrationRow {
@@ -56,7 +56,7 @@ impl CalibrationWindow {
     pub const fn open(&mut self) {
         self.open = true;
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
@@ -440,9 +440,9 @@ mod tests {
 
     #[test]
     fn test_calibration_window_kittest_workflow() {
-        use crate::containers::{GenericInstrument, SpectrumData, UniqueInstrument};
-        use crate::core::ForegroundInput;
-        use crate::theme::ColorScheme;
+        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
+        use luracs_core::ForegroundInput;
+        use luracs_core::theme::ColorScheme;
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use ndarray::Array1;
@@ -477,7 +477,7 @@ mod tests {
         )
         .unwrap();
 
-        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let mut io = IoManager::new(
             &dir,
             dir.clone(),
@@ -491,7 +491,7 @@ mod tests {
         u.name = "CalDet".to_string();
         u.calibration_coefficients = Some(vec![2.0, 0.0]);
         io.unique_instrument_library
-            .add_instrument(crate::core::Instrument::Unique(u.clone()))
+            .add_instrument(luracs_core::Instrument::Unique(u.clone()))
             .unwrap();
         sm.spectrum_registry
             .get_mut("CalSpec")

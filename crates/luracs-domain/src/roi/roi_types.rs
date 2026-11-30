@@ -1,8 +1,8 @@
 #[cfg(test)]
 use std::str::FromStr;
 
-use crate::containers::{Fit, nuclide::Emission};
-pub use luracs_numerics::{BkgType, FitType};
+use crate::nuclide::Emission;
+use luracs_numerics::{BkgType, Fit, FitType};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

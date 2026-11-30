@@ -2,7 +2,7 @@ pub mod c {
     use rsplot::egui::Color32;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    use crate::utils::serde_color::helper;
+    use crate::theme::serde_color::helper;
 
     pub fn serialize<S: Serializer>(
         color: &Color32,
@@ -60,7 +60,7 @@ pub mod vec {
 
 // the same for optional colors
 pub mod opt {
-    use crate::utils::serde_color::helper;
+    use crate::theme::serde_color::helper;
 
     use super::c;
     use rsplot::egui::Color32;

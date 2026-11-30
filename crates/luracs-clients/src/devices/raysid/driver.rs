@@ -9,11 +9,11 @@ use ndarray::Array1;
 use tokio::task::JoinHandle;
 
 use super::protocol::{self, EnergyRange, NUM_CHANNELS, SpectrumAccumulator};
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::clients::driver::{DeviceDriver, DeviceError, DeviceInfo};
-use crate::clients::link::{DeviceLink, LinkError};
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::link::{DeviceLink, LinkError};
 
 const RX_TIMEOUT: Duration = Duration::from_secs(2);
 const PING_INTERVAL: Duration = Duration::from_secs(10);

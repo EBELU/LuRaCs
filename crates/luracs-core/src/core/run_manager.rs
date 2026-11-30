@@ -33,12 +33,12 @@ use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
-use crate::clients::{
+use luracs_clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
     DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, WrappedRealTimePackage,
     WrappedSpectrumPackage, WrappedStatusPackage, connect_device,
 };
-use crate::clients::{Gps, GpsData, GpsError};
+use luracs_clients::{Gps, GpsData, GpsError};
 use crate::core::{
     MappingBuffer, SpectrogramManager, SpectrogramManagerEvent, SpectrogramRoi, energy_axis_for,
 };
@@ -899,8 +899,8 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::link::MockLink;
-    use crate::clients::{ConnectedDriver, DeviceDriver, register_driver};
+    use luracs_clients::link::MockLink;
+    use luracs_clients::{ConnectedDriver, DeviceDriver, register_driver};
 
     struct TestDriver {
         info: DeviceInfo,
@@ -1111,7 +1111,7 @@ mod tests {
             reason: "panic".into(),
         })
         .unwrap();
-        let pkg = crate::clients::WrappedSpectrumPackage {
+        let pkg = luracs_clients::WrappedSpectrumPackage {
             y_axis: vec![1.0, 2.0, 3.0, 4.0].into(),
             live_time: 1.0,
             real_time: Some(1.0),

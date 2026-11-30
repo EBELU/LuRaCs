@@ -6,14 +6,6 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
-pub(crate) use luracs_domain as containers;
-pub(crate) mod utils {
-    pub use crate::file_io;
-    pub use crate::file_io::*;
-    pub use luracs_numerics as numerics;
-    pub use luracs_numerics::*;
-}
-
 pub mod file_io;
 pub mod save_to_internal;
 

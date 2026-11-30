@@ -12,10 +12,8 @@ use std::path::Path;
 use ndarray::Array1;
 use thiserror::Error;
 
-use crate::{
-    containers::{Spectrum, SpectrumData},
-    utils::{ParsedData, SpectrumParser},
-};
+use crate::file_io::{ParsedData, SpectrumParser};
+use luracs_domain::{Spectrum, SpectrumData};
 
 #[derive(Debug, Error)]
 pub enum TkaParseError {

@@ -8,7 +8,7 @@
 //! Bug fix vs. Python: `get_spectrogram_rows` now includes `meta` in its
 //! SELECT (the Python omitted it but the row-unpack step expected it).
 
-use crate::utils::{CompressionError, decompress_spectrum};
+use luracs_numerics::{CompressionError, decompress_spectrum};
 use chrono::{DateTime, Local, TimeZone};
 use flate2::read::ZlibDecoder;
 use ndarray::{Array1, Array2};
@@ -370,7 +370,7 @@ fn row_to_spectrogram_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Spectrogr
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::utils::compress_spectrum;
+    use luracs_numerics::compress_spectrum;
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
     use std::io::Write;

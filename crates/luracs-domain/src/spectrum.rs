@@ -287,8 +287,8 @@ impl Spectrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::instrument::GenericInstrument;
-    use crate::containers::{BkgType, FitType};
+    use crate::instrument::GenericInstrument;
+    use luracs_numerics::{BkgType, FitType};
 
     fn make_data(y: Vec<f64>, live_time: f64) -> SpectrumData {
         let channels = y.len();

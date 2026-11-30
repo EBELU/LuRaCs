@@ -5,10 +5,10 @@
 
 use eframe::egui;
 
-use crate::containers::CountField;
-use crate::core::SpectrumManager;
+use luracs_domain::CountField;
+use luracs_core::SpectrumManager;
 use crate::gui::{ConfirmAction, ConfirmModal, Modal, ModalKind};
-use crate::settings::SharedSettingsExt;
+use luracs_core::settings::SharedSettingsExt;
 
 pub struct SpectrumRoisTab {
     cps: bool,
@@ -277,7 +277,7 @@ fn render_roi_row(
     ui: &mut egui::Ui,
     spec_name: &str,
     show_in_plot: bool,
-    roi: &crate::containers::Roi,
+    roi: &luracs_domain::Roi,
     cps: bool,
 ) {
     if !show_in_plot {
@@ -400,9 +400,10 @@ fn format_grouped_int(v: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{BkgType, Emission, FitType, SpectrumData};
-    use crate::core::{ForegroundInput, NewRoi};
-    use crate::theme::ColorScheme;
+    use luracs_domain::{Emission, SpectrumData};
+    use luracs_numerics::{BkgType, FitType};
+    use luracs_core::{ForegroundInput, NewRoi};
+    use luracs_core::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use ndarray::Array1;

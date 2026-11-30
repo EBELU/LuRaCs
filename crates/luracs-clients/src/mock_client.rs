@@ -252,7 +252,7 @@ impl DeviceDriver for MockDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::devices::{DeviceKind, connect_device};
+    use crate::devices::{DeviceKind, connect_device};
 
     #[tokio::test]
     async fn test_mock_device_lifecycle_and_telemetry() {

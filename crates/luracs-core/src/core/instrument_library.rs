@@ -24,8 +24,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::containers::{GenericInstrument, UniqueInstrument};
-use crate::utils::{InstrumentData, XmlParser};
+use luracs_domain::{GenericInstrument, UniqueInstrument};
+use luracs_io::{InstrumentData, XmlParser};
 
 // ---------------------------------------------------------------------------
 // Kind / Instrument
@@ -358,8 +358,8 @@ impl InstrumentLibrary {
         e_points: &[f64],
         eff_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
-        use crate::containers::dimensionless;
-        use crate::utils::EfficiencySignature;
+        use luracs_domain::dimensionless;
+        use luracs_numerics::EfficiencySignature;
         use chrono::Utc;
         use physure_core::quantity::Quantity;
 
@@ -451,8 +451,8 @@ impl InstrumentLibrary {
         e_points: &[f64],
         fwhm_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
-        use crate::containers::dimensionless;
-        use crate::utils::ResolutionSignature;
+        use luracs_domain::dimensionless;
+        use luracs_numerics::ResolutionSignature;
         use chrono::Utc;
         use physure_core::quantity::Quantity;
 
@@ -641,15 +641,15 @@ mod tests {
         let dir = std::env::temp_dir().join("luracs_test_inst_lib");
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut tmp_spec = crate::containers::Spectrum::new(2, "InstSpec");
+        let mut tmp_spec = luracs_domain::Spectrum::new(2, "InstSpec");
         tmp_spec.set_instrument(UniqueInstrument::from_template(
             "Det-P",
             &GenericInstrument::default(),
         ));
-        crate::utils::N42Writer::new(
+        luracs_io::N42Writer::new(
             &tmp_spec,
             dir.join("inst"),
-            crate::utils::WriteOptions {
+            luracs_io::WriteOptions {
                 export_spectrum: false,
                 export_rois: false,
                 export_instrument: true,

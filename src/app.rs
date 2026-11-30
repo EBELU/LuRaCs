@@ -37,9 +37,9 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 
-use crate::core::IoManager;
-use crate::core::{EventDispatcher, SpectrumManager};
-use crate::core::{RunManager, RunManagerEvent};
+use luracs_core::IoManager;
+use luracs_core::{EventDispatcher, SpectrumManager};
+use luracs_core::{RunManager, RunManagerEvent};
 use crate::gui::{
     BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConnectionRequest, ConsoleTab, DataLibraryWindow, DeconvolutionWindow,
     DetectorsTab, DocumentationWindow,
@@ -50,10 +50,10 @@ use crate::gui::{
     SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
     UsbDeviceKind, UsbWindow, menu_bar, render_modals_for,
 };
-use crate::logging::LogBuffer;
-use crate::settings::{SharedSettings, SharedSettingsExt};
-use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData};
-use crate::theme_manager::ThemeManager;
+use luracs_core::logging::LogBuffer;
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode, WrappedSpectrogramData};
+use luracs_core::theme::ThemeManager;
 
 // ===========================================================================
 // Tab enums
@@ -418,7 +418,7 @@ impl LuRaCsApp {
     }
 
     fn dispatch_all_events(&mut self, ctx: &egui::Context) {
-        use crate::core::{AppEvent, RoiManagerEvent};
+        use luracs_core::{AppEvent, RoiManagerEvent};
 
         // Run the central event dispatch cycle across all managers
         let frame_events = self.dispatcher.dispatch_with_widgets(
@@ -711,7 +711,7 @@ impl LuRaCsApp {
                 }
                 crate::gui::SpectrogramScreenEvent::RequestAddRoi { e_region, alias } => {
                     self.run_manager.spectrogram_manager_mut().add_roi(
-                        crate::core::NewSpectrogramRoi {
+                        luracs_core::NewSpectrogramRoi {
                             e_region,
                             alias,
                             emission: None,
@@ -725,8 +725,8 @@ impl LuRaCsApp {
                     if let Some((path, _)) = self
                         .io_manager
                         .importer
-                        .pick_file(crate::core::ImportFilter::Rois)
-                        && let Ok(parser) = crate::utils::XmlParser::open(&path, false)
+                        .pick_file(luracs_core::ImportFilter::Rois)
+                        && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
                         self.run_manager.spectrogram_manager_mut().load_rois(&rois);
@@ -877,7 +877,7 @@ impl LuRaCsApp {
     }
 
     fn handle_connection_request(&mut self, req: ConnectionRequest) {
-        use crate::clients::{ConnectionType, DeviceAddress};
+        use luracs_clients::{ConnectionType, DeviceAddress};
 
         match req {
             ConnectionRequest::Ble {
@@ -898,8 +898,8 @@ impl LuRaCsApp {
                 };
 
                 let kind = match resolved {
-                    BleDeviceKind::Radiacode => crate::clients::DeviceKind::Radiacode,
-                    BleDeviceKind::Raysid => crate::clients::DeviceKind::Raysid,
+                    BleDeviceKind::Radiacode => luracs_clients::DeviceKind::Radiacode,
+                    BleDeviceKind::Raysid => luracs_clients::DeviceKind::Raysid,
                     BleDeviceKind::Auto => return,
                 };
 
@@ -934,11 +934,11 @@ impl LuRaCsApp {
                 };
 
                 let kind = match resolved {
-                    UsbDeviceKind::Radiacode => crate::clients::DeviceKind::Radiacode,
+                    UsbDeviceKind::Radiacode => luracs_clients::DeviceKind::Radiacode,
                     UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => {
-                        crate::clients::DeviceKind::DigiBase
+                        luracs_clients::DeviceKind::DigiBase
                     }
-                    UsbDeviceKind::DigiDart => crate::clients::DeviceKind::DigiDart,
+                    UsbDeviceKind::DigiDart => luracs_clients::DeviceKind::DigiDart,
                     UsbDeviceKind::Auto => return,
                 };
 
@@ -963,9 +963,9 @@ impl LuRaCsApp {
                 }
 
                 let kind = match kind {
-                    NetworkDeviceKind::DetectiveX => crate::clients::DeviceKind::DetectiveX,
+                    NetworkDeviceKind::DetectiveX => luracs_clients::DeviceKind::DetectiveX,
                     NetworkDeviceKind::Identifinder400 => {
-                        crate::clients::DeviceKind::Identifinder400
+                        luracs_clients::DeviceKind::Identifinder400
                     }
                 };
                 if use_gps {
@@ -1144,9 +1144,9 @@ pub mod tests {
     use egui_kittest::Harness;
 
     use super::*;
-    use crate::clients::PollConfig;
-    use crate::theme::ColorScheme;
-    use crate::settings::{PathOverrides, Paths, Settings};
+    use luracs_clients::PollConfig;
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::settings::{PathOverrides, Paths, Settings};
 
     pub fn make_headless_app(dir: &Path) -> LuRaCsApp {
         drop(std::fs::create_dir_all(dir));

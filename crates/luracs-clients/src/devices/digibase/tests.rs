@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::from_link;
 use super::protocol::{NUM_CHANNELS, StatusRegister};
-use crate::clients::driver::DeviceDriver;
-use crate::clients::link::MockLink;
+use crate::driver::DeviceDriver;
+use crate::link::MockLink;
 
 #[test]
 fn test_status_register_bitfields() {
@@ -118,7 +118,7 @@ async fn test_digibase_hv_control() {
 
 #[tokio::test]
 async fn test_digibase_driver_controls_status_and_protocol_errors() {
-    use crate::clients::device_wrapper_base::ConnectionType;
+    use crate::device_wrapper_base::ConnectionType;
 
     let mock = Arc::new(MockLink::usb_mock("USB:0a2d:000f"));
     let driver = from_link(mock.clone(), "digiBase-ctrl");

@@ -42,12 +42,12 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
-use crate::containers::Emission;
-use crate::containers::Roi;
-use crate::core::SpectrumManager;
+use luracs_domain::Emission;
+use luracs_domain::Roi;
+use luracs_core::SpectrumManager;
 use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
-use crate::settings::Settings;
-use crate::theme_manager;
+use luracs_core::settings::Settings;
+use luracs_core::theme;
 
 fn render_empty_state(ui: &mut egui::Ui, gui_events: &mut crate::gui::GuiEventQueue) {
     let rect = ui.available_rect_before_wrap();
@@ -144,7 +144,7 @@ pub struct SpectrumScreen {
     /// Persistent feature lines (peak-features gamma tool). Survives tab
     /// creation: any new `SpectrumPlotState` inherits these.
     feature_lines: HashMap<String, FeatureLine>,
-    plot_colors: Option<theme_manager::ResolvedPlotColors>,
+    plot_colors: Option<theme::ResolvedPlotColors>,
     pub gui_events: crate::gui::GuiEventQueue,
 }
 
@@ -161,7 +161,7 @@ impl SpectrumScreen {
             gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
-    pub fn retheme(&mut self, colors: &theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &theme::ResolvedPlotColors) {
         self.combined.retheme(colors);
         for state in self.tabs.values_mut() {
             state.retheme(colors);
@@ -430,7 +430,7 @@ impl SpectrumScreen {
         ui: &mut egui::Ui,
         spectrum_manager: &mut SpectrumManager,
         settings: &Settings,
-        theme_def: &theme_manager::ThemeDefinition,
+        theme_def: &theme::ThemeDefinition,
         render_state: Option<&RenderState>,
     ) {
         self.sync_spectra(spectrum_manager, render_state);

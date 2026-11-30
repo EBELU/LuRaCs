@@ -7,10 +7,10 @@ use tokio::net::TcpListener;
 
 use super::protocol::{endpoints, parse_iso_duration};
 use super::{DetectiveXDriver, HttpLink, normalize_base_url};
-use crate::clients::PollConfig;
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::runner::DeviceRunner;
-use crate::clients::runner::events::DeviceEvent;
+use crate::PollConfig;
+use crate::driver::{DeviceDriver, DeviceError};
+use crate::runner::DeviceRunner;
+use crate::runner::events::DeviceEvent;
 
 struct MockHttpServer {
     base_url: String,
@@ -256,8 +256,8 @@ async fn test_detective_x_runner_integration() {
 
 #[tokio::test]
 async fn test_detective_x_http_link_connect_network_and_protocol_errors() {
-    use crate::clients::devices::detective_x::connect_network;
-    use crate::clients::link::{DeviceLink, LinkStatus};
+    use crate::devices::detective_x::connect_network;
+    use crate::link::{DeviceLink, LinkStatus};
 
     let status_ok = r#"{"InstrumentStatus":{"Battery":50.0,"CrystalTemperature":273.0,"Coordinates":[0.0,0.0]}}"#;
     let cal_ok =

@@ -11,12 +11,12 @@ use chrono::{Datelike, Local, Timelike};
 use ndarray::Array1;
 
 use super::protocol::{self, Command, DecodedSpectrum, VirtualString};
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
 };
-use crate::clients::driver::{DeviceDriver, DeviceError, DeviceInfo};
-use crate::clients::link::DeviceLink;
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::link::DeviceLink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
 

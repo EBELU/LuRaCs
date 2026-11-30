@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::containers::Spectrum;
-use crate::containers::{GroundMeasurement, MeasurementReport};
+use luracs_domain::Spectrum;
+use luracs_domain::{GroundMeasurement, MeasurementReport};
 
 use super::n42_writer::{
     N42Result, N42Writer, WriteOptions, XmlNode, XmlValue, append_text, append_text_attrs,
@@ -288,7 +288,7 @@ Stops: {bg_stops}\n\
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::SpectrumData;
+    use luracs_domain::SpectrumData;
     use ndarray::Array1;
 
     #[test]

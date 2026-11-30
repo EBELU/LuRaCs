@@ -24,11 +24,11 @@ use std::sync::Arc;
 use ndarray::{Array1, s};
 use thiserror::Error;
 
-use crate::clients::GpsData;
-use crate::containers::Emission;
-use crate::containers::Roi;
+use luracs_clients::GpsData;
+use luracs_domain::Emission;
+use luracs_domain::Roi;
 use crate::spectogram::{Spectrogram, WrappedSpectrogramData};
-use crate::utils::numerics::{polyval, searchsorted_left_arr};
+use luracs_numerics::{polyval, searchsorted_left_arr};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -450,8 +450,8 @@ mod tests {
             spectrum: String::new(),
             roi_bound: (1.0, 2.0),
             region_bound: (0.0, 3.0),
-            fit_type: crate::containers::FitType::None,
-            bkg_type: crate::containers::BkgType::None,
+            fit_type: luracs_numerics::FitType::None,
+            bkg_type: luracs_numerics::BkgType::None,
             bkg_est_channels: 1,
             fit: None,
             roi_counts: 0.0,

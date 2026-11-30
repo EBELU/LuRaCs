@@ -23,14 +23,13 @@ use roxmltree::{Document, Node};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::containers::{BkgType, FitType};
-use crate::containers::{
-    Emission, EmissionOrigin, EmissionType, Fit, GenericInstrument, Roi, Spectrum, SpectrumData,
-    UniqueInstrument,
+use luracs_domain::{
+    Emission, EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData,
+    UniqueInstrument, cm, dimensionless, kev, percent,
 };
-use crate::containers::{cm, dimensionless, kev, percent};
-use crate::utils::numerics::{PolyfitError, polyfit_weighted};
-use crate::utils::{EfficiencySignature, ResolutionSignature};
+use luracs_numerics::{
+    BkgType, EfficiencySignature, Fit, FitType, PolyfitError, ResolutionSignature, polyfit_weighted,
+};
 
 const N42: &str = "http://physics.nist.gov/N42/2011/N42";
 const LRC: &str = "https://example.com/n42/extensions";
@@ -1130,7 +1129,7 @@ fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::file_io::{N42Writer, WriteOptions};
+    use crate::file_io::{N42Writer, WriteOptions};
     use ndarray::Array2;
 
     #[test]

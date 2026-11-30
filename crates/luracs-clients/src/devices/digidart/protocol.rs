@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use crate::clients::driver::DeviceError;
-use crate::clients::link::{DeviceLink, LinkError};
+use crate::driver::DeviceError;
+use crate::link::{DeviceLink, LinkError};
 
 pub const VENDOR_ID: u16 = 0x0A2D;
 pub const PRODUCT_ID: u16 = 0x0005;

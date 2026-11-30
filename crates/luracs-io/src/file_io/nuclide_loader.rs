@@ -28,8 +28,8 @@ use physure_core::quantity::Quantity;
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::containers::{Emission, EmissionOrigin, EmissionType, Nuclide};
-use crate::containers::{bq_per_g, kev, percent, seconds};
+use luracs_domain::{Emission, EmissionOrigin, EmissionType, Nuclide};
+use luracs_domain::{bq_per_g, kev, percent, seconds};
 
 // ---------------------------------------------------------------------------
 // Errors

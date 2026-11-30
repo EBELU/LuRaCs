@@ -383,7 +383,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
-    use crate::clients::link::{BackoffStrategy, ReconnectLimit};
+    use crate::link::{BackoffStrategy, ReconnectLimit};
 
     #[derive(Default)]
     struct MockBlePeripheral {

@@ -16,10 +16,10 @@ use walkers::{
     HttpTiles, Map, MapMemory, Plugin, PmTiles, Position, Projector, Style, TileId, Tiles, lat_lon,
 };
 
-use crate::clients::{GpsData, format_gps};
-use crate::core::{MappingBuffer, SpectrogramRoi};
+use luracs_clients::{GpsData, format_gps};
+use luracs_core::{MappingBuffer, SpectrogramRoi};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
-use crate::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 
 // ---------------------------------------------------------------------------
 // Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
@@ -1076,7 +1076,7 @@ impl MapScreen {
             let last_dir = settings.read_settings().paths.last_opened_dir.clone();
             let dialog = rfd::FileDialog::new()
                 .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
-                .set_directory(crate::core::initial_dialog_dir(&last_dir));
+                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
             self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
             self.file_slot.spawn(ui.ctx(), move || dialog.pick_file());
         }

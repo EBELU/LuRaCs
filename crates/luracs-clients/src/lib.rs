@@ -4,8 +4,6 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
-pub(crate) use crate as clients;
-
 mod device_wrapper_base;
 pub mod devices;
 pub mod driver;

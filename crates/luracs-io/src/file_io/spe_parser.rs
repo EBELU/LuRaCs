@@ -19,10 +19,8 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use ndarray::Array1;
 use thiserror::Error;
 
-use crate::{
-    containers::{Spectrum, SpectrumData},
-    utils::{ParsedData, SpectrumParser},
-};
+use crate::file_io::{ParsedData, SpectrumParser};
+use luracs_domain::{Spectrum, SpectrumData};
 
 // ---------------------------------------------------------------------------
 // Errors

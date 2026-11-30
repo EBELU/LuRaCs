@@ -11,10 +11,10 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{Plot1D, YAxis};
 
-use crate::core::{RunManager, SpectrogramManager};
-use crate::theme::{ColorRotator, ColorScheme};
-use crate::settings::Settings;
-use crate::theme_manager::ResolvedPlotColors;
+use luracs_core::{RunManager, SpectrogramManager};
+use luracs_core::theme::{ColorRotator, ColorScheme};
+use luracs_core::settings::Settings;
+use luracs_core::theme::ResolvedPlotColors;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalcOp {
@@ -504,9 +504,9 @@ mod tests {
 
     #[test]
     fn test_spectrogram_rois_tab_kittest_ui() {
-        use crate::clients::PollConfig;
-        use crate::core::NewSpectrogramRoi;
-        use crate::settings::{PathOverrides, Paths};
+        use luracs_clients::PollConfig;
+        use luracs_core::NewSpectrogramRoi;
+        use luracs_core::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
 

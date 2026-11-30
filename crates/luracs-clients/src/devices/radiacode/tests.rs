@@ -6,10 +6,10 @@ use super::protocol::{
     Command, VirtualString, decode_data_buf, decode_spectrum, encode_request, execute_transaction,
     read_virtual_string, write_virtual_string,
 };
-use crate::clients::driver::DeviceDriver;
-use crate::clients::link::MockLink;
-use crate::clients::runner::DeviceRunner;
-use crate::clients::runner::events::DeviceEvent;
+use crate::driver::DeviceDriver;
+use crate::link::MockLink;
+use crate::runner::DeviceRunner;
+use crate::runner::events::DeviceEvent;
 
 #[test]
 fn test_encode_request() {
@@ -277,7 +277,7 @@ async fn test_radiacode_runner_integration() {
     mock.push_incoming(resp);
 
     let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let config = std::sync::Arc::new(std::sync::RwLock::new(crate::clients::PollConfig {
+    let config = std::sync::Arc::new(std::sync::RwLock::new(crate::PollConfig {
         update_loop_delay: 0.05,
         spectrum_update_delay: 0.5,
     }));
@@ -308,7 +308,7 @@ async fn test_radiacode_runner_integration() {
 #[tokio::test]
 async fn test_radiacode_driver_methods_and_protocol_errors() {
     use super::protocol::{decode_spectrum, execute_transaction};
-    use crate::clients::device_wrapper_base::ConnectionType;
+    use crate::device_wrapper_base::ConnectionType;
 
     let mock = Arc::new(MockLink::usb_mock("MOCK:RC2"));
     let driver = from_link(mock.clone(), "RC-methods");
@@ -451,7 +451,7 @@ fn test_radiacode_v1_eof_errors_and_data_buf_records() {
 
 #[tokio::test]
 async fn test_radiacode_protocol_error_paths() {
-    use crate::clients::driver::DeviceError;
+    use crate::driver::DeviceError;
 
     let link = Arc::new(MockLink::usb_mock("USB:RC-err"));
     let seq: u8 = 0x80;

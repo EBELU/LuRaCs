@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::logging::LogBuffer;
+use luracs_core::logging::LogBuffer;
 
 pub struct SystemLogTab {
     filter: String,

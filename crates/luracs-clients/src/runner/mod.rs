@@ -13,9 +13,9 @@ use futures_util::FutureExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::clients::device_wrapper_base::{DeviceState, PollConfig};
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::DeviceLink;
+use crate::device_wrapper_base::{DeviceState, PollConfig};
+use crate::driver::{DeviceDriver, DeviceError};
+use crate::link::DeviceLink;
 pub use events::{DeviceCommand, DeviceEvent};
 
 /// Public handle to an active, supervised detector task.
@@ -410,11 +410,11 @@ impl DeviceRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::device_wrapper_base::{
+    use crate::device_wrapper_base::{
         ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
     };
-    use crate::clients::driver::DeviceInfo;
-    use crate::clients::link::MockLink;
+    use crate::driver::DeviceInfo;
+    use crate::link::MockLink;
     use async_trait::async_trait;
     use ndarray::Array1;
 
@@ -552,7 +552,7 @@ mod tests {
         realtime_err: std::sync::Mutex<Option<DeviceError>>,
         status_err: std::sync::Mutex<Option<DeviceError>>,
         spectrum_err: std::sync::Mutex<Option<DeviceError>>,
-        gps_data: Option<crate::clients::gps::GpsData>,
+        gps_data: Option<crate::gps::GpsData>,
     }
 
     #[async_trait]
@@ -595,7 +595,7 @@ mod tests {
             })
         }
 
-        async fn read_gps(&self) -> Option<crate::clients::gps::GpsData> {
+        async fn read_gps(&self) -> Option<crate::gps::GpsData> {
             self.gps_data.clone()
         }
     }
@@ -613,7 +613,7 @@ mod tests {
             realtime_err: std::sync::Mutex::new(None),
             status_err: std::sync::Mutex::new(None),
             spectrum_err: std::sync::Mutex::new(None),
-            gps_data: Some(crate::clients::gps::GpsData::default()),
+            gps_data: Some(crate::gps::GpsData::default()),
         });
         let link = Box::new(MockLink::ble_mock("BLE:CmdDetector"));
         let handle = DeviceRunner::spawn(driver, link, tx, config.clone());
@@ -670,7 +670,7 @@ mod tests {
         let drv1 = Box::new(ConfigurableDriver {
             name: "ReconnOk".into(),
             realtime_err: std::sync::Mutex::new(Some(DeviceError::Link(
-                crate::clients::link::LinkError::Disconnected("drop".into()),
+                crate::link::LinkError::Disconnected("drop".into()),
             ))),
             status_err: std::sync::Mutex::new(None),
             spectrum_err: std::sync::Mutex::new(None),
@@ -699,13 +699,13 @@ mod tests {
             name: "ReconnFail".into(),
             realtime_err: std::sync::Mutex::new(None),
             status_err: std::sync::Mutex::new(Some(DeviceError::Link(
-                crate::clients::link::LinkError::Disconnected("drop2".into()),
+                crate::link::LinkError::Disconnected("drop2".into()),
             ))),
             spectrum_err: std::sync::Mutex::new(None),
             gps_data: None,
         });
         let link2 = MockLink::ble_mock("BLE:ReconnFail");
-        link2.set_fail_next_reconnect(Some(crate::clients::link::LinkError::Disconnected(
+        link2.set_fail_next_reconnect(Some(crate::link::LinkError::Disconnected(
             "nope".into(),
         )));
         let h2 = DeviceRunner::spawn(drv2, Box::new(link2), tx2, cfg2);

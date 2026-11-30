@@ -117,7 +117,7 @@ impl DerefMut for UniqueInstrument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::physure_helper::{cm, dimensionless};
+    use crate::physure_helper::{cm, dimensionless};
 
     #[test]
     fn test_generic_and_unique_instrument_lifecycle_and_serde() {

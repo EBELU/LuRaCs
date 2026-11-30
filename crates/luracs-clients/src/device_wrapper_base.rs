@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use ndarray::Array1;
 
-use crate::clients::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
 
 // ---------------------------------------------------------------------------
 // Connection / state

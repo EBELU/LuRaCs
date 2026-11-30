@@ -190,7 +190,7 @@ pub struct Nuclide {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{bq_per_g, seconds};
+    use crate::{bq_per_g, seconds};
 
     #[test]
     fn test_emission_and_nuclide_serde_roundtrip() {

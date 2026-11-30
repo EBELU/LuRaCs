@@ -1,9 +1,9 @@
 //! Event and command messages for the isolated device runner.
 
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     DeviceState, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::clients::gps::GpsData;
+use crate::gps::GpsData;
 
 /// Events emitted by an isolated `DeviceRunner` to `RunManager` or UI.
 #[derive(Debug, Clone)]

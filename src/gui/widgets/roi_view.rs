@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 
-use crate::containers::{Edge, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState};
-use crate::core::RoiManager;
+use luracs_domain::{Edge, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState};
+use luracs_core::RoiManager;
 
 const GRAB_PX: f32 = 6.0;
 const MIN_ROI_WIDTH: f64 = 1e-3;
@@ -484,7 +484,8 @@ fn apply_drag(roi_manager: &mut RoiManager, view: &RoiViewState, data_x: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{BkgType, Emission, FitType};
+    use luracs_domain::Emission;
+    use luracs_numerics::{BkgType, FitType};
 
     fn make_roi(tag: &str, lo: f64, hi: f64, movable: bool, owner: Option<&str>) -> Roi {
         Roi {
@@ -557,7 +558,7 @@ mod tests {
 
         // apply_drag tests
         let mut mgr = RoiManager::default();
-        let mut spec = crate::core::NewRoi::new(100.0, 200.0);
+        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
         spec.owner_spectrum = Some("s1".to_string());
         spec.emission = Some(Emission::annihilation());
         let tag = mgr.add_roi(spec);
@@ -674,13 +675,13 @@ mod tests {
     #[test]
     fn test_draw_rois_headless_egui() {
         let mut mgr = RoiManager::default();
-        let mut spec1 = crate::core::NewRoi::new(100.0, 200.0);
+        let mut spec1 = luracs_core::NewRoi::new(100.0, 200.0);
         spec1.owner_spectrum = Some("s1".to_string());
         spec1.emission = Some(Emission::annihilation());
         let tag1 = mgr.add_roi(spec1);
 
         // Second ROI on another spectrum ("s2") to verify owned_spectrum filtering
-        let mut spec2 = crate::core::NewRoi::new(300.0, 400.0);
+        let mut spec2 = luracs_core::NewRoi::new(300.0, 400.0);
         spec2.owner_spectrum = Some("s2".to_string());
         let _tag2 = mgr.add_roi(spec2);
 
@@ -1037,7 +1038,7 @@ mod tests {
         ));
 
         // 8. Non-movable ROI edge hover must NOT highlight either edge
-        let mut locked_spec = crate::core::NewRoi::new(240.0, 280.0);
+        let mut locked_spec = luracs_core::NewRoi::new(240.0, 280.0);
         locked_spec.owner_spectrum = Some("s1".to_string());
         locked_spec.movable = false;
         let _locked_tag = mgr.add_roi(locked_spec);
@@ -1068,7 +1069,7 @@ mod tests {
 
         // 1. Locked ROI (movable = false): hovering lower or upper edge must NOT highlight
         let mut mgr_locked = RoiManager::default();
-        let mut spec_locked = crate::core::NewRoi::new(50.0, 150.0);
+        let mut spec_locked = luracs_core::NewRoi::new(50.0, 150.0);
         spec_locked.movable = false;
         mgr_locked.add_roi(spec_locked);
         let mut view_locked = RoiViewState::default();
@@ -1103,7 +1104,7 @@ mod tests {
         // 2. Active DraggingEdge while pointer is inside interior (no hovered_edge):
         //    must set ResizeHorizontal cursor and highlight ONLY the dragged edge.
         let mut mgr = RoiManager::default();
-        let tag = mgr.add_roi(crate::core::NewRoi::new(100.0, 200.0));
+        let tag = mgr.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
         let ctx = egui::Context::default();
         let mut view = RoiViewState::default();
         drop(run_draw_frame(
@@ -1143,7 +1144,7 @@ mod tests {
         }
         // 3. Fast outward edge drag (> GRAB_PX in one step) still catches edge via press_origin
         let mut mgr_fast = RoiManager::default();
-        let tag_fast = mgr_fast.add_roi(crate::core::NewRoi::new(100.0, 200.0));
+        let tag_fast = mgr_fast.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
         let ctx_fast = egui::Context::default();
         let mut view_fast = RoiViewState::default();
         drop(run_draw_frame(

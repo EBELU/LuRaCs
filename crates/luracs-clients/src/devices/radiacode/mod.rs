@@ -17,8 +17,8 @@ pub use protocol::{
     USB_INTERFACE, USB_OUT_ENDPOINT, VENDOR_ID, VirtualString,
 };
 
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::{BleLink, DeviceLink, UsbLink};
+use crate::driver::{DeviceDriver, DeviceError};
+use crate::link::{BleLink, DeviceLink, UsbLink};
 
 /// Connect to a RadiaCode device over native async USB.
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -76,7 +76,7 @@ pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> Radiacod
 #[cfg(test)]
 mod mod_tests {
     use super::*;
-    use crate::clients::link::MockLink;
+    use crate::link::MockLink;
 
     #[test]
     fn test_radiacode_from_link_and_open_ble() {

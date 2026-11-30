@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::containers::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
+use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
 
 /// Optional instrument payload a parser may attach to a spectrum.
 ///

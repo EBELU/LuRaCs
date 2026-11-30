@@ -19,15 +19,15 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, Vec2};
 
-use crate::containers::{GenericInstrument, UniqueInstrument};
-use crate::core::{
+use luracs_domain::{GenericInstrument, UniqueInstrument};
+use luracs_core::{
     FileIndex, ImportOptions, Instrument, IoManager, RunManager, SaveInput, SpectrumImportBundle,
     SpectrumManager,
 };
 use crate::gui::PendingFileSlot;
-use crate::settings::{SharedSettings, SharedSettingsExt};
-use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
-use crate::utils::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
+use luracs_io::{DbParser, DbWriter, XmlParser, csv_export, xlsx_export};
 
 enum PendingExport {
     Copy {
@@ -259,7 +259,7 @@ impl DataLibraryWindow {
     pub fn render_tabs_table(
         &mut self,
         ui: &mut egui::Ui,
-        io_manager: &crate::core::IoManager,
+        io_manager: &luracs_core::IoManager,
     ) -> Option<QuickLoad> {
         let file_index = &io_manager.file_index;
         ui.horizontal(|ui| {
@@ -638,7 +638,7 @@ impl DataLibraryWindow {
     }
     fn render_unique_instruments_tab(
         &mut self,
-        io_manager: &crate::core::IoManager,
+        io_manager: &luracs_core::IoManager,
         ui: &mut egui::Ui,
     ) {
         let mut keys: Vec<String> = io_manager
@@ -729,7 +729,7 @@ impl DataLibraryWindow {
     }
     fn render_generic_instruments_tab(
         &mut self,
-        io_manager: &crate::core::IoManager,
+        io_manager: &luracs_core::IoManager,
         ui: &mut egui::Ui,
     ) {
         let mut keys: Vec<String> = io_manager
@@ -1843,7 +1843,7 @@ fn run_spectrum_export<E: std::fmt::Display>(
     selected: &[PathBuf],
     ext: &str,
     dest: &Path,
-    exporter: impl Fn(&crate::containers::Spectrum, &Path) -> Result<(), E>,
+    exporter: impl Fn(&luracs_domain::Spectrum, &Path) -> Result<(), E>,
 ) -> (String, bool) {
     if selected.len() == 1 {
         let dest = dest.with_extension(ext);
@@ -1970,9 +1970,9 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
 
-        use crate::containers::Spectrum;
-        use crate::theme::ColorScheme;
-        use crate::utils::{N42Writer, WriteOptions};
+        use luracs_domain::Spectrum;
+        use luracs_core::theme::ColorScheme;
+        use luracs_io::{N42Writer, WriteOptions};
 
         let dir = std::env::temp_dir().join("luracs_data_lib_ui_test");
         drop(std::fs::remove_dir_all(&dir));
@@ -2006,8 +2006,8 @@ mod tests {
             manufacturer: "MfrY".into(),
             ..Default::default()
         };
-        let noop = || -> crate::core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = crate::core::IoManager::new(
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = luracs_core::IoManager::new(
             &dir,
             dir.clone(),
             false,
@@ -2030,7 +2030,7 @@ mod tests {
 
         struct State {
             win: DataLibraryWindow,
-            io: crate::core::IoManager,
+            io: luracs_core::IoManager,
             quick: Option<QuickLoad>,
         }
         let mut win = DataLibraryWindow::new();
@@ -2104,8 +2104,8 @@ mod tests {
         use egui_kittest::kittest::Queryable;
 
         use crate::app::tests::make_headless_app;
-        use crate::containers::{Spectrum, SpectrumData};
-        use crate::utils::{N42Writer, WriteOptions};
+        use luracs_domain::{Spectrum, SpectrumData};
+        use luracs_io::{N42Writer, WriteOptions};
 
         let dir = std::env::temp_dir().join("luracs_data_lib_app_handlers_test");
         drop(std::fs::remove_dir_all(&dir));

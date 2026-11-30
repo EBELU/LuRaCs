@@ -15,9 +15,9 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{LineStyle, Marker, Plot1D, PlotInteractionMode, YAxis};
 
-use crate::theme::{ColorRotator, ColorScheme};
-use crate::settings::Settings;
-use crate::utils::numerics::nanmean;
+use luracs_core::theme::{ColorRotator, ColorScheme};
+use luracs_core::settings::Settings;
+use luracs_numerics::nanmean;
 
 pub struct RealTimeValuesTab {
     cps_plot: Option<Plot1D>,
@@ -70,7 +70,7 @@ impl RealTimeValuesTab {
 
         Self::with_plots(cps_plot, dr_plot, scheme)
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.cps_plot {
             colors.apply_to(plot);
         }

@@ -43,11 +43,11 @@ use rsplot::PlotInteractionMode;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{Colormap, ImageGeometry, ItemHandle, LineStyle, Marker, Plot1D, YAxis};
 
-use crate::core::SpectrogramManager;
-use crate::settings::Settings;
-use crate::spectogram::WrappedSpectrogramData;
-use crate::theme_manager::{self, ThemeDefinition};
-use crate::utils::numerics::{polyval, searchsorted_left_arr};
+use luracs_core::SpectrogramManager;
+use luracs_core::settings::Settings;
+use luracs_core::spectogram::WrappedSpectrogramData;
+use luracs_core::theme::{self, ThemeDefinition};
+use luracs_numerics::{polyval, searchsorted_left_arr};
 
 // ===========================================================================
 // Events
@@ -239,7 +239,7 @@ impl SpectrogramScreen {
             gui_events: crate::gui::GuiEventQueue::new(),
         }
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.bar_plot {
             colors.apply_to(plot);
         }
@@ -573,7 +573,7 @@ impl SpectrogramScreen {
     fn draw_bar_plot(
         &mut self,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
-        theme_def: &theme_manager::ThemeDefinition,
+        theme_def: &theme::ThemeDefinition,
         ui: &mut egui::Ui,
     ) {
         if let Some(plot) = &mut self.bar_plot {
@@ -1268,8 +1268,8 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use crate::spectogram::SpectrogramState;
-    use crate::settings::{PathOverrides, Paths};
+    use luracs_core::spectogram::SpectrogramState;
+    use luracs_core::settings::{PathOverrides, Paths};
 
     fn make_test_settings(dir: &std::path::Path) -> Settings {
         let paths = Paths::with_overrides(
@@ -1327,7 +1327,7 @@ mod tests {
         let dir = std::env::temp_dir().join("luracs_sg_screen_test");
         drop(std::fs::create_dir_all(&dir));
         let settings = make_test_settings(&dir);
-        let theme = theme_manager::dark();
+        let theme = theme::dark();
 
         let mut mgr = SpectrogramManager::new();
         mgr.spectrogram_registry.insert("sg_alpha".to_string());

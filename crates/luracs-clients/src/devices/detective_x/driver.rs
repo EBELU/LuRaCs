@@ -13,12 +13,12 @@ use super::protocol::{
     self, CalibrationResponse, DoseCountRateResponse, InstrumentStatusResponse, SpectrumResponse,
     endpoints,
 };
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::clients::driver::{DeviceDriver, DeviceError, DeviceInfo};
-use crate::clients::gps::GpsData;
-use crate::clients::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::gps::GpsData;
+use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DETECTIVE_X_CHANNELS: usize = 1 << 14; // 16384 channels

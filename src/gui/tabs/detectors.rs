@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
-use crate::clients::{DeviceState, WrappedStatusPackage};
-use crate::core::RunManager;
+use luracs_clients::{DeviceState, WrappedStatusPackage};
+use luracs_core::RunManager;
 
 #[derive(Debug, Clone, Default)]
 struct DetectorRowState {
@@ -110,21 +110,21 @@ impl DetectorsTab {
                                 if ui.button("Reset Spectrum").clicked() {
                                     run_manager.send_device_command(
                                         name,
-                                        crate::clients::DeviceCommand::ResetSpectrum,
+                                        luracs_clients::DeviceCommand::ResetSpectrum,
                                     );
                                     ui.close();
                                 }
                                 if ui.button("Start Acquisition").clicked() {
                                     run_manager.send_device_command(
                                         name,
-                                        crate::clients::DeviceCommand::StartAcquisition,
+                                        luracs_clients::DeviceCommand::StartAcquisition,
                                     );
                                     ui.close();
                                 }
                                 if ui.button("Stop Acquisition").clicked() {
                                     run_manager.send_device_command(
                                         name,
-                                        crate::clients::DeviceCommand::StopAcquisition,
+                                        luracs_clients::DeviceCommand::StopAcquisition,
                                     );
                                     ui.close();
                                 }
@@ -186,8 +186,8 @@ impl DetectorsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::link::MockLink;
-    use crate::clients::{
+    use luracs_clients::link::MockLink;
+    use luracs_clients::{
         ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
         PollConfig, register_driver,
     };
@@ -202,14 +202,14 @@ mod tests {
             fn info(&self) -> DeviceInfo {
                 self.0.clone()
             }
-            async fn read_realtime(&self) -> Result<crate::clients::WrappedRealTimePackage, DeviceError> {
-                Ok(crate::clients::WrappedRealTimePackage::default())
+            async fn read_realtime(&self) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
+                Ok(luracs_clients::WrappedRealTimePackage::default())
             }
             async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
                 Ok(WrappedStatusPackage::default())
             }
-            async fn read_spectrum(&self) -> Result<crate::clients::WrappedSpectrumPackage, DeviceError> {
-                Ok(crate::clients::WrappedSpectrumPackage::default())
+            async fn read_spectrum(&self) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
+                Ok(luracs_clients::WrappedSpectrumPackage::default())
             }
         }
         register_driver("DetTabDummy", |addr, conn| {
@@ -247,7 +247,7 @@ mod tests {
             let rm = &harness.state().1;
             let jh = rm.add_device(
                 DeviceAddress::Other("det_1".into()),
-                crate::clients::DeviceKind::Custom("DetTabDummy".into()),
+                luracs_clients::DeviceKind::Custom("DetTabDummy".into()),
                 ConnectionType::Network,
             );
             rm.runtime_handle().block_on(jh).unwrap();

@@ -7,15 +7,6 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
-pub(crate) use luracs_clients as clients;
-pub(crate) use luracs_domain as containers;
-pub(crate) mod utils {
-    pub use crate::theme::serde_color;
-    pub use luracs_io::*;
-    pub use luracs_numerics as numerics;
-    pub use luracs_numerics::*;
-}
-
 pub mod core;
 pub mod logging;
 pub mod settings;
@@ -26,4 +17,3 @@ pub use core::*;
 pub use logging::*;
 pub use settings::*;
 pub use spectogram::*;
-pub use theme as theme_manager;

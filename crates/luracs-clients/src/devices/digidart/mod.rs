@@ -10,8 +10,8 @@ use std::sync::Arc;
 pub use driver::DigiDartDriver;
 pub use protocol::{EP_IN, EP_OUT, PRODUCT_ID, VENDOR_ID};
 
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::{DeviceLink, UsbLink};
+use crate::driver::{DeviceDriver, DeviceError};
+use crate::link::{DeviceLink, UsbLink};
 
 /// Connect to an ORTEC digiDART over native async USB.
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -32,7 +32,7 @@ pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiDart
 #[cfg(test)]
 mod mod_tests {
     use super::*;
-    use crate::clients::link::MockLink;
+    use crate::link::MockLink;
 
     #[test]
     fn test_digidart_from_link() {

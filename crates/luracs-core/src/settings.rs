@@ -211,7 +211,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            name: crate::theme_manager::names::DEFAULT.into(),
+            name: crate::theme::names::DEFAULT.into(),
             color_rotator_scheme: ColorScheme::Catppuccin,
             font_size: 10,
         }

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::from_link;
 use super::protocol::{Opcode, decode_fine_gain, encode_command, encode_fine_gain};
-use crate::clients::driver::DeviceDriver;
-use crate::clients::link::MockLink;
+use crate::driver::DeviceDriver;
+use crate::link::MockLink;
 
 fn reply_u32_1(val: u32) -> Vec<u8> {
     let mut out = vec![0u8, 0u8];

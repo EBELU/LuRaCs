@@ -11,10 +11,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use crate::clients::device_wrapper_base::{ConnectionType, DeviceAddress};
-use crate::clients::driver::{DeviceDriver, DeviceError};
-use crate::clients::link::{DeviceLink, MockLink};
-use crate::clients::mock_client::MockDevice;
+use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
+use crate::driver::{DeviceDriver, DeviceError};
+use crate::link::{DeviceLink, MockLink};
+use crate::mock_client::MockDevice;
 
 /// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
 #[derive(Debug, Clone, PartialEq, Eq)]

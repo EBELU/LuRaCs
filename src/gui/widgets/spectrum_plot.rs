@@ -47,14 +47,15 @@ use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Marker, Plot1D, YAxis};
 
-use crate::containers::{BkgType, RoiEvent};
+use luracs_domain::RoiEvent;
+use luracs_numerics::BkgType;
 use crate::gui::draw_rois;
-use crate::containers::{EmissionType, RoiViewState};
-use crate::core::NewRoi;
-use crate::core::SpectrumManager;
-use crate::settings::Settings;
-use crate::theme_manager::ThemeDefinition;
-use crate::utils::{multi_gaussian, polyval};
+use luracs_domain::{EmissionType, RoiViewState};
+use luracs_core::NewRoi;
+use luracs_core::SpectrumManager;
+use luracs_core::settings::Settings;
+use luracs_core::theme::ThemeDefinition;
+use luracs_numerics::{multi_gaussian, polyval};
 
 // ===========================================================================
 // Mode
@@ -149,7 +150,7 @@ impl SpectrumPlotState {
     pub const fn request_reset(&mut self) {
         self.reset_pending = true;
     }
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
@@ -363,7 +364,7 @@ fn create_and_select_roi(
     hi: f64,
     use_chi2: bool,
 ) {
-    let mut nr = crate::core::NewRoi::new(lo, hi);
+    let mut nr = luracs_core::NewRoi::new(lo, hi);
     nr.owner_spectrum = state.owned_spectrum.clone();
     let tag = spectrum_manager.roi_manager.add_roi(nr);
     spectrum_manager.roi_manager.select_roi(&tag);
@@ -993,8 +994,8 @@ fn update_cursor(
     spectrum_manager: &SpectrumManager,
     settings: &Settings,
 ) {
-    use crate::containers::{Emission, EmissionOrigin};
-    use crate::core::MatchOptions;
+    use luracs_domain::{Emission, EmissionOrigin};
+    use luracs_core::MatchOptions;
 
     let x = state.cursor_x;
     let matched = spectrum_manager.nuclide_library.match_energy_with(
@@ -1234,7 +1235,7 @@ fn visible_y_range(
 }
 
 fn scaled_background(
-    spectrum: &crate::containers::Spectrum,
+    spectrum: &luracs_domain::Spectrum,
     log: bool,
     cps: bool,
     scale: f64,
@@ -1252,7 +1253,7 @@ fn scaled_background(
 }
 
 fn scaled_bkg_sub(
-    spectrum: &crate::containers::Spectrum,
+    spectrum: &luracs_domain::Spectrum,
     log: bool,
     scale: f64,
 ) -> Option<ndarray::Array1<f64>> {
@@ -1274,7 +1275,7 @@ fn scaled_bkg_sub(
 fn primary_spectrum_for_view<'a>(
     state: &SpectrumPlotState,
     spectrum_manager: &'a SpectrumManager,
-) -> Option<&'a crate::containers::Spectrum> {
+) -> Option<&'a luracs_domain::Spectrum> {
     if let Some(owned) = &state.owned_spectrum {
         return spectrum_manager.get_spectrum(owned);
     }
@@ -1285,7 +1286,7 @@ fn primary_spectrum_for_view<'a>(
 }
 
 /// Find the local peak near `click_x` and return `(lo, hi)` bounds around it.
-fn snap_peak_bounds(spectrum: &crate::containers::Spectrum, click_x: f64) -> Option<(f64, f64)> {
+fn snap_peak_bounds(spectrum: &luracs_domain::Spectrum, click_x: f64) -> Option<(f64, f64)> {
     let fg = spectrum.foreground.as_ref()?;
     let x = spectrum.x_axis.as_slice()?;
     let y = fg.y_axis.as_slice()?;
@@ -1339,8 +1340,8 @@ fn draw_live_drag_readout(
     use_chi2: bool,
 ) {
     let dragged_tag = match &state.roi_view.interaction {
-        crate::containers::RoiInteraction::DraggingEdge { tag, .. }
-        | crate::containers::RoiInteraction::DraggingRegion { tag, .. } => tag.clone(),
+        luracs_domain::RoiInteraction::DraggingEdge { tag, .. }
+        | luracs_domain::RoiInteraction::DraggingRegion { tag, .. } => tag.clone(),
         _ => {
             state.last_live_drag_eval = None;
             return;
@@ -1508,11 +1509,11 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use crate::core::ForegroundInput;
-    use crate::containers::SpectrumData;
-    use crate::theme::ColorScheme;
-    use crate::settings::{PathOverrides, Paths};
-    use crate::theme_manager;
+    use luracs_core::ForegroundInput;
+    use luracs_domain::SpectrumData;
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::settings::{PathOverrides, Paths};
+    use luracs_core::theme;
 
     fn make_test_settings(dir: &Path) -> Settings {
         let paths = Paths::with_overrides(
@@ -1532,7 +1533,7 @@ mod tests {
         let mut settings = make_test_settings(&dir);
         settings.plotting.brush = true;
         settings.temp.spectrum_view_emission_lines_to_cursor = true;
-        let theme = theme_manager::dark();
+        let theme = theme::dark();
 
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
@@ -1639,7 +1640,7 @@ mod tests {
         assert!(((w_hi - w_lo) - expected_width).abs() < 1e-9);
 
         // Snap-to-peak helper
-        let mut snap_spec = crate::containers::Spectrum::new(201, "Snap");
+        let mut snap_spec = luracs_domain::Spectrum::new(201, "Snap");
         let y_vals: Vec<f64> = (0..201)
             .map(|i| {
                 let dx = i as f64 - 100.0;
@@ -1666,7 +1667,7 @@ mod tests {
         assert!(s_lo < 100.0 && s_hi > 100.0);
 
         // Background scaling preview helper
-        let mut bkg_spec = crate::containers::Spectrum::new(2, "BkgScale");
+        let mut bkg_spec = luracs_domain::Spectrum::new(2, "BkgScale");
         bkg_spec.set_foreground(
             SpectrumData {
                 y_axis: Array1::from_vec(vec![100.0, 200.0]),
@@ -1706,12 +1707,12 @@ mod tests {
 
         // Log + CPS visible_y_range with sub-1.0 CPS values (must stay positive, lo < y_max < hi)
         let mut sm_log_cps = SpectrumManager::new(
-            crate::theme::ColorScheme::default(),
+            luracs_core::theme::ColorScheme::default(),
             Path::new("/nonexistent").to_path_buf(),
             Path::new("/nonexistent"),
         )
         .unwrap();
-        let mut low_cps = crate::containers::Spectrum::new(2, "LowCps");
+        let mut low_cps = luracs_domain::Spectrum::new(2, "LowCps");
         low_cps.set_foreground(
             SpectrumData {
                 y_axis: Array1::from_vec(vec![10.0, 20.0]),

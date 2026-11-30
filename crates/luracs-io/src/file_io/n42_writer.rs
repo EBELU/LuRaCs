@@ -19,13 +19,11 @@ use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::containers::BkgType;
-use crate::containers::FitType;
-use crate::containers::{
+use luracs_domain::{
     EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData,
     UniqueInstrument,
 };
-use crate::utils::{compress_spectrum, encode_base64};
+use luracs_numerics::{BkgType, FitType, compress_spectrum, encode_base64};
 
 // ---------------------------------------------------------------------------
 // Constants

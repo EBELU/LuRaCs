@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::containers::{GenericInstrument, Spectrum, UniqueInstrument};
-use crate::utils::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument_xml};
+use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
+use crate::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument_xml};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -146,7 +146,7 @@ pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::SpectrumData;
+    use luracs_domain::SpectrumData;
     use ndarray::Array1;
 
     #[test]
@@ -192,9 +192,9 @@ mod tests {
         let gen_path =
             save_instrument_to_library(InstrumentRef::from(&generic), &uniq_dir, &gen_dir).unwrap();
         assert!(gen_path.exists());
-        let parsed = crate::utils::file_io::XmlParser::open(&gen_path, false).unwrap();
+        let parsed = crate::file_io::XmlParser::open(&gen_path, false).unwrap();
         match parsed.get_instrument_owned() {
-            Some(crate::utils::file_io::InstrumentData::Generic(g)) => {
+            Some(crate::file_io::InstrumentData::Generic(g)) => {
                 assert_eq!(g.model, "GenModel");
             }
             other => panic!("expected GenericInstrument, got {other:?}"),

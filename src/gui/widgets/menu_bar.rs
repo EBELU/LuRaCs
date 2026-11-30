@@ -25,13 +25,13 @@
 use eframe::egui;
 
 use crate::app::LuRaCsApp;
-use crate::core::ImportOptions;
-use crate::core::Instrument;
-use crate::core::{ImportFilter, ImportOutcome};
+use luracs_core::ImportOptions;
+use luracs_core::Instrument;
+use luracs_core::{ImportFilter, ImportOutcome};
 use crate::gui::modals::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use crate::gui::screens::plot::PlotMode;
-use crate::settings::SharedSettingsExt;
-use crate::utils::InstrumentData;
+use luracs_core::settings::SharedSettingsExt;
+use luracs_io::InstrumentData;
 
 // ===========================================================================
 // Entry
@@ -602,7 +602,7 @@ fn dispatch_import_outcomes(app: &mut LuRaCsApp, outcomes: Vec<ImportOutcome>) {
             }
             ImportOutcome::Spectrogram(name) => {
                 use crate::app::TopTab;
-                use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
+                use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 
                 let library_dir = app
                     .settings
@@ -782,7 +782,7 @@ mod tests {
     #[test]
     fn test_dispatch_command_and_import_outcomes_with_headless_app() {
         use crate::app::tests::make_headless_app;
-        use crate::containers::{GenericInstrument, Spectrum, UniqueInstrument};
+        use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 
         let dir = std::env::temp_dir().join("luracs_menu_bar_dispatch_test");
         drop(std::fs::remove_dir_all(&dir));
@@ -849,7 +849,7 @@ mod tests {
         let spec_path = dir.join("imported_spec.xml");
         let mut spec = Spectrum::new(32, "ImportedSpec");
         spec.set_foreground(
-            crate::containers::SpectrumData {
+            luracs_domain::SpectrumData {
                 y_axis: ndarray::Array1::from_vec(vec![1.0; 32]),
                 channels: 32,
                 total_counts: 32,
@@ -864,7 +864,7 @@ mod tests {
             },
             None,
         );
-        crate::utils::N42Writer::new(&spec, &spec_path, crate::utils::WriteOptions::default())
+        luracs_io::N42Writer::new(&spec, &spec_path, luracs_io::WriteOptions::default())
             .unwrap()
             .write_out()
             .unwrap();
@@ -879,14 +879,14 @@ mod tests {
                 .importer
                 .import_paths(&[spec_path], ImportFilter::All, &spec_lib);
 
-        let roi = crate::containers::Roi {
+        let roi = luracs_domain::Roi {
             tag: "roi_imp".into(),
             alias: "ROI Imp".into(),
             spectrum: String::new(),
             roi_bound: (0.0, 10.0),
             region_bound: (0.0, 10.0),
-            fit_type: crate::containers::FitType::Gaussian,
-            bkg_type: crate::containers::BkgType::Linear,
+            fit_type: luracs_numerics::FitType::Gaussian,
+            bkg_type: luracs_numerics::BkgType::Linear,
             bkg_est_channels: 3,
             fit: None,
             roi_counts: 0.0,

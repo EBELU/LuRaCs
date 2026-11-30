@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, Color32};
 
-use crate::core::{RunManager, SpectrumManager};
+use luracs_core::{RunManager, SpectrumManager};
 
 pub struct SpectrumInfoTab;
 
@@ -195,10 +195,10 @@ fn format_large_u64(val: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clients::PollConfig;
-    use crate::containers::SpectrumData;
-    use crate::core::ForegroundInput;
-    use crate::theme::ColorScheme;
+    use luracs_clients::PollConfig;
+    use luracs_domain::SpectrumData;
+    use luracs_core::ForegroundInput;
+    use luracs_core::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use ndarray::Array1;

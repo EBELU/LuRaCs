@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 // Errors
 // ---------------------------------------------------------------------------
 
-use crate::containers::{Emission, EmissionOrigin, Roi, Spectrum};
+use luracs_domain::{Emission, EmissionOrigin, Roi, Spectrum};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -443,7 +443,8 @@ pub mod xlsx_export {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{BkgType, Fit, FitType, SpectrumData};
+    use luracs_domain::SpectrumData;
+    use luracs_numerics::{BkgType, Fit, FitType};
 
     #[test]
     fn test_csv_and_xlsx_export_spectrum_and_rois() {

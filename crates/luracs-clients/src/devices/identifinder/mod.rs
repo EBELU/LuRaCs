@@ -10,8 +10,8 @@ mod tests;
 
 pub use driver::IdentifinderDriver;
 
-use crate::clients::devices::detective_x::normalize_base_url;
-use crate::clients::driver::{DeviceDriver, DeviceError};
+use crate::devices::detective_x::normalize_base_url;
+use crate::driver::{DeviceDriver, DeviceError};
 
 /// Connect to an IdentiFINDER R400 over HTTP, starting the live SignalR stream and acquisition.
 pub async fn connect_network(address: &str) -> Result<IdentifinderDriver, DeviceError> {

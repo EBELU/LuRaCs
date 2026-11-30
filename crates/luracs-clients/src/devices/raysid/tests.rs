@@ -7,8 +7,8 @@ use super::protocol::{
     checksum_decode, decode_cps_packet, decode_meta_packet, decode_spectrum_packet,
     decode_status_packet, verify_cps_checksum, verify_spectrum_checksum,
 };
-use crate::clients::driver::DeviceDriver;
-use crate::clients::link::MockLink;
+use crate::driver::DeviceDriver;
+use crate::link::MockLink;
 
 fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
     // Set length byte (payload_len + 3 checksum bytes) before computing checksum over the whole packet
@@ -223,14 +223,14 @@ fn test_raysid_decode_spectrum_packet_variants_and_errors() {
 
 #[tokio::test]
 async fn test_raysid_driver_active_tab_and_keepalive_packets() {
-    use crate::clients::devices::raysid::driver::RaysidDriver;
-    use crate::clients::driver::DeviceDriver;
-    use crate::clients::link::MockLink;
+    use crate::devices::raysid::driver::RaysidDriver;
+    use crate::driver::DeviceDriver;
+    use crate::link::MockLink;
     use std::sync::Arc;
 
     let link = Arc::new(MockLink::ble_mock("BLE:RaySID-extra"));
     let cloned = Arc::clone(&link);
-    let dyn_link: Arc<dyn crate::clients::link::DeviceLink> = cloned;
+    let dyn_link: Arc<dyn crate::link::DeviceLink> = cloned;
     let drv = RaysidDriver::new(dyn_link, "RaySID-extra");
 
     drv.set_active_tab(2).await.unwrap();

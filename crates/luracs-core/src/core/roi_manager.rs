@@ -22,12 +22,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use eframe::egui::Color32;
 use serde_json::{Map, Value};
 
-use crate::containers::{BkgType, FitType, Roi};
-use crate::containers::{Emission, Fit};
-use crate::containers::{Spectrum, SpectrumData};
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::spectrum_manager::SpectrumManagerEvent;
-use crate::utils::fit_gaussians;
+use luracs_domain::{Emission, Roi, Spectrum, SpectrumData};
+use luracs_numerics::{BkgType, Fit, FitType, fit_gaussians};
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
 

@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use crate::clients::driver::DeviceError;
+use crate::driver::DeviceError;
 
 /// Default HTTP port for Detective X REST API.
 pub const DEFAULT_PORT: u16 = 80;

@@ -454,7 +454,7 @@ async fn scan_ble_devices(
     duration: Duration,
     cancel: watch::Receiver<bool>,
 ) -> Result<Vec<BleScannedDevice>, String> {
-    let peripherals = crate::core::scan_ble_peripherals(duration, cancel).await?;
+    let peripherals = luracs_core::scan_ble_peripherals(duration, cancel).await?;
     Ok(peripherals
         .into_iter()
         .map(|dev| {

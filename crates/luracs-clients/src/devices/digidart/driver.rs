@@ -8,12 +8,12 @@ use async_trait::async_trait;
 use ndarray::Array1;
 
 use super::protocol::{self, DEFAULT_CHANNELS, Opcode};
-use crate::clients::device_wrapper_base::{
+use crate::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
 };
-use crate::clients::driver::{CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl};
-use crate::clients::link::DeviceLink;
+use crate::driver::{CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl};
+use crate::link::DeviceLink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 

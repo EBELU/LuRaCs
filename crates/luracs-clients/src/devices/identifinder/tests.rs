@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 
 use super::IdentifinderDriver;
 use super::protocol::{parse_leading_number, parse_seconds, parse_stream_line};
-use crate::clients::driver::DeviceDriver;
+use crate::driver::DeviceDriver;
 
 #[test]
 fn test_parse_seconds_and_leading_number() {
@@ -128,7 +128,7 @@ async fn test_identifinder_stream_and_commands() {
 
 #[tokio::test]
 async fn test_identifinder_connect_network_and_driver_methods() {
-    use crate::clients::devices::identifinder::connect_network;
+    use crate::devices::identifinder::connect_network;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -174,7 +174,7 @@ async fn test_identifinder_connect_network_and_driver_methods() {
     drop(drv.stop_acquisition().await);
 
     // Connect error -> map_reqwest_err
-    let dead = crate::clients::devices::identifinder::IdentifinderDriver::new(
+    let dead = crate::devices::identifinder::IdentifinderDriver::new(
         "http://127.0.0.1:1",
         "Dead",
     )
@@ -208,14 +208,14 @@ async fn test_identifinder_connect_network_and_driver_methods() {
             }
         }
     });
-    let err_drv = crate::clients::devices::identifinder::IdentifinderDriver::new(
+    let err_drv = crate::devices::identifinder::IdentifinderDriver::new(
         format!("http://{err_addr}"),
         "Err",
     )
     .unwrap();
     assert!(matches!(
         err_drv.command("Start").await,
-        Err(crate::clients::driver::DeviceError::Hardware(_))
+        Err(crate::driver::DeviceError::Hardware(_))
     ));
     assert!(err_drv.command("Stop").await.is_err());
 }

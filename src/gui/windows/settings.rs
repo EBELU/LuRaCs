@@ -5,7 +5,7 @@
 //! per [`Category`], rendered in `Category::ALL` order. Changes are staged
 //! in a [`SettingsDraft`] and only committed on Apply, matching the Python
 //! "build a dict, then dispatch" pattern via
-//! [`Settings::update`](crate::settings::Settings::update).
+//! [`Settings::update`](luracs_core::settings::Settings::update).
 //!
 //! Theme changes are applied through [`ThemeManager::apply`] (which also
 //! emits `ThemeChanged`; the app's event loop then persists
@@ -20,8 +20,8 @@ use eframe::egui;
 use serde_json::Value;
 
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
-use crate::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
-use crate::theme::{ColorScheme, ThemeManager};
+use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
+use luracs_core::theme::{ColorScheme, ThemeManager};
 
 #[derive(Debug, Clone, Default)]
 pub struct SettingsSideEffects {
@@ -66,7 +66,7 @@ impl DrawMode {
 // ColourScheme presentation
 // ===========================================================================
 //
-// The exact variant names come from `crate::theme::ColorScheme`. Assumed here
+// The exact variant names come from `luracs_core::theme::ColorScheme`. Assumed here
 // to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
 // Catppuccin. Adjust if your enum differs.
 const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
@@ -82,7 +82,7 @@ const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
 // ===========================================================================
 
 /// Staged copy of every editable setting. Kept in lockstep with
-/// [`crate::settings::Settings`] by [`SettingsDraft::from_settings`].
+/// [`luracs_core::settings::Settings`] by [`SettingsDraft::from_settings`].
 #[derive(Debug, Clone, PartialEq, Default)]
 struct SettingsDraft {
     // Theme
@@ -312,7 +312,7 @@ impl SettingsDialog {
 
     fn render_sections_with_registry(
         &mut self,
-        registry: &crate::theme_manager::ThemeRegistry,
+        registry: &luracs_core::theme::ThemeRegistry,
         ui: &mut egui::Ui,
     ) {
         // ---- Theme ----
@@ -363,7 +363,7 @@ impl SettingsDialog {
 
     fn render_theme_with_registry(
         &mut self,
-        registry: &crate::theme_manager::ThemeRegistry,
+        registry: &luracs_core::theme::ThemeRegistry,
         ui: &mut egui::Ui,
     ) {
         // Theme picker sourced from the live registry, so user-loaded
@@ -867,15 +867,15 @@ impl SettingsDialog {
             tracing::info!(length = len, "spectrogram history length changed");
         }
         if let Some(on) = logging_catch_changed {
-            crate::logging::set_catch_exceptions(on);
+            luracs_core::logging::set_catch_exceptions(on);
             tracing::info!(enabled = on, "catch_exceptions changed");
         }
         if let Some(on) = logging_file_changed {
-            crate::logging::set_write_to_file(on);
+            luracs_core::logging::set_write_to_file(on);
             tracing::info!(enabled = on, "write_to_file changed");
         }
         if let Some(on) = logging_console_changed {
-            crate::logging::set_write_to_console(on);
+            luracs_core::logging::set_write_to_console(on);
             tracing::info!(enabled = on, "write_to_console changed");
         }
 
@@ -948,8 +948,8 @@ fn apply_font_size_to_ctx(ctx: &egui::Context, size: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{PathOverrides, Paths};
-    use crate::theme_manager::ThemeRegistry;
+    use luracs_core::settings::{PathOverrides, Paths};
+    use luracs_core::theme::ThemeRegistry;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 

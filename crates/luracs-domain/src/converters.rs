@@ -19,7 +19,7 @@ pub fn convert_background_to_spectrum(original: Spectrum) -> Spectrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::spectrum::SpectrumData;
+    use crate::spectrum::SpectrumData;
     use ndarray::Array1;
 
     #[test]

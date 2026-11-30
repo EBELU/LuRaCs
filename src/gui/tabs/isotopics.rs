@@ -26,10 +26,10 @@ use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
 use rsplot::{LineStyle, Marker, Plot1D, YAxis};
 
-use crate::containers::{Emission, Nuclide};
-use crate::core::{NewRoi, SpectrumManager};
-use crate::settings::Settings;
-use crate::utils::find_peaks;
+use luracs_domain::{Emission, Nuclide};
+use luracs_core::{NewRoi, SpectrumManager};
+use luracs_core::settings::Settings;
+use luracs_numerics::find_peaks;
 
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 const ROW_HEIGHT: f32 = 22.0;
@@ -287,7 +287,7 @@ impl IsotopicsTab {
         }
     }
 
-    pub fn retheme(&mut self, colors: &crate::theme_manager::ResolvedPlotColors) {
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(p) = &mut self.debug.spectrum_plot {
             colors.apply_to(p);
         }
@@ -751,10 +751,10 @@ mod tests {
 
     #[test]
     fn test_isotopics_tab_kittest_filter_info_and_peak_search() {
-        use crate::containers::SpectrumData;
-        use crate::core::ForegroundInput;
-        use crate::theme::ColorScheme;
-        use crate::settings::{PathOverrides, Paths};
+        use luracs_domain::SpectrumData;
+        use luracs_core::ForegroundInput;
+        use luracs_core::theme::ColorScheme;
+        use luracs_core::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use ndarray::Array1;

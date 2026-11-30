@@ -29,9 +29,9 @@ use eframe::egui::{Align2, Color32, Id, Vec2};
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
 
-use crate::core::{IoManager, SpectrumManager};
-use crate::settings::{SharedSettings, SharedSettingsExt};
-use crate::utils::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
+use luracs_core::{IoManager, SpectrumManager};
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
 // ===========================================================================
 // Worker events
@@ -297,8 +297,8 @@ impl DeconvolutionWindow {
         source_key: &str,
         data: Array1<f64>,
     ) {
-        use crate::containers::SpectrumData;
-        use crate::core::ForegroundInput;
+        use luracs_domain::SpectrumData;
+        use luracs_core::ForegroundInput;
 
         let deconv_name = format!("{source_key}_deconvolved");
         let n = data.len();
@@ -780,7 +780,7 @@ impl DeconvolutionWindow {
 // y-axis helper (free function so the worker thread can use it too)
 // ===========================================================================
 
-fn effective_y_axis(spec: &crate::containers::Spectrum, subtract_background: bool) -> Array1<f64> {
+fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -> Array1<f64> {
     let arr = if subtract_background {
         // Falls back to foreground CPS when background is absent.
         spec.get_bkg_sub(false)
@@ -907,7 +907,7 @@ fn run_mlem_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::containers::{Spectrum, SpectrumData};
+    use luracs_domain::{Spectrum, SpectrumData};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 

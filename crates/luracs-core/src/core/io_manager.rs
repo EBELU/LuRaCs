@@ -34,15 +34,15 @@ use rfd::FileDialog;
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::containers::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
+use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
 use crate::core::events::AppEvent;
 use crate::core::instrument_library::{Instrument, InstrumentLibrary, LibraryKind};
 use crate::core::spectrum_manager::SpectrumManagerEvent;
-use crate::utils::{DbParseError, DbParser};
-use crate::utils::{InstrumentData, ParsedData, XmlParseError, XmlParser};
-use crate::utils::{LibraryZipError, unzip_library, zip_library};
-use crate::utils::{SpeParseError, SpeParser};
-use crate::utils::{TkaParseError, TkaParser};
+use luracs_io::{DbParseError, DbParser};
+use luracs_io::{InstrumentData, ParsedData, XmlParseError, XmlParser};
+use luracs_io::{LibraryZipError, unzip_library, zip_library};
+use luracs_io::{SpeParseError, SpeParser};
+use luracs_io::{TkaParseError, TkaParser};
 
 
 // ---------------------------------------------------------------------------
@@ -212,7 +212,7 @@ impl Indexer {
     /// Scan the glob and load any new files. Emits `ItemAdded` per new file
     /// and `IndexUpdated` once at the end if anything changed.
     pub fn run_index(&mut self) {
-        let Ok(paths) = crate::utils::match_glob_paths(&self.path_pattern) else {
+        let Ok(paths) = luracs_io::match_glob_paths(&self.path_pattern) else {
             return;
         };
 
@@ -956,10 +956,10 @@ impl IoManager {
                     .with_extension("xml");
                 let mut dummy = Spectrum::new(1, "Dummy");
                 dummy.instrument = Some(Arc::new((**instr).clone()));
-                if let Err(e) = crate::utils::N42Writer::new(
+                if let Err(e) = luracs_io::N42Writer::new(
                     &dummy,
                     &file_path,
-                    crate::utils::WriteOptions {
+                    luracs_io::WriteOptions {
                         export_spectrum: false,
                         export_rois: false,
                         export_instrument: true,
@@ -986,8 +986,8 @@ impl IoManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::save_spectrum_to_library;
-    use crate::containers::SpectrumData;
+    use luracs_io::save_spectrum_to_library;
+    use luracs_domain::SpectrumData;
     use ndarray::Array1;
 
     #[test]
@@ -1275,17 +1275,17 @@ mod tests {
         // Instrument XML import
         let mut inst_spec = Spectrum::new(4, "InstSpec");
         inst_spec.set_foreground(s1.foreground.clone().unwrap(), None);
-        let mut u = crate::containers::UniqueInstrument::from_template(
+        let mut u = luracs_domain::UniqueInstrument::from_template(
             "IoDet",
-            &crate::containers::GenericInstrument::default(),
+            &luracs_domain::GenericInstrument::default(),
         );
         u.name = "IoDet".to_string();
         inst_spec.set_instrument(u);
         let inst_base = ui_dir.join("IoDet");
-        crate::utils::N42Writer::new(
+        luracs_io::N42Writer::new(
             &inst_spec,
             inst_base.clone(),
-            crate::utils::WriteOptions {
+            luracs_io::WriteOptions {
                 export_spectrum: false,
                 export_rois: false,
                 export_instrument: true,
