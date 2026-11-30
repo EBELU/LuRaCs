@@ -119,7 +119,7 @@
 
 mod app;
 pub(crate) use luracs_clients as clients;
-mod containers;
+pub(crate) use luracs_domain as containers;
 mod core;
 mod gui;
 mod logging;

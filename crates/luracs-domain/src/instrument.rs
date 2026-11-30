@@ -5,8 +5,8 @@ use physure_core::quantity::Quantity;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
 
-use crate::utils::EfficiencySignature;
-use crate::utils::ResolutionSignature;
+use luracs_numerics::EfficiencySignature;
+use luracs_numerics::ResolutionSignature;
 
 // ---------------------------------------------------------------------------
 // GenericInstrument

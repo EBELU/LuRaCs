@@ -470,7 +470,11 @@ pub mod tests {
         parser.close();
         assert!(matches!(parser.get_header(), Err(DbParseError::Closed)));
 
-        let mut real_db = DbParser::open(Path::new("tests/data/Debug_Sg.db")).unwrap();
+        let mut real_db = DbParser::open(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/Debug_Sg.db"
+        )))
+        .unwrap();
         assert!(real_db.get_header().is_ok());
         real_db.close();
     }

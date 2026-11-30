@@ -7,7 +7,7 @@ use ndarray::Array1;
 
 use super::instrument::UniqueInstrument;
 use super::roi::Roi;
-use crate::utils::numerics::{interp, polyval};
+use luracs_numerics::{interp, polyval};
 
 // ---------------------------------------------------------------------------
 // SpectrumData

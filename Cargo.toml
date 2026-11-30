@@ -1,5 +1,11 @@
 [workspace]
-members = [".", "crates/luracs-clients", "crates/luracs-numerics"]
+members = [
+    ".",
+    "crates/luracs-clients",
+    "crates/luracs-domain",
+    "crates/luracs-io",
+    "crates/luracs-numerics",
+]
 
 [package]
 name = "LuRaCs"
@@ -8,6 +14,8 @@ edition = "2024"
 
 [dependencies]
 luracs-clients = { path = "crates/luracs-clients" }
+luracs-domain = { path = "crates/luracs-domain" }
+luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }
 rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }

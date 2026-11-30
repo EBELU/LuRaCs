@@ -552,7 +552,11 @@ mod tests {
         assert!(nuclide_from_json(&no_em, p).unwrap().emissions.is_empty());
 
         // Real nuclide_data directory + glob error
-        let all = load_nuclide_data("resources/nuclide_data/Cs-137.json").unwrap();
+        let all = load_nuclide_data(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data/Cs-137.json"
+        ))
+        .unwrap();
         assert_eq!(all.len(), 1);
         assert!(matches!(
             load_nuclide_data("[invalid"),

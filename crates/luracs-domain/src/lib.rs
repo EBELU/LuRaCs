@@ -1,4 +1,10 @@
+#![allow(clippy::cargo_common_metadata)]
+#![allow(clippy::multiple_crate_versions)]
 #![allow(dead_code, reason = "container API used by tests and staged UI")]
+#![allow(missing_debug_implementations)]
+#![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
+
+pub(crate) use crate as containers;
 
 mod converters;
 mod instrument;

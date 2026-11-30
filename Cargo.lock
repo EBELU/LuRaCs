@@ -20,6 +20,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "luracs-clients",
+ "luracs-domain",
+ "luracs-io",
  "luracs-numerics",
  "mendeleev",
  "nalgebra 0.35.0",
@@ -3393,6 +3395,47 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "luracs-domain"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "luracs-numerics",
+ "mendeleev",
+ "ndarray 0.17.2",
+ "nucleide-nuclei",
+ "physure",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "luracs-io"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "csv",
+ "flate2",
+ "luracs-domain",
+ "luracs-numerics",
+ "mendeleev",
+ "ndarray 0.17.2",
+ "nucleide-nuclei",
+ "physure",
+ "quick-xml 0.42.0",
+ "roxmltree 0.21.2",
+ "rusqlite",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]

@@ -1270,9 +1270,23 @@ mod tests {
         assert_eq!(meta_only.get_header().name, "full_n42");
 
         // Real Raysid & RadiaCode XML fixtures + unknown root error
-        let raysid = XmlParser::open(Path::new("tests/data/Raysid-GRF-Eu152.xml"), false).unwrap();
+        let raysid = XmlParser::open(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/Raysid-GRF-Eu152.xml"
+            )),
+            false,
+        )
+        .unwrap();
         assert!(raysid.get_spectrum().is_some());
-        let radiacode = XmlParser::open(Path::new("tests/data/103-GRF-Eu152.xml"), false).unwrap();
+        let radiacode = XmlParser::open(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/103-GRF-Eu152.xml"
+            )),
+            false,
+        )
+        .unwrap();
         assert!(radiacode.get_spectrum().is_some());
         let bad_xml = dir.join("unknown.xml");
         std::fs::write(&bad_xml, "<UnknownRoot/>").unwrap();
