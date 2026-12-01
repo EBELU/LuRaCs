@@ -36,8 +36,13 @@ use rsplot::{
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::theme::ThemeDefinition;
-use luracs_core::{AppCommand, SpectrogramManager};
+use luracs_core::{AppCommand, SpectrogramManager, SpectrogramRoi};
+use luracs_domain::Edge;
 use luracs_numerics::polyval;
+
+const ROI_GRAB_PX: f32 = 6.0;
+const MIN_SG_ROI_WIDTH: f64 = 1e-3;
+const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
 
 #[derive(Debug, Clone)]
 pub struct AddRoiDialogState {
@@ -52,6 +57,97 @@ impl Default for AddRoiDialogState {
             low: "600".to_string(),
             high: "720".to_string(),
             alias: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EditRoiDialogState {
+    pub tag: String,
+    pub alias: String,
+    pub low: String,
+    pub high: String,
+    pub error: Option<String>,
+}
+
+impl EditRoiDialogState {
+    fn from_roi(roi: &SpectrogramRoi) -> Self {
+        let lo = roi.e_region.0.min(roi.e_region.1);
+        let hi = roi.e_region.0.max(roi.e_region.1);
+        Self {
+            tag: roi.tag.clone(),
+            alias: roi.alias.clone(),
+            low: format!("{lo:.2}"),
+            high: format!("{hi:.2}"),
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SgRoiPlot {
+    Bar,
+    Waterfall,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SgRoiInteraction {
+    Idle,
+    Creating {
+        plot: SgRoiPlot,
+        start_x: f64,
+        current_x: f64,
+    },
+    DraggingEdge {
+        plot: SgRoiPlot,
+        tag: String,
+        edge: Edge,
+        current_region: (f64, f64),
+    },
+    DraggingRegion {
+        plot: SgRoiPlot,
+        tag: String,
+        grab_x: f64,
+        initial_region: (f64, f64),
+        current_region: (f64, f64),
+    },
+}
+
+impl SgRoiInteraction {
+    const fn is_active(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+    const fn plot(&self) -> Option<SgRoiPlot> {
+        match self {
+            Self::Idle => None,
+            Self::Creating { plot, .. }
+            | Self::DraggingEdge { plot, .. }
+            | Self::DraggingRegion { plot, .. } => Some(*plot),
+        }
+    }
+    fn live_override_for(&self, tag: &str) -> Option<(f64, f64)> {
+        match self {
+            Self::DraggingEdge {
+                tag: active_tag,
+                current_region,
+                ..
+            }
+            | Self::DraggingRegion {
+                tag: active_tag,
+                current_region,
+                ..
+            } if active_tag == tag => Some(*current_region),
+            _ => None,
+        }
+    }
+    fn active_range(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Idle => None,
+            Self::Creating {
+                start_x, current_x, ..
+            } => Some((start_x.min(*current_x), start_x.max(*current_x))),
+            Self::DraggingEdge { current_region, .. }
+            | Self::DraggingRegion { current_region, .. } => Some(*current_region),
         }
     }
 }
@@ -106,11 +202,13 @@ pub struct SpectrogramScreen {
     /// Reversed-row index range selected by the time selector.
     pub selector_range: (f64, f64),
 
-    // Dialogs
+    // Dialogs & ROI interaction
     pub start_dialog: Option<StartDialogState>,
     pub export_dialog: Option<ExportDialogState>,
     pub add_roi_dialog: Option<AddRoiDialogState>,
-    roi_drag_start_x: Option<f64>,
+    pub edit_roi_dialog: Option<EditRoiDialogState>,
+    pub selected_roi: Option<String>,
+    roi_interaction: SgRoiInteraction,
 
     // Modals
     pub pending_clear_rois_confirm: bool,
@@ -179,7 +277,9 @@ impl SpectrogramScreen {
             start_dialog: None,
             export_dialog: None,
             add_roi_dialog: None,
-            roi_drag_start_x: None,
+            edit_roi_dialog: None,
+            selected_roi: None,
+            roi_interaction: SgRoiInteraction::Idle,
             pending_clear_rois_confirm: false,
             pending_message: None,
             bar_plot,
@@ -230,6 +330,50 @@ impl SpectrogramScreen {
             && !spectrogram_manager.spectrogram_registry.contains(name)
         {
             self.selected_spectrogram = None;
+        }
+
+        // Prune stale ROI selection / dialog / interaction state if an ROI was removed externally.
+        if let Some(tag) = &self.selected_roi
+            && !spectrogram_manager.roi_registry.contains_key(tag)
+        {
+            self.selected_roi = None;
+        }
+        if let Some(dialog) = &self.edit_roi_dialog
+            && !spectrogram_manager.roi_registry.contains_key(&dialog.tag)
+        {
+            self.edit_roi_dialog = None;
+        }
+        match &self.roi_interaction {
+            SgRoiInteraction::DraggingEdge { tag, .. }
+            | SgRoiInteraction::DraggingRegion { tag, .. }
+                if !spectrogram_manager.roi_registry.contains_key(tag) =>
+            {
+                self.roi_interaction = SgRoiInteraction::Idle;
+            }
+            _ => {}
+        }
+
+        // Keyboard shortcuts for selected ROI / active drag.
+        if !ui.ctx().egui_wants_keyboard_input() {
+            let (delete_pressed, esc_pressed) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if delete_pressed && let Some(tag) = self.selected_roi.take() {
+                self.gui_actions
+                    .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
+            }
+            if esc_pressed {
+                if self.roi_interaction.is_active() {
+                    self.roi_interaction = SgRoiInteraction::Idle;
+                } else if self.edit_roi_dialog.is_some() {
+                    self.edit_roi_dialog = None;
+                } else {
+                    self.selected_roi = None;
+                }
+            }
         }
 
         // ---- Left column: controls + info ----
@@ -300,17 +444,25 @@ impl SpectrogramScreen {
                 .default_size(default_bar_h)
                 .min_size(70.0)
                 .show(ui, |ui| {
-                    self.draw_bar_plot(spectrogram_manager, spectrogram_data, ui);
+                    self.draw_bar_plot(spectrogram_manager, spectrogram_data, &mut commands, ui);
                 });
 
             // Waterfall occupies the remaining space of this CentralPanel directly.
-            self.draw_waterfall_plot(spectrogram_data, theme_def, settings, &mut commands, ui);
+            self.draw_waterfall_plot(
+                spectrogram_manager,
+                spectrogram_data,
+                theme_def,
+                settings,
+                &mut commands,
+                ui,
+            );
         });
 
         // ---- Modals ----
         self.render_start_dialog(&mut commands, ui);
         self.render_export_dialog(&mut commands, ui);
         self.render_add_roi_dialog(&mut commands, ui);
+        self.render_edit_roi_dialog(ui);
         self.render_confirm_clear_rois(spectrogram_manager, &mut commands, ui);
 
         for cmd in commands {
@@ -532,6 +684,7 @@ impl SpectrogramScreen {
         &mut self,
         spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
+        commands: &mut Vec<SpectrogramCommand>,
         ui: &mut egui::Ui,
     ) {
         if let Some(plot) = &mut self.bar_plot {
@@ -551,6 +704,7 @@ impl SpectrogramScreen {
             return;
         };
 
+        let (x_origin, _x_scale, x_end) = energy_x_extent(p);
         let bar_zoom_key = (name.clone(), p.spect_channels);
         let reset_bar_zoom = self.last_bar_zoom_key.as_ref() != Some(&bar_zoom_key);
         if reset_bar_zoom {
@@ -587,115 +741,60 @@ impl SpectrogramScreen {
             self.last_bar_heights = heights[..n].to_vec();
         }
 
-        let Some(plot) = &mut self.bar_plot else {
-            return;
-        };
+        let plot_resp = {
+            let Some(plot) = &mut self.bar_plot else {
+                return;
+            };
 
-        plot.set_auto_reset_zoom(false);
-        if !self.last_bar_x.is_empty() {
-            let bar_color = Color32::from_rgb(0, 180, 0);
-            if let Err(e) = plot.add_histogram_aligned(
-                &self.last_bar_x,
-                &self.last_bar_heights,
-                bar_color,
-                HistogramAlign::Center,
-            ) {
-                tracing::warn!("Failed to add bar histogram: {e}");
-            }
-
-            let y_max = self
-                .last_bar_heights
-                .iter()
-                .copied()
-                .filter(|v| v.is_finite())
-                .fold(0.0_f64, f64::max);
-            let y_top = (y_max * 1.05).max(1.0);
-            if reset_bar_zoom {
-                let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0);
-                let x_hi = self
-                    .last_bar_x
-                    .last()
-                    .copied()
-                    .unwrap_or(x_lo + 1.0)
-                    .max(x_lo + 1e-6);
-                plot.set_limits(x_lo, x_hi, 0.0, y_top, None);
-            } else {
-                plot.set_graph_y_limits(0.0, y_top, YAxis::Left);
-            }
-        }
-
-        let plot_resp = plot.show(ui);
-        let transform = &plot_resp.transform;
-        let area = transform.area;
-        let painter = ui.painter().with_clip_rect(area);
-        let fill_color = Color32::from_rgba_unmultiplied(40, 110, 255, 45);
-        let border_stroke = egui::Stroke::new(2.0, Color32::from_rgb(40, 110, 255));
-        let hover_pos = plot_resp.response.hover_pos();
-
-        // Render SpectrogramROI vertical blue bands on the bar plot (Python: top_spectrum_plot).
-        let mut hovered_roi_tooltip: Option<String> = None;
-        let mut right_clicked_tag: Option<String> = None;
-        let right_clicked_pos = if plot_resp.response.secondary_clicked() {
-            plot_resp.response.interact_pointer_pos()
-        } else {
-            None
-        };
-
-        for (tag, roi) in &spectrogram_manager.roi_registry {
-            let e_lo = roi.e_region.0.min(roi.e_region.1);
-            let e_hi = roi.e_region.0.max(roi.e_region.1);
-            let px0 = transform.data_to_pixel(e_lo, 0.0).x;
-            let px1 = transform.data_to_pixel(e_hi, 0.0).x;
-            let x_min = px0.min(px1);
-            let x_max = px0.max(px1);
-            if x_max < area.left() || x_min > area.right() {
-                continue;
-            }
-            let rect = egui::Rect::from_min_max(
-                egui::pos2(x_min, area.top()),
-                egui::pos2(x_max, area.bottom()),
-            );
-            painter.rect_filled(rect, 0.0, fill_color);
-            painter.line_segment(
-                [egui::pos2(x_min, area.top()), egui::pos2(x_min, area.bottom())],
-                border_stroke,
-            );
-            painter.line_segment(
-                [egui::pos2(x_max, area.top()), egui::pos2(x_max, area.bottom())],
-                border_stroke,
-            );
-
-            if let Some(pos) = hover_pos
-                && rect.contains(pos)
-            {
-                let title = if roi.alias.is_empty() {
-                    tag.as_str()
-                } else {
-                    roi.alias.as_str()
-                };
-                let mut tip = format!("{title}\n{e_lo:.1} – {e_hi:.1} keV");
-                if let Some(em) = &roi.emission {
-                    tip.push_str(&format!("\n{em:?}"));
+            plot.set_auto_reset_zoom(false);
+            if !self.last_bar_x.is_empty() {
+                let bar_color = Color32::from_rgb(0, 180, 0);
+                if let Err(e) = plot.add_histogram_aligned(
+                    &self.last_bar_x,
+                    &self.last_bar_heights,
+                    bar_color,
+                    HistogramAlign::Center,
+                ) {
+                    tracing::warn!("Failed to add bar histogram: {e}");
                 }
-                hovered_roi_tooltip = Some(tip);
-            }
-            if let Some(pos) = right_clicked_pos
-                && rect.contains(pos)
-            {
-                right_clicked_tag = Some(tag.clone());
-            }
-        }
 
-        if let Some(tip) = hovered_roi_tooltip {
-            plot_resp.response.on_hover_text(tip);
-        }
-        if let Some(tag) = right_clicked_tag {
-            self.gui_actions
-                .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
-        }
+                let y_max = self
+                    .last_bar_heights
+                    .iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(0.0_f64, f64::max);
+                let y_top = (y_max * 1.05).max(1.0);
+                if reset_bar_zoom {
+                    let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0);
+                    let x_hi = self
+                        .last_bar_x
+                        .last()
+                        .copied()
+                        .unwrap_or(x_lo + 1.0)
+                        .max(x_lo + 1e-6);
+                    plot.set_limits(x_lo, x_hi, 0.0, y_top, None);
+                } else {
+                    plot.set_graph_y_limits(0.0, y_top, YAxis::Left);
+                }
+            }
+
+            plot.show(ui)
+        };
+
+        self.handle_and_draw_rois(
+            SgRoiPlot::Bar,
+            spectrogram_manager,
+            &plot_resp,
+            (x_origin, x_end),
+            &[],
+            commands,
+            ui,
+        );
     }
     fn draw_waterfall_plot(
         &mut self,
+        spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         _theme_def: &ThemeDefinition,
         _settings: &Settings,
@@ -737,21 +836,7 @@ impl SpectrogramScreen {
             return;
         }
 
-        let x_cal = energy_axis(p);
-        let (x_origin, x_scale, x_end) = if let Some(x_axis) = &x_cal
-            && x_axis.len() >= 2
-        {
-            let e0 = x_axis[0];
-            let e_last = x_axis[x_axis.len() - 1];
-            let step = (e_last - e0) / (x_axis.len() - 1) as f64;
-            if step.is_finite() && step > 0.0 {
-                (e0 - 0.5 * step, step, e_last + 0.5 * step)
-            } else {
-                (0.0, 1.0, channels as f64)
-            }
-        } else {
-            (0.0, 1.0, channels as f64)
-        };
+        let (x_origin, x_scale, x_end) = energy_x_extent(p);
         let y_len = n_rows.max(256) as f64;
         // Non-inverted Y (`y = y_len` at top, `y = 0` at bottom) so rsplot's pan
         // direction matches the cursor. Reversed-row index `rev` (0 = newest) maps
@@ -939,7 +1024,6 @@ impl SpectrogramScreen {
         let (y_vis_min, y_vis_max) = plot.y_limits(YAxis::Left).unwrap_or((0.0, y_len));
         let plot_resp = plot.show(ui);
         let transform = &plot_resp.transform;
-        let resp = &plot_resp.response;
         let area = transform.area;
 
         // Paint custom local wall-clock Y-axis timestamps (`%H:%M:%S` / `%H:%M:%S\n%m-%d`)
@@ -989,11 +1073,14 @@ impl SpectrogramScreen {
         }
 
         // Translucent shaded band between the two time-selector lines (Python: LinearRegionItem).
+        let mut blocked_y_pixels = Vec::new();
         if self.time_selector_enabled {
             let y0 = rev_to_y(self.selector_range.0.min(self.selector_range.1).clamp(0.0, max_row));
             let y1 = rev_to_y(self.selector_range.0.max(self.selector_range.1).clamp(0.0, max_row));
             let py0 = transform.data_to_pixel(x_origin, y0).y;
             let py1 = transform.data_to_pixel(x_origin, y1).y;
+            blocked_y_pixels.push(py0);
+            blocked_y_pixels.push(py1);
             let band = egui::Rect::from_min_max(
                 egui::pos2(area.left(), py0.min(py1)),
                 egui::pos2(area.right(), py0.max(py1)),
@@ -1005,43 +1092,484 @@ impl SpectrogramScreen {
             );
         }
 
-        // Shift+drag on waterfall directly in calibrated keV space to add a SpectrogramROI.
-        if self.roi_drag_start_x.is_none()
-            && resp.drag_started()
-            && ui.input(|i| i.modifiers.shift)
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let x_val = transform.pixel_to_data(pos).0.clamp(x_origin, x_end);
-            self.roi_drag_start_x = Some(x_val);
-        }
+        // Render and interact with SpectrogramROIs directly on the waterfall plot too.
+        self.handle_and_draw_rois(
+            SgRoiPlot::Waterfall,
+            spectrogram_manager,
+            &plot_resp,
+            (x_origin, x_end),
+            &blocked_y_pixels,
+            commands,
+            ui,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn handle_and_draw_rois(
+        &mut self,
+        plot_kind: SgRoiPlot,
+        spectrogram_manager: &SpectrogramManager,
+        plot_resp: &rsplot::PlotResponse,
+        x_bounds: (f64, f64),
+        blocked_y_pixels: &[f32],
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
+        let transform = &plot_resp.transform;
+        let resp = &plot_resp.response;
+        let area = transform.area;
+        let (x_lim_lo, x_lim_hi) = (x_bounds.0.min(x_bounds.1), x_bounds.0.max(x_bounds.1));
+        let clamp_x = |x: f64| x.clamp(x_lim_lo, x_lim_hi);
+        let x_to_px = |x: f64| transform.data_to_pixel(x, 0.0).x;
+        let px_to_x = |px: f32| transform.pixel_to_data(egui::pos2(px, area.center().y)).0;
+        let is_near_blocked_y = |py: f32| {
+            blocked_y_pixels
+                .iter()
+                .any(|&by| (py - by).abs() <= TIME_SELECTOR_GRAB_PX)
+        };
 
-        if let Some(x0) = self.roi_drag_start_x {
-            let x1 = resp
-                .interact_pointer_pos()
-                .map_or(x0, |p| transform.pixel_to_data(p).0.clamp(x_origin, x_end));
-            let px0 = transform.data_to_pixel(x0.min(x1), 0.0).x;
-            let px1 = transform.data_to_pixel(x0.max(x1), 0.0).x;
-            let band = egui::Rect::from_min_max(
-                egui::pos2(px0, area.top()),
-                egui::pos2(px1, area.bottom()),
-            );
-            painter.with_clip_rect(area).rect_filled(
-                band,
-                0.0,
-                Color32::from_rgba_unmultiplied(40, 110, 255, 55),
-            );
-
-            if !resp.is_pointer_button_down_on() {
-                self.roi_drag_start_x = None;
-                let e0 = x0.min(x1);
-                let e1 = x0.max(x1);
-                if (e1 - e0).abs() > 0.0 {
-                    commands.push(SpectrogramCommand::AddRoi {
-                        e_region: (e0, e1),
-                        alias: None,
-                    });
+        // 1. Continue or finish an active drag started on this plot.
+        if self.roi_interaction.plot() == Some(plot_kind) {
+            if resp.dragged_by(egui::PointerButton::Primary)
+                && let Some(pointer) = resp.interact_pointer_pos()
+            {
+                let data_x = px_to_x(pointer.x);
+                if data_x.is_finite() {
+                    let cx = clamp_x(data_x);
+                    match &mut self.roi_interaction {
+                        SgRoiInteraction::Creating { current_x, .. } => {
+                            *current_x = cx;
+                        }
+                        SgRoiInteraction::DraggingEdge {
+                            tag,
+                            edge,
+                            current_region,
+                            ..
+                        } => {
+                            let next = compute_sg_roi_drag_bounds(
+                                *current_region,
+                                Some(*edge),
+                                0.0,
+                                cx,
+                                (x_lim_lo, x_lim_hi),
+                            );
+                            *current_region = next;
+                            self.gui_actions.push_cmd(
+                                AppCommand::UpdateSpectrogramRoiBounds {
+                                    tag: tag.clone(),
+                                    e_region: next,
+                                    recompute: false,
+                                },
+                            );
+                        }
+                        SgRoiInteraction::DraggingRegion {
+                            tag,
+                            grab_x,
+                            initial_region,
+                            current_region,
+                            ..
+                        } => {
+                            let next = compute_sg_roi_drag_bounds(
+                                *initial_region,
+                                None,
+                                *grab_x,
+                                cx,
+                                (x_lim_lo, x_lim_hi),
+                            );
+                            *current_region = next;
+                            self.gui_actions.push_cmd(
+                                AppCommand::UpdateSpectrogramRoiBounds {
+                                    tag: tag.clone(),
+                                    e_region: next,
+                                    recompute: false,
+                                },
+                            );
+                        }
+                        SgRoiInteraction::Idle => {}
+                    }
                 }
             }
+
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                match std::mem::replace(&mut self.roi_interaction, SgRoiInteraction::Idle) {
+                    SgRoiInteraction::Creating {
+                        start_x, current_x, ..
+                    } => {
+                        let lo = start_x.min(current_x);
+                        let hi = start_x.max(current_x);
+                        if hi - lo >= MIN_SG_ROI_WIDTH {
+                            commands.push(SpectrogramCommand::AddRoi {
+                                e_region: (lo, hi),
+                                alias: None,
+                            });
+                        }
+                    }
+                    SgRoiInteraction::DraggingEdge {
+                        tag,
+                        current_region,
+                        ..
+                    }
+                    | SgRoiInteraction::DraggingRegion {
+                        tag,
+                        current_region,
+                        ..
+                    } => {
+                        self.gui_actions
+                            .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
+                                tag,
+                                e_region: current_region,
+                                recompute: true,
+                            });
+                    }
+                    SgRoiInteraction::Idle => {}
+                }
+            }
+        }
+
+        // 2. Hit-test pointer, set cursor, and start new drags / clicks / right-click edits.
+        let hover_pos = resp.hover_pos().filter(|p| area.contains(*p));
+        let hover_blocked = hover_pos.is_some_and(|p| is_near_blocked_y(p.y));
+        let hit = if hover_blocked {
+            None
+        } else {
+            hover_pos.and_then(|p| {
+                hit_test_sg_rois(
+                    &spectrogram_manager.roi_registry,
+                    &self.roi_interaction,
+                    &x_to_px,
+                    p.x,
+                )
+            })
+        };
+
+        if self.roi_interaction.plot() == Some(plot_kind) {
+            match self.roi_interaction {
+                SgRoiInteraction::DraggingEdge { .. } => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                SgRoiInteraction::DraggingRegion { .. } => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+                SgRoiInteraction::Creating { .. } => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+                SgRoiInteraction::Idle => {}
+            }
+        } else if !self.roi_interaction.is_active() && !hover_blocked {
+            match &hit {
+                Some((_, Some(_))) => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                Some((_, None)) => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                None => {}
+            }
+        }
+
+        if resp.drag_started_by(egui::PointerButton::Primary)
+            && !self.roi_interaction.is_active()
+            && let Some(press_pos) = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| resp.interact_pointer_pos())
+            && area.contains(press_pos)
+            && !is_near_blocked_y(press_pos.y)
+        {
+            if ui.input(|i| i.modifiers.shift) {
+                let start_x = px_to_x(press_pos.x);
+                if start_x.is_finite() {
+                    let sx = clamp_x(start_x);
+                    let current_x = resp
+                        .interact_pointer_pos()
+                        .map(|p| px_to_x(p.x))
+                        .filter(|x| x.is_finite())
+                        .map_or(sx, clamp_x);
+                    self.roi_interaction = SgRoiInteraction::Creating {
+                        plot: plot_kind,
+                        start_x: sx,
+                        current_x,
+                    };
+                }
+            } else {
+                let start_hit = hit_test_sg_rois(
+                    &spectrogram_manager.roi_registry,
+                    &self.roi_interaction,
+                    &x_to_px,
+                    press_pos.x,
+                );
+                match start_hit {
+                    Some((tag, Some(edge))) => {
+                        if let Some(roi) = spectrogram_manager.get_roi(&tag) {
+                            let initial = (
+                                roi.e_region.0.min(roi.e_region.1),
+                                roi.e_region.0.max(roi.e_region.1),
+                            );
+                            let next = resp
+                                .interact_pointer_pos()
+                                .map(|p| px_to_x(p.x))
+                                .filter(|x| x.is_finite())
+                                .map_or(initial, |x| {
+                                    compute_sg_roi_drag_bounds(
+                                        initial,
+                                        Some(edge),
+                                        0.0,
+                                        clamp_x(x),
+                                        (x_lim_lo, x_lim_hi),
+                                    )
+                                });
+                            self.selected_roi = Some(tag.clone());
+                            self.roi_interaction = SgRoiInteraction::DraggingEdge {
+                                plot: plot_kind,
+                                tag: tag.clone(),
+                                edge,
+                                current_region: next,
+                            };
+                            if next != initial {
+                                self.gui_actions.push_cmd(
+                                    AppCommand::UpdateSpectrogramRoiBounds {
+                                        tag,
+                                        e_region: next,
+                                        recompute: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    Some((tag, None)) => {
+                        let grab_x = px_to_x(press_pos.x);
+                        if grab_x.is_finite()
+                            && let Some(roi) = spectrogram_manager.get_roi(&tag)
+                        {
+                            let gx = clamp_x(grab_x);
+                            let initial = (
+                                roi.e_region.0.min(roi.e_region.1),
+                                roi.e_region.0.max(roi.e_region.1),
+                            );
+                            let next = resp
+                                .interact_pointer_pos()
+                                .map(|p| px_to_x(p.x))
+                                .filter(|x| x.is_finite())
+                                .map_or(initial, |x| {
+                                    compute_sg_roi_drag_bounds(
+                                        initial,
+                                        None,
+                                        gx,
+                                        clamp_x(x),
+                                        (x_lim_lo, x_lim_hi),
+                                    )
+                                });
+                            self.selected_roi = Some(tag.clone());
+                            self.roi_interaction = SgRoiInteraction::DraggingRegion {
+                                plot: plot_kind,
+                                tag: tag.clone(),
+                                grab_x: gx,
+                                initial_region: initial,
+                                current_region: next,
+                            };
+                            if next != initial {
+                                self.gui_actions.push_cmd(
+                                    AppCommand::UpdateSpectrogramRoiBounds {
+                                        tag,
+                                        e_region: next,
+                                        recompute: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        if resp.clicked_by(egui::PointerButton::Primary)
+            && !self.roi_interaction.is_active()
+            && !hover_blocked
+        {
+            self.selected_roi = hit.as_ref().map(|(tag, _)| tag.clone());
+        }
+
+        if resp.secondary_clicked()
+            && let Some(pos) = resp.interact_pointer_pos().or(hover_pos)
+            && area.contains(pos)
+            && let Some((tag, _)) = hit_test_sg_rois(
+                &spectrogram_manager.roi_registry,
+                &self.roi_interaction,
+                &x_to_px,
+                pos.x,
+            )
+            && let Some(roi) = spectrogram_manager.get_roi(&tag)
+        {
+            self.selected_roi = Some(tag);
+            self.edit_roi_dialog = Some(EditRoiDialogState::from_roi(roi));
+        }
+
+        // 3. Render ROI vertical bands (with live preview bounds during drag).
+        let painter = ui.painter().with_clip_rect(area);
+        let active_edge = match &self.roi_interaction {
+            SgRoiInteraction::DraggingEdge { tag, edge, .. } => Some((tag.as_str(), *edge)),
+            _ => None,
+        };
+        let hovered_edge = hit
+            .as_ref()
+            .and_then(|(tag, edge)| edge.map(|e| (tag.as_str(), e)));
+
+        let mut roi_tags: Vec<&String> = spectrogram_manager.roi_registry.keys().collect();
+        roi_tags.sort();
+
+        for tag in roi_tags {
+            let Some(roi) = spectrogram_manager.roi_registry.get(tag) else {
+                continue;
+            };
+            let (raw_lo, raw_hi) = self
+                .roi_interaction
+                .live_override_for(tag)
+                .unwrap_or(roi.e_region);
+            let e_lo = raw_lo.min(raw_hi);
+            let e_hi = raw_lo.max(raw_hi);
+            let px0 = x_to_px(e_lo);
+            let px1 = x_to_px(e_hi);
+            let x_min = px0.min(px1);
+            let x_max = px0.max(px1);
+            if x_max < area.left() - ROI_GRAB_PX || x_min > area.right() + ROI_GRAB_PX {
+                continue;
+            }
+
+            let is_selected = self.selected_roi.as_deref() == Some(tag.as_str());
+            let fill_alpha = match (plot_kind, is_selected) {
+                (SgRoiPlot::Bar, true) => 70,
+                (SgRoiPlot::Bar, false) => 42,
+                (SgRoiPlot::Waterfall, true) => 48,
+                (SgRoiPlot::Waterfall, false) => 24,
+            };
+            let base_rgb = if is_selected {
+                Color32::from_rgb(80, 170, 255)
+            } else {
+                Color32::from_rgb(40, 110, 255)
+            };
+            let fill_color = Color32::from_rgba_unmultiplied(
+                base_rgb.r(),
+                base_rgb.g(),
+                base_rgb.b(),
+                fill_alpha,
+            );
+            let highlight_color = Color32::from_rgb(100, 220, 255);
+
+            let lo_hl = active_edge == Some((tag.as_str(), Edge::Lower))
+                || hovered_edge == Some((tag.as_str(), Edge::Lower));
+            let hi_hl = active_edge == Some((tag.as_str(), Edge::Upper))
+                || hovered_edge == Some((tag.as_str(), Edge::Upper));
+
+            let lo_stroke = egui::Stroke::new(
+                if lo_hl { 3.0 } else { 2.0 },
+                if lo_hl { highlight_color } else { base_rgb },
+            );
+            let hi_stroke = egui::Stroke::new(
+                if hi_hl { 3.0 } else { 2.0 },
+                if hi_hl { highlight_color } else { base_rgb },
+            );
+
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(x_min, area.top()),
+                egui::pos2(x_max, area.bottom()),
+            );
+            painter.rect_filled(rect, 0.0, fill_color);
+            painter.line_segment(
+                [egui::pos2(x_min, area.top()), egui::pos2(x_min, area.bottom())],
+                lo_stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(x_max, area.top()), egui::pos2(x_max, area.bottom())],
+                hi_stroke,
+            );
+
+            if plot_kind == SgRoiPlot::Bar && (x_max - x_min) >= 36.0 {
+                let label = if roi.alias.is_empty() {
+                    tag.as_str()
+                } else {
+                    roi.alias.as_str()
+                };
+                painter.text(
+                    egui::pos2(x_min.max(area.left()) + 4.0, area.top() + 4.0),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    egui::FontId::proportional(11.0),
+                    Color32::from_rgb(200, 225, 255),
+                );
+            }
+        }
+
+        // Render live Shift+drag creation preview on BOTH plots so it spans top-to-bottom.
+        if let SgRoiInteraction::Creating {
+            start_x, current_x, ..
+        } = &self.roi_interaction
+        {
+            let px0 = x_to_px(start_x.min(*current_x));
+            let px1 = x_to_px(start_x.max(*current_x));
+            let preview_color = Color32::from_rgb(100, 220, 255);
+            let band = egui::Rect::from_min_max(
+                egui::pos2(px0.min(px1), area.top()),
+                egui::pos2(px0.max(px1), area.bottom()),
+            );
+            painter
+                .rect_filled(band, 0.0, preview_color.gamma_multiply(0.22));
+            let stroke = egui::Stroke::new(2.0, preview_color);
+            painter.line_segment(
+                [egui::pos2(band.left(), area.top()), egui::pos2(band.left(), area.bottom())],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(band.right(), area.top()), egui::pos2(band.right(), area.bottom())],
+                stroke,
+            );
+        }
+
+        // Live energy readout badge while creating/resizing/moving an ROI on this plot.
+        if self.roi_interaction.plot() == Some(plot_kind)
+            && let Some((lo, hi)) = self.roi_interaction.active_range()
+        {
+            let text = format!("{lo:.1} – {hi:.1} keV");
+            let font = egui::FontId::monospace(11.5);
+            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+            let pad = egui::vec2(6.0, 3.0);
+            let box_size = galley.size() + pad * 2.0;
+            let pos = egui::pos2(area.right() - box_size.x - 8.0, area.top() + 8.0);
+            let bg_rect = egui::Rect::from_min_size(pos, box_size);
+            painter.rect_filled(bg_rect, 4.0, Color32::from_rgba_unmultiplied(15, 20, 30, 210));
+            painter.galley(pos + pad, galley, Color32::WHITE);
+        }
+
+        // 4. Hover tooltip when not actively dragging.
+        if !self.roi_interaction.is_active()
+            && let Some((ref tag, _)) = hit
+            && let Some(roi) = spectrogram_manager.get_roi(tag)
+        {
+            let e_lo = roi.e_region.0.min(roi.e_region.1);
+            let e_hi = roi.e_region.0.max(roi.e_region.1);
+            let title = if roi.alias.is_empty() {
+                tag.as_str()
+            } else {
+                roi.alias.as_str()
+            };
+            egui::Tooltip::for_widget(resp).at_pointer().show(|ui| {
+                ui.label(format!("{title} ({e_lo:.1} – {e_hi:.1} keV)"));
+                if let Some(em) = &roi.emission {
+                    let nuclide = em
+                        .parent_nuclide
+                        .as_ref()
+                        .map(|n| n.to_name())
+                        .unwrap_or_default();
+                    let energy = em
+                        .energy_kev
+                        .as_ref()
+                        .map(|q| format!("{:.1} keV", q.value.mean()))
+                        .unwrap_or_default();
+                    let line = format!("Nuclide: {nuclide} {energy}").trim().to_string();
+                    if !line.is_empty() {
+                        ui.label(line);
+                    }
+                }
+                ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
+            });
         }
     }
     fn render_time_selector(
@@ -1314,6 +1842,97 @@ impl SpectrogramScreen {
             self.add_roi_dialog = Some(dialog);
         }
     }
+    fn render_edit_roi_dialog(&mut self, ui: &egui::Ui) {
+        let Some(mut dialog) = self.edit_roi_dialog.take() else {
+            return;
+        };
+
+        let mut open = true;
+        let mut apply_requested = false;
+        let mut delete_requested = false;
+        let mut cancel_requested = false;
+
+        egui::Window::new("Edit Spectrogram ROI")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ui.ctx(), |ui| {
+                ui.weak(&dialog.tag);
+                egui::Grid::new("sg_edit_roi_grid")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Alias:");
+                        ui.text_edit_singleline(&mut dialog.alias);
+                        ui.end_row();
+
+                        ui.label("Low (keV):");
+                        ui.text_edit_singleline(&mut dialog.low);
+                        ui.end_row();
+
+                        ui.label("High (keV):");
+                        ui.text_edit_singleline(&mut dialog.high);
+                        ui.end_row();
+                    });
+
+                if let Some(err) = &dialog.error {
+                    ui.colored_label(Color32::from_rgb(240, 100, 100), err);
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply_requested = true;
+                    }
+                    if ui.button("Delete").clicked() {
+                        delete_requested = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel_requested = true;
+                    }
+                });
+            });
+
+        if cancel_requested {
+            open = false;
+        }
+
+        if delete_requested {
+            let tag = dialog.tag.clone();
+            if self.selected_roi.as_deref() == Some(tag.as_str()) {
+                self.selected_roi = None;
+            }
+            self.gui_actions
+                .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
+            open = false;
+        } else if apply_requested {
+            let low = dialog.low.trim().parse::<f64>();
+            let high = dialog.high.trim().parse::<f64>();
+            match (low, high) {
+                (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() >= MIN_SG_ROI_WIDTH => {
+                    self.gui_actions
+                        .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
+                            tag: dialog.tag.clone(),
+                            e_region: (l.min(h), l.max(h)),
+                            recompute: true,
+                        });
+                    self.gui_actions
+                        .push_cmd(AppCommand::UpdateSpectrogramRoiAlias {
+                            tag: dialog.tag.clone(),
+                            alias: dialog.alias.clone(),
+                        });
+                    open = false;
+                }
+                _ => {
+                    dialog.error = Some("Enter valid distinct low/high energies (keV).".into());
+                }
+            }
+        }
+
+        if open {
+            self.edit_roi_dialog = Some(dialog);
+        }
+    }
     fn render_confirm_clear_rois(
         &mut self,
         _spectrogram_manager: &SpectrogramManager,
@@ -1364,6 +1983,110 @@ fn energy_axis(p: &WrappedSpectrogramData) -> Option<Array1<f64>> {
     Some(Array1::from_iter(
         (0..channels).map(|i| polyval(coeffs, i as f64 * concat)),
     ))
+}
+
+/// Shared calibrated X-axis extent `(x_origin, x_scale, x_end)` for both the
+/// bar plot and the waterfall image.
+fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
+    let channels = p.spect_channels.max(1);
+    if let Some(x_axis) = energy_axis(p)
+        && x_axis.len() >= 2
+    {
+        let e0 = x_axis[0];
+        let e_last = x_axis[x_axis.len() - 1];
+        let step = (e_last - e0) / (x_axis.len() - 1) as f64;
+        if step.is_finite() && step > 0.0 {
+            return (e0 - 0.5 * step, step, e_last + 0.5 * step);
+        }
+    }
+    (0.0, 1.0, channels as f64)
+}
+
+/// Hit-test spectrogram ROIs at pixel `px_x`.
+///
+/// Edges take priority over interior hits so narrow ROIs stay resizable.
+/// Among multiple interior hits, the narrowest ROI wins so nested ROIs remain reachable.
+fn hit_test_sg_rois(
+    registry: &HashMap<String, SpectrogramRoi>,
+    interaction: &SgRoiInteraction,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_x: f32,
+) -> Option<(String, Option<Edge>)> {
+    let mut best_edge: Option<(f32, String, Edge)> = None;
+    let mut best_interior: Option<(f32, String)> = None;
+
+    let mut tags: Vec<&String> = registry.keys().collect();
+    tags.sort();
+
+    for tag in tags {
+        let Some(roi) = registry.get(tag) else {
+            continue;
+        };
+        let (raw_lo, raw_hi) = interaction.live_override_for(tag).unwrap_or(roi.e_region);
+        let lo_px = x_to_px(raw_lo.min(raw_hi));
+        let hi_px = x_to_px(raw_lo.max(raw_hi));
+        let (min_px, max_px) = (lo_px.min(hi_px), lo_px.max(hi_px));
+
+        let dist_lo = (px_x - min_px).abs();
+        let dist_hi = (px_x - max_px).abs();
+        let (edge_dist, edge) = if dist_lo <= dist_hi {
+            (dist_lo, Edge::Lower)
+        } else {
+            (dist_hi, Edge::Upper)
+        };
+        if edge_dist <= ROI_GRAB_PX
+            && best_edge
+                .as_ref()
+                .is_none_or(|(best_d, _, _)| edge_dist < *best_d)
+        {
+            best_edge = Some((edge_dist, tag.clone(), edge));
+        }
+
+        if px_x > min_px && px_x < max_px {
+            let width = max_px - min_px;
+            if best_interior
+                .as_ref()
+                .is_none_or(|(best_w, _)| width < *best_w)
+            {
+                best_interior = Some((width, tag.clone()));
+            }
+        }
+    }
+
+    if let Some((_, tag, edge)) = best_edge {
+        Some((tag, Some(edge)))
+    } else {
+        best_interior.map(|(_, tag)| (tag, None))
+    }
+}
+
+/// Compute clamped `(lo, hi)` energy bounds while dragging an edge or translating an ROI.
+fn compute_sg_roi_drag_bounds(
+    base_region: (f64, f64),
+    edge: Option<Edge>,
+    grab_x: f64,
+    data_x: f64,
+    x_limits: (f64, f64),
+) -> (f64, f64) {
+    let (lim_lo, lim_hi) = (x_limits.0.min(x_limits.1), x_limits.0.max(x_limits.1));
+    let (lo, hi) = (base_region.0.min(base_region.1), base_region.0.max(base_region.1));
+    match edge {
+        Some(Edge::Lower) => {
+            let max_lo = (hi - MIN_SG_ROI_WIDTH).max(lim_lo);
+            (data_x.clamp(lim_lo, max_lo), hi)
+        }
+        Some(Edge::Upper) => {
+            let min_hi = (lo + MIN_SG_ROI_WIDTH).min(lim_hi);
+            (lo, data_x.clamp(min_hi, lim_hi))
+        }
+        None => {
+            let width = (hi - lo).max(MIN_SG_ROI_WIDTH);
+            let max_lo = (lim_hi - width).max(lim_lo);
+            let new_lo = (lo + (data_x - grab_x)).clamp(lim_lo, max_lo);
+            let new_hi = (new_lo + width).min(lim_hi);
+            (new_lo, new_hi)
+        }
+    }
 }
 
 fn epoch_to_local_string(ts: f64) -> String {
@@ -1617,6 +2340,166 @@ mod tests {
             harness.state().actions.last(),
             Some(GuiAction::Spectrogram(SpectrogramCommand::Close { .. }))
         ));
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_sg_roi_hit_test_and_drag_bounds() {
+        let mut reg = HashMap::new();
+        reg.insert(
+            "SG_ROI_0".to_string(),
+            SpectrogramRoi {
+                tag: "SG_ROI_0".to_string(),
+                alias: "Outer".to_string(),
+                e_region: (100.0, 400.0),
+                movable: true,
+                emission: None,
+            },
+        );
+        reg.insert(
+            "SG_ROI_1".to_string(),
+            SpectrogramRoi {
+                tag: "SG_ROI_1".to_string(),
+                alias: "Inner".to_string(),
+                e_region: (200.0, 260.0),
+                movable: true,
+                emission: None,
+            },
+        );
+        let x_to_px = |x: f64| x as f32;
+        let idle = SgRoiInteraction::Idle;
+
+        // Edge hit takes priority over interior.
+        assert_eq!(
+            hit_test_sg_rois(&reg, &idle, &x_to_px, 102.0),
+            Some(("SG_ROI_0".to_string(), Some(Edge::Lower)))
+        );
+        assert_eq!(
+            hit_test_sg_rois(&reg, &idle, &x_to_px, 258.0),
+            Some(("SG_ROI_1".to_string(), Some(Edge::Upper)))
+        );
+        // Nested interior prefers the narrowest ROI so inner ROI stays selectable.
+        assert_eq!(
+            hit_test_sg_rois(&reg, &idle, &x_to_px, 230.0),
+            Some(("SG_ROI_1".to_string(), None))
+        );
+        // Outer interior outside inner ROI hits outer.
+        assert_eq!(
+            hit_test_sg_rois(&reg, &idle, &x_to_px, 150.0),
+            Some(("SG_ROI_0".to_string(), None))
+        );
+        // Outside all ROIs returns None.
+        assert_eq!(hit_test_sg_rois(&reg, &idle, &x_to_px, 50.0), None);
+
+        // Edge drag clamps to min width and axis bounds.
+        assert_eq!(
+            compute_sg_roi_drag_bounds((100.0, 200.0), Some(Edge::Lower), 0.0, 140.0, (0.0, 500.0)),
+            (140.0, 200.0)
+        );
+        assert_eq!(
+            compute_sg_roi_drag_bounds((100.0, 200.0), Some(Edge::Upper), 0.0, 900.0, (0.0, 500.0)),
+            (100.0, 500.0)
+        );
+        let collapsed =
+            compute_sg_roi_drag_bounds((100.0, 200.0), Some(Edge::Lower), 0.0, 250.0, (0.0, 500.0));
+        assert!(collapsed.1 - collapsed.0 >= MIN_SG_ROI_WIDTH - 1e-9);
+
+        // Interior translation preserves width at both lower and upper axis limits.
+        assert_eq!(
+            compute_sg_roi_drag_bounds((100.0, 200.0), None, 150.0, 200.0, (0.0, 500.0)),
+            (150.0, 250.0)
+        );
+        assert_eq!(
+            compute_sg_roi_drag_bounds((100.0, 200.0), None, 150.0, 490.0, (0.0, 500.0)),
+            (400.0, 500.0)
+        );
+        assert_eq!(
+            compute_sg_roi_drag_bounds((100.0, 200.0), None, 150.0, 10.0, (0.0, 500.0)),
+            (0.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn test_kittest_edit_roi_dialog_apply_and_delete() {
+        let dir = std::env::temp_dir().join("luracs_sg_edit_roi_test");
+        drop(std::fs::create_dir_all(&dir));
+        let settings = make_test_settings(&dir);
+        let theme = theme::dark();
+
+        let mut mgr = SpectrogramManager::new();
+        mgr.spectrogram_registry.insert("sg_alpha".to_string());
+        let tag = mgr.add_roi(luracs_core::NewSpectrogramRoi {
+            e_region: (600.0, 720.0),
+            alias: Some("Cs-137".into()),
+            emission: None,
+        });
+        let roi = mgr.get_roi(&tag).unwrap().clone();
+
+        let mut data_map = HashMap::new();
+        data_map.insert("sg_alpha".to_string(), make_sample_data("sg_alpha"));
+
+        struct State {
+            screen: SpectrogramScreen,
+            mgr: SpectrogramManager,
+            data: HashMap<String, Arc<WrappedSpectrogramData>>,
+            settings: Settings,
+            theme: ThemeDefinition,
+            devices: Vec<String>,
+            actions: Vec<GuiAction>,
+        }
+
+        let mut screen = SpectrogramScreen::new(None);
+        screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1000.0, 680.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    st.screen
+                        .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                    st.actions.extend(st.screen.gui_actions.drain());
+                },
+                State {
+                    screen,
+                    mgr,
+                    data: data_map,
+                    settings,
+                    theme,
+                    devices: vec!["Det1".into()],
+                    actions: Vec::new(),
+                },
+            );
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+        assert!(harness.state().screen.edit_roi_dialog.is_none());
+        assert!(harness.state().actions.iter().any(|a| matches!(
+            a,
+            GuiAction::Command(AppCommand::UpdateSpectrogramRoiBounds {
+                recompute: true,
+                ..
+            })
+        )));
+        assert!(harness.state().actions.iter().any(|a| matches!(
+            a,
+            GuiAction::Command(AppCommand::UpdateSpectrogramRoiAlias { .. })
+        )));
+
+        // Reopen and test Delete
+        harness.state_mut().actions.clear();
+        harness.state_mut().screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
+        harness.run();
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert!(harness.state().screen.edit_roi_dialog.is_none());
+        assert!(harness.state().actions.iter().any(|a| matches!(
+            a,
+            GuiAction::Command(AppCommand::RemoveSpectrogramRoi { tag: t }) if t == &tag
+        )));
 
         drop(std::fs::remove_dir_all(&dir));
     }

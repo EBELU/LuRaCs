@@ -765,6 +765,11 @@ impl MapScreen {
             self.data_kinds.push((roi.alias.clone(), roi.tag.clone()));
         }
     }
+    pub fn on_roi_updated(&mut self, roi: &SpectrogramRoi) {
+        if let Some((label, _)) = self.data_kinds.iter_mut().find(|(_, k)| k == &roi.tag) {
+            *label = roi.alias.clone();
+        }
+    }
     pub fn on_roi_removed(&mut self, tag: &str) {
         self.data_kinds.retain(|(_, k)| k != tag);
         if self.selected_data_key == tag {

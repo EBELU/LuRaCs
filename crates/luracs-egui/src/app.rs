@@ -759,6 +759,9 @@ impl Gui {
                 AppEvent::Spectrogram(SpectrogramManagerEvent::RoiAdded { roi }) => {
                     self.map_screen.on_roi_added(roi);
                 }
+                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiUpdated { roi }) => {
+                    self.map_screen.on_roi_updated(roi);
+                }
                 AppEvent::Spectrogram(SpectrogramManagerEvent::RoiRemoved { roi }) => {
                     self.map_screen.on_roi_removed(&roi.tag);
                     self.spectrogram_roi_tab.on_roi_removed(&roi.tag);

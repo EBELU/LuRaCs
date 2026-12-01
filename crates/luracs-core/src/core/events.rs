@@ -298,6 +298,9 @@ pub enum SpectrogramManagerEvent {
     RoiAdded {
         roi: SpectrogramRoi,
     },
+    RoiUpdated {
+        roi: SpectrogramRoi,
+    },
     RoiRemoved {
         roi: SpectrogramRoi,
     },
@@ -368,6 +371,11 @@ pub enum AppCommand {
     UpdateSpectrogramRoiBounds {
         tag: String,
         e_region: (f64, f64),
+        recompute: bool,
+    },
+    UpdateSpectrogramRoiAlias {
+        tag: String,
+        alias: String,
     },
     StartAcquisitionAll,
     StopAcquisitionAll,

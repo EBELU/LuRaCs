@@ -257,8 +257,17 @@ impl SpectrogramManager {
             AppCommand::SetSpectrogramRoiEditMode(state) => {
                 self.set_roi_edit_mode(*state);
             }
-            AppCommand::UpdateSpectrogramRoiBounds { tag, e_region } => {
-                self.update_roi_bounds(tag, *e_region);
+            AppCommand::UpdateSpectrogramRoiBounds {
+                tag,
+                e_region,
+                recompute,
+            } => {
+                if self.update_roi_bounds(tag, *e_region) && *recompute {
+                    self.request_data_all();
+                }
+            }
+            AppCommand::UpdateSpectrogramRoiAlias { tag, alias } => {
+                self.update_roi_alias(tag, alias.clone());
             }
             _ => {}
         }
@@ -298,28 +307,58 @@ impl SpectrogramManager {
         let roi = SpectrogramRoi {
             tag: tag.clone(),
             alias,
-            e_region: spec.e_region,
+            e_region: (
+                spec.e_region.0.min(spec.e_region.1),
+                spec.e_region.0.max(spec.e_region.1),
+            ),
             movable: self.roi_edit_mode,
             emission: spec.emission,
         };
         self.roi_registry.insert(tag.clone(), roi.clone());
         self.emit(SpectrogramManagerEvent::RoiAdded { roi });
+        self.request_data_all();
         tag
     }
     /// Update the energy bounds of an existing ROI. Returns `false` if the
     /// tag was unknown.
     pub fn update_roi_bounds(&mut self, tag: &str, e_region: (f64, f64)) -> bool {
         if let Some(roi) = self.roi_registry.get_mut(tag) {
-            roi.e_region = e_region;
+            roi.e_region = (e_region.0.min(e_region.1), e_region.0.max(e_region.1));
             true
         } else {
             false
+        }
+    }
+    /// Update the alias of an existing ROI. Returns `false` if the tag was unknown.
+    pub fn update_roi_alias(&mut self, tag: &str, alias: String) -> bool {
+        let updated = if let Some(roi) = self.roi_registry.get_mut(tag) {
+            let trimmed = alias.trim();
+            roi.alias = if trimmed.is_empty() {
+                roi.tag.clone()
+            } else {
+                trimmed.to_string()
+            };
+            Some(roi.clone())
+        } else {
+            None
+        };
+        updated.is_some_and(|roi| {
+            self.emit(SpectrogramManagerEvent::RoiUpdated { roi });
+            true
+        })
+    }
+    /// Ask every active spectrogram to emit a fresh snapshot so ROI counts
+    /// and map buffers recompute immediately (including when paused or loaded).
+    pub fn request_data_all(&mut self) {
+        for sp in self.spectrograms.values_mut() {
+            sp.request_data();
         }
     }
     /// Remove a single ROI by tag. No-op if unknown.
     pub fn remove_roi(&mut self, tag: &str) {
         if let Some(roi) = self.roi_registry.remove(tag) {
             self.emit(SpectrogramManagerEvent::RoiRemoved { roi });
+            self.request_data_all();
         }
     }
     /// Remove every ROI, emitting one `RoiRemoved` per tag.
@@ -514,8 +553,12 @@ mod tests {
         });
         assert_eq!(mgr.get_roi_alias_from_tag(&tag0), Some("PeakA"));
         assert!(mgr.get_roi(&tag0).unwrap().movable);
-        assert!(mgr.update_roi_bounds(&tag0, (5.0, 35.0)));
+        assert!(mgr.update_roi_bounds(&tag0, (35.0, 5.0)));
+        assert_eq!(mgr.get_roi(&tag0).unwrap().e_region, (5.0, 35.0));
         assert!(!mgr.update_roi_bounds("missing", (0.0, 1.0)));
+        assert!(mgr.update_roi_alias(&tag0, "Cs-137".into()));
+        assert_eq!(mgr.get_roi_alias_from_tag(&tag0), Some("Cs-137"));
+        assert!(!mgr.update_roi_alias("missing", "X".into()));
 
         // Empty buffer -> Ok(())
         let empty = sample_buffer(vec![]);
