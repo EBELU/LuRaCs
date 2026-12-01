@@ -1144,7 +1144,7 @@ impl Gui {
                 self.pending_commands.push(AppCommand::ResetAllSpectra);
             }
             ConfirmAction::DisconnectAll => {
-                self.pending_commands.push(AppCommand::RemoveAllDevices);
+                self.pending_commands.push(AppCommand::DisconnectAllDevices);
             }
             ConfirmAction::ClearAllRois => {
                 self.pending_commands.push(AppCommand::ClearAllRois);

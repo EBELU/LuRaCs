@@ -375,7 +375,7 @@ fn handle_roi_events(
     for event in roi_events {
         match event {
             RoiEvent::SettingsUpdated(tag) => {
-                commands.push(luracs_core::AppCommand::OnRoiChange {
+                commands.push(luracs_core::AppCommand::FitRoi {
                     tag,
                     update_all: true,
                 });
@@ -1328,7 +1328,7 @@ fn draw_live_drag_readout(
     if let Some(bounds) = current_bounds
         && state.last_live_drag_eval.as_ref() != Some(&(dragged_tag.clone(), bounds))
     {
-        commands.push(luracs_core::AppCommand::OnRoiChange {
+        commands.push(luracs_core::AppCommand::FitRoi {
             tag: dragged_tag.clone(),
             update_all: true,
         });

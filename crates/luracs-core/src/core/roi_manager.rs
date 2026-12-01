@@ -237,9 +237,6 @@ impl RoiManager {
                     self.on_roi_change(spectra, tag, use_chi2, true);
                 }
             }
-            AppCommand::OnRoiChange { tag, update_all } => {
-                self.on_roi_change(spectra, tag, use_chi2, *update_all);
-            }
             AppCommand::RemoveRoi { tag } => {
                 self.remove_roi(spectra, tag, true, use_chi2);
             }

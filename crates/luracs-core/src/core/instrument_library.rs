@@ -105,10 +105,11 @@ pub enum InstrumentLibraryEvent {
         instrument: Instrument,
         changes: Vec<String>,
     },
-    /// Emitted before removal, carrying the removed instrument.
-    InstrumentRemoved { instrument: Instrument },
-    /// Emitted after removal, carrying the key.
-    RemoveInstrument { key: String },
+    /// Emitted when an instrument is removed from the registry.
+    InstrumentRemoved {
+        key: String,
+        instrument: Instrument,
+    },
     /// Emitted by `add_instrument`. The listener is expected to insert.
     NewInstrumentAdded { instrument: Instrument },
     /// Declared by the Python `sigRegistryUpdated`. Never emitted there;
@@ -229,15 +230,13 @@ impl InstrumentLibrary {
         self.registry.insert(key.to_string(), instrument);
         Ok(())
     }
-    /// Remove a key. Emits `InstrumentRemoved` then `RemoveInstrument`.
+    /// Remove a key and emit `InstrumentRemoved`.
     /// Returns the removed instrument, or `None` if the key was unknown.
     pub fn remove_instrument(&mut self, key: &str) -> Option<Instrument> {
         let removed = self.registry.remove(key)?;
         self.emit(InstrumentLibraryEvent::InstrumentRemoved {
-            instrument: removed.clone(),
-        });
-        self.emit(InstrumentLibraryEvent::RemoveInstrument {
             key: key.to_string(),
+            instrument: removed.clone(),
         });
         Some(removed)
     }

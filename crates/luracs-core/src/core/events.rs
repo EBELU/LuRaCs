@@ -372,7 +372,7 @@ pub enum AppCommand {
     StartAcquisitionAll,
     StopAcquisitionAll,
     ResetAllSpectra,
-    RemoveAllDevices,
+    DisconnectAllDevices,
     FitRoi {
         tag: String,
         update_all: bool,
@@ -437,10 +437,6 @@ pub enum AppCommand {
         tag: String,
         bounds: (f64, f64),
         refit: bool,
-    },
-    OnRoiChange {
-        tag: String,
-        update_all: bool,
     },
     SetRoiBkgSub(bool),
     SetInstrumentCalibration {

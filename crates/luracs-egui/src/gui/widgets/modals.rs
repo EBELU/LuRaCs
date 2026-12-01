@@ -112,7 +112,7 @@ impl InfoModal {
 pub enum ConfirmAction {
     /// `AppCommand::ResetAllSpectra`.
     ResetAllSpectra,
-    /// `AppCommand::RemoveAllDevices`.
+    /// `AppCommand::DisconnectAllDevices`.
     DisconnectAll,
     /// `AppCommand::ClearAllRois`.
     ClearAllRois,

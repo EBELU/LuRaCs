@@ -249,7 +249,7 @@ impl RunManager {
             AppCommand::StartAcquisitionAll => self.start_acquisition_all(),
             AppCommand::StopAcquisitionAll => self.stop_acquisition_all(),
             AppCommand::ResetAllSpectra => self.reset_all_spectra(),
-            AppCommand::RemoveAllDevices => self.remove_all_devices(),
+            AppCommand::DisconnectAllDevices => self.remove_all_devices(),
             AppCommand::ConnectDevice {
                 address,
                 kind,
