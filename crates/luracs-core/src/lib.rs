@@ -10,10 +10,10 @@
 pub mod core;
 pub mod logging;
 pub mod settings;
-pub mod spectogram;
+pub mod spectrogram;
 pub mod theme;
 
 pub use core::*;
 pub use logging::*;
 pub use settings::*;
-pub use spectogram::*;
+pub use spectrogram::*;

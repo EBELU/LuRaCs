@@ -27,7 +27,7 @@ use thiserror::Error;
 use crate::core::events::{
     AppCommand, AppEvent, MappingBuffer, RunManagerEvent, SpectrogramManagerEvent, SpectrogramRoi,
 };
-use crate::spectogram::{Spectrogram, SpectrogramEvent, SpectrogramMode, WrappedSpectrogramData};
+use crate::spectrogram::{Spectrogram, SpectrogramEvent, SpectrogramMode, WrappedSpectrogramData};
 use luracs_domain::Emission;
 use luracs_domain::Roi;
 use luracs_numerics::{polyval, searchsorted_left_arr};
@@ -462,7 +462,7 @@ pub fn energy_axis_for(spectrogram: &Spectrogram) -> Array1<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spectogram::SpectrogramState;
+    use crate::spectrogram::SpectrogramState;
 
     fn sample_buffer(rows: Vec<Array1<f64>>) -> WrappedSpectrogramData {
         let n = rows.len();

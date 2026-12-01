@@ -8,10 +8,10 @@ use crate::core::events::{
 use crate::core::instrument_library::Instrument;
 use crate::core::io_manager::{ImportFilter, ImportOutcome, IoManager};
 use crate::core::run_manager::RunManager;
-use crate::core::spectogram_manager::SpectrogramManager;
+use crate::core::spectrogram_manager::SpectrogramManager;
 use crate::core::spectrum_manager::SpectrumManager;
 use crate::settings::{Category, SharedSettings, SharedSettingsExt};
-use crate::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
+use crate::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
 use luracs_io::InstrumentData;
 

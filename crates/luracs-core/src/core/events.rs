@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use crate::core::instrument_library::{Instrument, InstrumentLibraryEvent};
 use crate::core::nuclide_library::NuclideLibraryEvent;
 use crate::settings::SettingsEvent;
-use crate::spectogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
+use crate::spectrogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
 use crate::theme::ThemeManagerEvent;
 use luracs_clients::{
     ConnectionType, DeviceAddress, DeviceKind, DeviceState, GpsData, WrappedRealTimePackage,

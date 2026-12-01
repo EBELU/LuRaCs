@@ -49,7 +49,7 @@ use crate::gui::{VLine, add_vline};
 
 use luracs_core::SpectrogramManager;
 use luracs_core::settings::Settings;
-use luracs_core::spectogram::WrappedSpectrogramData;
+use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::theme::{self, ThemeDefinition};
 use luracs_numerics::{polyval, searchsorted_left_arr};
 
@@ -1222,7 +1222,7 @@ mod tests {
 
     use super::*;
     use luracs_core::settings::{PathOverrides, Paths};
-    use luracs_core::spectogram::SpectrogramState;
+    use luracs_core::spectrogram::SpectrogramState;
 
     fn make_test_settings(dir: &std::path::Path) -> Settings {
         let paths = Paths::with_overrides(

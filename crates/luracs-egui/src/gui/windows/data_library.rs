@@ -22,7 +22,7 @@ use eframe::egui::{self, Align2, Color32, Vec2};
 use crate::gui::events::DataLibraryTab;
 use crate::gui::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
-use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
+use luracs_core::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use luracs_core::{
     AppCommand, FileIndex, ImportOptions, IndexKind, Instrument, IoManager, SpectrogramManager,
     SpectrumImportBundle, SpectrumManager,

@@ -24,7 +24,7 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
-use luracs_core::spectogram::WrappedSpectrogramData;
+use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::theme::{ColorScheme, ThemeManager};
 use luracs_core::{
     AppCommand, AppCore, AppEvent, Frontend, ImportFilter, IoManager, IoManagerEvent,

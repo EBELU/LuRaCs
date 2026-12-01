@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::core::events::{BleDeviceInfo, RunManagerEvent};
 use crate::settings::Settings;
-use crate::spectogram::BoundedDeque;
+use crate::spectrogram::BoundedDeque;
 use luracs_clients::{
     ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
     DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, connect_device,
