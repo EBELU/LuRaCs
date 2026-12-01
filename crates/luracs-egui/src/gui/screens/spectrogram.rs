@@ -30,8 +30,7 @@ use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, 
 use ndarray::Array1;
 use rsplot::PlotInteractionMode;
 use rsplot::{
-    Colormap, HistogramAlign, ImageGeometry, ItemHandle, LineStyle, Margins, Marker, Plot1D,
-    SyncAxes, YAxis,
+    Colormap, HistogramAlign, ImageGeometry, ItemHandle, LineStyle, Marker, Plot1D, SyncAxes, YAxis,
 };
 
 use luracs_core::settings::Settings;
@@ -149,12 +148,6 @@ impl SpectrogramScreen {
             bar_plot.set_graph_x_label("");
             bar_plot.set_graph_y_label("", YAxis::Left);
             bar_plot.set_graph_grid(true);
-            bar_plot.set_axes_margins(Margins {
-                left: 68.0,
-                top: 6.0,
-                right: 12.0,
-                bottom: 20.0,
-            });
             bar_plot.plot_mut().set_zoom_enabled_axes(false, true);
 
             let mut waterfall_plot = Plot1D::new(rs, 0x2002);
@@ -164,12 +157,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_y_inverted(true);
             waterfall_plot.set_y_tick_count(Some(0));
             waterfall_plot.set_graph_grid(true);
-            waterfall_plot.set_axes_margins(Margins {
-                left: 68.0,
-                top: 4.0,
-                right: 12.0,
-                bottom: 36.0,
-            });
+            waterfall_plot.set_show_colorbar(false);
 
             bar_plot.set_interaction_mode(PlotInteractionMode::Select);
             waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
@@ -178,7 +166,7 @@ impl SpectrogramScreen {
 
         let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
         lut_state.set_levels(0.0, 5.0);
-        lut_state.set_level_bounds(Some((0.0, 100_000.0)));
+        lut_state.auto_range();
 
         Self {
             selected_spectrogram: None,
@@ -257,15 +245,17 @@ impl SpectrogramScreen {
         // ---- Central column: resizable bar plot (1:4) + waterfall + bottom horizontal LUT ----
         egui::CentralPanel::default().show(ui, |ui| {
             // Compact horizontal LUT strip directly below the waterfall (Python: row=1, col=0).
+            // Chrome (axis + ticks + gradient + gaps) takes ~68px, so 116px leaves ~40px for the
+            // interactive histogram/pan/zoom region.
             egui::Panel::bottom("spectrogram_lut_panel")
-                .exact_size(84.0)
+                .exact_size(116.0)
                 .resizable(false)
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         let avail_w = (ui.available_width() - 62.0).max(120.0);
                         let resp = HistogramLutWidget::new("spectrogram_lut_widget")
                             .orientation(Orientation::Horizontal)
-                            .size(egui::vec2(avail_w, 76.0))
+                            .size(egui::vec2(avail_w, 108.0))
                             .show(ui, &mut self.lut_state);
                         if resp.levels_changed {
                             self.lut_dirty = true;
@@ -313,16 +303,8 @@ impl SpectrogramScreen {
                     self.draw_bar_plot(spectrogram_manager, spectrogram_data, ui);
                 });
 
-            // Waterfall occupies the remaining central space.
-            egui::CentralPanel::default().show(ui, |ui| {
-                self.draw_waterfall_plot(
-                    spectrogram_data,
-                    theme_def,
-                    settings,
-                    &mut commands,
-                    ui,
-                );
-            });
+            // Waterfall occupies the remaining space of this CentralPanel directly.
+            self.draw_waterfall_plot(spectrogram_data, theme_def, settings, &mut commands, ui);
         });
 
         // ---- Modals ----
@@ -803,13 +785,13 @@ impl SpectrogramScreen {
                 let samples: Vec<f64> =
                     data.iter().step_by(stride).map(|&v| f64::from(v)).collect();
                 self.lut_state.set_data(&samples, 48, false);
-                self.lut_state.set_level_bounds(Some((0.0, 100_000.0)));
+                let vmax = f64::from(max_val).max(5.0);
+                self.lut_state.set_level_bounds(Some((0.0, vmax)));
                 if self.lut_auto {
-                    let vmax = f64::from(max_val).max(5.0);
                     self.lut_state.set_levels(0.0, vmax);
-                    if is_new_spec {
-                        self.lut_state.auto_range();
-                    }
+                }
+                if is_new_spec {
+                    self.lut_state.auto_range();
                 }
             }
 
