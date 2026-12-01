@@ -1,35 +1,22 @@
-//! Spectrogram screen: bar chart of latest spectrum, waterfall image,
-//! time selector, break lines, ROI bands.
+//! Spectrogram screen: filled bar chart of latest/selected spectrum, waterfall
+//! image, horizontal LUT, time selector, break lines, and ROI bands.
 //!
-//! Port of `luracs/gui/spectrogram_widget.py` targeting rsplot 0.6.1.
-//! Qt signals become a per-frame `Vec<SpectrogramCommand>` drained by
-//! `App::ui`; `SpectrogramManager.start/close_spectrogram` calls likewise
-//! route through the caller.
+//! Port of `luracs/gui/spectrogram_plot.py` targeting rsplot 0.6.1.
+//! Qt signals become per-frame [`GuiAction`] / [`SpectrogramCommand`] items
+//! drained by `Gui::collect_gui_actions`.
 //!
 //! ## Design notes
 //!
-//! - Only per-frame UI state is stored. Everything the Python widget
-//!   cached (`y_axis`, `x_axis`, `info_text_total`, `info_text_selector`,
-//!   `y_len`, `x_len`, `current_packet_buffer`) is derived from the
-//!   `WrappedSpectrogramData` snapshot App hands us each frame.
-//! - The `spectrogram_selection` Qt combo becomes `selected_spectrogram`
-//!   in state; the list of available spectrograms comes from
-//!   `SpectrogramManager::spectrogram_registry`.
-//! - The bar chart above the waterfall is a placeholder line plot; the
-//!   user's bar-chart fork replaces the `add_curve_with_interpolation`
-//!   call in `draw_bar_plot`.
-//! - The waterfall plot renders the time-series of spectra as a 2D
-//!   colormapped (Viridis) image item with inverted Y (newest spectrum at
-//!   the top, older spectra below). Cached by Arc pointer identity to
-//!   avoid GPU texture re-uploads when data hasn't changed.
-//! - Y-axis time labels: rsplot's underlying silx model supports
-//!   `TickMode::TimeSeries` on the *X* axis only (`YAxis` does not support
-//!   time-series formatting in silx/rsplot), so the Y axis displays row
-//!   indices/steps.
-//! - The `set_time_selector(False)` Python reset uses `spectrogram[0]`
-//!   (the oldest row), which looks like a bug — `latest_spectrum` is more
-//!   sensible and matches the `receive_data` path. We use `latest_spectrum`
-//!   here.
+//! - Both plots share calibrated `Energy [keV]` X coordinates synchronized via
+//!   `rsplot::SyncAxes` (X-only); the bar plot draws filled green bars via
+//!   `add_histogram_aligned` with `y = 0` bottom-pinned auto-ranging and blue
+//!   ROI bands.
+//! - The waterfall renders a 2D colormapped (Viridis) image with inverted Y
+//!   (newest spectrum at the top, older spectra below), fixed initial LUT
+//!   levels `(0, 5)` with manual opt-in `Auto`, and local wall-clock Y-axis
+//!   timestamp ticks (`%H:%M:%S` / `%H:%M:%S\n%m-%d`).
+//! - The `set_time_selector(False)` Python reset used `spectrogram[0]` (oldest
+//!   row); we intentionally fall back to `latest_spectrum`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -43,16 +30,15 @@ use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, 
 use ndarray::Array1;
 use rsplot::PlotInteractionMode;
 use rsplot::{
-    Colormap, HistogramAlign, ImageGeometry, ItemHandle, LineStyle, Margins, Marker, Plot1D, YAxis,
+    Colormap, HistogramAlign, ImageGeometry, ItemHandle, LineStyle, Margins, Marker, Plot1D,
+    SyncAxes, YAxis,
 };
-
-use crate::gui::{VLine, add_vline};
 
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
-use luracs_core::theme::{self, ThemeDefinition};
+use luracs_core::theme::ThemeDefinition;
 use luracs_core::{AppCommand, SpectrogramManager};
-use luracs_numerics::{polyval, searchsorted_left_arr};
+use luracs_numerics::polyval;
 
 #[derive(Debug, Clone)]
 pub struct AddRoiDialogState {
@@ -125,7 +111,7 @@ pub struct SpectrogramScreen {
     pub start_dialog: Option<StartDialogState>,
     pub export_dialog: Option<ExportDialogState>,
     pub add_roi_dialog: Option<AddRoiDialogState>,
-    roi_drag_start_ch: Option<f64>,
+    roi_drag_start_x: Option<f64>,
 
     // Modals
     pub pending_clear_rois_confirm: bool,
@@ -134,6 +120,7 @@ pub struct SpectrogramScreen {
     // Retained plots
     bar_plot: Option<Plot1D>,
     waterfall_plot: Option<Plot1D>,
+    x_sync: SyncAxes,
 
     // Cached bar data for `pause_visual` freeze.
     last_bar_x: Vec<f64>,
@@ -144,7 +131,7 @@ pub struct SpectrogramScreen {
     last_image_key: Option<usize>,
     last_bar_zoom_key: Option<(String, usize)>,
     last_zoom_spectrogram: Option<String>,
-    last_markers_key: Option<(usize, bool, bool, usize)>,
+    last_markers_key: Option<(usize, bool, bool)>,
     selector_handles: Option<(ItemHandle, ItemHandle)>,
     lut_state: HistogramLutState,
     lut_auto: bool,
@@ -175,6 +162,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_graph_y_label("", YAxis::Left);
             waterfall_plot.set_y_min_pos(Some(0.0));
             waterfall_plot.set_y_inverted(true);
+            waterfall_plot.set_y_tick_count(Some(0));
             waterfall_plot.set_graph_grid(true);
             waterfall_plot.set_axes_margins(Margins {
                 left: 68.0,
@@ -188,22 +176,27 @@ impl SpectrogramScreen {
             (Some(bar_plot), Some(waterfall_plot))
         });
 
+        let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
+        lut_state.set_levels(0.0, 5.0);
+        lut_state.set_level_bounds(Some((0.0, 100_000.0)));
+
         Self {
             selected_spectrogram: None,
             pause_visual: false,
             time_selector_enabled: false,
             show_break_lines: true,
-            keep_aspect: true,
+            keep_aspect: false,
             show_date_on_y: false,
             selector_range: (1.0, 9.0),
             start_dialog: None,
             export_dialog: None,
             add_roi_dialog: None,
-            roi_drag_start_ch: None,
+            roi_drag_start_x: None,
             pending_clear_rois_confirm: false,
             pending_message: None,
             bar_plot,
             waterfall_plot,
+            x_sync: SyncAxes::new().with_sync_y(false),
             last_bar_x: Vec::new(),
             last_bar_heights: Vec::new(),
             last_image_key: None,
@@ -211,8 +204,8 @@ impl SpectrogramScreen {
             last_zoom_spectrogram: None,
             last_markers_key: None,
             selector_handles: None,
-            lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
-            lut_auto: true,
+            lut_state,
+            lut_auto: false,
             lut_dirty: false,
             gui_actions: GuiActionQueue::new(),
         }
@@ -305,6 +298,11 @@ impl SpectrogramScreen {
                     });
             }
 
+            // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+            if let (Some(wf), Some(bar)) = (&mut self.waterfall_plot, &mut self.bar_plot) {
+                self.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
+            }
+
             // Resizable top bar plot (~1:4 split vs waterfall, matching Python's right_splitter).
             let default_bar_h = (ui.available_height() * 0.22).max(80.0);
             egui::Panel::top("spectrogram_bar_panel")
@@ -318,7 +316,6 @@ impl SpectrogramScreen {
             // Waterfall occupies the remaining central space.
             egui::CentralPanel::default().show(ui, |ui| {
                 self.draw_waterfall_plot(
-                    spectrogram_manager,
                     spectrogram_data,
                     theme_def,
                     settings,
@@ -717,7 +714,6 @@ impl SpectrogramScreen {
     }
     fn draw_waterfall_plot(
         &mut self,
-        spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         _theme_def: &ThemeDefinition,
         _settings: &Settings,
@@ -760,6 +756,21 @@ impl SpectrogramScreen {
         }
 
         let x_cal = energy_axis(p);
+        let (x_origin, x_scale, x_end) = if let Some(x_axis) = &x_cal
+            && x_axis.len() >= 2
+        {
+            let e0 = x_axis[0];
+            let e_last = x_axis[x_axis.len() - 1];
+            let step = (e_last - e0) / (x_axis.len() - 1) as f64;
+            if step.is_finite() && step > 0.0 {
+                (e0 - 0.5 * step, step, e_last + 0.5 * step)
+            } else {
+                (0.0, 1.0, channels as f64)
+            }
+        } else {
+            (0.0, 1.0, channels as f64)
+        };
+        let y_len = n_rows.max(256) as f64;
 
         // Upload the spectrogram 2D colormapped image when the data or LUT changes.
         // Row 0 is the newest spectrum (top of the waterfall, adjacent to the bar plot).
@@ -767,7 +778,8 @@ impl SpectrogramScreen {
         let current_key = Arc::as_ptr(p) as usize;
         let data_changed = self.last_image_key != Some(current_key);
         let is_new_spec = self.last_zoom_spectrogram.as_deref() != Some(name.as_str());
-        if !self.pause_visual && (data_changed || self.lut_dirty) {
+        if (!self.pause_visual || is_new_spec) && (data_changed || self.lut_dirty) {
+            plot.set_auto_reset_zoom(false);
             plot.clear_images();
 
             let mut data = vec![0.0f32; n_rows * channels];
@@ -791,9 +803,9 @@ impl SpectrogramScreen {
                 let samples: Vec<f64> =
                     data.iter().step_by(stride).map(|&v| f64::from(v)).collect();
                 self.lut_state.set_data(&samples, 48, false);
-                let vmax = f64::from(max_val).max(5.0);
-                self.lut_state.set_level_bounds(Some((0.0, vmax)));
+                self.lut_state.set_level_bounds(Some((0.0, 100_000.0)));
                 if self.lut_auto {
+                    let vmax = f64::from(max_val).max(5.0);
                     self.lut_state.set_levels(0.0, vmax);
                     if is_new_spec {
                         self.lut_state.auto_range();
@@ -812,8 +824,8 @@ impl SpectrogramScreen {
             let colormap = Colormap::from_colors(&lut_rgba, vmin, vmax)
                 .unwrap_or_else(|| Colormap::viridis(vmin, vmax));
             let geometry = ImageGeometry {
-                origin: (0.0, 0.0),
-                scale: (1.0, 1.0),
+                origin: (x_origin, 0.0),
+                scale: (x_scale, 1.0),
                 alpha: 1.0,
             };
 
@@ -832,7 +844,7 @@ impl SpectrogramScreen {
         }
 
         // Sync draggable time-selector markers before checking whether markers need rebuild.
-        let max_row = (n_rows - 1) as f64;
+        let max_row = n_rows as f64;
         if self.time_selector_enabled
             && let Some((h1, h2)) = self.selector_handles
         {
@@ -844,18 +856,22 @@ impl SpectrogramScreen {
             }
         }
 
-        // Rebuild markers only when data/toggles/ROIs change so active marker drags persist.
+        // Rebuild markers only when data/toggles change (freezing data key when `pause_visual`).
+        let effective_key = if self.pause_visual {
+            self.last_image_key.unwrap_or(current_key)
+        } else {
+            current_key
+        };
         let markers_key = (
-            current_key,
+            effective_key,
             self.show_break_lines,
             self.time_selector_enabled,
-            spectrogram_manager.roi_registry.len(),
         );
         if self.last_markers_key != Some(markers_key) {
             plot.clear_markers();
             self.selector_handles = None;
 
-            // Break lines (reversed-row indices where a time gap appears).
+            // Break lines (reversed-row indices where a time gap appears) in red dashed 2px.
             if self.show_break_lines && n_rows > 1 {
                 let expected_dt = p.save_interval.max(1e-6);
                 let mut break_rows: Vec<f64> = Vec::new();
@@ -874,13 +890,14 @@ impl SpectrogramScreen {
                     prev = Some(t);
                     prev_idx = i as i64;
                 }
+                let break_color = Color32::from_rgba_unmultiplied(255, 0, 0, 180);
                 for row in break_rows {
-                    plot.add_marker_data(
-                        &Marker::hline(row)
-                            .with_line_style(LineStyle::Dashed)
-                            .with_line_width(1.5)
-                            .with_draggable(false),
-                    );
+                    let mut m = Marker::hline(row)
+                        .with_line_style(LineStyle::Dashed)
+                        .with_line_width(2.0)
+                        .with_draggable(false);
+                    m.color = break_color;
+                    plot.add_marker_data(&m);
                 }
             }
 
@@ -902,18 +919,6 @@ impl SpectrogramScreen {
                 self.selector_handles = Some((h1, h2));
             }
 
-            // ROI bands: vertical lines at each ROI's channel bounds on the energy axis.
-            if let Some(x_axis) = &x_cal {
-                let color = Color32::from_rgb(255, 200, 0);
-                for roi in spectrogram_manager.roi_registry.values() {
-                    let lo = searchsorted_left_arr(x_axis, roi.e_region.0);
-                    let hi = searchsorted_left_arr(x_axis, roi.e_region.1);
-                    for idx in [lo, hi] {
-                        add_vline(plot, VLine::dashed(idx as f64, color, 1.5));
-                    }
-                }
-            }
-
             self.last_markers_key = Some(markers_key);
         } else if self.time_selector_enabled
             && let Some((h1, h2)) = self.selector_handles
@@ -922,63 +927,123 @@ impl SpectrogramScreen {
             plot.set_marker_position(h2, 0.0, self.selector_range.1.clamp(0.0, max_row));
         }
 
-        // Enforce aspect-lock, bounds, and inverted Y (newest row at the top).
-        plot.set_x_min_pos(Some(0.0));
-        plot.set_x_max_pos(Some(channels as f64));
+        // Enforce bounds, inverted Y (newest row at the top), and aspect ratio.
+        plot.set_x_min_pos(Some(x_origin));
+        plot.set_x_max_pos(Some(x_end));
         plot.set_y_min_pos(Some(0.0));
-        plot.set_y_max_pos(Some(n_rows as f64));
+        plot.set_y_max_pos(Some(y_len));
         plot.set_y_inverted(true);
         plot.set_keep_data_aspect_ratio(self.keep_aspect);
 
-        plot.set_auto_reset_zoom(is_new_spec);
         if is_new_spec {
+            plot.set_limits(x_origin, x_end, 0.0, y_len, None);
             self.last_zoom_spectrogram = Some(name.clone());
         }
+
+        let (y_vis_min, y_vis_max) = plot.y_limits(YAxis::Left).unwrap_or((0.0, y_len));
         let plot_resp = plot.show(ui);
         let transform = &plot_resp.transform;
         let resp = &plot_resp.response;
-        let max_ch = (channels - 1) as f64;
+        let area = transform.area;
 
-        if self.roi_drag_start_ch.is_none()
+        // Paint custom local wall-clock Y-axis timestamps (`%H:%M:%S` / `%H:%M:%S\n%m-%d`)
+        // and horizontal grid lines in the 68px left gutter.
+        let painter = ui.painter();
+        let text_color = ui.visuals().text_color();
+        let grid_color = text_color.gamma_multiply(0.18);
+        let tick_stroke = egui::Stroke::new(1.0, text_color.gamma_multiply(0.5));
+        let font = egui::FontId::proportional(10.5);
+        let n_ticks = 10usize;
+        let y_lo_vis = y_vis_min.min(y_vis_max);
+        let y_hi_vis = y_vis_min.max(y_vis_max);
+        let y_span = (y_hi_vis - y_lo_vis).max(1e-6);
+
+        for i in 0..n_ticks {
+            let frac = i as f64 / (n_ticks - 1) as f64;
+            let row_pos = y_lo_vis + frac * y_span;
+            let py = transform.data_to_pixel(x_origin, row_pos).y;
+            if py < area.top() - 1.0 || py > area.bottom() + 1.0 {
+                continue;
+            }
+            painter
+                .with_clip_rect(area)
+                .hline(area.x_range(), py, egui::Stroke::new(1.0, grid_color));
+            painter.line_segment(
+                [egui::pos2(area.left() - 4.0, py), egui::pos2(area.left(), py)],
+                tick_stroke,
+            );
+            let row_idx = row_pos.round();
+            if row_idx >= 0.0 && (row_idx as usize) < n_rows {
+                let ts = p
+                    .timestamp_deque
+                    .get(n_rows - 1 - row_idx as usize)
+                    .copied()
+                    .unwrap_or(0.0);
+                let label = format_y_timestamp(ts, self.show_date_on_y);
+                if !label.is_empty() {
+                    painter.text(
+                        egui::pos2(area.left() - 6.0, py),
+                        egui::Align2::RIGHT_CENTER,
+                        label,
+                        font.clone(),
+                        text_color,
+                    );
+                }
+            }
+        }
+
+        // Translucent shaded band between the two time-selector lines (Python: LinearRegionItem).
+        if self.time_selector_enabled {
+            let y0 = self.selector_range.0.min(self.selector_range.1).clamp(0.0, max_row);
+            let y1 = self.selector_range.0.max(self.selector_range.1).clamp(0.0, max_row);
+            let py0 = transform.data_to_pixel(x_origin, y0).y;
+            let py1 = transform.data_to_pixel(x_origin, y1).y;
+            let band = egui::Rect::from_min_max(
+                egui::pos2(area.left(), py0.min(py1)),
+                egui::pos2(area.right(), py0.max(py1)),
+            );
+            painter.with_clip_rect(area).rect_filled(
+                band,
+                0.0,
+                Color32::from_rgba_unmultiplied(80, 200, 255, 38),
+            );
+        }
+
+        // Shift+drag on waterfall directly in calibrated keV space to add a SpectrogramROI.
+        if self.roi_drag_start_x.is_none()
             && resp.drag_started()
             && ui.input(|i| i.modifiers.shift)
             && let Some(pos) = resp.interact_pointer_pos()
         {
-            let ch = transform.pixel_to_data(pos).0.clamp(0.0, max_ch);
-            self.roi_drag_start_ch = Some(ch);
+            let x_val = transform.pixel_to_data(pos).0.clamp(x_origin, x_end);
+            self.roi_drag_start_x = Some(x_val);
         }
 
-        if let Some(ch0) = self.roi_drag_start_ch {
-            let ch1 = resp
+        if let Some(x0) = self.roi_drag_start_x {
+            let x1 = resp
                 .interact_pointer_pos()
-                .map_or(ch0, |p| transform.pixel_to_data(p).0.clamp(0.0, max_ch));
-            let px0 = transform.data_to_pixel(ch0.min(ch1), 0.0).x;
-            let px1 = transform.data_to_pixel(ch0.max(ch1), 0.0).x;
+                .map_or(x0, |p| transform.pixel_to_data(p).0.clamp(x_origin, x_end));
+            let px0 = transform.data_to_pixel(x0.min(x1), 0.0).x;
+            let px1 = transform.data_to_pixel(x0.max(x1), 0.0).x;
             let band = egui::Rect::from_min_max(
-                egui::pos2(px0, transform.area.top()),
-                egui::pos2(px1, transform.area.bottom()),
+                egui::pos2(px0, area.top()),
+                egui::pos2(px1, area.bottom()),
             );
-            ui.painter().with_clip_rect(transform.area).rect_filled(
+            painter.with_clip_rect(area).rect_filled(
                 band,
                 0.0,
-                Color32::from_rgba_unmultiplied(255, 200, 0, 55),
+                Color32::from_rgba_unmultiplied(40, 110, 255, 55),
             );
 
             if !resp.is_pointer_button_down_on() {
-                self.roi_drag_start_ch = None;
-                if let Some(x_axis) = &x_cal
-                    && !x_axis.is_empty()
-                {
-                    let i0 = (ch0.round() as usize).min(x_axis.len() - 1);
-                    let i1 = (ch1.round() as usize).min(x_axis.len() - 1);
-                    let e0 = x_axis[i0].min(x_axis[i1]);
-                    let e1 = x_axis[i0].max(x_axis[i1]);
-                    if (e1 - e0).abs() > 0.0 {
-                        commands.push(SpectrogramCommand::AddRoi {
-                            e_region: (e0, e1),
-                            alias: None,
-                        });
-                    }
+                self.roi_drag_start_x = None;
+                let e0 = x0.min(x1);
+                let e1 = x0.max(x1);
+                if (e1 - e0).abs() > 0.0 {
+                    commands.push(SpectrogramCommand::AddRoi {
+                        e_region: (e0, e1),
+                        alias: None,
+                    });
                 }
             }
         }
@@ -999,18 +1064,19 @@ impl SpectrogramScreen {
             return;
         }
 
+        // DragValue range matches half-open `[0, n_rows]`.
         ui.horizontal(|ui| {
             ui.label("Time selector:");
             ui.add(
                 egui::DragValue::new(&mut self.selector_range.0)
                     .speed(0.2)
-                    .range(0.0..=(n_rows - 1) as f64),
+                    .range(0.0..=n_rows as f64),
             );
             ui.label("→");
             ui.add(
                 egui::DragValue::new(&mut self.selector_range.1)
                     .speed(0.2)
-                    .range(0.0..=(n_rows - 1) as f64),
+                    .range(0.0..=n_rows as f64),
             );
         });
     }
@@ -1312,6 +1378,22 @@ fn epoch_to_local_string(ts: f64) -> String {
         .unwrap_or_default()
 }
 
+fn format_y_timestamp(ts: f64, show_date: bool) -> String {
+    if ts <= 0.0 || !ts.is_finite() {
+        return String::new();
+    }
+    let fmt = if show_date {
+        "%H:%M:%S\n%m-%d"
+    } else {
+        "%H:%M:%S"
+    };
+    Local
+        .timestamp_opt(ts as i64, 0)
+        .single()
+        .map(|dt: DateTime<Local>| dt.format(fmt).to_string())
+        .unwrap_or_default()
+}
+
 fn format_duration(seconds: f64) -> String {
     if seconds <= 0.0 {
         return "0".into();
@@ -1349,6 +1431,7 @@ mod tests {
     use super::*;
     use luracs_core::settings::{PathOverrides, Paths};
     use luracs_core::spectrogram::SpectrogramState;
+    use luracs_core::theme;
 
     fn make_test_settings(dir: &std::path::Path) -> Settings {
         let paths = Paths::with_overrides(
@@ -1399,6 +1482,23 @@ mod tests {
         let axis = energy_axis(&data).unwrap();
         assert_eq!(axis.as_slice().unwrap(), &[0.0, 100.0, 200.0, 300.0]);
         assert!(!epoch_to_local_string(1_700_000_000.0).is_empty());
+
+        // Y-axis timestamp formatting & LUT defaults
+        assert!(format_y_timestamp(0.0, false).is_empty());
+        assert!(!format_y_timestamp(1_700_000_000.0, false).contains('\n'));
+        assert!(format_y_timestamp(1_700_000_000.0, true).contains('\n'));
+
+        let mut screen = SpectrogramScreen::new(None);
+        assert!(!screen.lut_auto);
+        assert_eq!(screen.lut_state.levels, (0.0, 5.0));
+
+        // Time selector info text prints older -> newer with half-open duration
+        screen.time_selector_enabled = true;
+        screen.selector_range = (0.0, 2.0);
+        let info = screen.build_info_text(&data);
+        let older = epoch_to_local_string(1_700_000_000.0);
+        let newer = epoch_to_local_string(1_700_000_010.0);
+        assert!(info.contains(&format!("{older} -> {newer}")));
     }
 
     #[test]
