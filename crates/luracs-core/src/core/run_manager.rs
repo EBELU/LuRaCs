@@ -468,7 +468,7 @@ impl RunManager {
     }
     fn handle_device_event(&mut self, ev: DeviceEvent) {
         match ev {
-            DeviceEvent::CurrentUpdated { name, data } => {
+            DeviceEvent::RealTimeUpdated { name, data } => {
                 // Update CPS/DR buffers
                 let (cps_vec, dr_vec) = {
                     let mut devices = self.shared.devices.lock().unwrap();
@@ -493,7 +493,7 @@ impl RunManager {
                 drop(
                     self.shared
                         .event_tx
-                        .send(RunManagerEvent::CurrentUpdated { name, data }),
+                        .send(RunManagerEvent::RealTimeUpdated { name, data }),
                 );
             }
             DeviceEvent::StatusUpdated { name, data } => {

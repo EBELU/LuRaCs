@@ -806,7 +806,7 @@ impl Gui {
                     self.measure_screen.on_status_updated(name, data);
                     self.devices_tab.on_status_updated(name, data);
                 }
-                AppEvent::Run(RunManagerEvent::CurrentUpdated { name, data }) => {
+                AppEvent::Run(RunManagerEvent::RealTimeUpdated { name, data }) => {
                     self.measure_screen.on_realtime_updated(name, data);
                 }
                 AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {

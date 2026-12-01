@@ -292,7 +292,7 @@ async fn test_radiacode_runner_integration() {
     // We should receive telemetry events
     let mut got_realtime = false;
     for _ in 0..10 {
-        if let Ok(Some(DeviceEvent::CurrentUpdated { data, .. })) =
+        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
             tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
         {
             assert!((data.cps - 55.0).abs() < 1e-4);

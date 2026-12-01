@@ -169,7 +169,7 @@ pub enum IndexKind {
 #[derive(Debug, Clone)]
 pub enum RunManagerEvent {
     // ---- Device data ---------------------------------------------------
-    CurrentUpdated {
+    RealTimeUpdated {
         name: String,
         data: WrappedRealTimePackage,
     },

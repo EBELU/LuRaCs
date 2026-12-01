@@ -8,7 +8,7 @@ use crate::gps::GpsData;
 /// Events emitted by an isolated `DeviceRunner` to `RunManager` or UI.
 #[derive(Debug, Clone)]
 pub enum DeviceEvent {
-    CurrentUpdated {
+    RealTimeUpdated {
         name: String,
         data: WrappedRealTimePackage,
     },
@@ -62,5 +62,5 @@ pub enum DeviceCommand {
     SetLld(f64),
     SetUld(f64),
     SetFineGain(f64),
-    Stop,
+    Shutdown,
 }

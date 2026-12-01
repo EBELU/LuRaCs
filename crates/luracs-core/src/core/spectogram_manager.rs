@@ -182,7 +182,7 @@ impl SpectrogramManager {
                     }
                 }
             }
-            AppEvent::Run(RunManagerEvent::CurrentUpdated { name, data }) => {
+            AppEvent::Run(RunManagerEvent::RealTimeUpdated { name, data }) => {
                 for sp in self.spectrograms.values_mut() {
                     if sp.device_id() == name {
                         sp.receive_current(name, data);

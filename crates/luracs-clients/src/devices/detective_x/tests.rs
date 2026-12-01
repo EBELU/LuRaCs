@@ -237,7 +237,7 @@ async fn test_detective_x_runner_integration() {
 
     let mut got_realtime = false;
     for _ in 0..10 {
-        if let Ok(Some(DeviceEvent::CurrentUpdated { data, .. })) =
+        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
             tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
         {
             assert!((data.cps - 88.0).abs() < 1e-6);

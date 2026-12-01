@@ -55,12 +55,12 @@ impl DeviceHandle {
 
     /// Gracefully request the runner to stop.
     pub async fn stop(&self) {
-        drop(self.command_tx.send(DeviceCommand::Stop).await);
+        drop(self.command_tx.send(DeviceCommand::Shutdown).await);
     }
 
     /// Request the runner to stop and wait for its task to exit (releasing the link).
     pub async fn shutdown(self) {
-        drop(self.command_tx.send(DeviceCommand::Stop).await);
+        drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         drop(self.join_handle.await);
     }
 
@@ -196,7 +196,7 @@ impl DeviceRunner {
                 .poll_step(self.driver.read_realtime().await, &name, &mut is_connected)
                 .await
             {
-                PollStep::Value(data) => send_event(DeviceEvent::CurrentUpdated {
+                PollStep::Value(data) => send_event(DeviceEvent::RealTimeUpdated {
                     name: name.clone(),
                     data,
                 }),
@@ -318,7 +318,7 @@ impl DeviceRunner {
                 Some(hv) => hv.set_fine_gain(gain).await,
                 None => Err(DeviceError::NotSupported("hv_control")),
             },
-            DeviceCommand::Stop => {
+            DeviceCommand::Shutdown => {
                 tracing::info!(device = %name, "Detector received stop command");
                 if let Err(e) = self.driver.stop_acquisition().await {
                     tracing::warn!(device = %name, "stop_acquisition failed during stop: {e}");
@@ -534,7 +534,7 @@ mod tests {
 
         let has_realtime = events
             .iter()
-            .any(|ev| matches!(ev, DeviceEvent::CurrentUpdated { .. }));
+            .any(|ev| matches!(ev, DeviceEvent::RealTimeUpdated { .. }));
         let has_status = events
             .iter()
             .any(|ev| matches!(ev, DeviceEvent::StatusUpdated { .. }));
@@ -637,7 +637,7 @@ mod tests {
         config.write().unwrap().update_loop_delay = 0.06;
         tokio::time::sleep(Duration::from_millis(80)).await;
 
-        drop(handle.command_tx.send(DeviceCommand::Stop).await);
+        drop(handle.command_tx.send(DeviceCommand::Shutdown).await);
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert!(handle.is_finished());
 
