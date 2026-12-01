@@ -47,11 +47,11 @@ pub enum MenuBarCommand {
     StopAcquisition,
     ResetAllSpectra,
     DisconnectAll,
-    ConnectBluetooth,
+    OpenBluetooth,
     RetryBluetooth(String),
-    ConnectUsb,
-    ConnectNetwork,
-    ConnectSerialGps,
+    OpenUsb,
+    OpenNetwork,
+    OpenSerialGps,
     OpenCalibration,
     OpenDeconvolution,
     OpenEfficiency,
@@ -177,7 +177,7 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
 
         ui.menu_button("Devices", |ui| {
             if ui.button("Connect Bluetooth").clicked() {
-                cmds.push(MenuBarCommand::ConnectBluetooth);
+                cmds.push(MenuBarCommand::OpenBluetooth);
             }
             ui.menu_button("Retry Last Connection", |ui| {
                 if state.recent_connections.is_empty() {
@@ -191,13 +191,13 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
                 }
             });
             if ui.button("Connect USB").clicked() {
-                cmds.push(MenuBarCommand::ConnectUsb);
+                cmds.push(MenuBarCommand::OpenUsb);
             }
             if ui.button("Connect Network").clicked() {
-                cmds.push(MenuBarCommand::ConnectNetwork);
+                cmds.push(MenuBarCommand::OpenNetwork);
             }
             if ui.button("Connect Serial GPS").clicked() {
-                cmds.push(MenuBarCommand::ConnectSerialGps);
+                cmds.push(MenuBarCommand::OpenSerialGps);
             }
         });
 
@@ -346,7 +346,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::ConnectUsb)
+            Some(&MenuBarCommand::OpenUsb)
         );
 
         // Gamma Tools -> Calibration

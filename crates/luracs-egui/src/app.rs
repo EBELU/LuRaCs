@@ -975,21 +975,21 @@ impl Gui {
                         ConfirmAction::DisconnectAll,
                     ))));
             }
-            MenuBarCommand::ConnectBluetooth => self
+            MenuBarCommand::OpenBluetooth => self
                 .bluetooth_window
                 .open_and_scan(core.run_manager.runtime_handle(), ctx),
             MenuBarCommand::RetryBluetooth(name) => {
                 self.pending_commands
                     .push(AppCommand::RetryBluetooth { name });
             }
-            MenuBarCommand::ConnectUsb => self
+            MenuBarCommand::OpenUsb => self
                 .usb_window
                 .open_and_scan(core.run_manager.runtime_handle(), ctx),
-            MenuBarCommand::ConnectNetwork => {
+            MenuBarCommand::OpenNetwork => {
                 let last_ip = core.settings.read_settings().session.last_network_ip.clone();
                 self.network_window.open_with_last_ip(&last_ip);
             }
-            MenuBarCommand::ConnectSerialGps => self.serial_gps_window.open_and_scan(),
+            MenuBarCommand::OpenSerialGps => self.serial_gps_window.open_and_scan(),
             MenuBarCommand::OpenCalibration => self.calibration_window.open(),
             MenuBarCommand::OpenDeconvolution => self.deconvolution_window.open = true,
             MenuBarCommand::OpenEfficiency => self.efficiency_window.open(),
