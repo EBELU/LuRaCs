@@ -1051,38 +1051,32 @@ impl Gui {
     }
 
     fn handle_connection_command(&mut self, core: &AppCore, req: ConnectionCommand) {
-        match req {
+        let connect = match req {
             ConnectionCommand::Ble {
                 name,
                 address: _,
                 kind,
             } => {
                 let Some(resolved) = kind.resolve(&name) else {
-                    self.modal_stack.push(Modal::root(ModalKind::Info(InfoModal {
-                        title: "Unknown Bluetooth Device".into(),
-                        message: format!(
+                    self.push_info_modal(
+                        "Unknown Bluetooth Device",
+                        format!(
                             "Could not auto-detect driver for {name:?}. Please select a Device Type."
                         ),
-                    })));
+                    );
                     return;
                 };
-
                 let kind = match resolved {
                     BleDeviceKind::Radiacode => DeviceKind::Radiacode,
                     BleDeviceKind::Raysid => DeviceKind::Raysid,
                     BleDeviceKind::Auto => return,
                 };
-
-                {
-                    let mut s = core.settings.write_settings();
-                    s.connections.push(name.clone());
-                }
-
-                self.pending_commands.push(AppCommand::ConnectDevice {
-                    address: DeviceAddress::Ble { name },
+                core.settings.write_settings().connections.push(name.clone());
+                (
+                    DeviceAddress::Ble { name },
                     kind,
-                    connection: ConnectionType::Ble,
-                });
+                    ConnectionType::Ble,
+                )
             }
             ConnectionCommand::Usb {
                 vendor_id,
@@ -1092,42 +1086,36 @@ impl Gui {
                 kind,
             } => {
                 let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
-                    self.modal_stack.push(Modal::root(ModalKind::Info(InfoModal {
-                        title: "Unknown USB Device".into(),
-                        message: format!(
+                    self.push_info_modal(
+                        "Unknown USB Device",
+                        format!(
                             "Could not auto-detect driver for {product:?} ({vendor_id:04x}:{product_id:04x})."
                         ),
-                    })));
+                    );
                     return;
                 };
-
                 let kind = match resolved {
                     UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
                     UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
                     UsbDeviceKind::DigiDart => DeviceKind::DigiDart,
                     UsbDeviceKind::Auto => return,
                 };
-
-                self.pending_commands.push(AppCommand::ConnectDevice {
-                    address: DeviceAddress::Usb {
+                (
+                    DeviceAddress::Usb {
                         vendor_id,
                         product_id,
                         serial,
                     },
                     kind,
-                    connection: ConnectionType::Usb,
-                });
+                    ConnectionType::Usb,
+                )
             }
             ConnectionCommand::Network {
                 address,
                 kind,
                 use_gps,
             } => {
-                {
-                    let mut s = core.settings.write_settings();
-                    s.session.last_network_ip = address.clone();
-                }
-
+                core.settings.write_settings().session.last_network_ip = address.clone();
                 let kind = match kind {
                     NetworkDeviceKind::DetectiveX => DeviceKind::DetectiveX,
                     NetworkDeviceKind::Identifinder400 => DeviceKind::Identifinder400,
@@ -1135,24 +1123,33 @@ impl Gui {
                 if use_gps {
                     tracing::info!(%address, "Network GPS requested for {kind}");
                 }
-
-                self.pending_commands.push(AppCommand::ConnectDevice {
-                    address: DeviceAddress::from_network_str(&address),
+                (
+                    DeviceAddress::from_network_str(&address),
                     kind,
-                    connection: ConnectionType::Network,
-                });
+                    ConnectionType::Network,
+                )
             }
             ConnectionCommand::SerialGps { port, baud_rate } => {
                 self.pending_commands
                     .push(AppCommand::ConnectSerialGps { port, baud_rate });
+                return;
             }
             ConnectionCommand::MockGps => {
                 self.pending_commands.push(AppCommand::ConnectMockGps);
+                return;
             }
             ConnectionCommand::DisconnectGps => {
                 self.pending_commands.push(AppCommand::DisconnectGps);
+                return;
             }
-        }
+        };
+
+        let (address, kind, connection) = connect;
+        self.pending_commands.push(AppCommand::ConnectDevice {
+            address,
+            kind,
+            connection,
+        });
     }
 
     fn handle_spectrogram_commands(&mut self, core: &AppCore, commands: Vec<SpectrogramCommand>) {
@@ -1276,6 +1273,11 @@ impl Gui {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    fn push_info_modal(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
+    }
 
     /// Push a transient status toast (auto-expires after 3.5 seconds).
     pub fn toast(&mut self, msg: impl Into<String>) {
