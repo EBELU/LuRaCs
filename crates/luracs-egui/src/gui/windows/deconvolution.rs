@@ -1,7 +1,7 @@
 //! Deconvolution window.
 //!
 //! Port of `luracs.gui.deconvolution_window.DeconvolutionWindow`. Renders as a
-//! floating `egui::Window` owned by `EguiApp`. The window checks its own
+//! floating `egui::Window` owned by `Gui`. The window checks its own
 //! `open` flag; `render` is a no-op when `open == false`.
 //!
 //! ## Algorithm backends
@@ -19,7 +19,7 @@
 //! Follows the same contract as every other real window:
 //! - Field `pub open: bool` — toggled by the menu bar.
 //! - `render(&mut self, ui, spectrum_manager, io_manager, settings)` — called from
-//!   `EguiApp::render_windows`; exits immediately when `open == false`.
+//!   `Gui::render_windows`; exits immediately when `open == false`.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
@@ -164,7 +164,7 @@ impl DeconvolutionWindow {
     // Public entry point
     // -----------------------------------------------------------------------
 
-    /// Called every frame from `EguiApp::render_windows`.
+    /// Called every frame from `Gui::render_windows`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,
