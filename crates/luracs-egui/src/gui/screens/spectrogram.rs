@@ -45,6 +45,8 @@ use rsplot::PlotInteractionMode;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{Colormap, ImageGeometry, ItemHandle, LineStyle, Marker, Plot1D, YAxis};
 
+use crate::gui::{VLine, add_vline};
+
 use luracs_core::SpectrogramManager;
 use luracs_core::settings::Settings;
 use luracs_core::spectogram::WrappedSpectrogramData;
@@ -779,12 +781,7 @@ impl SpectrogramScreen {
                     let lo = searchsorted_left_arr(x_axis, roi.e_region.0);
                     let hi = searchsorted_left_arr(x_axis, roi.e_region.1);
                     for idx in [lo, hi] {
-                        let mut m = Marker::vline(idx as f64)
-                            .with_line_style(LineStyle::Dashed)
-                            .with_line_width(1.5)
-                            .with_draggable(false);
-                        m.color = color;
-                        plot.add_marker_data(&m);
+                        add_vline(plot, VLine::dashed(idx as f64, color, 1.5));
                     }
                 }
             }

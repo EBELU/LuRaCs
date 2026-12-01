@@ -46,7 +46,9 @@ use eframe::egui_wgpu::RenderState;
 use ndarray::Array1;
 use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
-use rsplot::{CurveSpec, LineStyle, Marker, Plot1D, YAxis};
+use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
+
+use super::{VLine, add_vline};
 
 use crate::gui::draw_rois;
 use luracs_core::NewRoi;
@@ -345,23 +347,12 @@ fn configure_and_rebuild_plot(
         }
     }
     for m in markers {
+        let mut line = VLine::new(m.x, m.color, m.line_style, m.width);
         if let (Some(frac), Some(max_y)) = (m.line_height, spectrum_max_y) {
             let y_top = (max_y * f64::from(frac)).max(y_bottom);
-            let xs = [m.x, m.x];
-            let ys = [y_bottom, y_top];
-            let handle = plot.add_curve(&xs, &ys, m.color);
-            let mut spec = CurveSpec::new(&xs, &ys, m.color);
-            spec.line_style = m.line_style;
-            spec.line_width = m.width;
-            plot.update_curve_spec(handle, spec);
-        } else {
-            let mut marker = Marker::vline(m.x)
-                .with_line_style(m.line_style)
-                .with_line_width(m.width)
-                .with_draggable(false);
-            marker.color = m.color;
-            plot.add_marker_data(&marker);
+            line = line.with_y_span(y_bottom, y_top);
         }
+        add_vline(plot, line);
     }
 }
 

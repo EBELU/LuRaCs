@@ -1,0 +1,64 @@
+//! Shared vertical-line drawing helper for `rsplot::Plot1D`.
+
+use eframe::egui::Color32;
+use rsplot::{CurveSpec, LineStyle, Marker, Plot1D};
+
+/// Vertical line specification for `rsplot::Plot1D`.
+#[derive(Debug, Clone)]
+pub struct VLine {
+    pub x: f64,
+    pub color: Color32,
+    pub style: LineStyle,
+    pub width: f32,
+    /// `None` draws a full-height `Marker::vline`; `Some((y_lo, y_hi))` draws a bounded 2-point curve.
+    pub y_span: Option<(f64, f64)>,
+}
+
+impl VLine {
+    #[must_use]
+    pub const fn new(x: f64, color: Color32, style: LineStyle, width: f32) -> Self {
+        Self {
+            x,
+            color,
+            style,
+            width,
+            y_span: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn solid(x: f64, color: Color32, width: f32) -> Self {
+        Self::new(x, color, LineStyle::Solid, width)
+    }
+
+    #[must_use]
+    pub const fn dashed(x: f64, color: Color32, width: f32) -> Self {
+        Self::new(x, color, LineStyle::Dashed, width)
+    }
+
+    #[must_use]
+    pub const fn with_y_span(mut self, y_lo: f64, y_hi: f64) -> Self {
+        self.y_span = Some((y_lo, y_hi));
+        self
+    }
+}
+
+/// Draw a vertical line on `plot` as either a full-height `Marker::vline` or a bounded curve.
+pub fn add_vline(plot: &mut Plot1D, line: VLine) {
+    if let Some((y_lo, y_hi)) = line.y_span {
+        let xs = [line.x, line.x];
+        let ys = [y_lo, y_hi];
+        let handle = plot.add_curve(&xs, &ys, line.color);
+        let mut spec = CurveSpec::new(&xs, &ys, line.color);
+        spec.line_style = line.style;
+        spec.line_width = line.width;
+        plot.update_curve_spec(handle, spec);
+    } else {
+        let mut marker = Marker::vline(line.x)
+            .with_line_style(line.style)
+            .with_line_width(line.width)
+            .with_draggable(false);
+        marker.color = line.color;
+        plot.add_marker_data(&marker);
+    }
+}

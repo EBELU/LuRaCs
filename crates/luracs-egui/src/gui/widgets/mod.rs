@@ -1,6 +1,7 @@
 mod file_dialog;
 pub mod menu_bar;
 pub mod modals;
+mod plot_lines;
 pub mod roi_view;
 pub mod spectrum_plot;
 
@@ -10,6 +11,7 @@ pub use file_dialog::{
 };
 pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
 pub use modals::*;
+pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;
 #[allow(unused_imports)]
 pub use spectrum_plot::*;

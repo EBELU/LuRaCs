@@ -25,7 +25,9 @@ use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
-use rsplot::{LineStyle, Marker, Plot1D, YAxis};
+use rsplot::{Plot1D, YAxis};
+
+use crate::gui::{VLine, add_vline};
 
 use luracs_domain::{Emission, Nuclide};
 use luracs_core::{NewRoi, SpectrumManager};
@@ -209,12 +211,7 @@ fn render_one_plot(
                 (*ce as f64, Color32::LIGHT_BLUE),
                 (*re as f64, Color32::GREEN),
             ] {
-                let mut m = Marker::vline(x)
-                    .with_line_style(LineStyle::Solid)
-                    .with_line_width(1.5)
-                    .with_draggable(false);
-                m.color = color;
-                plot.add_marker_data(&m);
+                add_vline(plot, VLine::solid(x, color, 1.5));
             }
         }
     }
