@@ -9,13 +9,13 @@
 //!
 //! ## Frame contract (`EguiApp::render_ui`)
 //!
-//! 1. `core.tick(&mut gui)` — step background managers and deliver `AppEvent`s
-//!    to `Gui::apply_core_events`.
+//! 1. `core.tick(&mut gui)` — drain any `AppCommand`s queued on the previous
+//!    frame, step background managers, and deliver `AppEvent`s to
+//!    `Gui::apply_core_events`.
 //! 2. `Gui::render` — re-theme on version bump, handle dropped files, draw menu
-//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiEvent`s,
-//!    render modals, and render toasts.
-//! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
-//!    executes them immediately.
+//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiEvent`s
+//!    (queueing new `AppCommand`s for the next frame's `tick`), render modals,
+//!    and render toasts.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -209,9 +209,6 @@ impl EguiApp {
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.core.tick(&mut self.gui);
         self.gui.render(ui, &self.core);
-        if !self.gui.pending_commands.is_empty() {
-            self.core.tick(&mut self.gui);
-        }
     }
 
     pub fn shutdown(&mut self) {
