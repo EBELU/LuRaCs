@@ -35,22 +35,23 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
-use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
+use crate::theme_egui::ResolvedPlotColorsExt;
 use chrono::{DateTime, Local, TimeZone};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
 use ndarray::Array1;
 use rsplot::PlotInteractionMode;
-use rsplot::core::items::CurveInterpolation;
-use rsplot::{Colormap, ImageGeometry, ItemHandle, LineStyle, Marker, Plot1D, YAxis};
+use rsplot::{
+    Colormap, HistogramAlign, ImageGeometry, ItemHandle, LineStyle, Margins, Marker, Plot1D, YAxis,
+};
 
 use crate::gui::{VLine, add_vline};
 
-use luracs_core::SpectrogramManager;
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::theme::{self, ThemeDefinition};
+use luracs_core::{AppCommand, SpectrogramManager};
 use luracs_numerics::{polyval, searchsorted_left_arr};
 
 #[derive(Debug, Clone)]
@@ -134,6 +135,10 @@ pub struct SpectrogramScreen {
     bar_plot: Option<Plot1D>,
     waterfall_plot: Option<Plot1D>,
 
+    // Cached bar data for `pause_visual` freeze.
+    last_bar_x: Vec<f64>,
+    last_bar_heights: Vec<f64>,
+
     // Waterfall image & marker cache (kept so texture/marker rebuilds only fire
     // when data, LUT, or marker toggles change).
     last_image_key: Option<usize>,
@@ -154,14 +159,29 @@ impl SpectrogramScreen {
             // spectrum screen's 0x0 / hash ids, so egui state stays separate.
             let mut bar_plot = Plot1D::new(rs, 0x2001);
             bar_plot.set_y_min_pos(Some(0.0));
-            bar_plot.set_graph_x_label("Energy [keV]");
-            bar_plot.set_graph_y_label("Counts", YAxis::Left);
+            bar_plot.set_graph_x_label("");
+            bar_plot.set_graph_y_label("", YAxis::Left);
+            bar_plot.set_graph_grid(true);
+            bar_plot.set_axes_margins(Margins {
+                left: 68.0,
+                top: 6.0,
+                right: 12.0,
+                bottom: 20.0,
+            });
+            bar_plot.plot_mut().set_zoom_enabled_axes(false, true);
 
             let mut waterfall_plot = Plot1D::new(rs, 0x2002);
             waterfall_plot.set_graph_x_label("Energy [keV]");
-            waterfall_plot.set_graph_y_label("Time", YAxis::Left);
+            waterfall_plot.set_graph_y_label("", YAxis::Left);
             waterfall_plot.set_y_min_pos(Some(0.0));
             waterfall_plot.set_y_inverted(true);
+            waterfall_plot.set_graph_grid(true);
+            waterfall_plot.set_axes_margins(Margins {
+                left: 68.0,
+                top: 4.0,
+                right: 12.0,
+                bottom: 36.0,
+            });
 
             bar_plot.set_interaction_mode(PlotInteractionMode::Select);
             waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
@@ -184,6 +204,8 @@ impl SpectrogramScreen {
             pending_message: None,
             bar_plot,
             waterfall_plot,
+            last_bar_x: Vec::new(),
+            last_bar_heights: Vec::new(),
             last_image_key: None,
             last_bar_zoom_key: None,
             last_zoom_spectrogram: None,
@@ -239,75 +261,71 @@ impl SpectrogramScreen {
                 self.render_info_pane(spectrogram_data, ui);
             });
 
-        // ---- Right LUT sidebar ----
-        egui::Panel::right("spectrogram_lut_panel")
-            .exact_size(142.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                let h = ui.available_height();
-                let resp = HistogramLutWidget::new("spectrogram_lut_widget")
-                    .orientation(Orientation::Vertical)
-                    .size(egui::vec2(128.0, (h - 36.0).max(120.0)))
-                    .show(ui, &mut self.lut_state);
-                if resp.levels_changed {
-                    self.lut_dirty = true;
-                }
-                if resp.levels_drag_stopped {
-                    if self.lut_state.is_at_auto_level() {
-                        self.lut_auto = true;
-                        self.lut_state.auto_level();
-                        self.lut_dirty = true;
-                    } else {
-                        self.lut_auto = false;
-                    }
-                }
-                if resp.gradient_changed {
-                    self.lut_dirty = true;
-                }
-                if ui.checkbox(&mut self.lut_auto, "Auto").changed() && self.lut_auto {
-                    self.lut_state.auto_level();
-                    self.lut_dirty = true;
-                }
-            });
-
-        // ---- Central column: bar plot + waterfall ----
+        // ---- Central column: resizable bar plot (1:4) + waterfall + bottom horizontal LUT ----
         egui::CentralPanel::default().show(ui, |ui| {
-            let total_h = ui.available_height();
-            let bar_h = (total_h * 0.30).max(80.0);
-            let waterfall_h = (total_h - bar_h - 8.0).max(120.0);
+            // Compact horizontal LUT strip directly below the waterfall (Python: row=1, col=0).
+            egui::Panel::bottom("spectrogram_lut_panel")
+                .exact_size(84.0)
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        let avail_w = (ui.available_width() - 62.0).max(120.0);
+                        let resp = HistogramLutWidget::new("spectrogram_lut_widget")
+                            .orientation(Orientation::Horizontal)
+                            .size(egui::vec2(avail_w, 76.0))
+                            .show(ui, &mut self.lut_state);
+                        if resp.levels_changed {
+                            self.lut_dirty = true;
+                        }
+                        if resp.levels_drag_stopped {
+                            if self.lut_state.is_at_auto_level() {
+                                self.lut_auto = true;
+                                self.lut_state.auto_level();
+                                self.lut_dirty = true;
+                            } else {
+                                self.lut_auto = false;
+                            }
+                        }
+                        if resp.gradient_changed {
+                            self.lut_dirty = true;
+                        }
+                        if ui.checkbox(&mut self.lut_auto, "Auto").changed() && self.lut_auto {
+                            self.lut_state.auto_level();
+                            self.lut_dirty = true;
+                        }
+                    });
+                });
 
-            // Bar chart of the latest (or selected-range sum) spectrum.
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), bar_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    self.draw_bar_plot(spectrogram_data, theme_def, ui);
-                },
-            );
-
-            ui.add_space(4.0);
-
-            // Waterfall.
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), waterfall_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    self.draw_waterfall_plot(
-                        spectrogram_manager,
-                        spectrogram_data,
-                        theme_def,
-                        settings,
-                        &mut commands,
-                        ui,
-                    );
-                },
-            );
-
-            // Time selector slider row.
+            // Optional time-selector numeric controls (in their own bottom panel so they never overflow).
             if self.time_selector_enabled {
-                ui.separator();
-                self.render_time_selector(spectrogram_data, ui);
+                egui::Panel::bottom("spectrogram_time_selector_panel")
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        self.render_time_selector(spectrogram_data, ui);
+                    });
             }
+
+            // Resizable top bar plot (~1:4 split vs waterfall, matching Python's right_splitter).
+            let default_bar_h = (ui.available_height() * 0.22).max(80.0);
+            egui::Panel::top("spectrogram_bar_panel")
+                .resizable(true)
+                .default_size(default_bar_h)
+                .min_size(70.0)
+                .show(ui, |ui| {
+                    self.draw_bar_plot(spectrogram_manager, spectrogram_data, ui);
+                });
+
+            // Waterfall occupies the remaining central space.
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.draw_waterfall_plot(
+                    spectrogram_manager,
+                    spectrogram_data,
+                    theme_def,
+                    settings,
+                    &mut commands,
+                    ui,
+                );
+            });
         });
 
         // ---- Modals ----
@@ -489,18 +507,23 @@ impl SpectrogramScreen {
         );
 
         if self.time_selector_enabled && !p.spectrogram.is_empty() {
-            let (lo, hi) = self.normalise_selector(p.spectrogram.len());
+            let n_rows = p.spectrogram.len();
+            let (lo, hi) = self.normalise_selector(n_rows);
+            // Reversed-row space: `0` is newest, `n_rows - 1` is oldest.
+            // Half-open `[lo, hi)`: oldest included row is `hi - 1`, newest is `lo`.
+            let oldest_rev = hi.saturating_sub(1).min(n_rows - 1);
+            let newest_rev = lo.min(n_rows - 1);
             let start_ts = p
                 .timestamp_deque
-                .get(p.spectrogram.len().saturating_sub(1) - lo)
+                .get(n_rows - 1 - oldest_rev)
                 .copied()
                 .unwrap_or(0.0);
             let stop_ts = p
                 .timestamp_deque
-                .get(p.spectrogram.len().saturating_sub(1) - hi)
+                .get(n_rows - 1 - newest_rev)
                 .copied()
                 .unwrap_or(0.0);
-            let duration = (hi - lo) as f64 * p.save_interval;
+            let duration = hi.saturating_sub(lo) as f64 * p.save_interval;
             format!(
                 "{}\n\n= Time Selector =\nDuration: {}\n{} -> {}",
                 total,
@@ -513,24 +536,23 @@ impl SpectrogramScreen {
         }
     }
     fn normalise_selector(&self, n_rows: usize) -> (usize, usize) {
-        let a = self
-            .selector_range
-            .0
-            .round()
-            .max(0.0)
-            .min((n_rows - 1) as f64) as usize;
-        let b = self
-            .selector_range
-            .1
-            .round()
-            .max(0.0)
-            .min((n_rows - 1) as f64) as usize;
-        (a.min(b), a.max(b))
+        let max = n_rows as f64;
+        let a = self.selector_range.0.round().clamp(0.0, max) as usize;
+        let b = self.selector_range.1.round().clamp(0.0, max) as usize;
+        let (lo, mut hi) = (a.min(b), a.max(b));
+        if hi == lo && n_rows > 0 {
+            if hi < n_rows {
+                hi += 1;
+            } else if lo > 0 {
+                return (lo - 1, hi);
+            }
+        }
+        (lo, hi)
     }
     fn draw_bar_plot(
         &mut self,
+        spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
-        theme_def: &theme::ThemeDefinition,
         ui: &mut egui::Ui,
     ) {
         if let Some(plot) = &mut self.bar_plot {
@@ -550,44 +572,148 @@ impl SpectrogramScreen {
             return;
         };
 
-        // Derive the y-values: latest spectrum, or sum of the time selection.
-        let heights: Vec<f64> = if self.time_selector_enabled && !p.spectrogram.is_empty() {
-            let (lo, hi) = self.normalise_selector(p.spectrogram.len());
-            let mut acc = vec![0.0f64; p.spect_channels];
-            for i in lo..=hi {
-                let idx = p.spectrogram.len().saturating_sub(1) - i;
-                if let Some(row) = p.spectrogram.get(idx) {
-                    for (j, &v) in row.iter().enumerate().take(p.spect_channels) {
-                        acc[j] += v;
-                    }
-                }
-            }
-            acc
-        } else {
-            p.latest_spectrum
-                .as_ref()
-                .map(|a| a.iter().copied().collect())
-                .unwrap_or_else(|| vec![0.0; p.spect_channels])
-        };
-
-        let Some(plot) = &mut self.bar_plot else {
-            return;
-        };
-        let x: Vec<f64> = (0..heights.len()).map(|i| i as f64).collect();
-        plot.add_curve_with_interpolation(
-            &x,
-            &heights,
-            theme_def.colors.text.to_egui(),
-            CurveInterpolation::StepPost,
-        );
-
-        let bar_zoom_key = (name.clone(), heights.len());
+        let bar_zoom_key = (name.clone(), p.spect_channels);
         let reset_bar_zoom = self.last_bar_zoom_key.as_ref() != Some(&bar_zoom_key);
         if reset_bar_zoom {
             self.last_bar_zoom_key = Some(bar_zoom_key);
         }
-        plot.set_auto_reset_zoom(reset_bar_zoom);
-        plot.show(ui);
+
+        // Derive x (calibrated Energy [keV]) and y (latest spectrum or half-open time-selector sum).
+        // Honor `pause_visual` by reusing the frozen bar data unless switching spectrograms.
+        if !self.pause_visual || reset_bar_zoom || self.last_bar_heights.is_empty() {
+            let heights: Vec<f64> = if self.time_selector_enabled && !p.spectrogram.is_empty() {
+                let n_rows = p.spectrogram.len();
+                let (lo, hi) = self.normalise_selector(n_rows);
+                let mut acc = vec![0.0f64; p.spect_channels];
+                for i in lo..hi {
+                    let idx = n_rows - 1 - i;
+                    if let Some(row) = p.spectrogram.get(idx) {
+                        for (j, &v) in row.iter().enumerate().take(p.spect_channels) {
+                            acc[j] += v;
+                        }
+                    }
+                }
+                acc
+            } else {
+                p.latest_spectrum
+                    .as_ref()
+                    .map(|a| a.iter().copied().collect())
+                    .unwrap_or_else(|| vec![0.0; p.spect_channels])
+            };
+            let x_vals: Vec<f64> = energy_axis(p)
+                .map(|a| a.to_vec())
+                .unwrap_or_else(|| (0..heights.len()).map(|i| i as f64).collect());
+            let n = x_vals.len().min(heights.len());
+            self.last_bar_x = x_vals[..n].to_vec();
+            self.last_bar_heights = heights[..n].to_vec();
+        }
+
+        let Some(plot) = &mut self.bar_plot else {
+            return;
+        };
+
+        plot.set_auto_reset_zoom(false);
+        if !self.last_bar_x.is_empty() {
+            let bar_color = Color32::from_rgb(0, 180, 0);
+            if let Err(e) = plot.add_histogram_aligned(
+                &self.last_bar_x,
+                &self.last_bar_heights,
+                bar_color,
+                HistogramAlign::Center,
+            ) {
+                tracing::warn!("Failed to add bar histogram: {e}");
+            }
+
+            let y_max = self
+                .last_bar_heights
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold(0.0_f64, f64::max);
+            let y_top = (y_max * 1.05).max(1.0);
+            if reset_bar_zoom {
+                let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0);
+                let x_hi = self
+                    .last_bar_x
+                    .last()
+                    .copied()
+                    .unwrap_or(x_lo + 1.0)
+                    .max(x_lo + 1e-6);
+                plot.set_limits(x_lo, x_hi, 0.0, y_top, None);
+            } else {
+                plot.set_graph_y_limits(0.0, y_top, YAxis::Left);
+            }
+        }
+
+        let plot_resp = plot.show(ui);
+        let transform = &plot_resp.transform;
+        let area = transform.area;
+        let painter = ui.painter().with_clip_rect(area);
+        let fill_color = Color32::from_rgba_unmultiplied(40, 110, 255, 45);
+        let border_stroke = egui::Stroke::new(2.0, Color32::from_rgb(40, 110, 255));
+        let hover_pos = plot_resp.response.hover_pos();
+
+        // Render SpectrogramROI vertical blue bands on the bar plot (Python: top_spectrum_plot).
+        let mut hovered_roi_tooltip: Option<String> = None;
+        let mut right_clicked_tag: Option<String> = None;
+        let right_clicked_pos = if plot_resp.response.secondary_clicked() {
+            plot_resp.response.interact_pointer_pos()
+        } else {
+            None
+        };
+
+        for (tag, roi) in &spectrogram_manager.roi_registry {
+            let e_lo = roi.e_region.0.min(roi.e_region.1);
+            let e_hi = roi.e_region.0.max(roi.e_region.1);
+            let px0 = transform.data_to_pixel(e_lo, 0.0).x;
+            let px1 = transform.data_to_pixel(e_hi, 0.0).x;
+            let x_min = px0.min(px1);
+            let x_max = px0.max(px1);
+            if x_max < area.left() || x_min > area.right() {
+                continue;
+            }
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(x_min, area.top()),
+                egui::pos2(x_max, area.bottom()),
+            );
+            painter.rect_filled(rect, 0.0, fill_color);
+            painter.line_segment(
+                [egui::pos2(x_min, area.top()), egui::pos2(x_min, area.bottom())],
+                border_stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(x_max, area.top()), egui::pos2(x_max, area.bottom())],
+                border_stroke,
+            );
+
+            if let Some(pos) = hover_pos
+                && rect.contains(pos)
+            {
+                let title = if roi.alias.is_empty() {
+                    tag.as_str()
+                } else {
+                    roi.alias.as_str()
+                };
+                let mut tip = format!("{title}\n{e_lo:.1} – {e_hi:.1} keV");
+                if let Some(em) = &roi.emission {
+                    tip.push_str(&format!("\n{em:?}"));
+                }
+                hovered_roi_tooltip = Some(tip);
+            }
+            if let Some(pos) = right_clicked_pos
+                && rect.contains(pos)
+            {
+                right_clicked_tag = Some(tag.clone());
+            }
+        }
+
+        if let Some(tip) = hovered_roi_tooltip {
+            plot_resp.response.on_hover_text(tip);
+        }
+        if let Some(tag) = right_clicked_tag {
+            self.gui_actions
+                .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
+        }
     }
     fn draw_waterfall_plot(
         &mut self,
