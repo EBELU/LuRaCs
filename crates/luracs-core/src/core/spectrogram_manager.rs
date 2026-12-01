@@ -444,11 +444,16 @@ impl SpectrogramManager {
 ///
 /// Uses the same `[a_n, …, a_0]` Horner convention as `Spectrum::apply_calibration`
 /// and `calibrate_x_axis`.
-pub fn energy_axis_from_calibration(coeffs: &[f64], channels: usize) -> Array1<f64> {
+pub fn energy_axis_from_calibration(
+    coeffs: &[f64],
+    channels: usize,
+    concat_factor: usize,
+) -> Array1<f64> {
+    let step = concat_factor.max(1) as f64;
     if coeffs.is_empty() {
-        return Array1::from_iter((0..channels).map(|i| i as f64));
+        return Array1::from_iter((0..channels).map(|i| i as f64 * step));
     }
-    Array1::from_iter((0..channels).map(|i| polyval(coeffs, i as f64)))
+    Array1::from_iter((0..channels).map(|i| polyval(coeffs, i as f64 * step)))
 }
 
 /// Convenience: derive the axis directly from a spectrogram's header.
@@ -456,6 +461,7 @@ pub fn energy_axis_for(spectrogram: &Spectrogram) -> Array1<f64> {
     energy_axis_from_calibration(
         spectrogram.calibration_coeff(),
         spectrogram.spect_channels(),
+        spectrogram.concat_factor(),
     )
 }
 
@@ -530,10 +536,16 @@ mod tests {
         ));
 
         // Valid axis + ROIs
-        let axis = energy_axis_from_calibration(&[10.0, 0.0], 4);
+        let axis = energy_axis_from_calibration(&[10.0, 0.0], 4, 1);
         assert_eq!(axis.as_slice().unwrap(), &[0.0, 10.0, 20.0, 30.0]);
         assert_eq!(
-            energy_axis_from_calibration(&[], 3).as_slice().unwrap(),
+            energy_axis_from_calibration(&[10.0, 0.0], 4, 2)
+                .as_slice()
+                .unwrap(),
+            &[0.0, 20.0, 40.0, 60.0]
+        );
+        assert_eq!(
+            energy_axis_from_calibration(&[], 3, 1).as_slice().unwrap(),
             &[0.0, 1.0, 2.0]
         );
         mgr.set_energy_axis("sg0", axis);
