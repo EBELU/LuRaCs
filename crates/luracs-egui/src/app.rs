@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectogram::WrappedSpectrogramData;
@@ -30,20 +29,19 @@ use luracs_core::theme::{ColorScheme, ThemeManager};
 use luracs_core::{
     AppCommand, AppCore, AppEvent, Frontend, ImportFilter, IoManager, IoManagerEvent,
     RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
-    SpectrumManager,
+    SpectrumManager, resolve_connection_command,
 };
 
 use crate::gui::{
-    BibliographyWindow, BleDeviceKind, BluetoothWindow, CalibrationWindow, ConfirmAction,
-    ConfirmModal, ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow,
-    DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow,
-    GuiEvent, InfoModal, IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState,
-    MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkDeviceKind, NetworkWindow,
-    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
-    SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
-    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbDeviceKind, UsbWindow,
-    build_export_library_dialog, build_import_library_dialog, build_pick_files_dialog, draw_menus,
-    format_match_result, pick_file, render_modals_in_stack,
+    BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
+    ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow, DeconvolutionWindow,
+    DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, GuiEvent, InfoModal,
+    IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState, MenuFileDialog,
+    MenuFileResult, Modal, ModalKind, NetworkWindow, PeakFeaturesWindow, PlotMode,
+    RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramCommand,
+    SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
+    SystemLogTab, UsbWindow, build_export_library_dialog, build_import_library_dialog,
+    build_pick_files_dialog, draw_menus, format_match_result, pick_file, render_modals_in_stack,
 };
 use crate::theme_egui::ThemeManagerExt;
 
@@ -1233,96 +1231,6 @@ impl Gui {
 // Helpers
 // ===========================================================================
 
-fn resolve_connection_command(
-    core: &AppCore,
-    req: ConnectionCommand,
-) -> Result<Option<AppCommand>, (&'static str, String)> {
-    let (address, kind, connection) = match req {
-        ConnectionCommand::Ble {
-            name,
-            address: _,
-            kind,
-        } => {
-            let Some(resolved) = kind.resolve(&name) else {
-                return Err((
-                    "Unknown Bluetooth Device",
-                    format!(
-                        "Could not auto-detect driver for {name:?}. Please select a Device Type."
-                    ),
-                ));
-            };
-            let kind = match resolved {
-                BleDeviceKind::Radiacode => DeviceKind::Radiacode,
-                BleDeviceKind::Raysid => DeviceKind::Raysid,
-                BleDeviceKind::Auto => return Ok(None),
-            };
-            core.settings.write_settings().connections.push(name.clone());
-            (DeviceAddress::Ble { name }, kind, ConnectionType::Ble)
-        }
-        ConnectionCommand::Usb {
-            vendor_id,
-            product_id,
-            serial,
-            product,
-            kind,
-        } => {
-            let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
-                return Err((
-                    "Unknown USB Device",
-                    format!(
-                        "Could not auto-detect driver for {product:?} ({vendor_id:04x}:{product_id:04x})."
-                    ),
-                ));
-            };
-            let kind = match resolved {
-                UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
-                UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
-                UsbDeviceKind::DigiDart => DeviceKind::DigiDart,
-                UsbDeviceKind::Auto => return Ok(None),
-            };
-            (
-                DeviceAddress::Usb {
-                    vendor_id,
-                    product_id,
-                    serial,
-                },
-                kind,
-                ConnectionType::Usb,
-            )
-        }
-        ConnectionCommand::Network {
-            address,
-            kind,
-            use_gps,
-        } => {
-            core.settings.write_settings().session.last_network_ip = address.clone();
-            let kind = match kind {
-                NetworkDeviceKind::DetectiveX => DeviceKind::DetectiveX,
-                NetworkDeviceKind::Identifinder400 => DeviceKind::Identifinder400,
-            };
-            if use_gps {
-                tracing::info!(%address, "Network GPS requested for {kind}");
-            }
-            (
-                DeviceAddress::from_network_str(&address),
-                kind,
-                ConnectionType::Network,
-            )
-        }
-        ConnectionCommand::SerialGps { port, baud_rate } => {
-            return Ok(Some(AppCommand::ConnectSerialGps { port, baud_rate }));
-        }
-        ConnectionCommand::MockGps => return Ok(Some(AppCommand::ConnectMockGps)),
-        ConnectionCommand::DisconnectGps => return Ok(Some(AppCommand::DisconnectGps)),
-    };
-
-    Ok(Some(AppCommand::ConnectDevice {
-        address,
-        kind,
-        connection,
-    }))
-}
-
 fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {
     let size = settings.read_settings().theme.font_size as f32;
 
@@ -1352,6 +1260,7 @@ pub mod tests {
     use egui_kittest::Harness;
     use luracs_clients::PollConfig;
     use luracs_core::settings::{PathOverrides, Paths, Settings};
+    use luracs_core::{BleDeviceKind, NetworkDeviceKind, UsbDeviceKind};
 
     use super::*;
 

@@ -1,0 +1,238 @@
+//! Connection command types and pure resolution into [`AppCommand`]s.
+
+use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
+
+use super::{AppCommand, AppCore};
+use crate::settings::SharedSettingsExt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BleDeviceKind {
+    Auto,
+    Radiacode,
+    Raysid,
+}
+
+impl BleDeviceKind {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Radiacode, Self::Raysid];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Radiacode => "RadiaCode",
+            Self::Raysid => "RaySID",
+        }
+    }
+
+    /// Resolve `Auto` using the advertised BLE device name.
+    #[must_use]
+    pub fn resolve(self, device_name: &str) -> Option<Self> {
+        match self {
+            Self::Auto => {
+                let lower = device_name.to_ascii_lowercase();
+                if lower.contains("radiacode") {
+                    Some(Self::Radiacode)
+                } else if lower.contains("raysid") {
+                    Some(Self::Raysid)
+                } else {
+                    None
+                }
+            }
+            other => Some(other),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsbDeviceKind {
+    Auto,
+    Radiacode,
+    DigiBase,
+    DigiBaseRh,
+    DigiDart,
+}
+
+impl UsbDeviceKind {
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Radiacode,
+        Self::DigiBase,
+        Self::DigiBaseRh,
+        Self::DigiDart,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Radiacode => "RadiaCode",
+            Self::DigiBase => "digiBase",
+            Self::DigiBaseRh => "digiBase-RH",
+            Self::DigiDart => "digiDART",
+        }
+    }
+
+    /// Resolve `Auto` using USB VID/PID first, then product name fallback.
+    #[must_use]
+    pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
+        match self {
+            Self::Auto => match (vendor_id, product_id) {
+                (0x0483, 0xF123) => Some(Self::Radiacode),
+                (0x0A2D, 0x001F) => Some(Self::DigiBaseRh),
+                (0x0A2D, 0x0005) => Some(Self::DigiDart),
+                (0x0A2D, _) => Some(Self::DigiBase),
+                _ => {
+                    let lower = product_name.to_ascii_lowercase();
+                    if lower.contains("radiacode") {
+                        Some(Self::Radiacode)
+                    } else if lower.contains("digibase") {
+                        Some(Self::DigiBase)
+                    } else if lower.contains("digidart") {
+                        Some(Self::DigiDart)
+                    } else {
+                        None
+                    }
+                }
+            },
+            other => Some(other),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkDeviceKind {
+    DetectiveX,
+    Identifinder400,
+}
+
+impl NetworkDeviceKind {
+    pub const ALL: [Self; 2] = [Self::DetectiveX, Self::Identifinder400];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DetectiveX => "Detective X",
+            Self::Identifinder400 => "IdentiFINDER R400",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionCommand {
+    Ble {
+        name: String,
+        address: String,
+        kind: BleDeviceKind,
+    },
+    Usb {
+        vendor_id: u16,
+        product_id: u16,
+        serial: Option<String>,
+        product: String,
+        kind: UsbDeviceKind,
+    },
+    Network {
+        address: String,
+        kind: NetworkDeviceKind,
+        use_gps: bool,
+    },
+    SerialGps {
+        port: String,
+        baud_rate: u32,
+    },
+    MockGps,
+    DisconnectGps,
+}
+
+/// Resolve a frontend [`ConnectionCommand`] into an [`AppCommand`], persisting
+/// connection preferences in `core.settings` and returning `(title, message)`
+/// if auto-detection failed.
+pub fn resolve_connection_command(
+    core: &AppCore,
+    req: ConnectionCommand,
+) -> Result<Option<AppCommand>, (&'static str, String)> {
+    let (address, kind, connection) = match req {
+        ConnectionCommand::Ble {
+            name,
+            address: _,
+            kind,
+        } => {
+            let Some(resolved) = kind.resolve(&name) else {
+                return Err((
+                    "Unknown Bluetooth Device",
+                    format!(
+                        "Could not auto-detect driver for {name:?}. Please select a Device Type."
+                    ),
+                ));
+            };
+            let kind = match resolved {
+                BleDeviceKind::Radiacode => DeviceKind::Radiacode,
+                BleDeviceKind::Raysid => DeviceKind::Raysid,
+                BleDeviceKind::Auto => return Ok(None),
+            };
+            core.settings.write_settings().connections.push(name.clone());
+            (DeviceAddress::Ble { name }, kind, ConnectionType::Ble)
+        }
+        ConnectionCommand::Usb {
+            vendor_id,
+            product_id,
+            serial,
+            product,
+            kind,
+        } => {
+            let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
+                return Err((
+                    "Unknown USB Device",
+                    format!(
+                        "Could not auto-detect driver for {product:?} ({vendor_id:04x}:{product_id:04x})."
+                    ),
+                ));
+            };
+            let kind = match resolved {
+                UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
+                UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
+                UsbDeviceKind::DigiDart => DeviceKind::DigiDart,
+                UsbDeviceKind::Auto => return Ok(None),
+            };
+            (
+                DeviceAddress::Usb {
+                    vendor_id,
+                    product_id,
+                    serial,
+                },
+                kind,
+                ConnectionType::Usb,
+            )
+        }
+        ConnectionCommand::Network {
+            address,
+            kind,
+            use_gps,
+        } => {
+            core.settings.write_settings().session.last_network_ip = address.clone();
+            let kind = match kind {
+                NetworkDeviceKind::DetectiveX => DeviceKind::DetectiveX,
+                NetworkDeviceKind::Identifinder400 => DeviceKind::Identifinder400,
+            };
+            if use_gps {
+                tracing::info!(%address, "Network GPS requested for {kind}");
+            }
+            (
+                DeviceAddress::from_network_str(&address),
+                kind,
+                ConnectionType::Network,
+            )
+        }
+        ConnectionCommand::SerialGps { port, baud_rate } => {
+            return Ok(Some(AppCommand::ConnectSerialGps { port, baud_rate }));
+        }
+        ConnectionCommand::MockGps => return Ok(Some(AppCommand::ConnectMockGps)),
+        ConnectionCommand::DisconnectGps => return Ok(Some(AppCommand::DisconnectGps)),
+    };
+
+    Ok(Some(AppCommand::ConnectDevice {
+        address,
+        kind,
+        connection,
+    }))
+}
