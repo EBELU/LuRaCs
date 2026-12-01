@@ -7,7 +7,7 @@ use eframe::egui;
 use luracs_core::AppCore;
 use luracs_headless::ScriptEngine;
 
-use crate::gui::{GuiEvent, GuiEventQueue};
+use crate::gui::GuiActionQueue;
 
 const MAX_HISTORY: usize = 200;
 
@@ -17,7 +17,7 @@ pub struct ConsoleTab {
     input: String,
     output: Vec<String>,
     engine: ScriptEngine,
-    pub gui_events: GuiEventQueue,
+    pub gui_actions: GuiActionQueue,
 }
 
 impl Default for ConsoleTab {
@@ -34,7 +34,7 @@ impl ConsoleTab {
             input: String::new(),
             output: vec!["LuRaCs Console — type 'help' for available commands.".to_string()],
             engine: ScriptEngine::gui_console(),
-            gui_events: GuiEventQueue::new(),
+            gui_actions: GuiActionQueue::new(),
         }
     }
 
@@ -150,7 +150,7 @@ impl ConsoleTab {
         }
         self.output.extend(result.lines);
         for app_cmd in result.commands {
-            self.gui_events.push(GuiEvent::Command(app_cmd));
+            self.gui_actions.push_cmd(app_cmd);
         }
         result.exit_requested
     }
@@ -178,6 +178,8 @@ fn longest_common_prefix(items: &[String]) -> String {
 mod tests {
     use std::path::Path;
     use std::sync::Arc;
+
+    use crate::gui::GuiAction;
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
@@ -239,11 +241,11 @@ mod tests {
             |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
                 tab.render(ui, core);
                 let cmds: Vec<AppCommand> = tab
-                    .gui_events
+                    .gui_actions
                     .drain()
                     .into_iter()
                     .filter_map(|e| match e {
-                        GuiEvent::Command(c) => Some(c),
+                        GuiAction::Command(c) => Some(c),
                         _ => None,
                     })
                     .collect();

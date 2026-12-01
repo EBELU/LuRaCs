@@ -103,7 +103,7 @@ pub struct DeconvolutionWindow {
     rx: Option<Receiver<WorkerEvent>>,
     pending_source_key: Option<String>,
     is_calculating: bool,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 
     // Deferred calculate request (set in draw, acted on in render)
     calculate_requested: bool,
@@ -148,7 +148,7 @@ impl DeconvolutionWindow {
             confirmed_algorithm: None,
             pending_confirmation: None,
             error_message: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -326,7 +326,7 @@ impl DeconvolutionWindow {
             instrument: None,
         };
 
-        self.gui_events
+        self.gui_actions
             .push_cmd(luracs_core::AppCommand::CreateDeconvolvedSpectrum {
                 name: deconv_name,
                 channels,

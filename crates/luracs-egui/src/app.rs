@@ -12,7 +12,7 @@
 //! 1. `core.tick(&mut gui)` — step background managers and deliver `AppEvent`s
 //!    to `Gui::apply_core_events`.
 //! 2. `Gui::render` — re-theme on version bump, handle dropped files, draw menu
-//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiEvent`s,
+//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiAction`s,
 //!    render modals, and render toasts.
 //! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
 //!    executes them immediately.
@@ -35,7 +35,7 @@ use luracs_core::{
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
     ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow, DeconvolutionWindow,
-    DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, GuiEvent, InfoModal,
+    DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, GuiAction, InfoModal,
     IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState, MenuFileDialog,
     MenuFileResult, Modal, ModalKind, NetworkWindow, PeakFeaturesWindow, PlotMode,
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramCommand,
@@ -457,9 +457,9 @@ impl Gui {
         // --- Floating windows ---
         self.render_windows(ui, core);
 
-        // --- Unified GUI event dispatch ---
-        let gui_events = self.collect_gui_events();
-        self.handle_gui_events(ui.ctx(), core, gui_events);
+        // --- Unified GUI action dispatch ---
+        let gui_actions = self.collect_gui_actions();
+        self.handle_gui_actions(ui.ctx(), core, gui_actions);
 
         // --- Modals for the main viewport ---
         if let Some(action) =
@@ -835,36 +835,36 @@ impl Gui {
     }
 
     // -----------------------------------------------------------------------
-    // GUI Event & Command Dispatch
+    // GUI Action & Command Dispatch
     // -----------------------------------------------------------------------
 
-    fn collect_gui_events(&mut self) -> Vec<GuiEvent> {
-        let mut out = self.spectrum_screen.gui_events.drain();
-        out.extend(self.spectrogram_screen.gui_events.drain());
-        out.extend(self.isotopics_tab.gui_events.drain());
-        out.extend(self.spectrum_info_tab.gui_events.drain());
-        out.extend(self.spectrum_roi_tab.gui_events.drain());
-        out.extend(self.calibration_window.gui_events.drain());
-        out.extend(self.resolution_window.gui_events.drain());
-        out.extend(self.efficiency_window.gui_events.drain());
-        out.extend(self.deconvolution_window.gui_events.drain());
-        out.extend(self.data_library.gui_events.drain());
-        out.extend(self.settings_dialog.gui_events.drain());
-        out.extend(self.bluetooth_window.gui_events.drain());
-        out.extend(self.usb_window.gui_events.drain());
-        out.extend(self.network_window.gui_events.drain());
-        out.extend(self.serial_gps_window.gui_events.drain());
-        out.extend(self.console_tab.gui_events.drain());
+    fn collect_gui_actions(&mut self) -> Vec<GuiAction> {
+        let mut out = self.spectrum_screen.gui_actions.drain();
+        out.extend(self.spectrogram_screen.gui_actions.drain());
+        out.extend(self.isotopics_tab.gui_actions.drain());
+        out.extend(self.spectrum_info_tab.gui_actions.drain());
+        out.extend(self.spectrum_roi_tab.gui_actions.drain());
+        out.extend(self.calibration_window.gui_actions.drain());
+        out.extend(self.resolution_window.gui_actions.drain());
+        out.extend(self.efficiency_window.gui_actions.drain());
+        out.extend(self.deconvolution_window.gui_actions.drain());
+        out.extend(self.data_library.gui_actions.drain());
+        out.extend(self.settings_dialog.gui_actions.drain());
+        out.extend(self.bluetooth_window.gui_actions.drain());
+        out.extend(self.usb_window.gui_actions.drain());
+        out.extend(self.network_window.gui_actions.drain());
+        out.extend(self.serial_gps_window.gui_actions.drain());
+        out.extend(self.console_tab.gui_actions.drain());
         out
     }
 
-    fn handle_gui_events(&mut self, ctx: &egui::Context, core: &AppCore, events: Vec<GuiEvent>) {
+    fn handle_gui_actions(&mut self, ctx: &egui::Context, core: &AppCore, actions: Vec<GuiAction>) {
         let mut app_commands: Vec<AppCommand> = Vec::new();
-        for ev in events {
-            match ev {
-                GuiEvent::OpenImportDialog => self.open_import_dialog(ctx, core),
-                GuiEvent::OpenDataLibrary(None) => self.data_library.open(),
-                GuiEvent::OpenDataLibrary(Some(tab)) => {
+        for action in actions {
+            match action {
+                GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
+                GuiAction::OpenDataLibrary(None) => self.data_library.open(),
+                GuiAction::OpenDataLibrary(Some(tab)) => {
                     let idx = match tab {
                         DataLibraryTab::Spectrum => 0,
                         DataLibraryTab::Spectrogram => 1,
@@ -874,17 +874,16 @@ impl Gui {
                     };
                     self.data_library.open_tab(idx);
                 }
-                GuiEvent::OpenUsbConnect => self.usb_window.open = true,
-                GuiEvent::SwitchToSpectrumTab => self.top_tab = TopTab::Spectrum,
-                GuiEvent::SelectSpectrogram(name) => {
+                GuiAction::OpenUsbConnect => self.usb_window.open = true,
+                GuiAction::SelectSpectrogram(name) => {
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
                 }
-                GuiEvent::Spectrogram(s_cmd) => self.handle_spectrogram_commands(core, vec![s_cmd]),
-                GuiEvent::Connection(req) => self.handle_connection_command(core, req),
-                GuiEvent::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
-                GuiEvent::Confirm(action) => self.handle_confirm_action(action),
-                GuiEvent::SettingsApplied(effects) => {
+                GuiAction::Spectrogram(s_cmd) => {
+                    self.handle_spectrogram_commands(core, vec![s_cmd])
+                }
+                GuiAction::Connection(req) => self.handle_connection_command(core, req),
+                GuiAction::SettingsApplied(effects) => {
                     if let Some(scheme) = effects.color_scheme {
                         self.real_time_values_tab.set_color_scheme(scheme);
                         self.spectrogram_roi_tab.set_color_scheme(scheme);
@@ -893,7 +892,7 @@ impl Gui {
                         app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
                     }
                 }
-                GuiEvent::AutoSetIsotopicEmissions => {
+                GuiAction::AutoSetIsotopicEmissions => {
                     let matches = self
                         .spectrum_screen
                         .match_nuclide_to_rois(&core.spectrum_manager, 75.0);
@@ -904,7 +903,7 @@ impl Gui {
                             message,
                         ))));
                 }
-                GuiEvent::Command(cmd) => {
+                GuiAction::Command(cmd) => {
                     app_commands.push(cmd);
                 }
             }
@@ -1110,9 +1109,6 @@ impl Gui {
                         ?row_range,
                         "export selection"
                     );
-                }
-                SpectrogramCommand::ShowDataStore { tab } => {
-                    self.data_library.open_tab(tab);
                 }
                 SpectrogramCommand::AddRoi { e_region, alias } => {
                     self.pending_commands.push(AppCommand::AddSpectrogramRoi {

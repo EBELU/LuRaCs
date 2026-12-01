@@ -460,7 +460,7 @@ pub struct EfficiencyWindow {
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     export_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl EfficiencyWindow {
@@ -569,7 +569,7 @@ impl EfficiencyWindow {
             plot,
             import_slot: crate::gui::PendingFileSlot::default(),
             export_slot: crate::gui::PendingFileSlot::default(),
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     fn collect_peaks(&self, spectrum_manager: &SpectrumManager) -> Vec<PeakRow> {
@@ -767,7 +767,7 @@ impl EfficiencyWindow {
             include_all_of_model,
         );
         if count > 0 {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetInstrumentEfficiency {
                     instrument_name: target_key,
                     include_all_of_model,

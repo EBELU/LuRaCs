@@ -9,7 +9,7 @@ use eframe::egui::{self, Color32};
 use luracs_core::{RunManager, SpectrumManager};
 
 pub struct SpectrumInfoTab {
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for SpectrumInfoTab {
@@ -21,7 +21,7 @@ impl Default for SpectrumInfoTab {
 impl SpectrumInfoTab {
     pub const fn new() -> Self {
         Self {
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -158,11 +158,11 @@ impl SpectrumInfoTab {
             });
 
         if let Some((name, visible)) = toggle_vis {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetSpectrumVisibility { name, visible });
         }
         if let Some((name, role, color)) = new_color {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetSpectrumColor {
                     name,
                     role: role.to_string(),
@@ -170,17 +170,17 @@ impl SpectrumInfoTab {
                 });
         }
         if let Some(name) = clear_bkg {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::ClearSpectrumBackground { name });
         }
         if let Some(name) = disconnect_dev {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::DisconnectDevice {
                     name,
                     remove_spectrum: true,
                 });
         } else if let Some(name) = remove_spec {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::RemoveSpectrum { name });
         }
     }
@@ -259,8 +259,8 @@ mod tests {
         let mut harness = Harness::new_ui_state(
             |ui, (tab, sm, rm): &mut (SpectrumInfoTab, SpectrumManager, RunManager)| {
                 tab.render(ui, sm, rm);
-                for ev in tab.gui_events.drain() {
-                    if let crate::gui::GuiEvent::Command(cmd) = ev {
+                for ev in tab.gui_actions.drain() {
+                    if let crate::gui::GuiAction::Command(cmd) = ev {
                         sm.handle_command(&cmd, false);
                     }
                 }

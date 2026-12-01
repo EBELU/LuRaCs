@@ -31,7 +31,7 @@ pub struct CalibrationWindow {
     ref_energies: Vec<f64>,
     status_msg: String,
     plot: Option<Plot1D>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl CalibrationWindow {
@@ -53,7 +53,7 @@ impl CalibrationWindow {
             ref_energies: Vec::new(),
             status_msg: String::new(),
             plot,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -273,7 +273,7 @@ impl CalibrationWindow {
             self.status_msg = format!("Assign failed: unknown spectrum '{}'.", self.selected_spectrum);
             return;
         }
-        self.gui_events
+        self.gui_actions
             .push_cmd(luracs_core::AppCommand::CalibrateSpectrum {
                 name: self.selected_spectrum.clone(),
                 coefficients: coeffs,
@@ -310,7 +310,7 @@ impl CalibrationWindow {
             self.status_msg = format!("Instrument assign failed: '{instr_name}' not found.");
             return;
         }
-        self.gui_events
+        self.gui_actions
             .push_cmd(luracs_core::AppCommand::SetInstrumentCalibration {
                 instrument_name: instr_name.clone(),
                 degree: self.poly_degree as u32,
@@ -516,8 +516,8 @@ mod tests {
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
                     w.render(ui, sm, io);
-                    for ev in w.gui_events.drain() {
-                        if let crate::gui::GuiEvent::Command(cmd) = ev {
+                    for ev in w.gui_actions.drain() {
+                        if let crate::gui::GuiAction::Command(cmd) = ev {
                             sm.handle_command(&cmd, false);
                             io.handle_command(&cmd);
                         }

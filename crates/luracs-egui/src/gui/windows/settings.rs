@@ -194,7 +194,7 @@ pub struct SettingsDialog {
     pub open: bool,
     draft: SettingsDraft,
     close_after_modal: bool,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl SettingsDialog {
@@ -205,7 +205,7 @@ impl SettingsDialog {
             open: false,
             draft: SettingsDraft::default(),
             close_after_modal: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -216,7 +216,7 @@ impl SettingsDialog {
             open: false,
             draft: SettingsDraft::from_settings(settings),
             close_after_modal: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -300,8 +300,8 @@ impl SettingsDialog {
             self.open = false;
         }
         if effects.color_scheme.is_some() || effects.spectrogram_history_len.is_some() {
-            self.gui_events
-                .push(crate::gui::GuiEvent::SettingsApplied(effects));
+            self.gui_actions
+                .push(crate::gui::GuiAction::SettingsApplied(effects));
         }
     }
 
@@ -600,7 +600,7 @@ impl SettingsDialog {
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
-            self.gui_events.push_cmd(luracs_core::AppCommand::SetTheme {
+            self.gui_actions.push_cmd(luracs_core::AppCommand::SetTheme {
                 name: self.draft.theme_name.clone(),
             });
             // Belt-and-braces: also persist here so `settings.theme.name`
@@ -977,7 +977,7 @@ mod tests {
             open: false,
             draft,
             close_after_modal: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         };
 
         let registry = ThemeRegistry::with_builtins();

@@ -1,57 +1,55 @@
 //! Unified GUI-to-App outbox, separate from core [`luracs_core::AppEvent`]
 //! and [`luracs_core::AppCommand`].
 //!
-//! Widgets only read manager/app state (`&...`) and push [`GuiEvent`]s into
-//! their [`GuiEventQueue`] during `render()`; `EguiApp` drains and dispatches
-//! them once per frame in `handle_gui_events`.
+//! Widgets only read manager/app state (`&...`) and push [`GuiAction`]s into
+//! their [`GuiActionQueue`] during `render()`; `Gui` drains and dispatches
+//! them once per frame in `handle_gui_actions`.
 
-use crate::gui::{ConfirmAction, MenuBarCommand};
 use luracs_core::theme::ColorScheme;
 
-/// UI-layer requests and notifications emitted by widgets to `EguiApp`.
+/// UI-layer requests and notifications emitted by widgets to `Gui`.
 #[derive(Debug)]
-pub enum GuiEvent {
+pub enum GuiAction {
     OpenImportDialog,
     OpenDataLibrary(Option<DataLibraryTab>),
     OpenUsbConnect,
-    SwitchToSpectrumTab,
     SelectSpectrogram(String),
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
-    Menu(MenuBarCommand),
-    Confirm(ConfirmAction),
     SettingsApplied(SettingsSideEffects),
     AutoSetIsotopicEmissions,
     Command(luracs_core::AppCommand),
 }
 
 #[derive(Debug, Default)]
-pub struct GuiEventQueue {
-    events: Vec<GuiEvent>,
+pub struct GuiActionQueue {
+    actions: Vec<GuiAction>,
 }
 
-impl GuiEventQueue {
+impl GuiActionQueue {
     #[must_use]
     pub const fn new() -> Self {
-        Self { events: Vec::new() }
+        Self {
+            actions: Vec::new(),
+        }
     }
 
-    pub fn push(&mut self, event: GuiEvent) {
-        self.events.push(event);
+    pub fn push(&mut self, action: GuiAction) {
+        self.actions.push(action);
     }
 
     pub fn push_cmd(&mut self, cmd: luracs_core::AppCommand) {
-        self.events.push(GuiEvent::Command(cmd));
+        self.actions.push(GuiAction::Command(cmd));
     }
 
-    pub fn drain(&mut self) -> Vec<GuiEvent> {
-        std::mem::take(&mut self.events)
+    pub fn drain(&mut self) -> Vec<GuiAction> {
+        std::mem::take(&mut self.actions)
     }
 
     #[allow(dead_code)]
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.events.is_empty()
+        self.actions.is_empty()
     }
 }
 
@@ -85,10 +83,6 @@ pub enum SpectrogramCommand {
         remark: String,
         /// Reversed-row indices: `0` = newest row.
         row_range: (usize, usize),
-    },
-    /// Open the Data Library on the given tab (1 = Spectrograms, 2 = ROI data).
-    ShowDataStore {
-        tab: usize,
     },
     AddRoi {
         e_region: (f64, f64),

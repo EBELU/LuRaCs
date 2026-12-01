@@ -46,7 +46,7 @@ pub struct ResolutionWindow {
     result_text: String,
     status_msg: String,
     plot: Option<Plot1D>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl ResolutionWindow {
@@ -70,7 +70,7 @@ impl ResolutionWindow {
             result_text: String::new(),
             status_msg: String::new(),
             plot,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -335,7 +335,7 @@ impl ResolutionWindow {
         let target_key = self.selected_instrument.clone();
         let count = count_matching_instruments(io_manager, &target_key, include_all_of_model);
         if count > 0 {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetInstrumentResolution {
                     instrument_name: target_key,
                     include_all_of_model,

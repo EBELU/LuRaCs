@@ -262,7 +262,7 @@ pub struct IsotopicsTab {
 
     pub debug: DebugViewState,
     pub debug_open: bool,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl IsotopicsTab {
@@ -281,7 +281,7 @@ impl IsotopicsTab {
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
             debug_open: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -419,8 +419,8 @@ impl IsotopicsTab {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 if ui.button("Auto Set Emissions").clicked() {
-                    self.gui_events
-                        .push(crate::gui::GuiEvent::AutoSetIsotopicEmissions);
+                    self.gui_actions
+                        .push(crate::gui::GuiAction::AutoSetIsotopicEmissions);
                 }
 
                 ui.add_space(4.0);
@@ -600,7 +600,7 @@ impl IsotopicsTab {
                     if color_changed {
                         self.nuclide_colors.insert(id, color);
                         if is_selected {
-                            self.gui_events.push_cmd(
+                            self.gui_actions.push_cmd(
                                 luracs_core::AppCommand::TrackSelectedNuclide {
                                     id,
                                     show: true,
@@ -611,7 +611,7 @@ impl IsotopicsTab {
                     }
                     if check_changed {
                         self.nuclide_colors.insert(id, color);
-                        self.gui_events.push_cmd(
+                        self.gui_actions.push_cmd(
                             luracs_core::AppCommand::TrackSelectedNuclide {
                                 id,
                                 show: checked,
@@ -644,7 +644,7 @@ impl IsotopicsTab {
                                 .get(&id)
                                 .copied()
                                 .unwrap_or(DEFAULT_ROW_COLOR);
-                            self.gui_events.push_cmd(
+                            self.gui_actions.push_cmd(
                                 luracs_core::AppCommand::TrackSelectedNuclide {
                                     id,
                                     show: checked,
@@ -695,7 +695,7 @@ impl IsotopicsTab {
                 for (left, _centre, right) in &result.peaks {
                     let (le_e, re_e) = (x_axis[*left], x_axis[*right]);
                     let nr = NewRoi::new(le_e, re_e);
-                    self.gui_events
+                    self.gui_actions
                         .push_cmd(luracs_core::AppCommand::AddRoi(Box::new(nr)));
                 }
             }
@@ -852,10 +852,10 @@ mod tests {
         // Auto Set Emissions
         harness.get_by_label("Auto Set Emissions").click();
         harness.run();
-        assert!(!harness.state().0.gui_events.is_empty());
+        assert!(!harness.state().0.gui_actions.is_empty());
         assert!(matches!(
-            harness.state_mut().0.gui_events.drain().as_slice(),
-            [crate::gui::GuiEvent::AutoSetIsotopicEmissions]
+            harness.state_mut().0.gui_actions.drain().as_slice(),
+            [crate::gui::GuiAction::AutoSetIsotopicEmissions]
         ));
 
         // Search peaks

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align2, Color32, Vec2};
 
 use crate::gui::events::DataLibraryTab;
-use crate::gui::{GuiEvent, PendingFileSlot};
+use crate::gui::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use luracs_core::{
@@ -135,7 +135,7 @@ pub struct DataLibraryWindow {
     edit_instrument: Option<EditInstrumentState>,
     export_slot: PendingFileSlot<Option<PathBuf>>,
     pending_export: Option<PendingExport>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for DataLibraryWindow {
@@ -166,7 +166,7 @@ impl DataLibraryWindow {
             edit_instrument: None,
             export_slot: PendingFileSlot::default(),
             pending_export: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub const fn open(&mut self) {
@@ -199,8 +199,8 @@ impl DataLibraryWindow {
         self.poll_export();
 
         if self.needs_refresh {
-            self.gui_events
-                .push(GuiEvent::Command(AppCommand::RunFileIndex)); // Ensure file index is up-to-date before rendering
+            self.gui_actions
+                .push_cmd(AppCommand::RunFileIndex); // Ensure file index is up-to-date before rendering
             self.needs_refresh = false;
         }
 
@@ -974,11 +974,11 @@ impl DataLibraryWindow {
                     tabbed_spectrum_view: io_manager.importer.tabbed_spectrum_view,
                     load_calibration_from_instrument: true,
                 };
-                self.gui_events
-                    .push(GuiEvent::Command(AppCommand::LoadLibrarySpectrum {
+                self.gui_actions
+                    .push_cmd(AppCommand::LoadLibrarySpectrum {
                         bundle: Box::new(bundle.clone()),
                         options: opts,
-                    }));
+                    });
             } else {
                 self.status_message = Some((format!("Failed to parse {}", path.display()), true));
             }
@@ -1001,13 +1001,13 @@ impl DataLibraryWindow {
 
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
-                    self.gui_events
-                        .push(GuiEvent::Command(AppCommand::AddSpectrogram {
+                    self.gui_actions
+                        .push_cmd(AppCommand::AddSpectrogram {
                             name: name.clone(),
                             spectrogram: std::sync::Arc::new(std::sync::Mutex::new(Some(sp))),
-                        }));
+                        });
 
-                    self.gui_events.push(GuiEvent::SelectSpectrogram(name));
+                    self.gui_actions.push(GuiAction::SelectSpectrogram(name));
                 }
                 Err(e) => {
                     self.status_message = Some((format!("Failed to open spectrogram: {e}"), true));
@@ -1020,10 +1020,10 @@ impl DataLibraryWindow {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
 
-                self.gui_events
-                    .push(GuiEvent::Command(AppCommand::LoadRoisToSpectrum(
+                self.gui_actions
+                    .push_cmd(AppCommand::LoadRoisToSpectrum(
                         rois.to_vec(),
-                    )));
+                    ));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
             }
@@ -1033,10 +1033,10 @@ impl DataLibraryWindow {
         for path in paths {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
-                self.gui_events
-                    .push(GuiEvent::Command(AppCommand::LoadRoisToSpectrogram(
+                self.gui_actions
+                    .push_cmd(AppCommand::LoadRoisToSpectrogram(
                         rois.to_vec(),
-                    )));
+                    ));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
             }
@@ -1086,12 +1086,12 @@ impl DataLibraryWindow {
             PendingDelete::Paths { kind, paths } => match kind {
                 DataLibraryTab::Spectrum => {
                     for path in paths {
-                        self.gui_events
-                            .push(GuiEvent::Command(AppCommand::DeleteLibraryFile {
+                        self.gui_actions
+                            .push_cmd(AppCommand::DeleteLibraryFile {
                                 kind: IndexKind::Spectrum,
                                 path,
                                 instrument_key: None,
-                            }));
+                            });
                     }
                     self.selected_spectrums.clear();
                     self.needs_refresh = true;
@@ -1113,24 +1113,24 @@ impl DataLibraryWindow {
                         }
                     }
                     for path in paths {
-                        self.gui_events
-                            .push(GuiEvent::Command(AppCommand::DeleteLibraryFile {
+                        self.gui_actions
+                            .push_cmd(AppCommand::DeleteLibraryFile {
                                 kind: IndexKind::Spectrogram,
                                 path,
                                 instrument_key: None,
-                            }));
+                            });
                     }
                     self.selected_spectrograms.clear();
                     self.needs_refresh = true;
                 }
                 DataLibraryTab::Roi => {
                     for path in paths {
-                        self.gui_events
-                            .push(GuiEvent::Command(AppCommand::DeleteLibraryFile {
+                        self.gui_actions
+                            .push_cmd(AppCommand::DeleteLibraryFile {
                                 kind: IndexKind::Roi,
                                 path,
                                 instrument_key: None,
-                            }));
+                            });
                     }
                     self.selected_rois.clear();
                     self.needs_refresh = true;
@@ -1140,24 +1140,24 @@ impl DataLibraryWindow {
             PendingDelete::Instruments { kind, keys } => match kind {
                 DataLibraryTab::UniqueInstruments => {
                     for key in keys {
-                        self.gui_events
-                            .push(GuiEvent::Command(AppCommand::DeleteLibraryFile {
+                        self.gui_actions
+                            .push_cmd(AppCommand::DeleteLibraryFile {
                                 kind: IndexKind::UniqueInstrument,
                                 path: PathBuf::from(&key),
                                 instrument_key: Some(key),
-                            }));
+                            });
                     }
                     self.selected_unique_instruments.clear();
                     self.needs_refresh = true;
                 }
                 DataLibraryTab::GenericInstruments => {
                     for key in keys {
-                        self.gui_events
-                            .push(GuiEvent::Command(AppCommand::DeleteLibraryFile {
+                        self.gui_actions
+                            .push_cmd(AppCommand::DeleteLibraryFile {
                                 kind: IndexKind::GenericInstrument,
                                 path: PathBuf::from(&key),
                                 instrument_key: Some(key),
-                            }));
+                            });
                     }
                     self.selected_generic_instruments.clear();
                     self.needs_refresh = true;
@@ -1360,12 +1360,12 @@ impl DataLibraryWindow {
                         {
                             spec.name.clone_from(&state.name);
                             spec.remark.clone_from(&state.remark);
-                            self.gui_events.push(GuiEvent::Command(
+                            self.gui_actions.push_cmd(
                                 AppCommand::UpdateLibrarySpectrum {
                                     old_path: state.path.clone(),
                                     spectrum: Box::new(spec),
                                 },
-                            ));
+                            );
                             self.needs_refresh = true;
                             self.status_message = Some(("Spectrum updated".into(), false));
                         }
@@ -1403,12 +1403,12 @@ impl DataLibraryWindow {
                         let new_name = state.name.trim();
                         if !new_name.is_empty() {
                             let new_path = state.path.with_file_name(format!("{new_name}.db"));
-                            self.gui_events.push(GuiEvent::Command(
+                            self.gui_actions.push_cmd(
                                 AppCommand::RenameLibrarySpectrogram {
                                     old_path: state.path.clone(),
                                     new_path,
                                 },
-                            ));
+                            );
                             self.needs_refresh = true;
                             self.status_message = Some(("Spectrogram renamed".into(), false));
                         }
@@ -1448,13 +1448,13 @@ impl DataLibraryWindow {
                             && let Ok(parser) = XmlParser::open(&state.path, false)
                         {
                             let rois = parser.get_rois().to_vec();
-                            self.gui_events.push(GuiEvent::Command(
+                            self.gui_actions.push_cmd(
                                 AppCommand::UpdateLibraryRois {
                                     old_path: state.path.clone(),
                                     name: new_name.to_string(),
                                     rois,
                                 },
-                            ));
+                            );
                             self.needs_refresh = true;
                             self.status_message = Some(("ROI file updated".into(), false));
                         }
@@ -1574,11 +1574,11 @@ impl DataLibraryWindow {
             u.generic.manufacturer.clone_from(&state.manufacturer);
             u.generic.remark.clone_from(&state.remark);
 
-            self.gui_events
-                .push(GuiEvent::Command(AppCommand::SaveLibraryInstrument {
+            self.gui_actions
+                .push_cmd(AppCommand::SaveLibraryInstrument {
                     old_key: state.key.clone(),
                     instrument: Box::new(Instrument::Unique(u)),
-                }));
+                });
             self.needs_refresh = true;
             self.status_message = Some(("Unique instrument saved".into(), false));
         } else if !state.model.trim().is_empty() {
@@ -1599,11 +1599,11 @@ impl DataLibraryWindow {
                 g.manufacturer.clone_from(&state.manufacturer);
                 g.remark.clone_from(&state.remark);
             }
-            self.gui_events
-                .push(GuiEvent::Command(AppCommand::SaveLibraryInstrument {
+            self.gui_actions
+                .push_cmd(AppCommand::SaveLibraryInstrument {
                     old_key: state.key.clone(),
                     instrument: Box::new(Instrument::Generic(g)),
-                }));
+                });
             self.needs_refresh = true;
             self.status_message = Some(("Generic instrument saved".into(), false));
         }
@@ -2066,8 +2066,8 @@ mod tests {
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
         win.load_spectrums(&app.core.io_manager, std::slice::from_ref(&spec_path));
-        for ev in win.gui_events.drain() {
-            if let GuiEvent::Command(cmd) = ev {
+        for ev in win.gui_actions.drain() {
+            if let GuiAction::Command(cmd) = ev {
                 app.core.spectrum_manager.handle_command(&cmd, false);
             }
         }
@@ -2094,8 +2094,8 @@ mod tests {
                         &st.app.core.io_manager,
                         &st.app.core.spectrogram_manager,
                     );
-                    for ev in st.win.gui_events.drain() {
-                        if let GuiEvent::Command(cmd) = ev {
+                    for ev in st.win.gui_actions.drain() {
+                        if let GuiAction::Command(cmd) = ev {
                             st.app.core.io_manager.handle_command(&cmd);
                         }
                     }

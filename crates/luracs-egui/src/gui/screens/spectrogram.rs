@@ -34,7 +34,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gui::events::SpectrogramCommand;
+use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use chrono::{DateTime, Local, TimeZone};
 use eframe::egui::{self, Color32};
@@ -144,7 +144,7 @@ pub struct SpectrogramScreen {
     lut_state: HistogramLutState,
     lut_auto: bool,
     lut_dirty: bool,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: GuiActionQueue,
 }
 
 impl SpectrogramScreen {
@@ -192,7 +192,7 @@ impl SpectrogramScreen {
             lut_state: HistogramLutState::new_with_stops(GradientPreset::Viridis, 4),
             lut_auto: true,
             lut_dirty: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: GuiActionQueue::new(),
         }
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
@@ -212,7 +212,7 @@ impl SpectrogramScreen {
         theme_def: &ThemeDefinition,
         devices: &[String],
     ) {
-        let mut events = Vec::new();
+        let mut commands = Vec::new();
 
         // First frame: pick the first available spectrogram.
         if self.selected_spectrogram.is_none() {
@@ -234,7 +234,7 @@ impl SpectrogramScreen {
             .resizable(true)
             .default_size(280.0)
             .show(ui, |ui| {
-                self.render_controls(spectrogram_manager, &mut events, devices, ui);
+                self.render_controls(spectrogram_manager, &mut commands, devices, ui);
                 ui.separator();
                 self.render_info_pane(spectrogram_data, ui);
             });
@@ -297,7 +297,7 @@ impl SpectrogramScreen {
                         spectrogram_data,
                         theme_def,
                         settings,
-                        &mut events,
+                        &mut commands,
                         ui,
                     );
                 },
@@ -311,19 +311,19 @@ impl SpectrogramScreen {
         });
 
         // ---- Modals ----
-        self.render_start_dialog(&mut events, ui);
-        self.render_export_dialog(&mut events, ui);
-        self.render_add_roi_dialog(&mut events, ui);
-        self.render_confirm_clear_rois(spectrogram_manager, &mut events, ui);
+        self.render_start_dialog(&mut commands, ui);
+        self.render_export_dialog(&mut commands, ui);
+        self.render_add_roi_dialog(&mut commands, ui);
+        self.render_confirm_clear_rois(spectrogram_manager, &mut commands, ui);
 
-        for ev in events {
-            self.gui_events.push(crate::gui::GuiEvent::Spectrogram(ev));
+        for cmd in commands {
+            self.gui_actions.push(GuiAction::Spectrogram(cmd));
         }
     }
     fn render_controls(
         &mut self,
         spectrogram_manager: &SpectrogramManager,
-        events: &mut Vec<SpectrogramCommand>,
+        commands: &mut Vec<SpectrogramCommand>,
         devices: &[String],
         ui: &mut egui::Ui,
     ) {
@@ -334,12 +334,13 @@ impl SpectrogramScreen {
             if ui.button("Unload").clicked()
                 && let Some(name) = &self.selected_spectrogram
             {
-                events.push(SpectrogramCommand::Close {
+                commands.push(SpectrogramCommand::Close {
                     db_name: name.clone(),
                 });
             }
             if ui.button("Load").clicked() {
-                events.push(SpectrogramCommand::ShowDataStore { tab: 1 });
+                self.gui_actions
+                    .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Spectrogram)));
             }
         });
 
@@ -380,7 +381,7 @@ impl SpectrogramScreen {
                 if ui.button("Stop").clicked()
                     && let Some(name) = &self.selected_spectrogram
                 {
-                    events.push(SpectrogramCommand::Pause {
+                    commands.push(SpectrogramCommand::Pause {
                         db_name: name.clone(),
                     });
                 }
@@ -389,7 +390,7 @@ impl SpectrogramScreen {
                 if ui.button("Resume").clicked()
                     && let Some(name) = &self.selected_spectrogram
                 {
-                    events.push(SpectrogramCommand::Resume {
+                    commands.push(SpectrogramCommand::Resume {
                         db_name: name.clone(),
                     });
                 }
@@ -419,10 +420,11 @@ impl SpectrogramScreen {
                     self.add_roi_dialog = Some(AddRoiDialogState::default());
                 }
                 if ui.button("Load ROIs").clicked() {
-                    events.push(SpectrogramCommand::ShowDataStore { tab: 2 });
+                    self.gui_actions
+                        .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi)));
                 }
                 if ui.button("Import ROIs").clicked() {
-                    events.push(SpectrogramCommand::ImportRois);
+                    commands.push(SpectrogramCommand::ImportRois);
                 }
                 if ui.button("Clear ROIs").clicked() {
                     self.pending_clear_rois_confirm = true;
@@ -593,7 +595,7 @@ impl SpectrogramScreen {
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         _theme_def: &ThemeDefinition,
         _settings: &Settings,
-        events: &mut Vec<SpectrogramCommand>,
+        commands: &mut Vec<SpectrogramCommand>,
         ui: &mut egui::Ui,
     ) {
         let Some(name) = &self.selected_spectrogram else {
@@ -846,7 +848,7 @@ impl SpectrogramScreen {
                     let e0 = x_axis[i0].min(x_axis[i1]);
                     let e1 = x_axis[i0].max(x_axis[i1]);
                     if (e1 - e0).abs() > 0.0 {
-                        events.push(SpectrogramCommand::AddRoi {
+                        commands.push(SpectrogramCommand::AddRoi {
                             e_region: (e0, e1),
                             alias: None,
                         });
@@ -905,7 +907,7 @@ impl SpectrogramScreen {
             row_range,
         });
     }
-    fn render_start_dialog(&mut self, events: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    fn render_start_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
         let Some(mut dialog) = self.start_dialog.take() else {
             return;
         };
@@ -968,7 +970,7 @@ impl SpectrogramScreen {
             });
 
         if accepted && !dialog.device.is_empty() {
-            events.push(SpectrogramCommand::Start {
+            commands.push(SpectrogramCommand::Start {
                 db_name: dialog.db_name.replace(':', "-"),
                 device: dialog.device.clone(),
                 interval: dialog.interval,
@@ -985,7 +987,7 @@ impl SpectrogramScreen {
             self.start_dialog = Some(dialog);
         }
     }
-    fn render_export_dialog(&mut self, events: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    fn render_export_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
         let Some(mut dialog) = self.export_dialog.take() else {
             return;
         };
@@ -1028,14 +1030,14 @@ impl SpectrogramScreen {
             if dialog.spectrum_name.trim().is_empty() {
                 self.pending_message = Some("Invalid name".into());
             } else if let Some(range) = dialog.row_range {
-                events.push(SpectrogramCommand::ExportSelection {
+                commands.push(SpectrogramCommand::ExportSelection {
                     db_name: dialog.db_name.clone(),
                     spectrum_name: dialog.spectrum_name.clone(),
                     remark: dialog.remark.clone(),
                     row_range: range,
                 });
             } else {
-                events.push(SpectrogramCommand::ExportAccumulated {
+                commands.push(SpectrogramCommand::ExportAccumulated {
                     db_name: dialog.db_name.clone(),
                     spectrum_name: dialog.spectrum_name.clone(),
                     remark: dialog.remark.clone(),
@@ -1048,7 +1050,7 @@ impl SpectrogramScreen {
             self.export_dialog = Some(dialog);
         }
     }
-    fn render_add_roi_dialog(&mut self, events: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    fn render_add_roi_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
         let Some(mut dialog) = self.add_roi_dialog.take() else {
             return;
         };
@@ -1107,7 +1109,7 @@ impl SpectrogramScreen {
                             Some(t.to_string())
                         }
                     };
-                    events.push(SpectrogramCommand::AddRoi {
+                    commands.push(SpectrogramCommand::AddRoi {
                         e_region: (l.min(h), l.max(h)),
                         alias,
                     });
@@ -1127,7 +1129,7 @@ impl SpectrogramScreen {
     fn render_confirm_clear_rois(
         &mut self,
         _spectrogram_manager: &SpectrogramManager,
-        events: &mut Vec<SpectrogramCommand>,
+        commands: &mut Vec<SpectrogramCommand>,
         ui: &egui::Ui,
     ) {
         if !self.pending_clear_rois_confirm {
@@ -1151,7 +1153,7 @@ impl SpectrogramScreen {
             });
         match decision {
             Some(true) => {
-                events.push(SpectrogramCommand::ClearRois);
+                commands.push(SpectrogramCommand::ClearRois);
                 self.pending_clear_rois_confirm = false;
             }
             Some(false) => self.pending_clear_rois_confirm = false,
@@ -1292,7 +1294,7 @@ mod tests {
             settings: Settings,
             theme: ThemeDefinition,
             devices: Vec<String>,
-            events: Vec<SpectrogramCommand>,
+            actions: Vec<GuiAction>,
         }
 
         let mut harness = Harness::builder()
@@ -1304,11 +1306,7 @@ mod tests {
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     st.screen
                         .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
-                    for ev in st.screen.gui_events.drain() {
-                        if let crate::gui::GuiEvent::Spectrogram(s_ev) = ev {
-                            st.events.push(s_ev);
-                        }
-                    }
+                    st.actions.extend(st.screen.gui_actions.drain());
                 },
                 State {
                     screen: SpectrogramScreen::new(None),
@@ -1317,7 +1315,7 @@ mod tests {
                     settings,
                     theme,
                     devices: vec!["Det1".into()],
-                    events: Vec::new(),
+                    actions: Vec::new(),
                 },
             );
         harness.run();
@@ -1326,31 +1324,33 @@ mod tests {
             Some("sg_alpha")
         );
 
-        // Start New dialog -> OK -> emits RequestStart
+        // Start New dialog -> OK -> emits SpectrogramCommand::Start
         harness.get_by_label("Start New").click();
         harness.run();
         assert!(harness.state().screen.start_dialog.is_some());
         harness.get_by_label("OK").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::Start { .. })
+            harness.state().actions.last(),
+            Some(GuiAction::Spectrogram(SpectrogramCommand::Start { .. }))
         ));
 
-        // Load -> RequestShowDataStore { tab: 1 }
+        // Load -> OpenDataLibrary(Some(DataLibraryTab::Spectrogram))
         harness.get_by_label("Load").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::ShowDataStore { tab: 1 })
+            harness.state().actions.last(),
+            Some(GuiAction::OpenDataLibrary(Some(
+                DataLibraryTab::Spectrogram
+            )))
         ));
 
-        // Stop -> RequestPause
+        // Stop -> SpectrogramCommand::Pause
         harness.get_by_label("Stop").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::Pause { .. })
+            harness.state().actions.last(),
+            Some(GuiAction::Spectrogram(SpectrogramCommand::Pause { .. }))
         ));
 
         // Menu actions: Time Selector + Clear ROIs + Accumulated to Spectrum
@@ -1370,8 +1370,8 @@ mod tests {
         harness.get_by_label("Yes").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::ClearRois)
+            harness.state().actions.last(),
+            Some(GuiAction::Spectrogram(SpectrogramCommand::ClearRois))
         ));
 
         harness.get_by_label("…").click();
@@ -1382,16 +1382,18 @@ mod tests {
         harness.get_by_label("OK").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::ExportAccumulated { .. })
+            harness.state().actions.last(),
+            Some(GuiAction::Spectrogram(
+                SpectrogramCommand::ExportAccumulated { .. }
+            ))
         ));
 
-        // Unload -> RequestClose
+        // Unload -> SpectrogramCommand::Close
         harness.get_by_label("Unload").click();
         harness.run();
         assert!(matches!(
-            harness.state().events.last(),
-            Some(SpectrogramCommand::Close { .. })
+            harness.state().actions.last(),
+            Some(GuiAction::Spectrogram(SpectrogramCommand::Close { .. }))
         ));
 
         drop(std::fs::remove_dir_all(&dir));

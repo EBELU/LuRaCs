@@ -97,7 +97,7 @@ pub struct BluetoothWindow {
     selected_idx: Option<usize>,
     selected_kind: BleDeviceKind,
     error_message: Option<String>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for BluetoothWindow {
@@ -120,7 +120,7 @@ impl BluetoothWindow {
             selected_idx: None,
             selected_kind: BleDeviceKind::Auto,
             error_message: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
@@ -188,8 +188,8 @@ impl BluetoothWindow {
             self.open = false;
         }
         if let Some(req) = request {
-            self.gui_events
-                .push(crate::gui::GuiEvent::Connection(req));
+            self.gui_actions
+                .push(crate::gui::GuiAction::Connection(req));
         }
     }
     pub fn render_contents(
@@ -353,7 +353,7 @@ pub struct UsbWindow {
     selected_idx: Option<usize>,
     selected_kind: UsbDeviceKind,
     error_message: Option<String>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for UsbWindow {
@@ -373,7 +373,7 @@ impl UsbWindow {
             selected_idx: None,
             selected_kind: UsbDeviceKind::Auto,
             error_message: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
@@ -422,8 +422,8 @@ impl UsbWindow {
             self.open = false;
         }
         if let Some(req) = request {
-            self.gui_events
-                .push(crate::gui::GuiEvent::Connection(req));
+            self.gui_actions
+                .push(crate::gui::GuiAction::Connection(req));
         }
     }
     pub fn render_contents(
@@ -575,7 +575,7 @@ pub struct NetworkWindow {
     pub address: String,
     pub kind: NetworkDeviceKind,
     pub use_gps: bool,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for NetworkWindow {
@@ -592,7 +592,7 @@ impl NetworkWindow {
             address: String::new(),
             kind: NetworkDeviceKind::DetectiveX,
             use_gps: false,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -621,8 +621,8 @@ impl NetworkWindow {
             self.open = false;
         }
         if let Some(req) = request {
-            self.gui_events
-                .push(crate::gui::GuiEvent::Connection(req));
+            self.gui_actions
+                .push(crate::gui::GuiAction::Connection(req));
         }
     }
 
@@ -700,7 +700,7 @@ pub struct SerialGpsWindow {
     pub baud_rate: u32,
     ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for SerialGpsWindow {
@@ -718,7 +718,7 @@ impl SerialGpsWindow {
             baud_rate: 4800,
             ports: Vec::new(),
             error_message: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -776,8 +776,8 @@ impl SerialGpsWindow {
             self.open = false;
         }
         if let Some(req) = request {
-            self.gui_events
-                .push(crate::gui::GuiEvent::Connection(req));
+            self.gui_actions
+                .push(crate::gui::GuiAction::Connection(req));
         }
     }
 
@@ -1140,7 +1140,7 @@ mod tests {
         let mut win = BluetoothWindow::new();
         let mut closed_harness = Harness::builder().build_ui(|ui| {
             win.render(ui, rt.handle());
-            assert!(win.gui_events.is_empty());
+            assert!(win.gui_actions.is_empty());
         });
         closed_harness.run();
         drop(closed_harness);
@@ -1233,7 +1233,7 @@ mod tests {
         let mut win = UsbWindow::new();
         let mut closed_harness = Harness::builder().build_ui(|ui| {
             win.render(ui, rt.handle());
-            assert!(win.gui_events.is_empty());
+            assert!(win.gui_actions.is_empty());
         });
         closed_harness.run();
         drop(closed_harness);
@@ -1311,7 +1311,7 @@ mod tests {
         let mut net = NetworkWindow::new();
         let mut closed = Harness::builder().build_ui(|ui| {
             net.render(ui);
-            assert!(net.gui_events.is_empty());
+            assert!(net.gui_actions.is_empty());
         });
         closed.run();
         drop(closed);
@@ -1359,7 +1359,7 @@ mod tests {
         let mut gps = SerialGpsWindow::new();
         let mut gps_closed = Harness::builder().build_ui(|ui| {
             gps.render(ui, false);
-            assert!(gps.gui_events.is_empty());
+            assert!(gps.gui_actions.is_empty());
         });
         gps_closed.run();
         drop(gps_closed);

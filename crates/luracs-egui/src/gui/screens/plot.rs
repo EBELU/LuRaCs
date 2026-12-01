@@ -49,7 +49,7 @@ use luracs_core::theme;
 use luracs_domain::Emission;
 use luracs_domain::Roi;
 
-fn render_empty_state(ui: &mut egui::Ui, gui_events: &mut crate::gui::GuiEventQueue) {
+fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiActionQueue) {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
 
@@ -66,13 +66,13 @@ fn render_empty_state(ui: &mut egui::Ui, gui_events: &mut crate::gui::GuiEventQu
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Import Spectrum…").clicked() {
-                            gui_events.push(crate::gui::GuiEvent::OpenImportDialog);
+                            gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
                         }
                         if ui.button("Open Data Library").clicked() {
-                            gui_events.push(crate::gui::GuiEvent::OpenDataLibrary(None));
+                            gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
                         }
                         if ui.button("Connect Detector…").clicked() {
-                            gui_events.push(crate::gui::GuiEvent::OpenUsbConnect);
+                            gui_actions.push(crate::gui::GuiAction::OpenUsbConnect);
                         }
                     });
                 });
@@ -145,7 +145,7 @@ pub struct SpectrumScreen {
     /// creation: any new `SpectrumPlotState` inherits these.
     feature_lines: HashMap<String, FeatureLine>,
     plot_colors: Option<theme::ResolvedPlotColors>,
-    pub gui_events: crate::gui::GuiEventQueue,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl SpectrumScreen {
@@ -158,7 +158,7 @@ impl SpectrumScreen {
             current_tab: None,
             feature_lines: HashMap::new(),
             plot_colors: None,
-            gui_events: crate::gui::GuiEventQueue::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
     pub fn retheme(&mut self, colors: &theme::ResolvedPlotColors) {
@@ -177,7 +177,7 @@ impl SpectrumScreen {
         }
         self.mode = mode;
 
-        self.gui_events
+        self.gui_actions
             .push_cmd(luracs_core::AppCommand::ClearAllRois);
 
         if mode == PlotMode::Combined {
@@ -223,7 +223,7 @@ impl SpectrumScreen {
                 .collect();
 
             for tag in doomed {
-                self.gui_events
+                self.gui_actions
                     .push_cmd(luracs_core::AppCommand::RemoveRoi { tag });
             }
         }
@@ -301,7 +301,7 @@ impl SpectrumScreen {
                 .unwrap_or(false);
 
             if needs_owner && let Some(current) = self.current_tab.clone() {
-                self.gui_events
+                self.gui_actions
                     .push_cmd(luracs_core::AppCommand::SetRoiOwner {
                         tag: tag.to_string(),
                         owner: Some(current.clone()),
@@ -309,7 +309,7 @@ impl SpectrumScreen {
             }
         }
 
-        self.gui_events.push_cmd(luracs_core::AppCommand::FitRoi {
+        self.gui_actions.push_cmd(luracs_core::AppCommand::FitRoi {
             tag: tag.to_string(),
             update_all: true,
         });
@@ -401,7 +401,7 @@ impl SpectrumScreen {
 
         // Apply in a second pass (mutable borrow of spectrum_manager).
         for (tag, em) in pending {
-            self.gui_events
+            self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetRoiEmission {
                     tag: tag.clone(),
                     emission: Some(em.clone()),
@@ -423,7 +423,7 @@ impl SpectrumScreen {
         self.sync_spectra(spectrum_manager, render_state);
 
         if spectrum_manager.get_spectra_dict().is_empty() {
-            render_empty_state(ui, &mut self.gui_events);
+            render_empty_state(ui, &mut self.gui_actions);
             return;
         }
 
@@ -459,13 +459,13 @@ impl SpectrumScreen {
                         }
                     }
                     None => {
-                        render_empty_state(ui, &mut self.gui_events);
+                        render_empty_state(ui, &mut self.gui_actions);
                     }
                 }
             }
         }
         for cmd in commands {
-            self.gui_events.push_cmd(cmd);
+            self.gui_actions.push_cmd(cmd);
         }
     }
 }
