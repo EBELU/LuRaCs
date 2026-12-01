@@ -89,10 +89,11 @@ enum ConsoleCmd {
         #[command(subcommand)]
         action: RoiCmd,
     },
-    /// Scan, connect, or disconnect detectors
-    Detector {
+    /// Scan, connect, or disconnect devices
+    #[command(visible_alias = "detector")]
+    Device {
         #[command(subcommand)]
-        action: DetectorCmd,
+        action: DeviceCmd,
     },
     /// Connect or disconnect GPS
     Gps {
@@ -211,18 +212,18 @@ enum ToggleState {
 }
 
 #[derive(Subcommand, Debug)]
-enum DetectorCmd {
+enum DeviceCmd {
     /// Scan for hardware devices
     Scan {
         #[command(subcommand)]
         target: ScanTarget,
     },
-    /// Connect a detector
+    /// Connect a device
     Connect {
         #[command(subcommand)]
         target: ConnectTarget,
     },
-    /// Disconnect a detector by name
+    /// Disconnect a device by name
     Disconnect {
         name: String,
         #[arg(long)]
@@ -232,15 +233,15 @@ enum DetectorCmd {
 
 #[derive(Subcommand, Debug)]
 enum ScanTarget {
-    /// Scan USB for connected detectors
+    /// Scan USB for connected devices
     Usb,
 }
 
 #[derive(Subcommand, Debug)]
 enum ConnectTarget {
-    /// Connect a mock detector
+    /// Connect a mock device
     Mock,
-    /// Connect a network detector
+    /// Connect a network device
     Network {
         addr: String,
         #[arg(value_enum, default_value_t = CliDeviceKind::DetectiveX)]
@@ -279,7 +280,7 @@ enum SpectrogramCmd {
         #[arg(default_value_t = 1.0)]
         interval_s: f64,
         #[arg(default_value_t = 1)]
-        concat: usize,
+        channel_truncation: usize,
     },
     /// Pause a spectrogram recording
     Pause { db_name: String },
@@ -527,7 +528,7 @@ impl ScriptEngine {
                 ListTarget::Spectrograms => list_spectrograms(core, &mut out),
             },
             ConsoleCmd::Roi { action } => handle_roi(action, &mut out),
-            ConsoleCmd::Detector { action } => handle_detector(action, core, &mut out),
+            ConsoleCmd::Device { action } => handle_device(action, core, &mut out),
             ConsoleCmd::Gps { action } => handle_gps(action, &mut out),
             ConsoleCmd::Spectrogram { action } => handle_spectrogram(action, &mut out),
             ConsoleCmd::Index { scope } => {
@@ -668,8 +669,8 @@ fn dynamic_candidates(
             .collect(),
         (["roi", "remove" | "fit"], 0) => snapshot.rois.clone(),
         (["roi", "cps"], 0) => vec!["on".into(), "off".into()],
-        (["detector", "disconnect"], 0) => snapshot.devices.clone(),
-        (["detector", "connect", "network"], 1) => {
+        (["device", "disconnect"], 0) => snapshot.devices.clone(),
+        (["device", "connect", "network"], 1) => {
             vec!["detective_x".into(), "identifinder".into()]
         }
         (["spectrogram", "pause" | "resume" | "close"], 0) => snapshot.spectrograms.clone(),
@@ -781,9 +782,9 @@ fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
     }
 }
 
-fn handle_detector(action: DetectorCmd, core: &AppCore, out: &mut ScriptOutput) {
+fn handle_device(action: DeviceCmd, core: &AppCore, out: &mut ScriptOutput) {
     match action {
-        DetectorCmd::Scan {
+        DeviceCmd::Scan {
             target: ScanTarget::Usb,
         } => {
             let found = core.run_manager.scan_all_usb();
@@ -798,7 +799,7 @@ fn handle_detector(action: DetectorCmd, core: &AppCore, out: &mut ScriptOutput) 
                 }
             }
         }
-        DetectorCmd::Connect { target } => match target {
+        DeviceCmd::Connect { target } => match target {
             ConnectTarget::Mock => {
                 out.commands.push(AppCommand::ConnectDevice {
                     address: DeviceAddress::Other("None".into()),
@@ -820,7 +821,7 @@ fn handle_detector(action: DetectorCmd, core: &AppCore, out: &mut ScriptOutput) 
                 out.line(format!("Connecting network device at {addr}…"));
             }
         },
-        DetectorCmd::Disconnect {
+        DeviceCmd::Disconnect {
             name,
             remove_spectrum,
         } => {
@@ -859,13 +860,13 @@ fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
             db_name,
             device,
             interval_s,
-            concat,
+            channel_truncation,
         } => {
             out.commands.push(AppCommand::StartSpectrogram {
                 db_name: db_name.clone(),
                 device: device.clone(),
                 interval: interval_s,
-                channel_truncation: concat,
+                channel_truncation,
             });
             out.line(format!("Starting spectrogram '{db_name}' for '{device}'…"));
         }
