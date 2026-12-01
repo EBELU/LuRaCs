@@ -154,7 +154,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_graph_x_label("Energy [keV]");
             waterfall_plot.set_graph_y_label("", YAxis::Left);
             waterfall_plot.set_y_min_pos(Some(0.0));
-            waterfall_plot.set_y_inverted(true);
+            waterfall_plot.set_y_inverted(false);
             waterfall_plot.set_y_tick_count(Some(0));
             waterfall_plot.set_graph_grid(true);
             waterfall_plot.set_show_colorbar(false);
@@ -753,10 +753,16 @@ impl SpectrogramScreen {
             (0.0, 1.0, channels as f64)
         };
         let y_len = n_rows.max(256) as f64;
+        // Non-inverted Y (`y = y_len` at top, `y = 0` at bottom) so rsplot's pan
+        // direction matches the cursor. Reversed-row index `rev` (0 = newest) maps
+        // to plot Y via `y_plot = y_len - rev`.
+        let rev_to_y = |rev: f64| y_len - rev;
+        let y_to_rev = |y: f64| y_len - y;
 
         // Upload the spectrogram 2D colormapped image when the data or LUT changes.
-        // Row 0 is the newest spectrum (top of the waterfall, adjacent to the bar plot).
-        // Row n_rows - 1 is the oldest spectrum (bottom of the waterfall).
+        // `image.wgsl` places texture row 0 at `origin.1` (bottom) and row `n_rows - 1`
+        // at `origin.1 + n_rows` (top), so storing oldest-first at `origin.1 = y_len - n_rows`
+        // pins the newest spectrum at the top (`y = y_len`, adjacent to the bar plot).
         let current_key = Arc::as_ptr(p) as usize;
         let data_changed = self.last_image_key != Some(current_key);
         let is_new_spec = self.last_zoom_spectrogram.as_deref() != Some(name.as_str());
@@ -768,7 +774,7 @@ impl SpectrogramScreen {
             let mut max_val = 0.0f32;
 
             for r in 0..n_rows {
-                let spec = &p.spectrogram[n_rows - 1 - r];
+                let spec = &p.spectrogram[r];
                 let count = spec.len().min(channels);
                 let row_offset = r * channels;
                 for c in 0..count {
@@ -806,7 +812,7 @@ impl SpectrogramScreen {
             let colormap = Colormap::from_colors(&lut_rgba, vmin, vmax)
                 .unwrap_or_else(|| Colormap::viridis(vmin, vmax));
             let geometry = ImageGeometry {
-                origin: (x_origin, 0.0),
+                origin: (x_origin, y_len - n_rows as f64),
                 scale: (x_scale, 1.0),
                 alpha: 1.0,
             };
@@ -831,10 +837,10 @@ impl SpectrogramScreen {
             && let Some((h1, h2)) = self.selector_handles
         {
             if let Some((_, y1)) = plot.marker_position(h1) {
-                self.selector_range.0 = y1.clamp(0.0, max_row);
+                self.selector_range.0 = y_to_rev(y1).clamp(0.0, max_row);
             }
             if let Some((_, y2)) = plot.marker_position(h2) {
-                self.selector_range.1 = y2.clamp(0.0, max_row);
+                self.selector_range.1 = y_to_rev(y2).clamp(0.0, max_row);
             }
         }
 
@@ -874,7 +880,7 @@ impl SpectrogramScreen {
                 }
                 let break_color = Color32::from_rgba_unmultiplied(255, 0, 0, 180);
                 for row in break_rows {
-                    let mut m = Marker::hline(row)
+                    let mut m = Marker::hline(rev_to_y(row))
                         .with_line_style(LineStyle::Dashed)
                         .with_line_width(2.0)
                         .with_draggable(false);
@@ -885,14 +891,14 @@ impl SpectrogramScreen {
 
             // Draggable time selector horizontal lines on the waterfall plot.
             if self.time_selector_enabled {
-                let mut m1 = Marker::hline(self.selector_range.0.clamp(0.0, max_row))
+                let mut m1 = Marker::hline(rev_to_y(self.selector_range.0.clamp(0.0, max_row)))
                     .with_line_style(LineStyle::Solid)
                     .with_line_width(2.0)
                     .with_draggable(true);
                 m1.color = Color32::from_rgb(80, 200, 255);
                 let h1 = plot.add_marker_data(&m1);
 
-                let mut m2 = Marker::hline(self.selector_range.1.clamp(0.0, max_row))
+                let mut m2 = Marker::hline(rev_to_y(self.selector_range.1.clamp(0.0, max_row)))
                     .with_line_style(LineStyle::Solid)
                     .with_line_width(2.0)
                     .with_draggable(true);
@@ -905,16 +911,24 @@ impl SpectrogramScreen {
         } else if self.time_selector_enabled
             && let Some((h1, h2)) = self.selector_handles
         {
-            plot.set_marker_position(h1, 0.0, self.selector_range.0.clamp(0.0, max_row));
-            plot.set_marker_position(h2, 0.0, self.selector_range.1.clamp(0.0, max_row));
+            plot.set_marker_position(
+                h1,
+                0.0,
+                rev_to_y(self.selector_range.0.clamp(0.0, max_row)),
+            );
+            plot.set_marker_position(
+                h2,
+                0.0,
+                rev_to_y(self.selector_range.1.clamp(0.0, max_row)),
+            );
         }
 
-        // Enforce bounds, inverted Y (newest row at the top), and aspect ratio.
+        // Enforce bounds, non-inverted Y (newest row at `y_len` = top), and aspect ratio.
         plot.set_x_min_pos(Some(x_origin));
         plot.set_x_max_pos(Some(x_end));
         plot.set_y_min_pos(Some(0.0));
         plot.set_y_max_pos(Some(y_len));
-        plot.set_y_inverted(true);
+        plot.set_y_inverted(false);
         plot.set_keep_data_aspect_ratio(self.keep_aspect);
 
         if is_new_spec {
@@ -929,7 +943,7 @@ impl SpectrogramScreen {
         let area = transform.area;
 
         // Paint custom local wall-clock Y-axis timestamps (`%H:%M:%S` / `%H:%M:%S\n%m-%d`)
-        // and horizontal grid lines in the 68px left gutter.
+        // and horizontal grid lines in the left gutter.
         let painter = ui.painter();
         let text_color = ui.visuals().text_color();
         let grid_color = text_color.gamma_multiply(0.18);
@@ -942,8 +956,8 @@ impl SpectrogramScreen {
 
         for i in 0..n_ticks {
             let frac = i as f64 / (n_ticks - 1) as f64;
-            let row_pos = y_lo_vis + frac * y_span;
-            let py = transform.data_to_pixel(x_origin, row_pos).y;
+            let y_pos = y_lo_vis + frac * y_span;
+            let py = transform.data_to_pixel(x_origin, y_pos).y;
             if py < area.top() - 1.0 || py > area.bottom() + 1.0 {
                 continue;
             }
@@ -954,11 +968,11 @@ impl SpectrogramScreen {
                 [egui::pos2(area.left() - 4.0, py), egui::pos2(area.left(), py)],
                 tick_stroke,
             );
-            let row_idx = row_pos.round();
-            if row_idx >= 0.0 && (row_idx as usize) < n_rows {
+            let rev_idx = y_to_rev(y_pos).round();
+            if rev_idx >= 0.0 && (rev_idx as usize) < n_rows {
                 let ts = p
                     .timestamp_deque
-                    .get(n_rows - 1 - row_idx as usize)
+                    .get(n_rows - 1 - rev_idx as usize)
                     .copied()
                     .unwrap_or(0.0);
                 let label = format_y_timestamp(ts, self.show_date_on_y);
@@ -976,8 +990,8 @@ impl SpectrogramScreen {
 
         // Translucent shaded band between the two time-selector lines (Python: LinearRegionItem).
         if self.time_selector_enabled {
-            let y0 = self.selector_range.0.min(self.selector_range.1).clamp(0.0, max_row);
-            let y1 = self.selector_range.0.max(self.selector_range.1).clamp(0.0, max_row);
+            let y0 = rev_to_y(self.selector_range.0.min(self.selector_range.1).clamp(0.0, max_row));
+            let y1 = rev_to_y(self.selector_range.0.max(self.selector_range.1).clamp(0.0, max_row));
             let py0 = transform.data_to_pixel(x_origin, y0).y;
             let py1 = transform.data_to_pixel(x_origin, y1).y;
             let band = egui::Rect::from_min_max(
