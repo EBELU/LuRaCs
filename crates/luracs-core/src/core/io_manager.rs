@@ -167,24 +167,24 @@ pub enum ParserKind {
     Db,
 }
 
-#[derive(Debug, Clone)]
-pub enum IndexerEvent {
-    ItemAdded { path: PathBuf },
-    IndexUpdated,
-}
-
 pub struct Indexer {
+    kind: IndexKind,
     parser_kind: ParserKind,
     /// Glob pattern (e.g. `/path/*.xml`).
     path_pattern: String,
     save_fn: Option<SaveFn>,
     registry: HashMap<PathBuf, IndexedFile>,
-    events: VecDeque<IndexerEvent>,
+    events: VecDeque<FileIndexEvent>,
 }
 
 impl Indexer {
-    pub fn new(parser_kind: ParserKind, path_pattern: impl Into<String>) -> Self {
+    pub fn new(
+        kind: IndexKind,
+        parser_kind: ParserKind,
+        path_pattern: impl Into<String>,
+    ) -> Self {
         Self {
+            kind,
             parser_kind,
             path_pattern: path_pattern.into(),
             save_fn: None,
@@ -196,7 +196,7 @@ impl Indexer {
         self.save_fn = Some(f);
         self
     }
-    pub fn drain_events(&mut self) -> Vec<IndexerEvent> {
+    pub fn drain_events(&mut self) -> Vec<FileIndexEvent> {
         self.events.drain(..).collect()
     }
     pub fn get(&self, path: &Path) -> Option<&IndexedFile> {
@@ -226,8 +226,10 @@ impl Indexer {
             match self.load(&entry) {
                 Ok(item) => {
                     self.registry.insert(entry.clone(), item);
-                    self.events
-                        .push_back(IndexerEvent::ItemAdded { path: entry });
+                    self.events.push_back(FileIndexEvent::ItemAdded {
+                        which: self.kind,
+                        path: entry,
+                    });
                     changed = true;
                 }
                 Err(e) => {
@@ -236,7 +238,9 @@ impl Indexer {
             }
         }
         if changed {
-            self.events.push_back(IndexerEvent::IndexUpdated);
+            self.events.push_back(FileIndexEvent::IndexUpdated {
+                which: self.kind,
+            });
         }
     }
     /// Persist a new or updated item. Updates the registry, then re-runs the
@@ -276,7 +280,9 @@ impl Indexer {
         if new_path != old_key && old_key.exists() {
             std::fs::remove_file(old_key)?;
         }
-        self.events.push_back(IndexerEvent::IndexUpdated);
+        self.events.push_back(FileIndexEvent::IndexUpdated {
+            which: self.kind,
+        });
         Ok(new_path)
     }
     /// Delete a file by key. Closes any open handle first.
@@ -287,7 +293,9 @@ impl Indexer {
         if key.exists() {
             std::fs::remove_file(key)?;
         }
-        self.events.push_back(IndexerEvent::IndexUpdated);
+        self.events.push_back(FileIndexEvent::IndexUpdated {
+            which: self.kind,
+        });
         Ok(())
     }
     /// Return the key of the first file whose `metadata()[attr] == value`.
@@ -326,7 +334,6 @@ pub struct FileIndex {
     pub roi: Indexer,
     pub unique_instrument: Indexer,
     pub generic_instrument: Indexer,
-    events: VecDeque<FileIndexEvent>,
 }
 
 impl FileIndex {
@@ -350,27 +357,34 @@ impl FileIndex {
 
         Self {
             spectrum: Indexer::new(
+                IndexKind::Spectrum,
                 ParserKind::Xml { meta_only: true },
                 pat("spectrum_library", "xml"),
             )
             .with_save_fn(spectrum_save),
-            spectrogram: Indexer::new(ParserKind::Db, pat("spectrogram_library", "db")),
+            spectrogram: Indexer::new(
+                IndexKind::Spectrogram,
+                ParserKind::Db,
+                pat("spectrogram_library", "db"),
+            ),
             roi: Indexer::new(
+                IndexKind::Roi,
                 ParserKind::Xml { meta_only: true },
                 pat("roi_library", "xml"),
             )
             .with_save_fn(roi_save),
             unique_instrument: Indexer::new(
+                IndexKind::UniqueInstrument,
                 ParserKind::Xml { meta_only: true },
                 pat("unique_instrument_library", "xml"),
             )
             .with_save_fn(unique_instrument_save),
             generic_instrument: Indexer::new(
+                IndexKind::GenericInstrument,
                 ParserKind::Xml { meta_only: true },
                 pat("generic_instrument_library", "xml"),
             )
             .with_save_fn(generic_instrument_save),
-            events: VecDeque::new(),
         }
     }
 
@@ -403,14 +417,7 @@ impl FileIndex {
             IndexKind::UniqueInstrument,
             IndexKind::GenericInstrument,
         ] {
-            for ev in self.indexer_mut(kind).drain_events() {
-                out.push(match ev {
-                    IndexerEvent::ItemAdded { path } => {
-                        FileIndexEvent::ItemAdded { which: kind, path }
-                    }
-                    IndexerEvent::IndexUpdated => FileIndexEvent::IndexUpdated { which: kind },
-                });
-            }
+            out.extend(self.indexer_mut(kind).drain_events());
         }
         out
     }
@@ -1328,7 +1335,7 @@ mod tests {
         ));
         sg_idx.delete_file(&sg_key).unwrap();
 
-        let bad_idx = Indexer::new(ParserKind::Db, "[invalid-glob");
+        let bad_idx = Indexer::new(IndexKind::Spectrogram, ParserKind::Db, "[invalid-glob");
         let mut bad_idx = bad_idx;
         bad_idx.run_index();
         assert!(
