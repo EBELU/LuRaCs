@@ -11,10 +11,11 @@
 //!   `rsplot::SyncAxes` (X-only); the bar plot draws filled green bars via
 //!   `add_histogram_aligned` with `y = 0` bottom-pinned auto-ranging and blue
 //!   ROI bands.
-//! - The waterfall renders a 2D colormapped (Viridis) image with inverted Y
-//!   (newest spectrum at the top, older spectra below), fixed initial LUT
-//!   levels `(0, 5)` with manual opt-in `Auto`, and local wall-clock Y-axis
-//!   timestamp ticks (`%H:%M:%S` / `%H:%M:%S\n%m-%d`).
+//! - The waterfall renders a 2D colormapped (Viridis) image with non-inverted Y
+//!   (newest spectrum pinned at the top, older spectra below), per-spectrogram
+//!   LUT state that starts zoom-fitted with `Auto` enabled on first load and
+//!   preserves manual zoom/levels/gradient across spectrogram switches, and
+//!   local wall-clock Y-axis timestamp ticks (`%H:%M:%S` / `%H:%M:%S\n%m-%d`).
 //! - The `set_time_selector(False)` Python reset used `spectrogram[0]` (oldest
 //!   row); we intentionally fall back to `latest_spectrum`.
 
@@ -82,6 +83,13 @@ impl EditRoiDialogState {
             error: None,
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct SavedLutState {
+    lut_state: HistogramLutState,
+    lut_auto: bool,
+    initialized: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +240,10 @@ pub struct SpectrogramScreen {
     selector_handles: Option<(ItemHandle, ItemHandle)>,
     lut_state: HistogramLutState,
     lut_auto: bool,
+    lut_initialized: bool,
     lut_dirty: bool,
+    active_lut_spectrogram: Option<String>,
+    lut_states: HashMap<String, SavedLutState>,
     pub gui_actions: GuiActionQueue,
 }
 
@@ -263,7 +274,7 @@ impl SpectrogramScreen {
         });
 
         let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
-        lut_state.set_levels(0.0, 5.0);
+        lut_state.auto_level();
         lut_state.auto_range();
 
         Self {
@@ -293,8 +304,11 @@ impl SpectrogramScreen {
             last_markers_key: None,
             selector_handles: None,
             lut_state,
-            lut_auto: false,
+            lut_auto: true,
+            lut_initialized: false,
             lut_dirty: false,
+            active_lut_spectrogram: None,
+            lut_states: HashMap::new(),
             gui_actions: GuiActionQueue::new(),
         }
     }
@@ -305,6 +319,53 @@ impl SpectrogramScreen {
         if let Some(plot) = &mut self.waterfall_plot {
             colors.apply_to(plot);
         }
+    }
+    /// Persist the outgoing spectrogram's LUT state and restore (or initialize at
+    /// zoom-fit + Auto) the newly selected spectrogram's LUT state.
+    fn sync_active_lut_state(&mut self, spectrogram_manager: &SpectrogramManager) {
+        self.lut_states
+            .retain(|k, _| spectrogram_manager.spectrogram_registry.contains(k));
+        if self.active_lut_spectrogram == self.selected_spectrogram {
+            return;
+        }
+        if let Some(prev) = self.active_lut_spectrogram.take()
+            && spectrogram_manager.spectrogram_registry.contains(&prev)
+        {
+            self.lut_states.insert(
+                prev,
+                SavedLutState {
+                    lut_state: self.lut_state.clone(),
+                    lut_auto: self.lut_auto,
+                    initialized: self.lut_initialized,
+                },
+            );
+        }
+        if let Some(next) = self.selected_spectrogram.clone() {
+            if let Some(saved) = self.lut_states.remove(&next) {
+                self.lut_state = saved.lut_state;
+                self.lut_auto = saved.lut_auto;
+                self.lut_initialized = saved.initialized;
+            } else {
+                let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
+                lut_state.auto_level();
+                lut_state.auto_range();
+                self.lut_state = lut_state;
+                self.lut_auto = true;
+                self.lut_initialized = false;
+            }
+            self.lut_dirty = true;
+            self.active_lut_spectrogram = Some(next);
+        }
+    }
+    #[cfg(test)]
+    fn apply_lut_data(&mut self, samples: &[f64], max_val: f32) -> bool {
+        apply_lut_data(
+            &mut self.lut_state,
+            &mut self.lut_auto,
+            &mut self.lut_initialized,
+            samples,
+            max_val,
+        )
     }
     pub fn render(
         &mut self,
@@ -386,6 +447,9 @@ impl SpectrogramScreen {
                 self.render_info_pane(spectrogram_data, ui);
             });
 
+        // Save/restore per-spectrogram LUT state after any selection change in controls.
+        self.sync_active_lut_state(spectrogram_manager);
+
         // ---- Central column: resizable bar plot (1:4) + waterfall + bottom horizontal LUT ----
         egui::CentralPanel::default().show(ui, |ui| {
             // Compact horizontal LUT strip directly below the waterfall (Python: row=1, col=0).
@@ -402,6 +466,9 @@ impl SpectrogramScreen {
                             .size(egui::vec2(avail_w, 108.0))
                             .show(ui, &mut self.lut_state);
                         if resp.levels_changed {
+                            if !self.lut_state.is_at_auto_level() {
+                                self.lut_auto = false;
+                            }
                             self.lut_dirty = true;
                         }
                         if resp.levels_drag_stopped {
@@ -875,14 +942,14 @@ impl SpectrogramScreen {
                 let stride = (data.len() / 8192).max(1);
                 let samples: Vec<f64> =
                     data.iter().step_by(stride).map(|&v| f64::from(v)).collect();
-                self.lut_state.set_data(&samples, 48, false);
-                let vmax = f64::from(max_val).max(5.0);
-                self.lut_state.set_level_bounds(Some((0.0, vmax)));
-                if self.lut_auto {
-                    self.lut_state.set_levels(0.0, vmax);
-                }
-                if is_new_spec {
-                    self.lut_state.auto_range();
+                if apply_lut_data(
+                    &mut self.lut_state,
+                    &mut self.lut_auto,
+                    &mut self.lut_initialized,
+                    &samples,
+                    max_val,
+                ) {
+                    ui.ctx().request_repaint();
                 }
             }
 
@@ -1973,6 +2040,33 @@ impl SpectrogramScreen {
 // Helpers
 // ===========================================================================
 
+/// Refresh histogram samples and level bounds for the active spectrogram.
+/// On first load of a spectrogram, starts at zoom-fit + Auto; afterwards
+/// preserves manual zoom/levels and only updates levels while `lut_auto` is on.
+/// Returns `true` when transitioning from uninitialized to initialized.
+fn apply_lut_data(
+    lut_state: &mut HistogramLutState,
+    lut_auto: &mut bool,
+    lut_initialized: &mut bool,
+    samples: &[f64],
+    max_val: f32,
+) -> bool {
+    lut_state.set_data(samples, 48, false);
+    let vmax = f64::from(max_val).max(1.0);
+    lut_state.set_level_bounds(Some((0.0, vmax)));
+    if !*lut_initialized {
+        *lut_auto = true;
+        lut_state.auto_level();
+        lut_state.auto_range();
+        *lut_initialized = true;
+        return true;
+    }
+    if *lut_auto {
+        lut_state.auto_level();
+    }
+    false
+}
+
 fn energy_axis(p: &WrappedSpectrogramData) -> Option<Array1<f64>> {
     let coeffs = &p.calibration_coefficients;
     if coeffs.is_empty() {
@@ -2208,8 +2302,58 @@ mod tests {
         assert!(format_y_timestamp(1_700_000_000.0, true).contains('\n'));
 
         let mut screen = SpectrogramScreen::new(None);
+        assert!(screen.lut_auto);
+        assert!(!screen.lut_initialized);
+
+        // Per-spectrogram LUT state: first load starts at zoom-fit + Auto,
+        // switching away and back preserves custom zoom/levels/Auto state,
+        // and unloading resets so a later reload starts fresh.
+        let mut mgr = SpectrogramManager::new();
+        mgr.spectrogram_registry.insert("sg_a".to_string());
+        mgr.spectrogram_registry.insert("sg_b".to_string());
+
+        screen.selected_spectrogram = Some("sg_a".to_string());
+        screen.sync_active_lut_state(&mgr);
+        assert!(screen.lut_auto);
+        assert!(screen.apply_lut_data(&[0.0, 5.0, 20.0], 20.0));
+        assert!(screen.lut_auto);
+        assert_eq!(screen.lut_state.levels, (0.0, 20.0));
+        assert_eq!(screen.lut_state.view_range, (0.0, 20.0));
+
+        // Customize sg_a (manual levels + zoomed histogram view).
+        screen.lut_auto = false;
+        screen.lut_state.set_levels(2.0, 8.0);
+        screen.lut_state.view_range = (1.0, 10.0);
+
+        // Switch to sg_b for the first time -> starts at zoom-fit + Auto.
+        screen.selected_spectrogram = Some("sg_b".to_string());
+        screen.sync_active_lut_state(&mgr);
+        assert!(screen.lut_auto);
+        assert!(!screen.lut_initialized);
+        assert!(screen.apply_lut_data(&[0.0, 50.0, 100.0], 100.0));
+        assert_eq!(screen.lut_state.levels, (0.0, 100.0));
+        assert_eq!(screen.lut_state.view_range, (0.0, 100.0));
+
+        // Switch back to sg_a -> preserves custom levels, zoom, and manual Auto=false.
+        screen.selected_spectrogram = Some("sg_a".to_string());
+        screen.sync_active_lut_state(&mgr);
         assert!(!screen.lut_auto);
-        assert_eq!(screen.lut_state.levels, (0.0, 5.0));
+        assert!(screen.lut_initialized);
+        assert!(!screen.apply_lut_data(&[0.0, 5.0, 20.0], 20.0));
+        assert_eq!(screen.lut_state.levels, (2.0, 8.0));
+        assert_eq!(screen.lut_state.view_range, (1.0, 10.0));
+
+        // Unload sg_a, switch to sg_b, then reload sg_a -> fresh zoom-fit + Auto.
+        mgr.spectrogram_registry.remove("sg_a");
+        screen.selected_spectrogram = Some("sg_b".to_string());
+        screen.sync_active_lut_state(&mgr);
+        assert!(screen.lut_auto);
+        assert_eq!(screen.lut_state.levels, (0.0, 100.0));
+        mgr.spectrogram_registry.insert("sg_a".to_string());
+        screen.selected_spectrogram = Some("sg_a".to_string());
+        screen.sync_active_lut_state(&mgr);
+        assert!(screen.lut_auto);
+        assert!(!screen.lut_initialized);
 
         // Time selector info text prints older -> newer with half-open duration
         screen.time_selector_enabled = true;
