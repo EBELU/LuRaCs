@@ -1,0 +1,286 @@
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use luracs_core::logging::LogBuffer;
+use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
+use luracs_core::{
+    AppCore, AppEvent, IoManager, RunManager, RunManagerEvent, SpectrogramManager, SpectrumManager,
+};
+use serde::Serialize;
+use tauri::http::{header, Response, StatusCode};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_luracs_android::{LuracsAndroidExt, UsbDeviceSummary};
+
+const CORE_TICK_MS: u64 = 50; // 20 Hz AppCore dispatch cadence
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppInfo {
+    pub version: String,
+    pub platform: String,
+    pub plugin_loaded: bool,
+}
+
+pub struct MobileState {
+    core: Arc<Mutex<AppCore>>,
+    stream_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+}
+
+fn build_app_core() -> Result<AppCore, Box<dyn std::error::Error>> {
+    let mut settings = Settings::new()?;
+    let _ = settings.load();
+    settings.headless = true;
+    let shared_settings: SharedSettings = Arc::new(RwLock::new(settings));
+
+    let (run_manager, spectrum_manager, spectrogram_manager, io_manager) = {
+        let s = shared_settings.read_settings();
+        (
+            RunManager::from_settings(&s)?,
+            SpectrumManager::from_settings(&s)?,
+            SpectrogramManager::new(),
+            IoManager::from_settings(&s),
+        )
+    };
+
+    Ok(AppCore::new(
+        shared_settings,
+        run_manager,
+        spectrum_manager,
+        spectrogram_manager,
+        io_manager,
+        None,
+        Arc::new(LogBuffer::new(1024)),
+    ))
+}
+
+#[tauri::command]
+fn get_app_info() -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: std::env::consts::OS.to_string(),
+        plugin_loaded: true,
+    }
+}
+
+#[tauri::command]
+fn ping_kotlin_bridge(app: AppHandle, value: String) -> Result<String, String> {
+    app.luracs_android()
+        .ping(value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_usb_devices(app: AppHandle) -> Result<Vec<UsbDeviceSummary>, String> {
+    app.luracs_android()
+        .list_usb_devices()
+        .map_err(|e| e.to_string())
+}
+
+/// Starts stepping the real `luracs_core::AppCore` and streams live
+/// `RunManagerEvent::SpectrumUpdated` frames as little-endian `f32` bytes over
+/// Tauri's binary `Channel`. Uses `RunManager::add_mock_device()` if no detector
+/// is attached yet.
+#[tauri::command]
+fn start_spectrum_stream(
+    state: State<'_, MobileState>,
+    on_frame: Channel<tauri::ipc::Response>,
+) -> Result<(), String> {
+    {
+        let mut core = state
+            .core
+            .lock()
+            .map_err(|_| "failed to lock AppCore".to_string())?;
+        if core.run_manager.list_devices().is_empty() {
+            core.run_manager.add_mock_device();
+        }
+        core.run_manager.start_acquisition_all();
+    }
+
+    let mut guard = state
+        .stream_task
+        .lock()
+        .map_err(|_| "failed to lock stream state".to_string())?;
+
+    if let Some(existing) = guard.take() {
+        existing.abort();
+    }
+
+    let core = Arc::clone(&state.core);
+    let handle = tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(CORE_TICK_MS));
+
+        loop {
+            interval.tick().await;
+            let frames: Vec<Vec<u8>> = {
+                let Ok(mut core_guard) = core.lock() else {
+                    break;
+                };
+                let events = core_guard.step();
+                events
+                    .into_iter()
+                    .filter_map(|ev| match ev {
+                        AppEvent::Run(RunManagerEvent::SpectrumUpdated { data, .. }) => {
+                            let mut bytes = Vec::with_capacity(
+                                data.y_axis.len() * std::mem::size_of::<f32>(),
+                            );
+                            for &v in &data.y_axis {
+                                bytes.extend_from_slice(&(v as f32).to_le_bytes());
+                            }
+                            Some(bytes)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+
+            for bytes in frames {
+                if on_frame.send(tauri::ipc::Response::new(bytes)).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+
+    *guard = Some(handle);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String> {
+    if let Ok(core) = state.core.lock() {
+        core.run_manager.stop_acquisition_all();
+    }
+    let mut guard = state
+        .stream_task
+        .lock()
+        .map_err(|_| "failed to lock stream state".to_string())?;
+
+    if let Some(existing) = guard.take() {
+        existing.abort();
+    }
+    Ok(())
+}
+
+/// Parses an HTTP `Range: bytes=start-end` header into inclusive `(start, end)` bounds.
+fn parse_byte_range(range_header: &str, total_len: usize) -> Option<(usize, usize)> {
+    let spec = range_header.strip_prefix("bytes=")?;
+    let first_range = spec.split(',').next()?.trim();
+    let (start_str, end_str) = first_range.split_once('-')?;
+
+    if total_len == 0 {
+        return None;
+    }
+
+    if start_str.is_empty() {
+        let suffix: usize = end_str.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+
+    let start: usize = start_str.parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_str.is_empty() {
+        total_len - 1
+    } else {
+        end_str.parse::<usize>().ok()?.min(total_len - 1)
+    };
+
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// Custom URI scheme handler for `pmtiles-local://` with HTTP Range (`206 Partial Content`)
+/// scaffolding for offline MapLibre GL JS PMTiles archives.
+fn handle_pmtiles_request(request: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let path = request.uri().path().trim_start_matches('/');
+
+    if path.is_empty() {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(b"pmtiles-local: specify an archive path".to_vec())
+            .unwrap();
+    }
+
+    let stub_payload = b"PMTiles\x03luracs-local-scaffold".to_vec();
+    let total_len = stub_payload.len();
+
+    if let Some(range_val) = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+    {
+        match parse_byte_range(range_val, total_len) {
+            Some((start, end)) => {
+                let slice = stub_payload[start..=end].to_vec();
+                return Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {start}-{end}/{total_len}"),
+                    )
+                    .header(header::CONTENT_LENGTH, slice.len().to_string())
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(slice)
+                    .unwrap();
+            }
+            None => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(Vec::new())
+                    .unwrap();
+            }
+        }
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total_len.to_string())
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(stub_payload)
+        .unwrap()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    drop(rustls::crypto::ring::default_provider().install_default());
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_luracs_android::init())
+        .setup(|app| {
+            if let Ok(app_data_dir) = app.path().app_data_dir() {
+                luracs_core::settings::set_app_data_root(app_data_dir);
+            }
+            let core = build_app_core()?;
+            app.manage(MobileState {
+                core: Arc::new(Mutex::new(core)),
+                stream_task: Mutex::new(None),
+            });
+            Ok(())
+        })
+        .register_uri_scheme_protocol("pmtiles-local", |_ctx, request| {
+            handle_pmtiles_request(request)
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_info,
+            ping_kotlin_bridge,
+            list_usb_devices,
+            start_spectrum_stream,
+            stop_spectrum_stream,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running LuRaCs mobile application");
+}

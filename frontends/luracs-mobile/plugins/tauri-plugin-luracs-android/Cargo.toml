@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "tauri-plugin-luracs-android"
+version = "0.1.0"
+edition = "2024"
+description = "Tauri v2 Android native bridge plugin for LuRaCs"
+links = "tauri-plugin-luracs-android"
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

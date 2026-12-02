@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "luracs-mobile"
+version = "0.1.0"
+description = "LuRaCs mobile radiation spectroscopy and mapping app"
+edition = "2024"
+
+[lib]
+name = "luracs_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+luracs-core = { path = "../../../crates/luracs-core" }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-luracs-android = { path = "../plugins/tauri-plugin-luracs-android" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time", "sync", "rt-multi-thread"] }

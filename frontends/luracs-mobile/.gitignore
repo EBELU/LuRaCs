@@ -1,0 +1,8 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+plugins/tauri-plugin-luracs-android/target/
+plugins/tauri-plugin-luracs-android/android/build/
+plugins/tauri-plugin-luracs-android/android/.tauri/
+.vite/
