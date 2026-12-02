@@ -865,25 +865,49 @@ struct MarkerData {
     line_height: Option<f32>, // None = full height; Some(h) = fraction of plot height
 }
 
+/// Minimum emission intensity (%) drawn as a selected-nuclide vertical line.
+/// Filters out sub-pixel (`< 0.5%` height) weak lines on heavy decay chains.
+const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
+
+const fn is_photon_emission(em: &luracs_domain::Emission) -> bool {
+    matches!(
+        em.r#type,
+        Some(EmissionType::Gamma | EmissionType::XRay | EmissionType::Annihilation)
+    )
+}
+
 fn collect_markers(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
 ) -> Vec<MarkerData> {
     let mut markers = Vec::new();
+    let (xmin, xmax) = state.x_range;
+    let cull_x = xmin.is_finite() && xmax.is_finite() && xmax > xmin;
 
     for nuclide_id in spectrum_manager.nuclide_library.selected().iter() {
         let Some(nuclide) = spectrum_manager.nuclide_library.get_nuclide(*nuclide_id) else {
             continue;
         };
         for em in &nuclide.emissions {
+            if !is_photon_emission(em) {
+                continue;
+            }
+            let intensity = em
+                .intensity_percent
+                .as_ref()
+                .map(|q| q.value.mean())
+                .unwrap_or(0.0);
+            if intensity < MIN_MARKER_INTENSITY_PERCENT {
+                continue;
+            }
             let Some(energy) = em.energy_kev.as_ref().map(|q| q.value.mean()) else {
                 continue;
             };
+            if cull_x && (energy < xmin || energy > xmax) {
+                continue;
+            }
             let dashed = matches!(em.r#type, Some(EmissionType::XRay));
-            let line_height = em
-                .intensity_percent
-                .as_ref()
-                .map(|q| (q.value.mean() as f32 / 100.0).clamp(0.0, 1.0));
+            let line_height = Some((intensity as f32 / 100.0).clamp(0.0, 1.0));
             markers.push(MarkerData {
                 x: energy,
                 color: Color32::LIGHT_BLUE,
@@ -957,6 +981,7 @@ fn update_cursor(
             window: 33.0,
             weight_by_intensity: false,
             filter_by_intensity_percent: 10.0,
+            photons_only: true,
         },
     );
 
@@ -1043,6 +1068,9 @@ fn update_cursor(
     };
 
     for em in emissions {
+        if !is_photon_emission(em) {
+            continue;
+        }
         let intensity = em
             .intensity_percent
             .as_ref()

@@ -24,7 +24,7 @@ use iridium::{DecayDb, NuclideId};
 use luracs_domain::Color;
 use thiserror::Error;
 
-use luracs_domain::{Emission, Nuclide, Roi};
+use luracs_domain::{Emission, EmissionType, Nuclide, Roi};
 use luracs_io::{NuclideLoadError, load_nuclide_data};
 
 // ---------------------------------------------------------------------------
@@ -77,6 +77,9 @@ pub struct MatchOptions {
     /// Reject emissions with intensity at or below this value. Default
     /// `-inf` keeps everything.
     pub filter_by_intensity_percent: f64,
+    /// When true (default), restrict energy matching to photon emissions
+    /// (`Gamma`, `XRay`, `Annihilation`) and untyped test emissions (`None`).
+    pub photons_only: bool,
 }
 
 impl Default for MatchOptions {
@@ -86,6 +89,7 @@ impl Default for MatchOptions {
             window: 50.0,
             weight_by_intensity: true,
             filter_by_intensity_percent: f64::NEG_INFINITY,
+            photons_only: true,
         }
     }
 }
@@ -190,12 +194,25 @@ impl NuclideLibrary {
         self.nuclides.get(&id)
     }
     /// Sort nuclide IDs by mass number. If `require_photon_emissions` is
-    /// true, only nuclides with at least one emission are returned.
+    /// true, only nuclides with at least one photon emission (`Gamma`, `XRay`,
+    /// `Annihilation`) are returned.
     pub fn sorted_nuclide_ids(&self, require_photon_emissions: bool) -> Vec<NuclideId> {
         let mut ids: Vec<NuclideId> = self
             .nuclides
             .iter()
-            .filter(|(_, n)| !require_photon_emissions || !n.emissions.is_empty())
+            .filter(|(_, n)| {
+                !require_photon_emissions
+                    || n.emissions.iter().any(|e| {
+                        matches!(
+                            e.r#type,
+                            Some(
+                                EmissionType::Gamma
+                                    | EmissionType::XRay
+                                    | EmissionType::Annihilation
+                            )
+                        )
+                    })
+            })
             .map(|(id, _)| *id)
             .collect();
         ids.sort_by_key(|id| id.a());
@@ -355,6 +372,14 @@ impl NuclideLibrary {
 // ---------------------------------------------------------------------------
 
 fn is_eligible(e: &Emission, energy: f64, opts: &MatchOptions) -> bool {
+    if opts.photons_only
+        && !matches!(
+            e.r#type,
+            Some(EmissionType::Gamma | EmissionType::XRay | EmissionType::Annihilation) | None
+        )
+    {
+        return false;
+    }
     let Some(e_val) = e.energy_kev.as_ref().map(|q| q.value.mean()) else {
         return false;
     };
@@ -479,6 +504,7 @@ mod tests {
                 window: 10.0,
                 weight_by_intensity: false,
                 filter_by_intensity_percent: 1.0,
+                photons_only: true,
             },
         );
         assert!(no_weight.is_some());
