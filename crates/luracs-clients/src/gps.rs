@@ -26,14 +26,8 @@
 //! first few sentences. The merge state (`data`) is preserved across open /
 //! close to match Python's behaviour.
 
-#[cfg(not(target_os = "android"))]
-use std::io::Read;
-#[cfg(not(target_os = "android"))]
-use std::time::Duration;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(not(target_os = "android"))]
-use serialport::SerialPort;
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
@@ -46,8 +40,7 @@ pub enum GpsError {
     #[error("serial port: {0}")]
     Serial(#[from] serialport::Error),
 
-    #[cfg(target_os = "android")]
-    #[error("unsupported on Android: {0}")]
+    #[error("GPS transport unsupported on this platform: {0}")]
     Unsupported(String),
 }
 
@@ -248,12 +241,76 @@ impl GpsState {
 }
 
 // ---------------------------------------------------------------------------
+// Platform serial port adapter
+// ---------------------------------------------------------------------------
+
+#[cfg(not(target_os = "android"))]
+#[derive(Default)]
+struct PlatformSerialPort {
+    port: Option<Box<dyn serialport::SerialPort>>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl PlatformSerialPort {
+    fn open(&mut self, port_name: &str, baud_rate: u32) -> Result<()> {
+        let port = serialport::new(port_name, baud_rate)
+            .timeout(std::time::Duration::from_millis(2))
+            .open()?;
+        self.port = Some(port);
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        self.port = None;
+    }
+
+    const fn is_open(&self) -> bool {
+        self.port.is_some()
+    }
+
+    fn read_available(&mut self, buf: &mut [u8]) -> usize {
+        let Some(port) = self.port.as_mut() else {
+            return 0;
+        };
+        if matches!(port.bytes_to_read(), Ok(0)) {
+            return 0;
+        }
+        match std::io::Read::read(port, buf) {
+            Ok(n) => n,
+            Err(_) => 0,
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct PlatformSerialPort;
+
+#[cfg(target_os = "android")]
+impl PlatformSerialPort {
+    fn open(&mut self, _port_name: &str, _baud_rate: u32) -> Result<()> {
+        Err(GpsError::Unsupported(
+            "serial GPS is not available on this platform; push fixes via external GPS".to_string(),
+        ))
+    }
+
+    fn close(&mut self) {}
+
+    const fn is_open(&self) -> bool {
+        false
+    }
+
+    fn read_available(&mut self, _buf: &mut [u8]) -> usize {
+        0
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Gps handle
 // ---------------------------------------------------------------------------
 
 pub struct Gps {
-    #[cfg(not(target_os = "android"))]
-    port: Option<Box<dyn SerialPort>>,
+    port: PlatformSerialPort,
     mock: Option<super::mock_gps::MockGps>,
     buffer: Vec<u8>,
     state: GpsState,
@@ -268,8 +325,7 @@ impl Default for Gps {
 impl Gps {
     pub fn new() -> Self {
         Self {
-            #[cfg(not(target_os = "android"))]
-            port: None,
+            port: PlatformSerialPort::default(),
             mock: None,
             buffer: Vec::new(),
             state: GpsState::default(),
@@ -291,26 +347,12 @@ impl Gps {
             return Ok(());
         }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            self.mock = None;
-            let port = serialport::new(port_name, baud_rate)
-                .timeout(Duration::from_millis(2))
-                .open()?;
-            self.port = Some(port);
-            // Preserve data across reopen (matching Python), but reset the
-            // rate counter — the Python bug was rate inflation across sessions.
-            self.state.reset_rate();
-            Ok(())
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            let _ = baud_rate;
-            Err(GpsError::Unsupported(
-                "serial GPS is not supported on Android; use Android LocationManager".to_string(),
-            ))
-        }
+        self.mock = None;
+        self.port.open(port_name, baud_rate)?;
+        // Preserve data across reopen (matching Python), but reset the
+        // rate counter — the Python bug was rate inflation across sessions.
+        self.state.reset_rate();
+        Ok(())
     }
 
     /// Open a simulated GPS client directly.
@@ -318,18 +360,12 @@ impl Gps {
         let mut mock = super::mock_gps::MockGps::new();
         mock.open();
         self.mock = Some(mock);
-        #[cfg(not(target_os = "android"))]
-        {
-            self.port = None;
-        }
+        self.port.close();
         self.buffer.clear();
     }
 
     pub fn close(&mut self) {
-        #[cfg(not(target_os = "android"))]
-        {
-            self.port = None; // Drop closes the underlying handle.
-        }
+        self.port.close();
         if let Some(m) = self.mock.as_mut() {
             m.close();
         }
@@ -338,12 +374,7 @@ impl Gps {
     }
 
     pub fn is_open(&self) -> bool {
-        #[cfg(not(target_os = "android"))]
-        let has_port = self.port.is_some();
-        #[cfg(target_os = "android")]
-        let has_port = false;
-
-        has_port
+        self.port.is_open()
             || self
                 .mock
                 .as_ref()
@@ -376,33 +407,12 @@ impl Gps {
             return mock.poll();
         }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            let Some(port) = self.port.as_mut() else {
-                return false;
-            };
-
-            // Fast path: nothing to read. `bytes_to_read` is a hint, not a
-            // guarantee — if it fails or lies, the fallback `read` below picks
-            // up the data with its 2 ms timeout.
-            if matches!(port.bytes_to_read(), Ok(0)) {
-                return false;
-            }
-
-            let mut buf = [0u8; 512];
-            let n = match port.read(&mut buf) {
-                Ok(0) => return false,
-                Ok(n) => n,
-                Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => return false,
-                Err(_) => return false,
-            };
-            self.feed_nmea_bytes(&buf[..n])
+        let mut buf = [0u8; 512];
+        let n = self.port.read_available(&mut buf);
+        if n == 0 {
+            return false;
         }
-
-        #[cfg(target_os = "android")]
-        {
-            false
-        }
+        self.feed_nmea_bytes(&buf[..n])
     }
 
     fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {

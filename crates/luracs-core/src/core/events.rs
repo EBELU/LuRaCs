@@ -29,12 +29,7 @@ use luracs_numerics::{BkgType, FitType};
 // Shared Event Payloads & Supporting Types
 // ===========================================================================
 
-#[derive(Debug, Clone)]
-pub struct BleDeviceInfo {
-    pub name: Option<String>,
-    pub address: String,
-    pub rssi: Option<i16>,
-}
+pub use luracs_clients::link::ble::BleDeviceInfo;
 
 /// New ROI specification.
 #[derive(Debug, Clone)]

@@ -3,9 +3,7 @@
 //! Applies composable reconnection policies (`ReconnectPolicy`) with backoff
 //! and termination limits.
 
-#[cfg(target_os = "android")]
-use std::sync::OnceLock;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -17,12 +15,20 @@ use btleplug::api::{
 use btleplug::platform::{Adapter, Manager, Peripheral};
 #[cfg(not(target_os = "android"))]
 use futures_util::StreamExt;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 
-/// Handle to an active BLE peripheral connection (desktop `btleplug` or Android `BluetoothGatt`).
+/// Discovered BLE peripheral summary returned by [`BleBackend::scan`].
+#[derive(Debug, Clone)]
+pub struct BleDeviceInfo {
+    pub name: Option<String>,
+    pub address: String,
+    pub rssi: Option<i16>,
+}
+
+/// Handle to an active BLE peripheral connection.
 #[async_trait]
 pub trait BlePeripheralHandle: Send + Sync {
     async fn write_without_response(&self, chunk: &[u8]) -> Result<(), LinkError>;
@@ -50,6 +56,14 @@ pub trait BleBackend: Send + Sync {
         write_uuid: Uuid,
         notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError>;
+
+    async fn scan(
+        &self,
+        _duration: Duration,
+        _cancel: watch::Receiver<bool>,
+    ) -> Result<Vec<BleDeviceInfo>, String> {
+        Err("BLE scanning not implemented by this backend".to_string())
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -193,37 +207,119 @@ impl BleBackend for BtleplugBackend {
             notify_rx: rx,
         })
     }
+
+    async fn scan(
+        &self,
+        duration: Duration,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Result<Vec<BleDeviceInfo>, String> {
+        let manager = Manager::new()
+            .await
+            .map_err(|e| format!("BLE manager init failed: {e}"))?;
+        let adapters = manager
+            .adapters()
+            .await
+            .map_err(|e| format!("Failed to list BLE adapters: {e}"))?;
+        let adapter = adapters
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No Bluetooth adapter found".to_string())?;
+
+        adapter
+            .start_scan(ScanFilter::default())
+            .await
+            .map_err(|e| format!("BLE scan start failed: {e}"))?;
+
+        tokio::select! {
+            () = tokio::time::sleep(duration) => {}
+            _ = cancel.changed(), if !*cancel.borrow() => {
+                drop(adapter.stop_scan().await);
+                return Ok(Vec::new());
+            }
+        }
+
+        drop(adapter.stop_scan().await);
+
+        let peripherals = adapter
+            .peripherals()
+            .await
+            .map_err(|e| format!("Failed to fetch BLE peripherals: {e}"))?;
+
+        let mut out = Vec::with_capacity(peripherals.len());
+        for p in peripherals {
+            let Ok(Some(props)) = p.properties().await else {
+                continue;
+            };
+            out.push(BleDeviceInfo {
+                name: props.local_name,
+                address: props.address.to_string(),
+                rssi: props.rssi,
+            });
+        }
+
+        Ok(out)
+    }
+}
+
+static CUSTOM_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
+
+/// Register a custom platform [`BleBackend`] used by [`BleLink::new`] and [`scan_ble_peripherals`].
+pub fn register_ble_backend(backend: Arc<dyn BleBackend>) {
+    drop(CUSTOM_BLE_BACKEND.set(backend));
 }
 
 #[cfg(target_os = "android")]
-static ANDROID_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
-
-/// Register the Android `BluetoothGatt` BLE backend used by `BleLink::new`.
-#[cfg(target_os = "android")]
-pub fn register_android_ble_backend(backend: Arc<dyn BleBackend>) {
-    drop(ANDROID_BLE_BACKEND.set(backend));
-}
-
-#[cfg(target_os = "android")]
-struct AndroidBleBackend;
+struct RegisteredBleBackend;
 
 #[cfg(target_os = "android")]
 #[async_trait]
-impl BleBackend for AndroidBleBackend {
+impl BleBackend for RegisteredBleBackend {
     async fn connect(
         &self,
         target_name: &str,
         write_uuid: Uuid,
         notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError> {
-        let backend = ANDROID_BLE_BACKEND.get().ok_or_else(|| {
+        let backend = CUSTOM_BLE_BACKEND.get().ok_or_else(|| {
             LinkError::Fatal(
-                "Android BLE backend not registered; call register_android_ble_backend at startup"
-                    .into(),
+                "no BLE backend registered; call register_ble_backend at startup".into(),
             )
         })?;
         backend.connect(target_name, write_uuid, notify_uuid).await
     }
+
+    async fn scan(
+        &self,
+        duration: Duration,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<Vec<BleDeviceInfo>, String> {
+        let backend = CUSTOM_BLE_BACKEND.get().ok_or_else(|| {
+            "no BLE backend registered; call register_ble_backend at startup".to_string()
+        })?;
+        backend.scan(duration, cancel).await
+    }
+}
+
+fn default_ble_backend() -> Arc<dyn BleBackend> {
+    if let Some(custom) = CUSTOM_BLE_BACKEND.get() {
+        return Arc::clone(custom);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Arc::new(BtleplugBackend)
+    }
+    #[cfg(target_os = "android")]
+    {
+        Arc::new(RegisteredBleBackend)
+    }
+}
+
+/// Scan for nearby BLE peripherals using the active platform [`BleBackend`].
+pub async fn scan_ble_peripherals(
+    duration: Duration,
+    cancel: watch::Receiver<bool>,
+) -> Result<Vec<BleDeviceInfo>, String> {
+    default_ble_backend().scan(duration, cancel).await
 }
 
 /// Native async Bluetooth Low Energy (BLE) transport link.
@@ -252,12 +348,13 @@ impl BleLink {
         notify_uuid: Uuid,
         policy: ReconnectPolicy,
     ) -> Self {
-        #[cfg(not(target_os = "android"))]
-        let backend: Arc<dyn BleBackend> = Arc::new(BtleplugBackend);
-        #[cfg(target_os = "android")]
-        let backend: Arc<dyn BleBackend> = Arc::new(AndroidBleBackend);
-
-        Self::with_backend(target_name, write_uuid, notify_uuid, policy, backend)
+        Self::with_backend(
+            target_name,
+            write_uuid,
+            notify_uuid,
+            policy,
+            default_ble_backend(),
+        )
     }
     /// Construct a BLE link with default composable policy (exponential backoff, 10 retries, 2m max).
     #[must_use]

@@ -3405,7 +3405,6 @@ name = "luracs-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "btleplug",
  "chrono",
  "directories",
  "flate2",

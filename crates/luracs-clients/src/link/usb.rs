@@ -3,9 +3,9 @@
 //! Fail-fast without reconnection loops (as requested: reconnection policy is
 //! specifically for Bluetooth / wireless carriers).
 
-#[cfg(target_os = "android")]
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
-#[cfg(target_os = "android")]
+#[cfg(unix)]
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,47 +41,46 @@ trait UsbBackend: Send + Sync {
     ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError>;
 }
 
-/// Owned USB file descriptor + drop guard returned by an Android `UsbManager` bridge.
-#[cfg(target_os = "android")]
-pub struct AndroidUsbFdHandle {
+/// Owned USB file descriptor + optional drop guard returned by a platform USB FD opener.
+#[cfg(unix)]
+pub struct UsbFdHandle {
     /// Duplicated `OwnedFd` passed into `nusb::Device::from_fd`.
     pub fd: OwnedFd,
     /// Dropped *after* `nusb::Device` and `nusb::Interface` are released, so
-    /// Kotlin can safely close its `UsbDeviceConnection`.
+    /// the platform host can safely close its underlying connection handle.
     pub close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-#[cfg(target_os = "android")]
-impl std::fmt::Debug for AndroidUsbFdHandle {
+#[cfg(unix)]
+impl std::fmt::Debug for UsbFdHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AndroidUsbFdHandle")
+        f.debug_struct("UsbFdHandle")
             .field("fd", &self.fd)
             .field("has_close_guard", &self.close_guard.is_some())
             .finish()
     }
 }
 
-/// Callback invoked on Android to obtain a USB file descriptor via `UsbManager`.
-#[cfg(target_os = "android")]
-pub type AndroidUsbFdOpener =
-    Arc<dyn Fn(u16, u16, Option<&str>) -> Result<AndroidUsbFdHandle, LinkError> + Send + Sync>;
+/// Callback invoked on platforms that supply USB devices via an externally opened file descriptor.
+#[cfg(unix)]
+pub type UsbFdOpener =
+    Arc<dyn Fn(u16, u16, Option<&str>) -> Result<UsbFdHandle, LinkError> + Send + Sync>;
 
-#[cfg(target_os = "android")]
-static ANDROID_USB_FD_OPENER: OnceLock<AndroidUsbFdOpener> = OnceLock::new();
+#[cfg(unix)]
+static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
 
-/// Register the Android `UsbManager` FD opener used by `UsbLink::open`.
-#[cfg(target_os = "android")]
-pub fn register_android_usb_fd_opener(opener: AndroidUsbFdOpener) {
-    drop(ANDROID_USB_FD_OPENER.set(opener));
+/// Register a platform USB FD opener used by `UsbLink::open` (e.g. for sandboxed or mobile hosts).
+#[cfg(unix)]
+pub fn register_usb_fd_opener(opener: UsbFdOpener) {
+    drop(USB_FD_OPENER.set(opener));
 }
 
 struct NusbInterfaceHandle {
     // Field order matters: release `interface`, then close `_device` (`OwnedFd`),
-    // then run `_android_close_guard` to close Kotlin's `UsbDeviceConnection`.
+    // then run `_close_guard` to release any platform-owned USB connection.
     interface: Interface,
     _device: Device,
-    #[cfg(target_os = "android")]
-    _android_close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
+    _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -144,6 +143,35 @@ impl UsbBackend for NusbBackend {
         interface_number: u8,
         name: &str,
     ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError> {
+        #[cfg(unix)]
+        if let Some(opener) = USB_FD_OPENER.get().cloned() {
+            let serial_owned = serial.map(str::to_owned);
+            let handle = tokio::task::spawn_blocking(move || {
+                opener(vendor_id, product_id, serial_owned.as_deref())
+            })
+            .await
+            .map_err(|e| LinkError::Fatal(format!("USB FD opener task failed: {e}")))??;
+
+            let device = Device::from_fd(handle.fd)
+                .await
+                .map_err(|e| LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}")))?;
+
+            let interface = device
+                .detach_and_claim_interface(interface_number)
+                .await
+                .map_err(|e| {
+                    LinkError::PermissionDenied(format!(
+                        "failed to claim interface {interface_number}: {e}"
+                    ))
+                })?;
+
+            return Ok(Arc::new(NusbInterfaceHandle {
+                interface,
+                _device: device,
+                _close_guard: handle.close_guard,
+            }));
+        }
+
         #[cfg(not(target_os = "android"))]
         {
             let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
@@ -162,48 +190,18 @@ impl UsbBackend for NusbBackend {
                 })?;
 
             Ok(Arc::new(NusbInterfaceHandle {
-                _device: device,
                 interface,
+                _device: device,
+                _close_guard: None,
             }))
         }
 
         #[cfg(target_os = "android")]
         {
-            let opener = ANDROID_USB_FD_OPENER
-                .get()
-                .ok_or_else(|| {
-                    LinkError::Fatal(
-                        "Android USB FD opener not registered; call register_android_usb_fd_opener at startup"
-                            .into(),
-                    )
-                })?
-                .clone();
-
-            let serial_owned = serial.map(str::to_owned);
-            let handle = tokio::task::spawn_blocking(move || {
-                opener(vendor_id, product_id, serial_owned.as_deref())
-            })
-            .await
-            .map_err(|e| LinkError::Fatal(format!("Android USB FD opener task failed: {e}")))??;
-
-            let device = Device::from_fd(handle.fd)
-                .await
-                .map_err(|e| LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}")))?;
-
-            let interface = device
-                .detach_and_claim_interface(interface_number)
-                .await
-                .map_err(|e| {
-                    LinkError::PermissionDenied(format!(
-                        "failed to claim interface {interface_number} on Android: {e}"
-                    ))
-                })?;
-
-            Ok(Arc::new(NusbInterfaceHandle {
-                interface,
-                _device: device,
-                _android_close_guard: handle.close_guard,
-            }))
+            let _ = (vendor_id, product_id, serial, interface_number, name);
+            Err(LinkError::Fatal(
+                "no USB FD opener registered; call register_usb_fd_opener at startup".into(),
+            ))
         }
     }
 }

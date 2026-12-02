@@ -28,14 +28,13 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "android"))]
-use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter};
-#[cfg(not(target_os = "android"))]
-use btleplug::platform::Manager as BleManager;
 use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
-use crate::core::events::{BleDeviceInfo, RunManagerEvent};
+pub use luracs_clients::link::ble::scan_ble_peripherals;
+
+use crate::core::events::RunManagerEvent;
 use crate::settings::Settings;
 use crate::spectrogram::BoundedDeque;
 use luracs_clients::{
@@ -593,93 +592,8 @@ impl RunManager {
 // ---------------------------------------------------------------------------
 // Async device helpers
 // ---------------------------------------------------------------------------
-
-/// Scan for nearby BLE peripherals using `btleplug` for up to `duration` (or until `cancel`).
-#[cfg(not(target_os = "android"))]
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub async fn scan_ble_peripherals(
-    duration: Duration,
-    mut cancel: watch::Receiver<bool>,
-) -> std::result::Result<Vec<BleDeviceInfo>, String> {
-    let manager = BleManager::new()
-        .await
-        .map_err(|e| format!("BLE manager init failed: {e}"))?;
-    let adapters = manager
-        .adapters()
-        .await
-        .map_err(|e| format!("Failed to list BLE adapters: {e}"))?;
-    let adapter = adapters
-        .into_iter()
-        .next()
-        .ok_or_else(|| "No Bluetooth adapter found".to_string())?;
-
-    adapter
-        .start_scan(ScanFilter::default())
-        .await
-        .map_err(|e| format!("BLE scan start failed: {e}"))?;
-
-    tokio::select! {
-        () = tokio::time::sleep(duration) => {}
-        _ = cancel.changed(), if !*cancel.borrow() => {
-            drop(adapter.stop_scan().await);
-            return Ok(Vec::new());
-        }
-    }
-
-    drop(adapter.stop_scan().await);
-
-    let peripherals = adapter
-        .peripherals()
-        .await
-        .map_err(|e| format!("Failed to fetch BLE peripherals: {e}"))?;
-
-    let mut out = Vec::with_capacity(peripherals.len());
-    for p in peripherals {
-        let Ok(Some(props)) = p.properties().await else {
-            continue;
-        };
-        out.push(BleDeviceInfo {
-            name: props.local_name,
-            address: props.address.to_string(),
-            rssi: props.rssi,
-        });
-    }
-
-    Ok(out)
-}
-
-/// Callback invoked on Android to scan for BLE peripherals via Kotlin `BluetoothLeScanner`.
-#[cfg(target_os = "android")]
-pub type AndroidBleScanner =
-    Arc<dyn Fn(Duration) -> std::result::Result<Vec<BleDeviceInfo>, String> + Send + Sync>;
-
-#[cfg(target_os = "android")]
-static ANDROID_BLE_SCANNER: std::sync::OnceLock<AndroidBleScanner> = std::sync::OnceLock::new();
-
-/// Register the Android BLE scanner callback used by `scan_ble_peripherals`.
-#[cfg(target_os = "android")]
-pub fn register_android_ble_scanner(scanner: AndroidBleScanner) {
-    drop(ANDROID_BLE_SCANNER.set(scanner));
-}
-
-/// On Android, BLE scanning delegates to the registered Kotlin `BluetoothLeScanner` callback.
-#[cfg(target_os = "android")]
-pub async fn scan_ble_peripherals(
-    duration: Duration,
-    _cancel: watch::Receiver<bool>,
-) -> std::result::Result<Vec<BleDeviceInfo>, String> {
-    let scanner = ANDROID_BLE_SCANNER
-        .get()
-        .ok_or_else(|| {
-            "Android BLE scanner not registered; call register_android_ble_scanner at startup"
-                .to_string()
-        })?
-        .clone();
-
-    tokio::task::spawn_blocking(move || scanner(duration))
-        .await
-        .map_err(|e| format!("Android BLE scan task failed: {e}"))?
-}
+// Async device connection & polling
+// ---------------------------------------------------------------------------
 
 async fn add_device_async(
     shared: Arc<RunManagerShared>,
