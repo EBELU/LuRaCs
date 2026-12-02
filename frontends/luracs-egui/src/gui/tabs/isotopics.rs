@@ -235,6 +235,116 @@ fn render_one_plot(
 }
 
 // ===========================================================================
+// Filter menu options
+// ===========================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SourceFilter {
+    #[default]
+    All,
+    DdepOnly,
+    EnsdfWithEmissions,
+}
+
+impl SourceFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All (4,170)",
+            Self::DdepOnly => "LNHB / DDEP (Common)",
+            Self::EnsdfWithEmissions => "Evaluated (DDEP + ENSDF)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RadiationFilter {
+    #[default]
+    All,
+    Photons,
+    Gamma,
+    XRay,
+    Alpha,
+    Beta,
+}
+
+impl RadiationFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All radiations",
+            Self::Photons => "Photons (γ / X-ray)",
+            Self::Gamma => "Gamma (γ)",
+            Self::XRay => "X-ray",
+            Self::Alpha => "Alpha (α)",
+            Self::Beta => "Beta (β⁻ / β⁺)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MinHalfLifeFilter {
+    #[default]
+    Any,
+    OneSecond,
+    OneMinute,
+    OneHour,
+    OneDay,
+    OneYear,
+}
+
+impl MinHalfLifeFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::OneSecond => "≥ 1 s",
+            Self::OneMinute => "≥ 1 min",
+            Self::OneHour => "≥ 1 hour",
+            Self::OneDay => "≥ 1 day",
+            Self::OneYear => "≥ 1 year",
+        }
+    }
+
+    const fn min_seconds(self) -> f64 {
+        match self {
+            Self::Any => 0.0,
+            Self::OneSecond => 1.0,
+            Self::OneMinute => 60.0,
+            Self::OneHour => 3_600.0,
+            Self::OneDay => 86_400.0,
+            Self::OneYear => 31_557_600.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NuclideFilterOptions {
+    pub source: SourceFilter,
+    pub radiation: RadiationFilter,
+    pub min_half_life: MinHalfLifeFilter,
+    pub include_isomers: bool,
+    pub include_chains: bool,
+    pub hide_no_emissions: bool,
+}
+
+impl Default for NuclideFilterOptions {
+    fn default() -> Self {
+        Self {
+            source: SourceFilter::All,
+            radiation: RadiationFilter::All,
+            min_half_life: MinHalfLifeFilter::Any,
+            include_isomers: true,
+            include_chains: true,
+            hide_no_emissions: false,
+        }
+    }
+}
+
+impl NuclideFilterOptions {
+    pub fn is_active(&self) -> bool {
+        *self != Self::default()
+    }
+}
+
+// ===========================================================================
 // Peak-search input helpers
 // ===========================================================================
 
@@ -323,8 +433,13 @@ enum RowItem {
         display: String,
         compact_lower: String,
         element_lower: String,
-        is_ddep: bool,
+        source: DataSource,
+        half_life_s: f64,
         has_photons: bool,
+        has_gamma: bool,
+        has_xray: bool,
+        has_alpha: bool,
+        has_beta: bool,
         emissions_count: usize,
     },
     Chain {
@@ -335,9 +450,15 @@ enum RowItem {
 }
 
 pub struct IsotopicsTab {
-    /// Search filter (case-insensitive substring of the display name).
+    /// Search filter (fuzzy finder + element + keV energy search).
     pub filter: String,
     last_filter: String,
+    /// Active structured filter options applied to the nuclide list.
+    pub filter_options: NuclideFilterOptions,
+    /// Whether the floating filter popover menu is open.
+    pub filter_menu_open: bool,
+    /// Working draft edited inside the filter popover until Apply/Cancel.
+    filter_draft: NuclideFilterOptions,
     all_rows: Vec<RowItem>,
     filtered_rows: Vec<usize>,
 
@@ -373,6 +494,9 @@ impl IsotopicsTab {
         Self {
             filter: String::new(),
             last_filter: String::new(),
+            filter_options: NuclideFilterOptions::default(),
+            filter_menu_open: false,
+            filter_draft: NuclideFilterOptions::default(),
             all_rows: Vec::new(),
             filtered_rows: Vec::new(),
             selected_info: None,
@@ -467,13 +591,43 @@ impl IsotopicsTab {
             egui::vec2(width, height),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                let filter_response = ui.add_sized(
-                    [ui.available_width(), ROW_HEIGHT],
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("Search nuclide, element, or keV (e.g. cs137, uranium, 662 kev)..."),
-                );
-                if filter_response.changed() || self.filter != self.last_filter {
-                    self.update_filter();
+                let filters_active = self.filter_options.is_active();
+                let spacing = ui.spacing().item_spacing.x;
+                let btn_w = ROW_HEIGHT + 4.0;
+                let search_w = (ui.available_width() - btn_w - spacing).max(60.0);
+
+                let bar_resp = ui.horizontal(|ui| {
+                    let filter_response = ui.add_sized(
+                        [search_w, ROW_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .hint_text("Search nuclide, element, or keV..."),
+                    );
+                    if filter_response.changed() || self.filter != self.last_filter {
+                        self.update_filter();
+                    }
+
+                    let btn_label = if self.filter_menu_open { "×" } else { "+" };
+                    let mut btn = egui::Button::new(btn_label);
+                    if filters_active && !self.filter_menu_open {
+                        btn = btn.fill(ui.visuals().selection.bg_fill);
+                    }
+                    let toggle_resp = ui
+                        .add_sized([btn_w, ROW_HEIGHT], btn)
+                        .on_hover_text("Toggle nuclide filter menu");
+                    if toggle_resp.clicked() {
+                        if self.filter_menu_open {
+                            self.filter_menu_open = false;
+                        } else {
+                            self.filter_draft = self.filter_options;
+                            self.filter_menu_open = true;
+                        }
+                    }
+                });
+
+                if self.filter_menu_open {
+                    let anchor = egui::pos2(bar_resp.response.rect.left(), bar_resp.response.rect.bottom() + 4.0);
+                    let popup_w = bar_resp.response.rect.width().max(230.0);
+                    self.render_filter_overlay(ui.ctx(), anchor, popup_w);
                 }
 
                 egui::ScrollArea::vertical()
@@ -488,6 +642,151 @@ impl IsotopicsTab {
                     });
             },
         );
+    }
+
+    fn render_filter_overlay(&mut self, ctx: &egui::Context, anchor: egui::Pos2, width: f32) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.filter_menu_open = false;
+            return;
+        }
+
+        let mut close_and_apply = false;
+        let mut close_cancel = false;
+
+        egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 20.0);
+
+                        ui.label(
+                            egui::RichText::new("NUCLIDE FILTERS")
+                                .small()
+                                .strong()
+                                .weak(),
+                        );
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        // Source filter ("Out of")
+                        ui.label(egui::RichText::new("Dataset").small().weak());
+                        egui::ComboBox::from_id_salt("isotopics_filter_source")
+                            .selected_text(self.filter_draft.source.label())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for opt in [
+                                    SourceFilter::All,
+                                    SourceFilter::DdepOnly,
+                                    SourceFilter::EnsdfWithEmissions,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.filter_draft.source,
+                                        opt,
+                                        opt.label(),
+                                    );
+                                }
+                            });
+
+                        ui.add_space(6.0);
+
+                        // Radiation filter ("Based on")
+                        ui.label(egui::RichText::new("Radiation").small().weak());
+                        egui::ComboBox::from_id_salt("isotopics_filter_radiation")
+                            .selected_text(self.filter_draft.radiation.label())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for opt in [
+                                    RadiationFilter::All,
+                                    RadiationFilter::Photons,
+                                    RadiationFilter::Gamma,
+                                    RadiationFilter::XRay,
+                                    RadiationFilter::Alpha,
+                                    RadiationFilter::Beta,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.filter_draft.radiation,
+                                        opt,
+                                        opt.label(),
+                                    );
+                                }
+                            });
+
+                        ui.add_space(6.0);
+
+                        // Min half-life filter
+                        ui.label(egui::RichText::new("Min Half-Life").small().weak());
+                        egui::ComboBox::from_id_salt("isotopics_filter_halflife")
+                            .selected_text(self.filter_draft.min_half_life.label())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for opt in [
+                                    MinHalfLifeFilter::Any,
+                                    MinHalfLifeFilter::OneSecond,
+                                    MinHalfLifeFilter::OneMinute,
+                                    MinHalfLifeFilter::OneHour,
+                                    MinHalfLifeFilter::OneDay,
+                                    MinHalfLifeFilter::OneYear,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.filter_draft.min_half_life,
+                                        opt,
+                                        opt.label(),
+                                    );
+                                }
+                            });
+
+                        ui.add_space(6.0);
+
+                        ui.checkbox(&mut self.filter_draft.include_isomers, "Include isomers (m)");
+                        ui.checkbox(&mut self.filter_draft.include_chains, "Include decay chains");
+                        ui.checkbox(
+                            &mut self.filter_draft.hide_no_emissions,
+                            "Hide nuclides without emissions",
+                        );
+
+                        ui.add_space(6.0);
+                        ui.separator();
+
+                        // Live preview count (matching the reference card's Preview section)
+                        let preview_count =
+                            filter_and_rank_rows(&self.all_rows, &self.filter, self.filter_draft)
+                                .len();
+                        ui.label(egui::RichText::new("Preview:").small().weak());
+                        ui.label(
+                            egui::RichText::new(format!("{preview_count} matching entries"))
+                                .strong(),
+                        );
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Reset").clicked() {
+                                self.filter_draft = NuclideFilterOptions::default();
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Apply").clicked() {
+                                        close_and_apply = true;
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        close_cancel = true;
+                                    }
+                                },
+                            );
+                        });
+                    });
+            });
+
+        if close_and_apply {
+            self.filter_options = self.filter_draft;
+            self.filter_menu_open = false;
+            self.update_filter();
+        } else if close_cancel {
+            self.filter_menu_open = false;
+        }
     }
 
     fn render_info_pane(
@@ -677,19 +976,30 @@ impl IsotopicsTab {
                     let compact_lower: String =
                         display_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
                     let element_lower = id.element_name(Lang::En).to_lowercase();
-                    let is_ddep = db
-                        .get(id)
-                        .is_some_and(|r| r.source() == DataSource::Ddep);
-                    let has_photons = n.emissions.iter().any(|e| {
-                        matches!(
-                            e.r#type,
-                            Some(
-                                EmissionType::Gamma
-                                    | EmissionType::XRay
-                                    | EmissionType::Annihilation
-                            )
-                        )
-                    });
+                    let db_rec = db.get(id);
+                    let source = db_rec.map_or(DataSource::Nubase, |r| r.source());
+                    let half_life_s = db_rec.map_or_else(
+                        || n.half_life_s.value.mean(),
+                        |r| r.half_life_s().value,
+                    );
+                    let mut has_gamma = false;
+                    let mut has_xray = false;
+                    let mut has_alpha = false;
+                    let mut has_beta = false;
+                    let mut has_annih = false;
+                    for e in &n.emissions {
+                        match e.r#type {
+                            Some(EmissionType::Gamma) => has_gamma = true,
+                            Some(EmissionType::XRay) => has_xray = true,
+                            Some(EmissionType::Annihilation) => has_annih = true,
+                            Some(EmissionType::Alpha) => has_alpha = true,
+                            Some(EmissionType::BetaMinus | EmissionType::BetaPlus) => {
+                                has_beta = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let has_photons = has_gamma || has_xray || has_annih;
                     rows.push((
                         u32::from(id.a()),
                         RowItem::Nuclide {
@@ -697,8 +1007,13 @@ impl IsotopicsTab {
                             display,
                             compact_lower,
                             element_lower,
-                            is_ddep,
+                            source,
+                            half_life_s,
                             has_photons,
+                            has_gamma,
+                            has_xray,
+                            has_alpha,
+                            has_beta,
                             emissions_count: n.emissions.len(),
                         },
                     ));
@@ -732,7 +1047,8 @@ impl IsotopicsTab {
 
     fn update_filter(&mut self) {
         self.last_filter = self.filter.clone();
-        self.filtered_rows = filter_and_rank_rows(&self.all_rows, &self.filter);
+        self.filtered_rows =
+            filter_and_rank_rows(&self.all_rows, &self.filter, self.filter_options);
     }
 
     fn render_row(&mut self, row: &RowItem, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
@@ -943,19 +1259,92 @@ fn parse_energy_query(raw: &str) -> Option<(f64, f64)> {
     Some((energy, half_width))
 }
 
+fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
+    match row {
+        RowItem::Chain { .. } => opts.include_chains,
+        RowItem::Nuclide {
+            id,
+            source,
+            half_life_s,
+            has_photons,
+            has_gamma,
+            has_xray,
+            has_alpha,
+            has_beta,
+            emissions_count,
+            ..
+        } => {
+            if !opts.include_isomers && !id.is_ground_state() {
+                return false;
+            }
+            if opts.hide_no_emissions && *emissions_count == 0 {
+                return false;
+            }
+            match opts.source {
+                SourceFilter::All => {}
+                SourceFilter::DdepOnly => {
+                    if *source != DataSource::Ddep {
+                        return false;
+                    }
+                }
+                SourceFilter::EnsdfWithEmissions => {
+                    if !matches!(*source, DataSource::Ddep | DataSource::Ensdf) {
+                        return false;
+                    }
+                }
+            }
+            match opts.radiation {
+                RadiationFilter::All => {}
+                RadiationFilter::Photons => {
+                    if !*has_photons {
+                        return false;
+                    }
+                }
+                RadiationFilter::Gamma => {
+                    if !*has_gamma {
+                        return false;
+                    }
+                }
+                RadiationFilter::XRay => {
+                    if !*has_xray {
+                        return false;
+                    }
+                }
+                RadiationFilter::Alpha => {
+                    if !*has_alpha {
+                        return false;
+                    }
+                }
+                RadiationFilter::Beta => {
+                    if !*has_beta {
+                        return false;
+                    }
+                }
+            }
+            let min_hl = opts.min_half_life.min_seconds();
+            if min_hl > 0.0 && (!half_life_s.is_finite() && !half_life_s.is_infinite() || *half_life_s < min_hl) {
+                return false;
+            }
+            true
+        }
+    }
+}
+
 /// Filter and relevance-rank rows for the Isotopics search bar using `nucleo-matcher`
-/// (Helix editor's fuzzy matcher) combined with nuclear-domain boosts and keV energy search.
-///
-/// Supports:
-/// - Energy lookup (`661.7`, `662 kev`, `@59.5`) via `DecayDb::all().emissions_in_window`
-/// - Flexible nuclide notation (`cs137`, `137cs`, `ba137m`, `cs-137`, `241am`)
-/// - Full element names (`cesium`, `caesium`, `uranium`, `cobalt`)
-/// - `nucleo-matcher` fuzzy & multi-term queries (`c137`, `b214`, `u238c`, `th chain`)
-/// - Ranking: exact nuclide/element > `nucleo-matcher` score with DDEP & photon priority.
-fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
+/// (Helix editor's fuzzy matcher) combined with structured filters, nuclear-domain boosts,
+/// and keV energy search.
+fn filter_and_rank_rows(
+    all_rows: &[RowItem],
+    raw_query: &str,
+    opts: NuclideFilterOptions,
+) -> Vec<usize> {
     let query = raw_query.trim();
     if query.is_empty() {
-        return (0..all_rows.len()).collect();
+        return all_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, row)| row_matches_options(row, opts).then_some(idx))
+            .collect();
     }
 
     // 1. Energy search mode (e.g. "661.7", "662 kev", "@59.5", "1460")
@@ -995,9 +1384,14 @@ fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
         let mut scored: Vec<(i64, usize)> = all_rows
             .iter()
             .enumerate()
-            .filter_map(|(idx, row)| match row {
-                RowItem::Nuclide { id, .. } => best_by_id.get(id).map(|&s| (s, idx)),
-                RowItem::Chain { .. } => None,
+            .filter_map(|(idx, row)| {
+                if !row_matches_options(row, opts) {
+                    return None;
+                }
+                match row {
+                    RowItem::Nuclide { id, .. } => best_by_id.get(id).map(|&s| (s, idx)),
+                    RowItem::Chain { .. } => None,
+                }
             })
             .collect();
         scored.sort_by_key(|&(score, idx)| (score, idx));
@@ -1014,17 +1408,20 @@ fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
     // Sort key: (tier, non_ddep, no_photons, Reverse(nucleo_score), original_idx)
     let mut scored: Vec<(u8, u8, u8, std::cmp::Reverse<u32>, usize)> = Vec::new();
     for (idx, row) in all_rows.iter().enumerate() {
+        if !row_matches_options(row, opts) {
+            continue;
+        }
         match row {
             RowItem::Nuclide {
                 id,
                 display,
                 compact_lower,
                 element_lower,
-                is_ddep,
+                source,
                 has_photons,
                 ..
             } => {
-                let non_ddep = u8::from(!*is_ddep);
+                let non_ddep = u8::from(*source != DataSource::Ddep);
                 let no_photons = u8::from(!*has_photons);
 
                 if parsed_id == Some(*id) {
@@ -1085,7 +1482,7 @@ mod tests {
 
     #[test]
     fn test_row_item_filter() {
-        let mk_nuc = |name: &str, is_ddep: bool, has_photons: bool| {
+        let mk_nuc = |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
             let id = NuclideId::from_name(name).unwrap();
             let display = id.to_name();
             let compact_lower = display.to_lowercase().replace('-', "");
@@ -1094,51 +1491,80 @@ mod tests {
                 display,
                 compact_lower,
                 element_lower: id.element_name(Lang::En).to_lowercase(),
-                is_ddep,
+                source,
+                half_life_s: hl,
                 has_photons,
-                emissions_count: usize::from(has_photons) * 5,
+                has_gamma: has_photons,
+                has_xray: false,
+                has_alpha,
+                has_beta: false,
+                emissions_count: usize::from(has_photons || has_alpha) * 5,
             }
         };
         let rows = [
-            mk_nuc("Am-241", true, true),   // 0
-            mk_nuc("Cs-137", true, true),   // 1
-            mk_nuc("Ba-137m", true, true),  // 2
-            mk_nuc("Co-47", false, false),  // 3 (exotic ENSDF/NUBASE)
-            mk_nuc("Co-60", true, true),    // 4 (common DDEP)
+            mk_nuc("Am-241", DataSource::Ddep, 1.37e10, true, true), // 0
+            mk_nuc("Cs-137", DataSource::Ddep, 9.47e8, true, false), // 1
+            mk_nuc("Ba-137m", DataSource::Ddep, 153.0, true, false), // 2
+            mk_nuc("Co-47", DataSource::Nubase, 0.05, false, false), // 3
+            mk_nuc("Co-60", DataSource::Ddep, 1.66e8, true, false),  // 4
             RowItem::Chain {
                 name: "Th-232 -- Chain".into(),
                 compact_lower: "th232chain".into(),
                 label: "🔗 Th-232 -- Chain".into(),
             }, // 5
         ];
+        let def = NuclideFilterOptions::default();
 
         // Empty filter returns all
-        assert_eq!(filter_and_rank_rows(&rows, "").len(), 6);
+        assert_eq!(filter_and_rank_rows(&rows, "", def).len(), 6);
+
+        // Structured filters: DDEP only, no isomers, alpha only, min half-life >= 1 day
+        let ddep_no_iso = NuclideFilterOptions {
+            source: SourceFilter::DdepOnly,
+            include_isomers: false,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(filter_and_rank_rows(&rows, "", ddep_no_iso), vec![0, 1, 4]);
+
+        let alpha_only = NuclideFilterOptions {
+            radiation: RadiationFilter::Alpha,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(filter_and_rank_rows(&rows, "", alpha_only), vec![0]);
+
+        let long_lived = NuclideFilterOptions {
+            min_half_life: MinHalfLifeFilter::OneDay,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(filter_and_rank_rows(&rows, "", long_lived), vec![0, 1, 4]);
 
         // Flexible notation: "cs137", "137cs", "ba137m" all put exact match first
-        assert_eq!(filter_and_rank_rows(&rows, "cs137")[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "137cs")[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "ba137m")[0], 2);
+        assert_eq!(filter_and_rank_rows(&rows, "cs137", def)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "137cs", def)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "ba137m", def)[0], 2);
 
         // Element name search (US & UK spelling)
-        assert_eq!(filter_and_rank_rows(&rows, "cesium"), vec![1]);
-        assert_eq!(filter_and_rank_rows(&rows, "caesium"), vec![1]);
+        assert_eq!(filter_and_rank_rows(&rows, "cesium", def), vec![1]);
+        assert_eq!(filter_and_rank_rows(&rows, "caesium", def), vec![1]);
 
         // DDEP ranking: "co" puts Co-60 (DDEP) ahead of exotic Co-47
-        let co_hits = filter_and_rank_rows(&rows, "co");
+        let co_hits = filter_and_rank_rows(&rows, "co", def);
         assert_eq!(co_hits[0], 4);
         assert!(co_hits.contains(&3));
 
         // Fuzzy subsequence match: "c137" -> Cs-137, "th232c" -> Th-232 -- Chain
-        assert_eq!(filter_and_rank_rows(&rows, "c137")[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "th232c")[0], 5);
+        assert_eq!(filter_and_rank_rows(&rows, "c137", def)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "th232c", def)[0], 5);
 
         // Energy search: "661.7" and "662 kev" find Cs-137 / Ba-137m; "@59.5" finds Am-241
-        let e662 = filter_and_rank_rows(&rows, "661.7");
+        let e662 = filter_and_rank_rows(&rows, "661.7", def);
         assert!(e662.contains(&1) && e662.contains(&2));
-        let e662_kev = filter_and_rank_rows(&rows, "662 kev");
+        let e662_kev = filter_and_rank_rows(&rows, "662 kev", def);
         assert!(e662_kev.contains(&1));
-        let e59 = filter_and_rank_rows(&rows, "@59.5");
+        let e59 = filter_and_rank_rows(&rows, "@59.5", def);
         assert_eq!(e59[0], 0);
     }
 
