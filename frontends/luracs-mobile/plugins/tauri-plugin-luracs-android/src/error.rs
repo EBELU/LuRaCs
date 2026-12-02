@@ -9,6 +9,8 @@ pub enum Error {
     #[cfg(mobile)]
     #[error(transparent)]
     PluginInvoke(#[from] tauri::plugin::mobile::PluginInvokeError),
+    #[error("operation is only supported on Android")]
+    UnsupportedPlatform,
 }
 
 impl Serialize for Error {

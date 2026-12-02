@@ -4,7 +4,10 @@ use tauri::{
     plugin::{PluginApi, PluginHandle},
 };
 
-use crate::models::{ListUsbDevicesResponse, PingRequest, PingResponse, UsbDeviceSummary};
+use crate::models::{
+    CloseUsbFdRequest, CloseUsbFdResponse, ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd,
+    PingRequest, PingResponse, UsbDeviceSummary,
+};
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "com.luracs.android.plugin";
@@ -39,5 +42,17 @@ impl<R: Runtime> LuracsAndroid<R> {
             .0
             .run_mobile_plugin("listUsbDevices", serde_json::json!({}))?;
         Ok(res.devices)
+    }
+
+    pub fn open_usb_device_fd(&self, req: OpenUsbFdRequest) -> crate::Result<OpenedUsbFd> {
+        let res: OpenedUsbFd = self.0.run_mobile_plugin("openUsbDeviceFd", req)?;
+        Ok(res)
+    }
+
+    pub fn close_usb_device_fd(&self, fd: i32) -> crate::Result<bool> {
+        let res: CloseUsbFdResponse = self
+            .0
+            .run_mobile_plugin("closeUsbDeviceFd", CloseUsbFdRequest { fd })?;
+        Ok(res.closed)
     }
 }
