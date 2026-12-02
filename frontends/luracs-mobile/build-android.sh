@@ -52,7 +52,7 @@ case "$MODE" in
     ;;
   install)
     npx tauri android build --debug --apk --target aarch64 "$@"
-    adb install -r src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
+    adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
     adb shell am start -n com.luracs.mobile/.MainActivity
     ;;
   *)
