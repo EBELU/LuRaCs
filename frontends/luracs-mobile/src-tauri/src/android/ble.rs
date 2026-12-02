@@ -1,14 +1,14 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use luracs_clients::link::LinkError;
 use luracs_clients::link::ble::{
-    BleBackend, BleConnected, BlePeripheralHandle, register_android_ble_backend,
+    BleBackend, BleConnected, BleDeviceInfo, BlePeripheralHandle, register_ble_backend,
 };
-use luracs_core::{BleDeviceInfo, register_android_ble_scanner};
 use tauri::AppHandle;
 use tauri_plugin_luracs_android::{ConnectBleRequest, LuracsAndroidExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 struct KotlinBlePeripheral {
@@ -105,18 +105,22 @@ impl BleBackend for KotlinBleBackend {
             notify_rx: rx,
         })
     }
-}
 
-pub fn register_ble_bridge(app: &AppHandle) {
-    register_android_ble_backend(Arc::new(KotlinBleBackend { app: app.clone() }));
-
-    let scan_app = app.clone();
-    register_android_ble_scanner(Arc::new(move |duration| {
+    async fn scan(
+        &self,
+        duration: Duration,
+        _cancel: watch::Receiver<bool>,
+    ) -> Result<Vec<BleDeviceInfo>, String> {
+        let app = self.app.clone();
         let ms = duration.as_millis().clamp(500, 15_000) as u64;
-        let devices = scan_app
-            .luracs_android()
-            .scan_ble_devices(ms)
-            .map_err(|e| e.to_string())?;
+        let devices = tokio::task::spawn_blocking(move || {
+            app.luracs_android()
+                .scan_ble_devices(ms)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("Android BLE scan task failed: {e}"))??;
+
         Ok(devices
             .into_iter()
             .map(|d| BleDeviceInfo {
@@ -125,5 +129,9 @@ pub fn register_ble_bridge(app: &AppHandle) {
                 rssi: d.rssi,
             })
             .collect())
-    }));
+    }
+}
+
+pub fn register_ble_bridge(app: &AppHandle) {
+    register_ble_backend(Arc::new(KotlinBleBackend { app: app.clone() }));
 }

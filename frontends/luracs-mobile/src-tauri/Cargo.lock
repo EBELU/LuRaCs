@@ -2567,7 +2567,6 @@ dependencies = [
 name = "luracs-core"
 version = "0.1.0"
 dependencies = [
- "btleplug",
  "chrono",
  "directories",
  "flate2",

@@ -2,7 +2,7 @@ use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 
 use luracs_clients::link::LinkError;
-use luracs_clients::link::usb::{AndroidUsbFdHandle, register_android_usb_fd_opener};
+use luracs_clients::link::usb::{UsbFdHandle, register_usb_fd_opener};
 use tauri::AppHandle;
 use tauri_plugin_luracs_android::{LuracsAndroidExt, OpenUsbFdRequest};
 
@@ -19,7 +19,7 @@ impl Drop for KotlinUsbCloseGuard {
 
 pub fn register_usb_bridge(app: &AppHandle) {
     let app_handle = app.clone();
-    register_android_usb_fd_opener(Arc::new(move |vendor_id, product_id, serial| {
+    register_usb_fd_opener(Arc::new(move |vendor_id, product_id, serial| {
         let opened = app_handle
             .luracs_android()
             .open_usb_device_fd(OpenUsbFdRequest {
@@ -36,7 +36,7 @@ pub fn register_usb_bridge(app: &AppHandle) {
             .try_clone_to_owned()
             .map_err(|e| LinkError::Fatal(format!("failed to dup Android USB fd: {e}")))?;
 
-        Ok(AndroidUsbFdHandle {
+        Ok(UsbFdHandle {
             fd: owned_fd,
             close_guard: Some(Box::new(KotlinUsbCloseGuard {
                 app: app_handle.clone(),
