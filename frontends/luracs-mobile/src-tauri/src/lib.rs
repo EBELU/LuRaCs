@@ -11,7 +11,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_luracs_android::{
-    LuracsAndroidExt, OpenUsbFdRequest, UsbDeviceSummary,
+    BleDeviceSummary, LuracsAndroidExt, OpenUsbFdRequest, UsbDeviceSummary,
 };
 
 const CORE_TICK_MS: u64 = 50; // 20 Hz AppCore dispatch cadence
@@ -103,6 +103,152 @@ async fn test_usb_fd_handoff(app: AppHandle, device_name: String) -> Result<Stri
 
     let _ = app.luracs_android().close_usb_device_fd(opened.fd);
     Ok(msg)
+}
+
+/// Scans for nearby BLE peripherals via Kotlin `BluetoothLeScanner` (requests runtime
+/// Bluetooth permissions on Android 12+ if not yet granted).
+#[tauri::command]
+async fn scan_ble_devices(
+    app: AppHandle,
+    duration_ms: Option<u64>,
+) -> Result<Vec<BleDeviceSummary>, String> {
+    let ms = duration_ms.unwrap_or(3000);
+    tauri::async_runtime::spawn_blocking(move || {
+        app.luracs_android()
+            .scan_ble_devices(ms)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("BLE scan task failed: {e}"))?
+}
+
+#[cfg(target_os = "android")]
+fn register_android_ble_bridge(app: &AppHandle) {
+    use async_trait::async_trait;
+    use luracs_clients::link::LinkError;
+    use luracs_clients::link::ble::{
+        BleBackend, BleConnected, BlePeripheralHandle, register_android_ble_backend,
+    };
+    use luracs_core::BleDeviceInfo;
+    use luracs_core::core::run_manager::register_android_ble_scanner;
+    use tauri_plugin_luracs_android::ConnectBleRequest;
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    struct KotlinBlePeripheral {
+        app: AppHandle,
+        connection_id: i32,
+    }
+
+    #[async_trait]
+    impl BlePeripheralHandle for KotlinBlePeripheral {
+        async fn write_without_response(&self, chunk: &[u8]) -> Result<(), LinkError> {
+            let app = self.app.clone();
+            let conn_id = self.connection_id;
+            let data = chunk.to_vec();
+            tokio::task::spawn_blocking(move || {
+                app.luracs_android()
+                    .write_ble_characteristic(conn_id, data)
+                    .map_err(|e| LinkError::Disconnected(format!("Android BLE write failed: {e}")))
+            })
+            .await
+            .map_err(|e| LinkError::Fatal(format!("Android BLE write task failed: {e}")))?
+        }
+
+        async fn disconnect(&self) {
+            let app = self.app.clone();
+            let conn_id = self.connection_id;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = app.luracs_android().disconnect_ble_gatt(conn_id);
+            })
+            .await;
+        }
+    }
+
+    struct KotlinBleBackend {
+        app: AppHandle,
+    }
+
+    #[async_trait]
+    impl BleBackend for KotlinBleBackend {
+        async fn connect(
+            &self,
+            target_name: &str,
+            write_uuid: Uuid,
+            notify_uuid: Uuid,
+        ) -> Result<BleConnected, LinkError> {
+            let app = self.app.clone();
+            let req = ConnectBleRequest {
+                target_name: target_name.to_owned(),
+                write_uuid: write_uuid.to_string(),
+                notify_uuid: notify_uuid.to_string(),
+                scan_timeout_ms: 4000,
+            };
+
+            let connected = tokio::task::spawn_blocking(move || {
+                app.luracs_android()
+                    .connect_ble_gatt(req)
+                    .map_err(|e| LinkError::Disconnected(format!("Android BLE connect failed: {e}")))
+            })
+            .await
+            .map_err(|e| LinkError::Fatal(format!("Android BLE connect task failed: {e}")))??;
+
+            let conn_id = connected.connection_id;
+            let (tx, rx) = mpsc::channel(128);
+            let pump_app = self.app.clone();
+
+            tokio::spawn(async move {
+                loop {
+                    let app_clone = pump_app.clone();
+                    let read = tokio::task::spawn_blocking(move || {
+                        app_clone.luracs_android().read_ble_notification(conn_id, 250)
+                    })
+                    .await;
+
+                    match read {
+                        Ok(Ok(pkt)) => {
+                            if let Some(bytes) = pkt.data {
+                                if tx.send(bytes).await.is_err() {
+                                    break;
+                                }
+                            }
+                            if pkt.disconnected {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            });
+
+            Ok(BleConnected {
+                peripheral: Arc::new(KotlinBlePeripheral {
+                    app: self.app.clone(),
+                    connection_id: conn_id,
+                }),
+                notify_rx: rx,
+            })
+        }
+    }
+
+    register_android_ble_backend(Arc::new(KotlinBleBackend { app: app.clone() }));
+
+    let scan_app = app.clone();
+    register_android_ble_scanner(Arc::new(move |duration| {
+        let ms = duration.as_millis().clamp(500, 15_000) as u64;
+        let devices = scan_app
+            .luracs_android()
+            .scan_ble_devices(ms)
+            .map_err(|e| e.to_string())?;
+        Ok(devices
+            .into_iter()
+            .map(|d| BleDeviceInfo {
+                name: d.name,
+                address: d.address,
+                rssi: d.rssi,
+            })
+            .collect())
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -339,7 +485,10 @@ pub fn run() {
                 luracs_core::settings::set_app_data_root(app_data_dir);
             }
             #[cfg(target_os = "android")]
-            register_android_usb_bridge(app.handle());
+            {
+                register_android_usb_bridge(app.handle());
+                register_android_ble_bridge(app.handle());
+            }
             let core = build_app_core()?;
             app.manage(MobileState {
                 core: Arc::new(Mutex::new(core)),
@@ -355,6 +504,7 @@ pub fn run() {
             ping_kotlin_bridge,
             list_usb_devices,
             test_usb_fd_handoff,
+            scan_ble_devices,
             start_spectrum_stream,
             stop_spectrum_stream,
         ])

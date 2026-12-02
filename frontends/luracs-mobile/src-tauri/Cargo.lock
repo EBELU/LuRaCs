@@ -2634,6 +2634,7 @@ dependencies = [
 name = "luracs-mobile"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "luracs-clients",
  "luracs-core",
  "rustls",
@@ -2643,6 +2644,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-luracs-android",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

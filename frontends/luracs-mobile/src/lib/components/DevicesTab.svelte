@@ -3,8 +3,10 @@
     isTauriRuntime,
     listUsbDevices,
     pingKotlinBridge,
+    scanBleDevices,
     testUsbFdHandoff,
     type AppInfo,
+    type BleDeviceSummary,
     type UsbDeviceSummary,
   } from '../bridge';
 
@@ -26,6 +28,11 @@
   let usbFdResult = $state<string | null>(null);
   let scanningUsb = $state(false);
   let openingFdFor = $state<string | null>(null);
+
+  let bleDevices = $state<BleDeviceSummary[]>([]);
+  let bleScanned = $state(false);
+  let bleError = $state<string | null>(null);
+  let scanningBle = $state(false);
 
   const inTauri = isTauriRuntime();
 
@@ -76,6 +83,21 @@
       usbError = err instanceof Error ? err.message : String(err);
     } finally {
       openingFdFor = null;
+    }
+  }
+
+  async function handleScanBle() {
+    scanningBle = true;
+    bleError = null;
+    try {
+      bleDevices = await scanBleDevices(3000);
+      bleScanned = true;
+    } catch (err) {
+      bleError = err instanceof Error ? err.message : String(err);
+      bleDevices = [];
+      bleScanned = true;
+    } finally {
+      scanningBle = false;
     }
   }
 </script>
@@ -212,6 +234,58 @@
     {:else}
       <div class="rounded-xl bg-[#0b0f17] border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
         Tap <span class="text-slate-300 font-medium">Scan USB-OTG</span> to query attached instruments.
+      </div>
+    {/if}
+  </section>
+
+  <!-- BLE Scanner -->
+  <section class="rounded-2xl bg-[#111827] border border-slate-800/90 p-3.5 shadow-lg">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <div>
+        <h3 class="text-sm font-semibold text-slate-100">BLE Detectors</h3>
+        <p class="text-xs text-slate-400">Scans nearby BLE peripherals via Android BluetoothLeScanner.</p>
+      </div>
+      <button
+        type="button"
+        onclick={handleScanBle}
+        disabled={scanningBle}
+        class="h-10 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 active:scale-[0.98] disabled:opacity-60 shrink-0"
+      >
+        {scanningBle ? 'Scanning (3s)…' : 'Scan BLE'}
+      </button>
+    </div>
+
+    {#if bleError}
+      <div class="rounded-xl bg-rose-950/50 border border-rose-800/60 p-2.5 text-xs text-rose-200 break-all">
+        {bleError}
+      </div>
+    {:else if bleScanned && bleDevices.length === 0}
+      <div class="rounded-xl bg-[#0b0f17] border border-slate-800/80 p-4 text-center text-xs text-slate-400">
+        No BLE peripherals found. Ensure Bluetooth is on and the detector is advertising.
+      </div>
+    {:else if bleDevices.length > 0}
+      <ul class="flex flex-col gap-2">
+        {#each bleDevices as dev}
+          <li class="rounded-xl bg-[#0b0f17] border border-slate-800/80 p-3 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-slate-100 truncate">
+                {dev.name ?? 'Unnamed BLE Device'}
+              </div>
+              <div class="text-[11px] font-mono text-slate-400 truncate">
+                {dev.address}
+              </div>
+            </div>
+            {#if dev.rssi !== null}
+              <span class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700/80 text-[11px] font-mono text-emerald-300 shrink-0">
+                {dev.rssi} dBm
+              </span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <div class="rounded-xl bg-[#0b0f17] border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+        Tap <span class="text-slate-300 font-medium">Scan BLE</span> to request Bluetooth permission and scan.
       </div>
     {/if}
   </section>

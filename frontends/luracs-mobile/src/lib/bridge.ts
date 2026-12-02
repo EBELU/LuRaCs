@@ -13,6 +13,12 @@ export interface UsbDeviceSummary {
   product_name: string | null;
 }
 
+export interface BleDeviceSummary {
+  name: string | null;
+  address: string;
+  rssi: number | null;
+}
+
 export const SPECTRUM_CHANNELS = 1024;
 
 declare global {
@@ -128,6 +134,19 @@ export async function testUsbFdHandoff(deviceName: string): Promise<string> {
     return `[mock] opened USB FD for ${deviceName}`;
   }
   return invoke<string>('test_usb_fd_handoff', { deviceName });
+}
+
+export async function scanBleDevices(durationMs = 3000): Promise<BleDeviceSummary[]> {
+  if (!isTauriRuntime()) {
+    return [
+      {
+        name: 'RadiaCode-103 (Simulated)',
+        address: 'AA:BB:CC:DD:EE:01',
+        rssi: -58,
+      },
+    ];
+  }
+  return invoke<BleDeviceSummary[]>('scan_ble_devices', { durationMs });
 }
 
 export async function startSpectrumStream(
