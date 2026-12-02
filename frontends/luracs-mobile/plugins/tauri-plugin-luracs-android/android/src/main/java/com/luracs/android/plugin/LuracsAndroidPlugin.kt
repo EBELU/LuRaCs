@@ -1038,7 +1038,7 @@ class LuracsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("uri and dest_path are required")
             return
         }
-        bleExecutor.execute {
+        ioExecutor.execute {
             try {
                 val uri = Uri.parse(args.uri)
                 val destFile = File(args.dest_path)
@@ -1099,7 +1099,7 @@ class LuracsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
 
-        bleExecutor.execute {
+        ioExecutor.execute {
             try {
                 val out = activity.contentResolver.openOutputStream(uri, "wt")
                     ?: throw IllegalStateException("Unable to open output stream for $uri")
