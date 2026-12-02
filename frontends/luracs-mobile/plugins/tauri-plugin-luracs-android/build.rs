@@ -8,6 +8,12 @@ const COMMANDS: &[&str] = &[
     "write_ble_characteristic",
     "read_ble_notification",
     "disconnect_ble_gatt",
+    "start_foreground_service",
+    "update_foreground_notification",
+    "stop_foreground_service",
+    "start_gps",
+    "get_latest_gps_fix",
+    "stop_gps",
 ];
 
 fn main() {

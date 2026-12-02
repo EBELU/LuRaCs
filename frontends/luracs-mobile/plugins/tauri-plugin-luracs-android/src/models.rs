@@ -52,6 +52,50 @@ pub struct BleNotificationRead {
     pub disconnected: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AndroidGpsFix {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude: Option<f64>,
+    pub speed_mps: Option<f64>,
+    pub bearing: Option<f64>,
+    pub accuracy_m: Option<f64>,
+    pub timestamp_ms: u64,
+    pub provider: String,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct ForegroundServiceRequest {
+    pub title: String,
+    pub text: String,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Deserialize)]
+pub(crate) struct ForegroundServiceResponse {
+    pub running: bool,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct StartGpsRequest {
+    pub min_time_ms: u64,
+    pub min_distance_m: f32,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Deserialize)]
+pub(crate) struct GpsActiveResponse {
+    pub active: bool,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Deserialize)]
+pub(crate) struct LatestGpsFixResponse {
+    pub fix: Option<AndroidGpsFix>,
+}
+
 #[cfg(mobile)]
 #[derive(Debug, Serialize)]
 pub(crate) struct PingRequest {

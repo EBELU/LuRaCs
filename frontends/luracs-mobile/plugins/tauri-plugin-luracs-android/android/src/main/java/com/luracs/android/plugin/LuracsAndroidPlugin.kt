@@ -22,6 +22,9 @@ import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -93,6 +96,18 @@ class DisconnectBleArgs {
     var connection_id: Int = -1
 }
 
+@InvokeArg
+class ForegroundServiceArgs {
+    var title: String = "LuRaCs Acquiring"
+    var text: String = "Live spectrum acquisition active"
+}
+
+@InvokeArg
+class StartGpsArgs {
+    var min_time_ms: Long = 1000L
+    var min_distance_m: Float = 0.0f
+}
+
 private class BleSession(
     val gatt: BluetoothGatt,
     val writeChar: BluetoothGattCharacteristic,
@@ -112,8 +127,15 @@ private class BleSession(
             alias = "ble"
         ),
         Permission(
-            strings = [Manifest.permission.ACCESS_FINE_LOCATION],
+            strings = [
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ],
             alias = "location"
+        ),
+        Permission(
+            strings = [Manifest.permission.POST_NOTIFICATIONS],
+            alias = "notifications"
         )
     ]
 )
@@ -134,6 +156,11 @@ class LuracsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     private val bleSessions = ConcurrentHashMap<Int, BleSession>()
     private val bleConnSeq = AtomicInteger(1)
     private val seenBleDevices = ConcurrentHashMap<String, BluetoothDevice>()
+
+    // Android LocationManager GPS state
+    @Volatile
+    private var latestGpsLocation: Location? = null
+    private var activeLocationListener: LocationListener? = null
 
     @Command
     fun ping(invoke: Invoke) {
@@ -705,8 +732,202 @@ class LuracsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(ret)
     }
 
-    // TODO(foreground-service): Implement Android `ForegroundService` lifecycle commands
-    // (`startAcquisitionService`, `stopAcquisitionService`) with `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE`
-    // (and optional `location` for mapping surveys) so live spectrum acquisition continues when backgrounded
-    // or with the screen locked.
+    // -----------------------------------------------------------------------
+    // Foreground Acquisition Service
+    // -----------------------------------------------------------------------
+
+    private fun hasNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    @PermissionCallback
+    private fun onNotificationPermissionResult(invoke: Invoke) {
+        // Even if notification permission is denied, start the foreground service so
+        // acquisition stays alive (Android simply suppresses the status-bar icon).
+        launchForegroundService(invoke)
+    }
+
+    @Command
+    fun startForegroundService(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            requestPermissionForAlias("notifications", invoke, "onNotificationPermissionResult")
+            return
+        }
+        launchForegroundService(invoke)
+    }
+
+    private fun launchForegroundService(invoke: Invoke) {
+        val args = invoke.parseArgs(ForegroundServiceArgs::class.java)
+        val intent = Intent(activity, LuracsAcquisitionService::class.java).apply {
+            action = LuracsAcquisitionService.ACTION_START
+            putExtra(LuracsAcquisitionService.EXTRA_TITLE, args.title)
+            putExtra(LuracsAcquisitionService.EXTRA_TEXT, args.text)
+        }
+        try {
+            ContextCompat.startForegroundService(activity, intent)
+            val ret = JSObject()
+            ret.put("running", true)
+            invoke.resolve(ret)
+        } catch (e: Exception) {
+            invoke.reject("Failed to start ForegroundService: ${e.message}")
+        }
+    }
+
+    @Command
+    fun updateForegroundNotification(invoke: Invoke) {
+        val args = invoke.parseArgs(ForegroundServiceArgs::class.java)
+        val intent = Intent(activity, LuracsAcquisitionService::class.java).apply {
+            action = LuracsAcquisitionService.ACTION_UPDATE
+            putExtra(LuracsAcquisitionService.EXTRA_TITLE, args.title)
+            putExtra(LuracsAcquisitionService.EXTRA_TEXT, args.text)
+        }
+        activity.startService(intent)
+        invoke.resolve(JSObject())
+    }
+
+    @Command
+    fun stopForegroundService(invoke: Invoke) {
+        val intent = Intent(activity, LuracsAcquisitionService::class.java).apply {
+            action = LuracsAcquisitionService.ACTION_STOP
+        }
+        activity.stopService(intent)
+        val ret = JSObject()
+        ret.put("running", false)
+        invoke.resolve(ret)
+    }
+
+    // -----------------------------------------------------------------------
+    // Android LocationManager GPS Bridge
+    // -----------------------------------------------------------------------
+
+    private fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    @PermissionCallback
+    private fun onLocationPermissionResult(invoke: Invoke) {
+        if (getPermissionState("location") == PermissionState.GRANTED || hasLocationPermission()) {
+            beginGpsUpdates(invoke)
+        } else {
+            invoke.reject("Location permission denied by user")
+        }
+    }
+
+    @Command
+    fun startGps(invoke: Invoke) {
+        if (!hasLocationPermission()) {
+            requestPermissionForAlias("location", invoke, "onLocationPermissionResult")
+            return
+        }
+        beginGpsUpdates(invoke)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun beginGpsUpdates(invoke: Invoke) {
+        val args = invoke.parseArgs(StartGpsArgs::class.java)
+        val lm = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            invoke.reject("Android LocationManager unavailable")
+            return
+        }
+
+        mainHandler.post {
+            try {
+                activeLocationListener?.let { lm.removeUpdates(it) }
+
+                val listener = LocationListener { location ->
+                    latestGpsLocation = location
+                }
+                activeLocationListener = listener
+
+                val minTimeMs = args.min_time_ms.coerceAtLeast(250L)
+                val minDistM = args.min_distance_m.coerceAtLeast(0.0f)
+
+                var subscribed = false
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        minTimeMs,
+                        minDistM,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                    lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
+                        latestGpsLocation = it
+                    }
+                    subscribed = true
+                }
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER,
+                        minTimeMs,
+                        minDistM,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                    if (latestGpsLocation == null) {
+                        lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+                            latestGpsLocation = it
+                        }
+                    }
+                    subscribed = true
+                }
+
+                if (!subscribed) {
+                    invoke.reject("No location provider enabled (enable GPS/Location in Android settings)")
+                    return@post
+                }
+
+                val ret = JSObject()
+                ret.put("active", true)
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject("Failed to start GPS updates: ${e.message}")
+            }
+        }
+    }
+
+    @Command
+    fun getLatestGpsFix(invoke: Invoke) {
+        val loc = latestGpsLocation
+        val ret = JSObject()
+        if (loc != null) {
+            val fix = JSObject()
+            fix.put("latitude", loc.latitude)
+            fix.put("longitude", loc.longitude)
+            if (loc.hasAltitude()) fix.put("altitude", loc.altitude) else fix.put("altitude", JSONObject.NULL)
+            if (loc.hasSpeed()) fix.put("speed_mps", loc.speed.toDouble()) else fix.put("speed_mps", JSONObject.NULL)
+            if (loc.hasBearing()) fix.put("bearing", loc.bearing.toDouble()) else fix.put("bearing", JSONObject.NULL)
+            if (loc.hasAccuracy()) fix.put("accuracy_m", loc.accuracy.toDouble()) else fix.put("accuracy_m", JSONObject.NULL)
+            fix.put("timestamp_ms", loc.time)
+            fix.put("provider", loc.provider ?: "android")
+            ret.put("fix", fix)
+        } else {
+            ret.put("fix", JSONObject.NULL)
+        }
+        invoke.resolve(ret)
+    }
+
+    @Command
+    @SuppressLint("MissingPermission")
+    fun stopGps(invoke: Invoke) {
+        val lm = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        mainHandler.post {
+            activeLocationListener?.let { listener ->
+                lm?.removeUpdates(listener)
+            }
+            activeLocationListener = null
+            val ret = JSObject()
+            ret.put("active", false)
+            invoke.resolve(ret)
+        }
+    }
 }

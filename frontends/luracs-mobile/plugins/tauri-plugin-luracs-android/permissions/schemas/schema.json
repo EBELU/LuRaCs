@@ -331,6 +331,18 @@
           "markdownDescription": "Denies the disconnect_ble_gatt command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_latest_gps_fix command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-latest-gps-fix",
+          "markdownDescription": "Enables the get_latest_gps_fix command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_latest_gps_fix command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-latest-gps-fix",
+          "markdownDescription": "Denies the get_latest_gps_fix command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_usb_devices command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-usb-devices",
@@ -389,6 +401,66 @@
           "type": "string",
           "const": "deny-scan-ble-devices",
           "markdownDescription": "Denies the scan_ble_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the start_foreground_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-foreground-service",
+          "markdownDescription": "Enables the start_foreground_service command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_foreground_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-foreground-service",
+          "markdownDescription": "Denies the start_foreground_service command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the start_gps command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-gps",
+          "markdownDescription": "Enables the start_gps command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_gps command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-gps",
+          "markdownDescription": "Denies the start_gps command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_foreground_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-foreground-service",
+          "markdownDescription": "Enables the stop_foreground_service command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_foreground_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-foreground-service",
+          "markdownDescription": "Denies the stop_foreground_service command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_gps command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-gps",
+          "markdownDescription": "Enables the stop_gps command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_gps command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-gps",
+          "markdownDescription": "Denies the stop_gps command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_foreground_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-foreground-notification",
+          "markdownDescription": "Enables the update_foreground_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_foreground_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-foreground-notification",
+          "markdownDescription": "Denies the update_foreground_notification command without any pre-configured scope."
         },
         {
           "description": "Enables the write_ble_characteristic command without any pre-configured scope.",

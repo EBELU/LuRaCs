@@ -5,8 +5,8 @@ use tauri::{
 
 pub use error::{Error, Result};
 pub use models::{
-    BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt, OpenUsbFdRequest,
-    OpenedUsbFd, UsbDeviceSummary,
+    AndroidGpsFix, BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt,
+    OpenUsbFdRequest, OpenedUsbFd, UsbDeviceSummary,
 };
 
 #[cfg(desktop)]

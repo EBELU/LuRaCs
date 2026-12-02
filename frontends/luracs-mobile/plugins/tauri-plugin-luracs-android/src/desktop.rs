@@ -2,8 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::models::{
-    BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt, OpenUsbFdRequest,
-    OpenedUsbFd, UsbDeviceSummary,
+    AndroidGpsFix, BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt,
+    OpenUsbFdRequest, OpenedUsbFd, UsbDeviceSummary,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -61,6 +61,34 @@ impl<R: Runtime> LuracsAndroid<R> {
     }
 
     pub fn disconnect_ble_gatt(&self, _connection_id: i32) -> crate::Result<bool> {
+        Ok(false)
+    }
+
+    pub fn start_foreground_service(&self, _title: String, _text: String) -> crate::Result<bool> {
+        Ok(false)
+    }
+
+    pub fn update_foreground_notification(
+        &self,
+        _title: String,
+        _text: String,
+    ) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub fn stop_foreground_service(&self) -> crate::Result<bool> {
+        Ok(false)
+    }
+
+    pub fn start_gps(&self, _min_time_ms: u64, _min_distance_m: f32) -> crate::Result<bool> {
+        Ok(false)
+    }
+
+    pub fn get_latest_gps_fix(&self) -> crate::Result<Option<AndroidGpsFix>> {
+        Ok(None)
+    }
+
+    pub fn stop_gps(&self) -> crate::Result<bool> {
         Ok(false)
     }
 }

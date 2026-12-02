@@ -88,6 +88,32 @@ Denies the disconnect_ble_gatt command without any pre-configured scope.
 <tr>
 <td>
 
+`luracs-android:allow-get-latest-gps-fix`
+
+</td>
+<td>
+
+Enables the get_latest_gps_fix command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-get-latest-gps-fix`
+
+</td>
+<td>
+
+Denies the get_latest_gps_fix command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `luracs-android:allow-list-usb-devices`
 
 </td>
@@ -211,6 +237,136 @@ Enables the scan_ble_devices command without any pre-configured scope.
 <td>
 
 Denies the scan_ble_devices command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-start-foreground-service`
+
+</td>
+<td>
+
+Enables the start_foreground_service command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-start-foreground-service`
+
+</td>
+<td>
+
+Denies the start_foreground_service command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-start-gps`
+
+</td>
+<td>
+
+Enables the start_gps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-start-gps`
+
+</td>
+<td>
+
+Denies the start_gps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-stop-foreground-service`
+
+</td>
+<td>
+
+Enables the stop_foreground_service command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-stop-foreground-service`
+
+</td>
+<td>
+
+Denies the stop_foreground_service command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-stop-gps`
+
+</td>
+<td>
+
+Enables the stop_gps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-stop-gps`
+
+</td>
+<td>
+
+Denies the stop_gps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-update-foreground-notification`
+
+</td>
+<td>
+
+Enables the update_foreground_notification command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-update-foreground-notification`
+
+</td>
+<td>
+
+Denies the update_foreground_notification command without any pre-configured scope.
 
 </td>
 </tr>

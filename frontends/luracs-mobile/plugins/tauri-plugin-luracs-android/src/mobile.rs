@@ -5,10 +5,12 @@ use tauri::{
 };
 
 use crate::models::{
-    BleDeviceSummary, BleNotificationRead, CloseUsbFdRequest, CloseUsbFdResponse,
+    AndroidGpsFix, BleDeviceSummary, BleNotificationRead, CloseUsbFdRequest, CloseUsbFdResponse,
     ConnectBleRequest, ConnectedBleGatt, DisconnectBleRequest, DisconnectBleResponse,
+    ForegroundServiceRequest, ForegroundServiceResponse, GpsActiveResponse, LatestGpsFixResponse,
     ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd, PingRequest, PingResponse,
-    ReadBleRequest, ScanBleRequest, ScanBleResponse, UsbDeviceSummary, WriteBleRequest,
+    ReadBleRequest, ScanBleRequest, ScanBleResponse, StartGpsRequest, UsbDeviceSummary,
+    WriteBleRequest,
 };
 
 #[cfg(target_os = "android")]
@@ -101,5 +103,53 @@ impl<R: Runtime> LuracsAndroid<R> {
             .0
             .run_mobile_plugin("disconnectBleGatt", DisconnectBleRequest { connection_id })?;
         Ok(res.disconnected)
+    }
+
+    pub fn start_foreground_service(&self, title: String, text: String) -> crate::Result<bool> {
+        let res: ForegroundServiceResponse = self.0.run_mobile_plugin(
+            "startForegroundService",
+            ForegroundServiceRequest { title, text },
+        )?;
+        Ok(res.running)
+    }
+
+    pub fn update_foreground_notification(&self, title: String, text: String) -> crate::Result<()> {
+        let _: serde_json::Value = self.0.run_mobile_plugin(
+            "updateForegroundNotification",
+            ForegroundServiceRequest { title, text },
+        )?;
+        Ok(())
+    }
+
+    pub fn stop_foreground_service(&self) -> crate::Result<bool> {
+        let res: ForegroundServiceResponse = self
+            .0
+            .run_mobile_plugin("stopForegroundService", serde_json::json!({}))?;
+        Ok(res.running)
+    }
+
+    pub fn start_gps(&self, min_time_ms: u64, min_distance_m: f32) -> crate::Result<bool> {
+        let res: GpsActiveResponse = self.0.run_mobile_plugin(
+            "startGps",
+            StartGpsRequest {
+                min_time_ms,
+                min_distance_m,
+            },
+        )?;
+        Ok(res.active)
+    }
+
+    pub fn get_latest_gps_fix(&self) -> crate::Result<Option<AndroidGpsFix>> {
+        let res: LatestGpsFixResponse = self
+            .0
+            .run_mobile_plugin("getLatestGpsFix", serde_json::json!({}))?;
+        Ok(res.fix)
+    }
+
+    pub fn stop_gps(&self) -> crate::Result<bool> {
+        let res: GpsActiveResponse = self
+            .0
+            .run_mobile_plugin("stopGps", serde_json::json!({}))?;
+        Ok(res.active)
     }
 }
