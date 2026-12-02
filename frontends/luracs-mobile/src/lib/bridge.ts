@@ -123,6 +123,13 @@ export async function listUsbDevices(): Promise<UsbDeviceSummary[]> {
   return invoke<UsbDeviceSummary[]>('list_usb_devices');
 }
 
+export async function testUsbFdHandoff(deviceName: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    return `[mock] opened USB FD for ${deviceName}`;
+  }
+  return invoke<string>('test_usb_fd_handoff', { deviceName });
+}
+
 export async function startSpectrumStream(
   onFrame: (spectrum: Float32Array) => void,
 ): Promise<void> {

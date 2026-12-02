@@ -10,7 +10,9 @@ use serde::Serialize;
 use tauri::http::{header, Response, StatusCode};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_luracs_android::{LuracsAndroidExt, UsbDeviceSummary};
+use tauri_plugin_luracs_android::{
+    LuracsAndroidExt, OpenUsbFdRequest, UsbDeviceSummary,
+};
 
 const CORE_TICK_MS: u64 = 50; // 20 Hz AppCore dispatch cadence
 
@@ -74,6 +76,78 @@ fn list_usb_devices(app: AppHandle) -> Result<Vec<UsbDeviceSummary>, String> {
     app.luracs_android()
         .list_usb_devices()
         .map_err(|e| e.to_string())
+}
+
+/// Tests the Kotlin `UsbManager` permission + FD handoff for a specific USB-OTG device.
+#[tauri::command]
+async fn test_usb_fd_handoff(app: AppHandle, device_name: String) -> Result<String, String> {
+    let opened = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        let device_name = device_name.clone();
+        move || {
+            app.luracs_android()
+                .open_usb_device_fd(OpenUsbFdRequest {
+                    device_name: Some(device_name),
+                    ..Default::default()
+                })
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("USB FD task failed: {e}"))??;
+
+    let msg = format!(
+        "Opened {} ({:04x}:{:04x}) -> fd={}",
+        opened.device_name, opened.vendor_id, opened.product_id, opened.fd
+    );
+
+    let _ = app.luracs_android().close_usb_device_fd(opened.fd);
+    Ok(msg)
+}
+
+#[cfg(target_os = "android")]
+fn register_android_usb_bridge(app: &AppHandle) {
+    use luracs_clients::link::LinkError;
+    use luracs_clients::link::usb::{AndroidUsbFdHandle, register_android_usb_fd_opener};
+    use std::os::fd::BorrowedFd;
+
+    struct KotlinUsbCloseGuard {
+        app: AppHandle,
+        fd: i32,
+    }
+
+    impl Drop for KotlinUsbCloseGuard {
+        fn drop(&mut self) {
+            let _ = self.app.luracs_android().close_usb_device_fd(self.fd);
+        }
+    }
+
+    let app_handle = app.clone();
+    register_android_usb_fd_opener(Arc::new(move |vendor_id, product_id, serial| {
+        let opened = app_handle
+            .luracs_android()
+            .open_usb_device_fd(OpenUsbFdRequest {
+                device_name: None,
+                vendor_id: Some(vendor_id),
+                product_id: Some(product_id),
+                serial: serial.map(str::to_owned),
+            })
+            .map_err(|e| LinkError::PermissionDenied(e.to_string()))?;
+
+        // Duplicate the raw fd so `nusb::Device::from_fd` owns its own fd while
+        // Kotlin keeps `UsbDeviceConnection` alive until `KotlinUsbCloseGuard` drops.
+        let owned_fd = unsafe { BorrowedFd::borrow_raw(opened.fd) }
+            .try_clone_to_owned()
+            .map_err(|e| LinkError::Fatal(format!("failed to dup Android USB fd: {e}")))?;
+
+        Ok(AndroidUsbFdHandle {
+            fd: owned_fd,
+            close_guard: Some(Box::new(KotlinUsbCloseGuard {
+                app: app_handle.clone(),
+                fd: opened.fd,
+            })),
+        })
+    }));
 }
 
 /// Starts stepping the real `luracs_core::AppCore` and streams live
@@ -264,6 +338,8 @@ pub fn run() {
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 luracs_core::settings::set_app_data_root(app_data_dir);
             }
+            #[cfg(target_os = "android")]
+            register_android_usb_bridge(app.handle());
             let core = build_app_core()?;
             app.manage(MobileState {
                 core: Arc::new(Mutex::new(core)),
@@ -278,6 +354,7 @@ pub fn run() {
             get_app_info,
             ping_kotlin_bridge,
             list_usb_devices,
+            test_usb_fd_handoff,
             start_spectrum_stream,
             stop_spectrum_stream,
         ])

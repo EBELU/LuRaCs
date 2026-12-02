@@ -3,6 +3,7 @@
     isTauriRuntime,
     listUsbDevices,
     pingKotlinBridge,
+    testUsbFdHandoff,
     type AppInfo,
     type UsbDeviceSummary,
   } from '../bridge';
@@ -22,7 +23,9 @@
   let usbDevices = $state<UsbDeviceSummary[]>([]);
   let usbScanned = $state(false);
   let usbError = $state<string | null>(null);
+  let usbFdResult = $state<string | null>(null);
   let scanningUsb = $state(false);
+  let openingFdFor = $state<string | null>(null);
 
   const inTauri = isTauriRuntime();
 
@@ -50,6 +53,7 @@
   async function handleScanUsb() {
     scanningUsb = true;
     usbError = null;
+    usbFdResult = null;
     try {
       usbDevices = await listUsbDevices();
       usbScanned = true;
@@ -59,6 +63,19 @@
       usbScanned = true;
     } finally {
       scanningUsb = false;
+    }
+  }
+
+  async function handleTestFd(deviceName: string) {
+    openingFdFor = deviceName;
+    usbError = null;
+    usbFdResult = null;
+    try {
+      usbFdResult = await testUsbFdHandoff(deviceName);
+    } catch (err) {
+      usbError = err instanceof Error ? err.message : String(err);
+    } finally {
+      openingFdFor = null;
     }
   }
 </script>
@@ -155,6 +172,12 @@
       </button>
     </div>
 
+    {#if usbFdResult}
+      <div class="mb-2.5 rounded-xl bg-emerald-950/40 border border-emerald-700/50 p-2.5 text-xs font-mono text-emerald-200 break-all">
+        {usbFdResult}
+      </div>
+    {/if}
+
     {#if usbError}
       <div class="rounded-xl bg-rose-950/50 border border-rose-800/60 p-2.5 text-xs text-rose-200 break-all">
         {usbError}
@@ -166,18 +189,23 @@
     {:else if usbDevices.length > 0}
       <ul class="flex flex-col gap-2">
         {#each usbDevices as dev}
-          <li class="rounded-xl bg-[#0b0f17] border border-slate-800/80 p-3 flex items-center justify-between gap-3">
+          <li class="rounded-xl bg-[#0b0f17] border border-slate-800/80 p-3 flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="text-sm font-medium text-slate-100 truncate">
                 {dev.product_name ?? 'Unknown USB Device'}
               </div>
               <div class="text-[11px] font-mono text-slate-400 truncate">
-                {dev.device_name}
+                {dev.device_name} · {formatHex16(dev.vendor_id)}:{formatHex16(dev.product_id)}
               </div>
             </div>
-            <span class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700/80 text-[11px] font-mono text-cyan-300 shrink-0">
-              {formatHex16(dev.vendor_id)}:{formatHex16(dev.product_id)}
-            </span>
+            <button
+              type="button"
+              onclick={() => handleTestFd(dev.device_name)}
+              disabled={openingFdFor !== null}
+              class="h-9 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-xs font-semibold text-cyan-200 shrink-0 disabled:opacity-50"
+            >
+              {openingFdFor === dev.device_name ? 'Opening…' : 'Open FD'}
+            </button>
           </li>
         {/each}
       </ul>
