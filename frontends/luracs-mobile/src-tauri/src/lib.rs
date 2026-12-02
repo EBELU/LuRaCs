@@ -1,5 +1,7 @@
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
@@ -7,14 +9,16 @@ use luracs_core::{
     AppCore, AppEvent, IoManager, RunManager, RunManagerEvent, SpectrogramManager, SpectrumManager,
 };
 use serde::Serialize;
-use tauri::http::{header, Response, StatusCode};
+use tauri::http::{Method, Response, StatusCode, header};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_luracs_android::{
-    AndroidGpsFix, BleDeviceSummary, LuracsAndroidExt, OpenUsbFdRequest, UsbDeviceSummary,
+    AndroidGpsFix, BleDeviceSummary, LuracsAndroidExt, OpenUsbFdRequest, SavedFileResult,
+    UsbDeviceSummary,
 };
 
 const CORE_TICK_MS: u64 = 50; // 20 Hz AppCore dispatch cadence
+const MAX_PMTILES_RANGE_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB safety cap per single HTTP range
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
@@ -23,10 +27,17 @@ pub struct AppInfo {
     pub plugin_loaded: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalPmtilesFile {
+    pub name: String,
+    pub size_bytes: u64,
+}
+
 pub struct MobileState {
     core: Arc<Mutex<AppCore>>,
     stream_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     gps_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    pmtiles_dir: PathBuf,
 }
 
 fn build_app_core() -> Result<AppCore, Box<dyn std::error::Error>> {
@@ -504,8 +515,152 @@ fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Lists `.pmtiles` (and imported) files stored in app-private `pmtiles/` directory.
+#[tauri::command]
+fn list_local_pmtiles(state: State<'_, MobileState>) -> Result<Vec<LocalPmtilesFile>, String> {
+    let entries = std::fs::read_dir(&state.pmtiles_dir)
+        .map_err(|e| format!("failed to read pmtiles dir: {e}"))?;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str() {
+            files.push(LocalPmtilesFile {
+                name: name.to_string(),
+                size_bytes: meta.len(),
+            });
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(files)
+}
+
+fn sanitize_archive_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "imported.pmtiles".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Opens Android SAF file picker (`ACTION_OPEN_DOCUMENT`) and streams the chosen file
+/// into app-private `pmtiles/` storage so `pmtiles-local://` can serve byte ranges.
+#[tauri::command]
+async fn import_pmtiles_via_saf(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+) -> Result<LocalPmtilesFile, String> {
+    let picked = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            app.luracs_android()
+                .pick_file("*/*".to_string())
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("SAF pick task failed: {e}"))??;
+
+    let safe_name = sanitize_archive_filename(&picked.display_name);
+    let dest_path = state.pmtiles_dir.join(&safe_name);
+    let dest_str = dest_path.to_string_lossy().into_owned();
+
+    let copied = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        let uri = picked.uri;
+        move || {
+            app.luracs_android()
+                .copy_content_uri_to_path(uri, dest_str)
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("SAF copy task failed: {e}"))??;
+
+    Ok(LocalPmtilesFile {
+        name: safe_name,
+        size_bytes: copied.bytes_copied,
+    })
+}
+
+/// Exports a JSON snapshot of the current `AppCore` state via Android SAF
+/// (`ACTION_CREATE_DOCUMENT`) so the user can save directly to Downloads or Drive.
+#[tauri::command]
+async fn export_sample_spectrum_via_saf(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+) -> Result<SavedFileResult, String> {
+    let snapshot_json = {
+        let core = state
+            .core
+            .lock()
+            .map_err(|_| "failed to lock AppCore".to_string())?;
+        let devices: Vec<String> = core
+            .run_manager
+            .list_devices()
+            .into_iter()
+            .map(|d| format!("{d:?}"))
+            .collect();
+        let epoch_s = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        serde_json::json!({
+            "app": "LuRaCs Mobile",
+            "version": env!("CARGO_PKG_VERSION"),
+            "timestamp_unix_s": epoch_s,
+            "attached_devices": devices,
+            "note": "Exported via Android Storage Access Framework (SAF)",
+        })
+        .to_string()
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        app.luracs_android()
+            .save_file_with_saf(
+                "luracs-snapshot.json".to_string(),
+                "application/json".to_string(),
+                snapshot_json,
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("SAF export task failed: {e}"))?
+}
+
+/// Ensures a small file-backed `sample.pmtiles` exists in `pmtiles_dir` for
+/// offline Range-request verification even before importing a real archive.
+fn ensure_sample_pmtiles(pmtiles_dir: &Path) {
+    let _ = std::fs::create_dir_all(pmtiles_dir);
+    let sample = pmtiles_dir.join("sample.pmtiles");
+    if !sample.exists() {
+        let mut buf = vec![0u8; 4096];
+        let header = b"PMTiles\x03luracs-file-backed-range-ok";
+        buf[..header.len()].copy_from_slice(header);
+        for (i, byte) in buf[header.len()..].iter_mut().enumerate() {
+            *byte = (i % 251) as u8;
+        }
+        let _ = std::fs::write(&sample, &buf);
+    }
+}
+
 /// Parses an HTTP `Range: bytes=start-end` header into inclusive `(start, end)` bounds.
-fn parse_byte_range(range_header: &str, total_len: usize) -> Option<(usize, usize)> {
+fn parse_byte_range(range_header: &str, total_len: u64) -> Option<(u64, u64)> {
     let spec = range_header.strip_prefix("bytes=")?;
     let first_range = spec.split(',').next()?.trim();
     let (start_str, end_str) = first_range.split_once('-')?;
@@ -515,7 +670,7 @@ fn parse_byte_range(range_header: &str, total_len: usize) -> Option<(usize, usiz
     }
 
     if start_str.is_empty() {
-        let suffix: usize = end_str.parse().ok()?;
+        let suffix: u64 = end_str.parse().ok()?;
         if suffix == 0 {
             return None;
         }
@@ -523,14 +678,14 @@ fn parse_byte_range(range_header: &str, total_len: usize) -> Option<(usize, usiz
         return Some((start, total_len - 1));
     }
 
-    let start: usize = start_str.parse().ok()?;
+    let start: u64 = start_str.parse().ok()?;
     if start >= total_len {
         return None;
     }
     let end = if end_str.is_empty() {
         total_len - 1
     } else {
-        end_str.parse::<usize>().ok()?.min(total_len - 1)
+        end_str.parse::<u64>().ok()?.min(total_len - 1)
     };
 
     if end < start {
@@ -539,21 +694,97 @@ fn parse_byte_range(range_header: &str, total_len: usize) -> Option<(usize, usiz
     Some((start, end))
 }
 
-/// Custom URI scheme handler for `pmtiles-local://` with HTTP Range (`206 Partial Content`)
-/// scaffolding for offline MapLibre GL JS PMTiles archives.
-fn handle_pmtiles_request(request: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let path = request.uri().path().trim_start_matches('/');
+fn resolve_pmtiles_path(pmtiles_dir: &Path, uri: &tauri::http::Uri) -> Option<PathBuf> {
+    let raw_path = uri.path().trim_start_matches('/');
+    let rel = if !raw_path.is_empty() {
+        raw_path
+    } else {
+        let host = uri.host()?;
+        if host.eq_ignore_ascii_case("localhost")
+            || host.eq_ignore_ascii_case("pmtiles-local.localhost")
+        {
+            return None;
+        }
+        host
+    };
 
-    if path.is_empty() {
+    let mut out = pmtiles_dir.to_path_buf();
+    let mut pushed = false;
+    for part in rel.split('/') {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.contains('\\')
+            || part.contains(':')
+            || part.contains('\0')
+        {
+            return None;
+        }
+        out.push(part);
+        pushed = true;
+    }
+    pushed.then_some(out)
+}
+
+/// Real file-backed URI scheme handler for `pmtiles-local://` supporting HTTP `HEAD`,
+/// `OPTIONS`, and `Range` (`206 Partial Content`) reads against `<app_data_dir>/pmtiles/`.
+fn handle_pmtiles_request(
+    pmtiles_dir: &Path,
+    request: tauri::http::Request<Vec<u8>>,
+) -> Response<Vec<u8>> {
+    if request.method() == Method::OPTIONS {
         return Response::builder()
-            .status(StatusCode::NOT_FOUND)
+            .status(StatusCode::NO_CONTENT)
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(b"pmtiles-local: specify an archive path".to_vec())
+            .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "Content-Range, Content-Length, Accept-Ranges",
+            )
+            .body(Vec::new())
             .unwrap();
     }
 
-    let stub_payload = b"PMTiles\x03luracs-local-scaffold".to_vec();
-    let total_len = stub_payload.len();
+    let Some(file_path) = resolve_pmtiles_path(pmtiles_dir, request.uri()) else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(b"pmtiles-local: invalid or missing archive path".to_vec())
+            .unwrap();
+    };
+
+    let Ok(mut file) = std::fs::File::open(&file_path) else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(format!("pmtiles-local: archive not found: {}", file_path.display()).into_bytes())
+            .unwrap();
+    };
+
+    let Ok(meta) = file.metadata() else {
+        return Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(b"pmtiles-local: failed to stat archive".to_vec())
+            .unwrap();
+    };
+    let total_len = meta.len();
+
+    if request.method() == Method::HEAD {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, total_len.to_string())
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "Content-Range, Content-Length, Accept-Ranges",
+            )
+            .body(Vec::new())
+            .unwrap();
+    }
 
     if let Some(range_val) = request
         .headers()
@@ -561,8 +792,19 @@ fn handle_pmtiles_request(request: tauri::http::Request<Vec<u8>>) -> Response<Ve
         .and_then(|v| v.to_str().ok())
     {
         match parse_byte_range(range_val, total_len) {
-            Some((start, end)) => {
-                let slice = stub_payload[start..=end].to_vec();
+            Some((start, raw_end)) => {
+                let end = raw_end.min(start.saturating_add(MAX_PMTILES_RANGE_BYTES - 1));
+                let len = (end - start + 1) as usize;
+                let mut slice = vec![0u8; len];
+                if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut slice).is_err()
+                {
+                    return Response::builder()
+                        .status(StatusCode::INTERNAL_SERVER_ERROR)
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(b"pmtiles-local: failed to read byte range".to_vec())
+                        .unwrap();
+                }
+
                 return Response::builder()
                     .status(StatusCode::PARTIAL_CONTENT)
                     .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -573,6 +815,10 @@ fn handle_pmtiles_request(request: tauri::http::Request<Vec<u8>>) -> Response<Ve
                     )
                     .header(header::CONTENT_LENGTH, slice.len().to_string())
                     .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .header(
+                        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                        "Content-Range, Content-Length, Accept-Ranges",
+                    )
                     .body(slice)
                     .unwrap();
             }
@@ -587,13 +833,27 @@ fn handle_pmtiles_request(request: tauri::http::Request<Vec<u8>>) -> Response<Ve
         }
     }
 
+    let read_len = total_len.min(MAX_PMTILES_RANGE_BYTES) as usize;
+    let mut body = vec![0u8; read_len];
+    if file.read_exact(&mut body).is_err() {
+        return Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(b"pmtiles-local: failed to read archive".to_vec())
+            .unwrap();
+    }
+
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, total_len.to_string())
+        .header(header::CONTENT_LENGTH, body.len().to_string())
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(stub_payload)
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Content-Length, Accept-Ranges",
+        )
+        .body(body)
         .unwrap()
 }
 
@@ -604,9 +864,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_luracs_android::init())
         .setup(|app| {
-            if let Ok(app_data_dir) = app.path().app_data_dir() {
-                luracs_core::settings::set_app_data_root(app_data_dir);
-            }
+            let pmtiles_dir = match app.path().app_data_dir() {
+                Ok(app_data_dir) => {
+                    luracs_core::settings::set_app_data_root(app_data_dir.clone());
+                    app_data_dir.join("pmtiles")
+                }
+                Err(_) => std::env::temp_dir().join("luracs-pmtiles"),
+            };
+            ensure_sample_pmtiles(&pmtiles_dir);
+
             #[cfg(target_os = "android")]
             {
                 register_android_usb_bridge(app.handle());
@@ -617,11 +883,13 @@ pub fn run() {
                 core: Arc::new(Mutex::new(core)),
                 stream_task: Mutex::new(None),
                 gps_task: Mutex::new(None),
+                pmtiles_dir,
             });
             Ok(())
         })
-        .register_uri_scheme_protocol("pmtiles-local", |_ctx, request| {
-            handle_pmtiles_request(request)
+        .register_uri_scheme_protocol("pmtiles-local", |ctx, request| {
+            let dir = ctx.app_handle().state::<MobileState>().pmtiles_dir.clone();
+            handle_pmtiles_request(&dir, request)
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
@@ -634,6 +902,9 @@ pub fn run() {
             start_gps,
             stop_gps,
             get_latest_gps_fix,
+            list_local_pmtiles,
+            import_pmtiles_via_saf,
+            export_sample_spectrum_via_saf,
             start_spectrum_stream,
             stop_spectrum_stream,
         ])

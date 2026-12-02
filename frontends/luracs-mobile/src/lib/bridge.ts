@@ -30,6 +30,25 @@ export interface AndroidGpsFix {
   provider: string;
 }
 
+export interface LocalPmtilesFile {
+  name: string;
+  size_bytes: number;
+}
+
+export interface SavedFileResult {
+  uri: string;
+  display_name: string;
+  bytes_written: number;
+}
+
+export interface PmtilesRangeProbeResult {
+  url: string;
+  status: number;
+  content_range: string | null;
+  byte_length: number;
+  preview: string;
+}
+
 export const SPECTRUM_CHANNELS = 1024;
 
 declare global {
@@ -205,6 +224,78 @@ export async function getLatestGpsFix(): Promise<AndroidGpsFix | null> {
     };
   }
   return invoke<AndroidGpsFix | null>('get_latest_gps_fix');
+}
+
+export async function listLocalPmtiles(): Promise<LocalPmtilesFile[]> {
+  if (!isTauriRuntime()) {
+    return [{ name: 'sample.pmtiles', size_bytes: 4096 }];
+  }
+  return invoke<LocalPmtilesFile[]>('list_local_pmtiles');
+}
+
+export async function importPmtilesViaSaf(): Promise<LocalPmtilesFile> {
+  if (!isTauriRuntime()) {
+    return { name: 'mock-import.pmtiles', size_bytes: 16384 };
+  }
+  return invoke<LocalPmtilesFile>('import_pmtiles_via_saf');
+}
+
+export async function exportSampleSpectrumViaSaf(): Promise<SavedFileResult> {
+  if (!isTauriRuntime()) {
+    return {
+      uri: 'content://mock/downloads/luracs-snapshot.json',
+      display_name: 'luracs-snapshot.json',
+      bytes_written: 182,
+    };
+  }
+  return invoke<SavedFileResult>('export_sample_spectrum_via_saf');
+}
+
+export async function probePmtilesRange(
+  name: string,
+  start = 0,
+  end = 31,
+): Promise<PmtilesRangeProbeResult> {
+  if (!isTauriRuntime()) {
+    return {
+      url: `http://pmtiles-local.localhost/${encodeURIComponent(name)}`,
+      status: 206,
+      content_range: `bytes ${start}-${end}/4096`,
+      byte_length: end - start + 1,
+      preview: 'PMTiles\\x03luracs-file-backed-range',
+    };
+  }
+
+  const encoded = encodeURIComponent(name);
+  const candidates = [
+    `http://pmtiles-local.localhost/${encoded}`,
+    `pmtiles-local://localhost/${encoded}`,
+  ];
+
+  let lastError: unknown = null;
+  for (const url of candidates) {
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Range: `bytes=${start}-${end}` },
+      });
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      const preview = Array.from(buf.slice(0, 32))
+        .map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : `\\x${b.toString(16).padStart(2, '0')}`))
+        .join('');
+      return {
+        url,
+        status: resp.status,
+        content_range: resp.headers.get('content-range'),
+        byte_length: buf.byteLength,
+        preview,
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 export async function startSpectrumStream(
