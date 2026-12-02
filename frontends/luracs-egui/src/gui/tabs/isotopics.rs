@@ -42,7 +42,7 @@ const ROW_HEIGHT: f32 = 22.0;
 // ===========================================================================
 
 fn nuclide_display_name(nuclide: &Nuclide) -> String {
-    format!("{}-{}", nuclide.element.symbol(), nuclide.nuclide.a())
+    nuclide.nuclide.to_name()
 }
 
 fn format_duration(seconds: f64) -> String {
@@ -678,7 +678,7 @@ impl IsotopicsTab {
                     ));
                 }
             }
-            for (chain_name, _members) in spectrum_manager.nuclide_library.decay_chains() {
+            for (chain_name, _root) in spectrum_manager.nuclide_library.decay_chains() {
                 let mass = chain_name
                     .split_once('-')
                     .and_then(|(_, rest)| rest.split_whitespace().next())

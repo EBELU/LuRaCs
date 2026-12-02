@@ -94,20 +94,15 @@ impl Default for MatchOptions {
 // Decay chains
 // ---------------------------------------------------------------------------
 
-/// Hard-coded decay chain lists (display strings, hyphenated).
-const TH232_CHAIN: &[&str] = &[
-    "Th-232", "Ra-228", "Ac-228", "Th-228", "Ra-224", "Rn-220", "Po-216", "Pb-212", "Bi-212",
-    "Po-212", "Tl-208", "Pb-208",
-];
-
-const U238_CHAIN: &[&str] = &[
-    "U-238", "Th-234", "Pa-234", "U-234", "Th-230", "Ra-226", "Rn-222", "Po-218", "Pb-214",
-    "Bi-214", "Po-214", "Tl-210", "Pb-210", "Bi-210", "Po-210", "Tl-206", "Pb-206",
-];
-
-const DECAY_CHAINS: &[(&str, &[&str])] = &[
-    ("Th-232 -- Chain", TH232_CHAIN),
-    ("U-238 -- Chain", U238_CHAIN),
+/// Named decay series `(display_label, root_nuclide_name)`.
+///
+/// Members are resolved dynamically from `iridium::DecayDb::all().decay_chain_with_isomers(...)`
+/// so intermediate metastable isomers (such as `Pa-234m` in the U-238 series) are included.
+const DECAY_CHAINS: &[(&str, &str)] = &[
+    ("Th-232 -- Chain", "Th-232"),
+    ("U-235 -- Chain", "U-235"),
+    ("Np-237 -- Chain", "Np-237"),
+    ("U-238 -- Chain", "U-238"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -220,7 +215,7 @@ impl NuclideLibrary {
     pub const fn selected(&self) -> &HashSet<NuclideId> {
         &self.selected
     }
-    pub const fn decay_chains(&self) -> &'static [(&'static str, &'static [&'static str])] {
+    pub const fn decay_chains(&self) -> &'static [(&'static str, &'static str)] {
         DECAY_CHAINS
     }
     /// Dynamically walk the full decay chain (including metastable isomers such as
@@ -229,16 +224,11 @@ impl NuclideLibrary {
         DecayDb::all().decay_chain_with_isomers(parent, 0.01)
     }
 
-    /// Resolve a chain name to `NuclideId`s, skipping entries that aren't in
-    /// the loaded library.
+    /// Resolve a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
-        let (_, names) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
-        Some(
-            names
-                .iter()
-                .filter_map(|n| NuclideId::from_name(n).ok())
-                .collect(),
-        )
+        let (_, root_name) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
+        let root = NuclideId::from_name(root_name).ok()?;
+        Some(self.decay_chain_ids_for(root))
     }
     /// Return the single best matching emission within `opts.window` keV of
     /// `energy`, or `None` if there are no eligible candidates.
@@ -443,9 +433,14 @@ mod tests {
         let names = lib.sorted_nuclide_names(false);
         assert_eq!(names.len(), lib.sorted_nuclide_ids(false).len());
 
-        // Chains
-        assert_eq!(lib.decay_chains().len(), 2);
+        // Chains (dynamic via iridium::DecayDb::all())
+        assert_eq!(lib.decay_chains().len(), 4);
         assert!(lib.decay_chain_ids("Th-232 -- Chain").is_some());
+        let u238_chain = lib.decay_chain_ids("U-238 -- Chain").unwrap();
+        assert!(u238_chain.contains(&NuclideId::from_name("Pa-234m").unwrap()));
+        assert!(u238_chain.contains(&NuclideId::from_name("Th-230").unwrap()));
+        assert!(lib.decay_chain_ids("U-235 -- Chain").is_some());
+        assert!(lib.decay_chain_ids("Np-237 -- Chain").is_some());
         assert!(lib.decay_chain_ids("NoSuchChain").is_none());
 
         // Energy matching (all + selected)
