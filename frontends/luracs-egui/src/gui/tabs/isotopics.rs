@@ -25,6 +25,8 @@ use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::{DataSource, DecayDb, Element, EmissionFilter, EmissionKind, Lang, NuclideId};
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str};
 use rsplot::{Plot1D, YAxis};
 
 use crate::gui::{VLine, add_vline};
@@ -319,7 +321,6 @@ enum RowItem {
     Nuclide {
         id: NuclideId,
         display: String,
-        display_lower: String,
         compact_lower: String,
         element_lower: String,
         is_ddep: bool,
@@ -328,7 +329,6 @@ enum RowItem {
     },
     Chain {
         name: String,
-        name_lower: String,
         compact_lower: String,
         label: String,
     },
@@ -695,7 +695,6 @@ impl IsotopicsTab {
                         RowItem::Nuclide {
                             id,
                             display,
-                            display_lower,
                             compact_lower,
                             element_lower,
                             is_ddep,
@@ -711,14 +710,15 @@ impl IsotopicsTab {
                     .and_then(|(_, rest)| rest.split_whitespace().next())
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(0);
-                let name_lower = chain_name.to_lowercase();
-                let compact_lower: String =
-                    name_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
+                let compact_lower: String = chain_name
+                    .to_lowercase()
+                    .chars()
+                    .filter(|&c| c != '-' && c != ' ')
+                    .collect();
                 rows.push((
                     mass,
                     RowItem::Chain {
                         name: (*chain_name).to_string(),
-                        name_lower,
                         compact_lower,
                         label: format!("🔗 {chain_name}"),
                     },
@@ -943,46 +943,15 @@ fn parse_energy_query(raw: &str) -> Option<(f64, f64)> {
     Some((energy, half_width))
 }
 
-/// Subsequence fuzzy match score (lower is better; `None` if `needle` is not a subsequence).
-/// Rewards start-of-string matches and contiguous runs, penalizing gaps.
-fn fuzzy_subsequence_score(needle: &str, haystack: &str) -> Option<u32> {
-    let n_bytes = needle.as_bytes();
-    let h_bytes = haystack.as_bytes();
-    if n_bytes.is_empty() || n_bytes.len() > h_bytes.len() {
-        return None;
-    }
-    let mut ni = 0usize;
-    let mut penalty = 0u32;
-    let mut last_match: Option<usize> = None;
-    for (hi, &hb) in h_bytes.iter().enumerate() {
-        if hb == n_bytes[ni] {
-            if let Some(prev) = last_match {
-                let gap = (hi - prev - 1) as u32;
-                penalty = penalty.saturating_add(gap * 4);
-            } else {
-                // Small penalty for starting later in the string
-                penalty = penalty.saturating_add((hi as u32) * 2);
-            }
-            last_match = Some(hi);
-            ni += 1;
-            if ni == n_bytes.len() {
-                // Slight tie-break favoring shorter targets
-                let extra = (h_bytes.len() - n_bytes.len()) as u32;
-                return Some(penalty.saturating_add(extra));
-            }
-        }
-    }
-    None
-}
-
-/// Filter and relevance-rank rows for the Isotopics search bar.
+/// Filter and relevance-rank rows for the Isotopics search bar using `nucleo-matcher`
+/// (Helix editor's fuzzy matcher) combined with nuclear-domain boosts and keV energy search.
 ///
 /// Supports:
 /// - Energy lookup (`661.7`, `662 kev`, `@59.5`) via `DecayDb::all().emissions_in_window`
 /// - Flexible nuclide notation (`cs137`, `137cs`, `ba137m`, `cs-137`, `241am`)
 /// - Full element names (`cesium`, `caesium`, `uranium`, `cobalt`)
-/// - Subsequence fuzzy matching (`c137`, `b214`, `u238c`)
-/// - Ranking: exact > prefix > substring > fuzzy, with DDEP / photon-emitting nuclides prioritized.
+/// - `nucleo-matcher` fuzzy & multi-term queries (`c137`, `b214`, `u238c`, `th chain`)
+/// - Ranking: exact nuclide/element > `nucleo-matcher` score with DDEP & photon priority.
 fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
     let query = raw_query.trim();
     if query.is_empty() {
@@ -1004,7 +973,6 @@ fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
                 kinds: Some(PHOTONS),
             },
         );
-        // Best score per NuclideId (lower is better)
         let mut best_by_id: HashMap<NuclideId, i64> = HashMap::new();
         for hit in hits {
             let dist_norm = (hit.emission.energy_kev.value - target_kev).abs() / half_width;
@@ -1036,19 +1004,20 @@ fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
         return scored.into_iter().map(|(_, idx)| idx).collect();
     }
 
-    // 2. Nuclide / element / chain fuzzy search
-    let q_lower = query.to_lowercase();
-    let q_compact: String = q_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
+    // 2. Nuclide / element / chain fuzzy search powered by `nucleo-matcher`
     let parsed_id = NuclideId::parse(query).ok();
     let parsed_element = Element::from_name_or_symbol(query);
+    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let mut matcher = NucleoMatcher::new(NucleoConfig::DEFAULT);
+    let mut buf = Vec::new();
 
-    // Sort key: (tier, non_ddep, no_photons, detail_score, original_idx)
-    let mut scored: Vec<(u8, u8, u8, u32, usize)> = Vec::new();
+    // Sort key: (tier, non_ddep, no_photons, Reverse(nucleo_score), original_idx)
+    let mut scored: Vec<(u8, u8, u8, std::cmp::Reverse<u32>, usize)> = Vec::new();
     for (idx, row) in all_rows.iter().enumerate() {
         match row {
             RowItem::Nuclide {
                 id,
-                display_lower,
+                display,
                 compact_lower,
                 element_lower,
                 is_ddep,
@@ -1058,55 +1027,37 @@ fn filter_and_rank_rows(all_rows: &[RowItem], raw_query: &str) -> Vec<usize> {
                 let non_ddep = u8::from(!*is_ddep);
                 let no_photons = u8::from(!*has_photons);
 
-                let match_rank = if parsed_id == Some(*id)
-                    || display_lower == &q_lower
-                    || compact_lower == &q_compact
-                {
-                    Some((0u8, 0u32))
-                } else if parsed_element == Some(id.element()) {
-                    Some((1u8, u32::from(id.a())))
-                } else if display_lower.starts_with(&q_lower)
-                    || compact_lower.starts_with(&q_compact)
-                    || element_lower.starts_with(&q_lower)
-                {
-                    Some((2u8, compact_lower.len() as u32))
-                } else if display_lower.contains(&q_lower)
-                    || compact_lower.contains(&q_compact)
-                    || element_lower.contains(&q_lower)
-                {
-                    Some((3u8, compact_lower.len() as u32))
-                } else {
-                    let s1 = fuzzy_subsequence_score(&q_compact, compact_lower);
-                    let s2 = fuzzy_subsequence_score(&q_lower, element_lower);
-                    match (s1, s2) {
-                        (Some(a), Some(b)) => Some((4u8, a.min(b))),
-                        (Some(a), None) => Some((4u8, a)),
-                        (None, Some(b)) => Some((4u8, b)),
-                        (None, None) => None,
-                    }
-                };
+                if parsed_id == Some(*id) {
+                    scored.push((0, non_ddep, no_photons, std::cmp::Reverse(u32::MAX), idx));
+                    continue;
+                }
+                if parsed_element == Some(id.element()) {
+                    scored.push((
+                        1,
+                        non_ddep,
+                        no_photons,
+                        std::cmp::Reverse(u32::from(u16::MAX - id.a())),
+                        idx,
+                    ));
+                    continue;
+                }
 
-                if let Some((tier, detail)) = match_rank {
-                    scored.push((tier, non_ddep, no_photons, detail, idx));
+                let s1 = pattern.score(Utf32Str::new(display, &mut buf), &mut matcher);
+                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
+                let s3 = pattern.score(Utf32Str::new(element_lower, &mut buf), &mut matcher);
+                if let Some(best) = [s1, s2, s3].into_iter().flatten().max() {
+                    scored.push((2, non_ddep, no_photons, std::cmp::Reverse(best), idx));
                 }
             }
             RowItem::Chain {
-                name_lower,
+                name,
                 compact_lower,
                 ..
             } => {
-                let match_rank = if name_lower == &q_lower || compact_lower == &q_compact {
-                    Some((0u8, 0u32))
-                } else if name_lower.starts_with(&q_lower) || compact_lower.starts_with(&q_compact)
-                {
-                    Some((2u8, 0u32))
-                } else if name_lower.contains(&q_lower) || compact_lower.contains(&q_compact) {
-                    Some((3u8, 0u32))
-                } else {
-                    fuzzy_subsequence_score(&q_compact, compact_lower).map(|s| (4u8, s))
-                };
-                if let Some((tier, detail)) = match_rank {
-                    scored.push((tier, 0, 0, detail, idx));
+                let s1 = pattern.score(Utf32Str::new(name, &mut buf), &mut matcher);
+                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
+                if let Some(best) = [s1, s2].into_iter().flatten().max() {
+                    scored.push((2, 0, 0, std::cmp::Reverse(best), idx));
                 }
             }
         }
@@ -1137,12 +1088,10 @@ mod tests {
         let mk_nuc = |name: &str, is_ddep: bool, has_photons: bool| {
             let id = NuclideId::from_name(name).unwrap();
             let display = id.to_name();
-            let display_lower = display.to_lowercase();
-            let compact_lower = display_lower.replace('-', "");
+            let compact_lower = display.to_lowercase().replace('-', "");
             RowItem::Nuclide {
                 id,
                 display,
-                display_lower,
                 compact_lower,
                 element_lower: id.element_name(Lang::En).to_lowercase(),
                 is_ddep,
@@ -1158,7 +1107,6 @@ mod tests {
             mk_nuc("Co-60", true, true),    // 4 (common DDEP)
             RowItem::Chain {
                 name: "Th-232 -- Chain".into(),
-                name_lower: "th-232 -- chain".into(),
                 compact_lower: "th232chain".into(),
                 label: "🔗 Th-232 -- Chain".into(),
             }, // 5
