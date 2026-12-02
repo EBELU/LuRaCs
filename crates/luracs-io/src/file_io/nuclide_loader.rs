@@ -22,8 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mendeleev::Element;
-use nucleide_nuclei::NuclideId;
+use iridium::{Element, NuclideId};
 use luracs_numerics::Quantity;
 use serde_json::Value;
 use thiserror::Error;
@@ -86,10 +85,7 @@ pub type NuclideLoadResult<T> = std::result::Result<T, NuclideLoadError>;
 /// `"Radon (Thoron)"` → `"Radon"`. The suffix names an isotope or an
 /// alternative name; the element is what precedes it.
 fn lookup_element(symbol_or_name: &str) -> Option<Element> {
-    let name = symbol_or_name.trim();
-    let base = name.split_once(" (").map(|(b, _)| b.trim()).unwrap_or(name);
-    Element::iter()
-        .find(|e| e.symbol().eq_ignore_ascii_case(base) || e.name().eq_ignore_ascii_case(base))
+    Element::from_name_or_symbol(symbol_or_name)
 }
 
 // ---------------------------------------------------------------------------

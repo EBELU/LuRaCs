@@ -17,7 +17,8 @@ luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
-nucleide-nuclei = { workspace = true }
+nucleo-matcher = { workspace = true }
+iridium = { workspace = true }
 nusb = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 rfd = { workspace = true }

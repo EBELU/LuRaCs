@@ -10,7 +10,7 @@ use luracs_io::{
 use luracs_numerics::{
     BkgType, FitType, PeakFinderConfig, find_peaks_with_config, searchsorted_left_arr,
 };
-use nucleide_nuclei::NuclideId;
+use iridium::NuclideId;
 use tauri::{AppHandle, State};
 use tauri_plugin_luracs_android::LuracsAndroidExt;
 
@@ -726,8 +726,8 @@ pub fn list_nuclides_and_chains(
                     id: id.to_name(),
                     display_name: format!("{}-{}", n.element.symbol(), id.a()),
                     symbol: n.element.symbol().to_string(),
-                    atomic_number: n.element.atomic_number(),
-                    mass_number: id.a(),
+                    atomic_number: u32::from(n.element.atomic_number()),
+                    mass_number: u32::from(id.a()),
                     half_life_s: finite_opt(hl),
                     half_life_display: format_duration_human(hl),
                     emission_count: n.emissions.len(),
@@ -768,8 +768,8 @@ pub fn get_nuclide_detail(
             id: id.to_name(),
             display_name: format!("{}-{}", n.element.symbol(), id.a()),
             symbol: n.element.symbol().to_string(),
-            atomic_number: n.element.atomic_number(),
-            mass_number: id.a(),
+            atomic_number: u32::from(n.element.atomic_number()),
+            mass_number: u32::from(id.a()),
             half_life_s: finite_opt(hl),
             half_life_display: format_duration_human(hl),
             citation_ref: n.citation_ref.clone(),

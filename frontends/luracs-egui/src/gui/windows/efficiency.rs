@@ -10,7 +10,7 @@ use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use jiff::{SignedDuration, ZonedDateTime};
 use luracs_domain::datetime;
-use nucleide_nuclei::NuclideId;
+use iridium::NuclideId;
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 

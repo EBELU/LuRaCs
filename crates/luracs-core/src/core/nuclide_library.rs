@@ -20,8 +20,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
+use iridium::{DecayDb, NuclideId};
 use luracs_domain::Color;
-use nucleide_nuclei::NuclideId;
 use thiserror::Error;
 
 use luracs_domain::{Emission, Nuclide, Roi};
@@ -121,6 +121,35 @@ pub struct NuclideLibrary {
 }
 
 impl NuclideLibrary {
+    /// Load all evaluated nuclides from the embedded `iridium::DecayDb::all()` dataset
+    /// (4,170 nuclides including 787 isomers from LNHB/DDEP + IAEA ENSDF/NUBASE2020).
+    pub fn from_embedded_all() -> Self {
+        let db = DecayDb::all();
+        let mut nuclides = HashMap::with_capacity(db.len());
+        for rec in db.iter() {
+            nuclides.insert(rec.id(), Nuclide::from_decay_record(rec));
+        }
+        Self {
+            nuclides,
+            selected: HashSet::new(),
+            events: VecDeque::new(),
+        }
+    }
+
+    /// Load the embedded `iridium::DecayDb::all()` dataset and optionally overlay any
+    /// custom `*.json` nuclide definitions found in `nuclide_data_dir`.
+    pub fn from_embedded_with_dir(nuclide_data_dir: &Path) -> Result<Self> {
+        let mut lib = Self::from_embedded_all();
+        if nuclide_data_dir.is_dir() {
+            let pattern = nuclide_data_dir.join("*.json");
+            let pattern = pattern.to_string_lossy().to_string();
+            for n in load_nuclide_data(&pattern)? {
+                lib.nuclides.insert(n.nuclide, n);
+            }
+        }
+        Ok(lib)
+    }
+
     /// Load every `*.json` under `nuclide_data_dir`.
     ///
     /// Equivalent to `NuclideLibrary(spectrum_manager)` at the Python level,
@@ -194,6 +223,12 @@ impl NuclideLibrary {
     pub const fn decay_chains(&self) -> &'static [(&'static str, &'static [&'static str])] {
         DECAY_CHAINS
     }
+    /// Dynamically walk the full decay chain (including metastable isomers such as
+    /// `Pa-234m`, `Ba-137m`, `Tc-99m`) starting from `parent` via `iridium::DecayDb::all()`.
+    pub fn decay_chain_ids_for(&self, parent: NuclideId) -> Vec<NuclideId> {
+        DecayDb::all().decay_chain_with_isomers(parent, 0.01)
+    }
+
     /// Resolve a chain name to `NuclideId`s, skipping entries that aren't in
     /// the loaded library.
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {

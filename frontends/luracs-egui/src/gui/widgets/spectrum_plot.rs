@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use nucleide_nuclei::NuclideId;
+use iridium::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 

@@ -2742,7 +2742,7 @@ dependencies = [
  "luracs-io",
  "luracs-numerics",
  "ndarray",
- "nucleide-nuclei",
+ "nuclide",
  "nusb",
  "quick-xml 0.42.0",
  "rusqlite",
@@ -2761,9 +2761,8 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "luracs-numerics",
- "mendeleev",
  "ndarray",
- "nucleide-nuclei",
+ "nuclide",
  "serde",
  "serde_json",
 ]
@@ -2787,7 +2786,8 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "ndarray-npy",
- "nucleide-nuclei",
+ "nucleo-matcher",
+ "nuclide",
  "nusb",
  "reqwest",
  "rfd",
@@ -2828,9 +2828,8 @@ dependencies = [
  "jiff",
  "luracs-domain",
  "luracs-numerics",
- "mendeleev",
  "ndarray",
- "nucleide-nuclei",
+ "nuclide",
  "quick-xml 0.42.0",
  "roxmltree",
  "rusqlite",
@@ -2962,15 +2961,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "mendeleev"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f4cefcffb9afe2069e74baae496420299bf2a18a7d48b61cfc7482d7355db28"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -3267,10 +3257,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "nucleide-nuclei"
-version = "0.20.0"
+name = "nucleo-matcher"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78f80885e4d2043cceab393a0a0f7a9517d44b064d37ca0276188ad66d0c33a1"
+checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
+dependencies = [
+ "memchr",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "nuclide"
+version = "0.3.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "serde",
+]
 
 [[package]]
 name = "num-bigint"

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use nucleide_nuclei::NuclideId;
+use iridium::NuclideId;
 use rsplot::{Plot1D, YAxis};
 
 use crate::gui::{VLine, add_vline};
@@ -668,7 +668,7 @@ impl IsotopicsTab {
                     let display = nuclide_display_name(n);
                     let display_lower = display.to_lowercase();
                     rows.push((
-                        id.a(),
+                        u32::from(id.a()),
                         RowItem::Nuclide {
                             id,
                             display,

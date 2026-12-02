@@ -424,7 +424,7 @@ pub enum AppCommand {
     },
     SetRoiCps(bool),
     TrackSelectedNuclide {
-        id: nucleide_nuclei::NuclideId,
+        id: iridium::NuclideId,
         show: bool,
         color: luracs_domain::Color,
     },

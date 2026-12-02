@@ -7,12 +7,12 @@ edition = "2024"
 jiff = { workspace = true, features = ["serde"] }
 directories = { workspace = true }
 flate2 = { workspace = true }
+iridium = { workspace = true }
 luracs-clients = { workspace = true }
 luracs-domain = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
-nucleide-nuclei = { workspace = true }
 nusb = { workspace = true }
 quick-xml = { workspace = true, features = ["serde", "serialize"] }
 rusqlite = { workspace = true }

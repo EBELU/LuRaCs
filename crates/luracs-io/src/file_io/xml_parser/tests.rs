@@ -107,7 +107,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         peak_area_err: 5.4,
     };
     let mut em = Emission::annihilation();
-    em.parent_nuclide = Some(nucleide_nuclei::NuclideId::from_name("Cs-137").unwrap());
+    em.parent_nuclide = Some(iridium::NuclideId::from_name("Cs-137").unwrap());
     spec.set_roi(Roi {
         tag: "r1".to_string(),
         alias: "Peak1".to_string(),

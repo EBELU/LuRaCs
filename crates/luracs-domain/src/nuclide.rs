@@ -1,93 +1,8 @@
-use mendeleev::Element;
-use nucleide_nuclei::NuclideId;
+use iridium::{Element, EmissionKind, NuclideId, NuclideRecordRef};
 use luracs_numerics::Quantity;
 use serde::{Deserialize, Serialize};
 
-use super::quantity_helper::{kev, opt_quantity_serde, percent, quantity_serde};
-
-// ---------------------------------------------------------------------------
-// NuclideId serde bridges
-// ---------------------------------------------------------------------------
-
-mod nuclide_id_string {
-    use nucleide_nuclei::NuclideId;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S>(id: &NuclideId, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(id.to_name().as_str())
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<NuclideId, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = String::deserialize(deserializer)?;
-        NuclideId::from_name(&s).map_err(serde::de::Error::custom)
-    }
-}
-
-mod opt_nuclide_id_string {
-    use nucleide_nuclei::NuclideId;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S>(id: &Option<NuclideId>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match id {
-            Some(id) => serializer.serialize_some(id.to_name().as_str()),
-            None => serializer.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<NuclideId>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let opt = Option::<String>::deserialize(deserializer)?;
-        opt.map_or_else(
-            || Ok(None),
-            |s| {
-                NuclideId::from_name(&s)
-                    .map(Some)
-                    .map_err(serde::de::Error::custom)
-            },
-        )
-    }
-}
-
-mod vec_nuclide_id_string_string_f64 {
-    use nucleide_nuclei::NuclideId;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S>(v: &[(NuclideId, String, f64)], serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let converted: Vec<(String, String, f64)> = v
-            .iter()
-            .map(|(id, daughter_type, e)| (id.to_name(), daughter_type.clone(), *e))
-            .collect();
-        converted.serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<(NuclideId, String, f64)>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw: Vec<(String, String, f64)> = Vec::deserialize(deserializer)?;
-        raw.into_iter()
-            .map(|(s, daughter_type, e)| {
-                NuclideId::from_name(&s)
-                    .map(|id| (id, daughter_type, e))
-                    .map_err(serde::de::Error::custom)
-            })
-            .collect()
-    }
-}
+use super::quantity_helper::{bq_per_g, kev, opt_quantity_serde, percent, quantity_serde, seconds};
 
 // ---------------------------------------------------------------------------
 // Controlled vocabularies
@@ -118,7 +33,6 @@ pub enum EmissionOrigin {
 pub struct Emission {
     /// `None` for placeholder / annihilation emissions, where there is no
     /// single parent nuclide.
-    #[serde(with = "opt_nuclide_id_string")]
     pub parent_nuclide: Option<NuclideId>,
 
     /// Energy in keV, with uncertainty folded in.
@@ -163,14 +77,12 @@ impl Emission {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Nuclide {
-    /// Canonical nuclide identifier from `nucleide-nuclei`.
-    #[serde(with = "nuclide_id_string")]
+    /// Canonical nuclide identifier from `iridium`.
     pub nuclide: NuclideId,
 
-    /// Chemical element from `mendeleev::Element`.
+    /// Chemical element from `iridium::Element`.
     pub element: Element,
 
-    #[serde(with = "vec_nuclide_id_string_string_f64")]
     pub daughters: Vec<(NuclideId, String, f64)>,
 
     /// Half-life with uncertainty (seconds).
@@ -187,10 +99,91 @@ pub struct Nuclide {
     pub emissions: Vec<Emission>,
 }
 
+impl Nuclide {
+    /// Convert an evaluated [`NuclideRecordRef`] from `iridium::DecayDb` into a domain [`Nuclide`].
+    pub fn from_decay_record(rec: NuclideRecordRef<'_>) -> Self {
+        let id = rec.id();
+        let hl = rec.half_life_s();
+        let hl_val = if hl.value.is_finite() { hl.value } else { 0.0 };
+        let hl_err = hl.uncertainty.unwrap_or(0.0);
+
+        let sa = rec.specific_activity_bq_per_g();
+        let sa_val = if sa.value.is_finite() { sa.value } else { 0.0 };
+        let sa_err = sa.uncertainty.unwrap_or(0.0);
+
+        let daughters = rec
+            .daughters()
+            .filter_map(|b| {
+                let d_id = b.daughter?;
+                Some((d_id, b.mode.to_owned(), b.branching_pct))
+            })
+            .collect();
+
+        let emissions = rec
+            .emissions()
+            .map(|em| {
+                let (kind, origin) = match em.kind {
+                    EmissionKind::Gamma => {
+                        (Some(EmissionType::Gamma), Some(EmissionOrigin::NuclearDecay))
+                    }
+                    EmissionKind::XRay => {
+                        (Some(EmissionType::XRay), Some(EmissionOrigin::NuclearDecay))
+                    }
+                    EmissionKind::Alpha => {
+                        (Some(EmissionType::Alpha), Some(EmissionOrigin::NuclearDecay))
+                    }
+                    EmissionKind::BetaMinus => (
+                        Some(EmissionType::BetaMinus),
+                        Some(EmissionOrigin::NuclearDecay),
+                    ),
+                    EmissionKind::BetaPlus => (
+                        Some(EmissionType::BetaPlus),
+                        Some(EmissionOrigin::NuclearDecay),
+                    ),
+                    EmissionKind::Annihilation => (
+                        Some(EmissionType::Annihilation),
+                        Some(EmissionOrigin::Annihilation),
+                    ),
+                    EmissionKind::ConversionElectron | EmissionKind::Auger => (
+                        Some(EmissionType::ConversionElectron),
+                        Some(EmissionOrigin::NuclearDecay),
+                    ),
+                    _ => (None, Some(EmissionOrigin::NuclearDecay)),
+                };
+                Emission {
+                    parent_nuclide: Some(id),
+                    energy_kev: Some(Quantity::new(
+                        em.energy_kev.value,
+                        em.energy_kev.uncertainty.unwrap_or(0.0),
+                        kev())),
+                    intensity_percent: Some(Quantity::new(
+                        em.intensity_pct.value,
+                        em.intensity_pct.uncertainty.unwrap_or(0.0),
+                        percent())),
+                    r#type: kind,
+                    origin,
+                }
+            })
+            .collect();
+
+        Self {
+            nuclide: id,
+            element: id.element(),
+            daughters,
+            half_life_s: Quantity::new(hl_val, hl_err, seconds()),
+            specific_activity_bq_per_g: Quantity::new(
+                sa_val,
+                sa_err,
+                bq_per_g()),
+            citation_ref: rec.citation().to_owned(),
+            emissions,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bq_per_g, seconds};
 
     #[test]
     fn test_emission_and_nuclide_serde_roundtrip() {

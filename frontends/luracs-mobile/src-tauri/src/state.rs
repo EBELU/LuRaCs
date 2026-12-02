@@ -18,7 +18,7 @@ use luracs_core::{
     SpectrumManagerEvent,
 };
 use luracs_domain::{Emission, Roi, Spectrum};
-use nucleide_nuclei::NuclideId;
+use iridium::NuclideId;
 use tauri::AppHandle;
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::Channel;

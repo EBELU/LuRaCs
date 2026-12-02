@@ -138,7 +138,7 @@ impl SpectrumManager {
         Ok(Self {
             color_rotation: ColorRotator::new(color_scheme),
             spectrum_registry: HashMap::new(),
-            nuclide_library: NuclideLibrary::load_from_dir(nuclide_data_dir)?,
+            nuclide_library: NuclideLibrary::from_embedded_with_dir(nuclide_data_dir)?,
             unique_instrument_library_dir,
             events: VecDeque::new(),
         })

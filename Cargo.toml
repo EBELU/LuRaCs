@@ -73,6 +73,7 @@ variant_size_differences = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }
 
 [workspace.dependencies]
+iridium = { package = "nuclide", path = "../Iridium/Nuclide", features = ["emissions", "serde"] }
 async-trait = "0.1.92"
 base64 = "0.23.1"
 clap = "4.6.10"
@@ -92,11 +93,10 @@ luracs-egui = { path = "frontends/luracs-egui" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }
-mendeleev = "0.8.4"
 nalgebra = "0.35.0"
 ndarray = "0.17.2"
 ndarray-npy = "0.11.0"
-nucleide-nuclei = "0.20.0"
+nucleo-matcher = "0.3"
 nusb = "0.2.9"
 quick-xml = "0.42.0"
 rayon = "1.12.0"

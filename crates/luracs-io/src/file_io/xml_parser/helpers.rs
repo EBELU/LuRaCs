@@ -231,7 +231,7 @@ pub(super) fn combine_quantity_pairs(
 
 pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
     let parent_text = get_text(nuclide, Some(N42), "Name")?;
-    let parent_nuclide = nucleide_nuclei::NuclideId::from_name(&parent_text).ok();
+    let parent_nuclide = iridium::NuclideId::from_name(&parent_text).ok();
 
     let energy_pair = parse_pair_at(nuclide, Some(N42), "Energy");
     let intensity_pair = parse_pair_at(nuclide, Some(N42), "Intensity");
