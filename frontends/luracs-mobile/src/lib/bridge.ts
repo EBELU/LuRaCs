@@ -19,6 +19,17 @@ export interface BleDeviceSummary {
   rssi: number | null;
 }
 
+export interface AndroidGpsFix {
+  latitude: number;
+  longitude: number;
+  altitude: number | null;
+  speed_mps: number | null;
+  bearing: number | null;
+  accuracy_m: number | null;
+  timestamp_ms: number;
+  provider: string;
+}
+
 export const SPECTRUM_CHANNELS = 1024;
 
 declare global {
@@ -147,6 +158,53 @@ export async function scanBleDevices(durationMs = 3000): Promise<BleDeviceSummar
     ];
   }
   return invoke<BleDeviceSummary[]>('scan_ble_devices', { durationMs });
+}
+
+export async function startForegroundService(
+  title?: string,
+  text?: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  return invoke<boolean>('start_foreground_service', { title, text });
+}
+
+export async function stopForegroundService(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>('stop_foreground_service');
+}
+
+export async function startGps(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  return invoke<boolean>('start_gps');
+}
+
+export async function stopGps(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>('stop_gps');
+}
+
+export async function getLatestGpsFix(): Promise<AndroidGpsFix | null> {
+  if (!isTauriRuntime()) {
+    return {
+      latitude: 52.52,
+      longitude: 13.405,
+      altitude: 42.0,
+      speed_mps: 0.2,
+      bearing: 90.0,
+      accuracy_m: 4.5,
+      timestamp_ms: Date.now(),
+      provider: 'mock',
+    };
+  }
+  return invoke<AndroidGpsFix | null>('get_latest_gps_fix');
 }
 
 export async function startSpectrumStream(

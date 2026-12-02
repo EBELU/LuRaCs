@@ -1,10 +1,17 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import {
+    getLatestGpsFix,
     isTauriRuntime,
     listUsbDevices,
     pingKotlinBridge,
     scanBleDevices,
+    startForegroundService,
+    startGps,
+    stopForegroundService,
+    stopGps,
     testUsbFdHandoff,
+    type AndroidGpsFix,
     type AppInfo,
     type BleDeviceSummary,
     type UsbDeviceSummary,
@@ -34,7 +41,28 @@
   let bleError = $state<string | null>(null);
   let scanningBle = $state(false);
 
+  let fgRunning = $state(false);
+  let fgBusy = $state(false);
+  let fgError = $state<string | null>(null);
+
+  let gpsActive = $state(false);
+  let gpsBusy = $state(false);
+  let gpsError = $state<string | null>(null);
+  let gpsFix = $state<AndroidGpsFix | null>(null);
+  let gpsPollTimer: ReturnType<typeof setInterval> | null = null;
+
   const inTauri = isTauriRuntime();
+
+  function clearGpsPoll() {
+    if (gpsPollTimer !== null) {
+      clearInterval(gpsPollTimer);
+      gpsPollTimer = null;
+    }
+  }
+
+  onDestroy(() => {
+    clearGpsPoll();
+  });
 
   function formatHex16(value: number): string {
     return `0x${value.toString(16).padStart(4, '0').toUpperCase()}`;
@@ -98,6 +126,55 @@
       bleScanned = true;
     } finally {
       scanningBle = false;
+    }
+  }
+
+  async function handleToggleForeground() {
+    fgBusy = true;
+    fgError = null;
+    try {
+      if (fgRunning) {
+        fgRunning = await stopForegroundService();
+      } else {
+        fgRunning = await startForegroundService(
+          'LuRaCs Acquisition',
+          'Keeping acquisition alive in background',
+        );
+      }
+    } catch (err) {
+      fgError = err instanceof Error ? err.message : String(err);
+    } finally {
+      fgBusy = false;
+    }
+  }
+
+  async function pollGpsOnce() {
+    try {
+      gpsFix = await getLatestGpsFix();
+    } catch (err) {
+      gpsError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleToggleGps() {
+    gpsBusy = true;
+    gpsError = null;
+    try {
+      if (gpsActive) {
+        clearGpsPoll();
+        gpsActive = await stopGps();
+      } else {
+        gpsActive = await startGps();
+        if (gpsActive) {
+          await pollGpsOnce();
+          clearGpsPoll();
+          gpsPollTimer = setInterval(pollGpsOnce, 1000);
+        }
+      }
+    } catch (err) {
+      gpsError = err instanceof Error ? err.message : String(err);
+    } finally {
+      gpsBusy = false;
     }
   }
 </script>
@@ -286,6 +363,73 @@
     {:else}
       <div class="rounded-xl bg-[#0b0f17] border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
         Tap <span class="text-slate-300 font-medium">Scan BLE</span> to request Bluetooth permission and scan.
+      </div>
+    {/if}
+  </section>
+
+  <!-- Background ForegroundService & Android GPS -->
+  <section class="rounded-2xl bg-[#111827] border border-slate-800/90 p-3.5 shadow-lg">
+    <h3 class="text-sm font-semibold text-slate-100 mb-1">Background Service &amp; Phone GPS</h3>
+    <p class="text-xs text-slate-400 mb-3">
+      Tests Android <code class="font-mono text-slate-300">ForegroundService</code> wake-lock and
+      <code class="font-mono text-slate-300">LocationManager</code> →
+      <code class="font-mono text-cyan-300">RunManager</code> GPS feed.
+    </p>
+
+    <div class="grid grid-cols-2 gap-2">
+      <button
+        type="button"
+        onclick={handleToggleForeground}
+        disabled={fgBusy}
+        class="h-10 px-3 rounded-xl border text-xs font-semibold active:scale-[0.98] disabled:opacity-60 {fgRunning
+          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+          : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'}"
+      >
+        {fgBusy ? 'Working…' : fgRunning ? 'Stop FG Service' : 'Start FG Service'}
+      </button>
+
+      <button
+        type="button"
+        onclick={handleToggleGps}
+        disabled={gpsBusy}
+        class="h-10 px-3 rounded-xl border text-xs font-semibold active:scale-[0.98] disabled:opacity-60 {gpsActive
+          ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+          : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'}"
+      >
+        {gpsBusy ? 'Working…' : gpsActive ? 'Stop Phone GPS' : 'Start Phone GPS'}
+      </button>
+    </div>
+
+    {#if fgError}
+      <div class="mt-2.5 rounded-xl bg-rose-950/50 border border-rose-800/60 p-2.5 text-xs text-rose-200 break-all">
+        {fgError}
+      </div>
+    {/if}
+
+    {#if gpsError}
+      <div class="mt-2.5 rounded-xl bg-rose-950/50 border border-rose-800/60 p-2.5 text-xs text-rose-200 break-all">
+        {gpsError}
+      </div>
+    {/if}
+
+    {#if gpsFix}
+      <div class="mt-2.5 rounded-xl bg-[#0b0f17] border border-slate-800/80 p-2.5 text-xs font-mono text-slate-200">
+        <div class="flex items-center justify-between text-[10px] uppercase text-cyan-400/80 mb-1">
+          <span>GPS Fix ({gpsFix.provider})</span>
+          {#if gpsFix.accuracy_m !== null}
+            <span>±{gpsFix.accuracy_m.toFixed(1)} m</span>
+          {/if}
+        </div>
+        <div>
+          {gpsFix.latitude.toFixed(6)}, {gpsFix.longitude.toFixed(6)}
+          {#if gpsFix.altitude !== null}
+            · {gpsFix.altitude.toFixed(1)} m
+          {/if}
+        </div>
+      </div>
+    {:else if gpsActive}
+      <div class="mt-2.5 rounded-xl bg-[#0b0f17] border border-dashed border-slate-800 p-3 text-center text-xs text-slate-400">
+        Waiting for first GPS fix…
       </div>
     {/if}
   </section>
