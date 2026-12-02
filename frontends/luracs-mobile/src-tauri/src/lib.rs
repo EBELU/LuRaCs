@@ -129,8 +129,7 @@ fn register_android_ble_bridge(app: &AppHandle) {
     use luracs_clients::link::ble::{
         BleBackend, BleConnected, BlePeripheralHandle, register_android_ble_backend,
     };
-    use luracs_core::BleDeviceInfo;
-    use luracs_core::core::run_manager::register_android_ble_scanner;
+    use luracs_core::{BleDeviceInfo, register_android_ble_scanner};
     use tauri_plugin_luracs_android::ConnectBleRequest;
     use tokio::sync::mpsc;
     use uuid::Uuid;
