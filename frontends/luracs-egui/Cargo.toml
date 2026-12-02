@@ -9,12 +9,12 @@ eframe = { version = "0.37.0", features = ["persistence", "serde"] }
 egui_commonmark = "0.26"
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
 futures-util = { version = "0.3.34", default-features = false }
-luracs-clients = { path = "../luracs-clients" }
-luracs-core = { path = "../luracs-core" }
-luracs-domain = { path = "../luracs-domain" }
+luracs-clients = { path = "../../crates/luracs-clients" }
+luracs-core = { path = "../../crates/luracs-core" }
+luracs-domain = { path = "../../crates/luracs-domain" }
 luracs-headless = { path = "../luracs-headless" }
-luracs-io = { path = "../luracs-io" }
-luracs-numerics = { path = "../luracs-numerics" }
+luracs-io = { path = "../../crates/luracs-io" }
+luracs-numerics = { path = "../../crates/luracs-numerics" }
 ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
 ndarray-npy = "0.11.0"
 nucleide-nuclei = "0.20.0"
