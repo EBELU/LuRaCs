@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use luracs_core::AppCommand;
 use tauri::{AppHandle, State};
 use tauri_plugin_luracs_android::{AndroidGpsFix, LuracsAndroidExt};
 
@@ -86,7 +87,7 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
                 };
 
                 if let Ok(mut core_guard) = core.lock() {
-                    core_guard.run_manager.push_external_gps_data(gps_data);
+                    core_guard.send_command(AppCommand::PushExternalGpsData(gps_data));
                 } else {
                     break;
                 }
@@ -103,7 +104,7 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
 pub fn stop_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
     state.abort_gps_task()?;
     state.with_core(|core| {
-        core.run_manager.set_gps(false);
+        let _ = core.step_with_commands([AppCommand::DisconnectGps]);
     })?;
     app.luracs_android().stop_gps().map_err(|e| e.to_string())
 }

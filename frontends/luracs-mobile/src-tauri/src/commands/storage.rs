@@ -86,7 +86,7 @@ pub async fn export_sample_spectrum_via_saf(
 ) -> Result<SavedFileResult, String> {
     let snapshot_json = state.with_core(|core| {
         let devices: Vec<String> = core
-            .run_manager
+            .run_manager()
             .list_devices()
             .into_iter()
             .map(|d| format!("{d:?}"))

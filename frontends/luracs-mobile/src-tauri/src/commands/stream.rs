@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use luracs_core::{AppEvent, RunManagerEvent};
+use luracs_core::{AppCommand, AppEvent, RunManagerEvent};
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -18,10 +18,10 @@ pub fn start_spectrum_stream(
     on_frame: Channel<tauri::ipc::Response>,
 ) -> Result<(), String> {
     state.with_core(|core| {
-        if core.run_manager.list_devices().is_empty() {
-            core.run_manager.add_mock_device();
+        if core.run_manager().list_devices().is_empty() {
+            core.send_command(AppCommand::AddMockDevice);
         }
-        core.run_manager.start_acquisition_all();
+        core.send_command(AppCommand::StartAcquisitionAll);
     })?;
 
     let core = state.core_handle();
@@ -66,7 +66,7 @@ pub fn start_spectrum_stream(
 #[tauri::command]
 pub fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String> {
     state.with_core(|core| {
-        core.run_manager.stop_acquisition_all();
+        let _ = core.step_with_commands([AppCommand::StopAcquisitionAll]);
     })?;
     state.abort_stream_task()
 }
