@@ -2059,19 +2059,24 @@ mod tests {
             .unwrap()
             .write_out()
             .unwrap();
-        app.core.io_manager.file_index.run_index_all();
+        drop(app.core.step_with_commands([AppCommand::RunFileIndex]));
 
         // Test load_spectrums
         let mut win = DataLibraryWindow::new();
         win.open();
         win.selected_spectrums.insert(spec_path.clone());
-        win.load_spectrums(&app.core.io_manager, std::slice::from_ref(&spec_path));
-        for ev in win.gui_actions.drain() {
-            if let GuiAction::Command(cmd) = ev {
-                app.core.spectrum_manager.handle_command(&cmd, false);
-            }
-        }
-        assert!(!app.core.spectrum_manager.spectrum_registry.is_empty());
+        win.load_spectrums(app.core.io_manager(), std::slice::from_ref(&spec_path));
+        let cmds: Vec<AppCommand> = win
+            .gui_actions
+            .drain()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                GuiAction::Command(cmd) => Some(cmd),
+                _ => None,
+            })
+            .collect();
+        drop(app.core.step_with_commands(cmds));
+        assert!(!app.core.spectrum_manager().spectrum_registry.is_empty());
 
         // Test render_bottom_bar across tabs + modal rendering via Harness
         struct AppState {
@@ -2085,20 +2090,26 @@ mod tests {
                 |ui, st: &mut AppState| {
                     st.win.render_bottom_bar(
                         ui,
-                        &st.app.core.io_manager,
-                        &st.app.core.spectrogram_manager,
+                        st.app.core.io_manager(),
+                        st.app.core.spectrogram_manager(),
                         &st.app.core.settings,
                     );
                     st.win.render_modals(
                         ui.ctx(),
-                        &st.app.core.io_manager,
-                        &st.app.core.spectrogram_manager,
+                        st.app.core.io_manager(),
+                        st.app.core.spectrogram_manager(),
                     );
-                    for ev in st.win.gui_actions.drain() {
-                        if let GuiAction::Command(cmd) = ev {
-                            st.app.core.io_manager.handle_command(&cmd);
-                        }
-                    }
+                    let cmds: Vec<AppCommand> = st
+                        .win
+                        .gui_actions
+                        .drain()
+                        .into_iter()
+                        .filter_map(|ev| match ev {
+                            GuiAction::Command(cmd) => Some(cmd),
+                            _ => None,
+                        })
+                        .collect();
+                    drop(st.app.core.step_with_commands(cmds));
                 },
                 AppState { win, app },
             );

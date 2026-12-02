@@ -258,6 +258,7 @@ impl RunManager {
             } => {
                 drop(self.add_device(address.clone(), kind.clone(), *connection));
             }
+            AppCommand::AddMockDevice => self.add_mock_device(),
             AppCommand::RetryBluetooth { name } => {
                 if let Err(e) = self.connect_bluetooth_list(
                     std::slice::from_ref(name),
@@ -284,6 +285,9 @@ impl RunManager {
             }
             AppCommand::DisconnectGps => {
                 self.set_gps(false);
+            }
+            AppCommand::PushExternalGpsData(data) => {
+                self.push_external_gps_data(data.clone());
             }
             _ => {}
         }

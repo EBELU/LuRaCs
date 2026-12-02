@@ -139,7 +139,7 @@ impl SpectrogramManager {
     pub fn get_spectrogram(&self, name: &str) -> Option<&Spectrogram> {
         self.spectrograms.get(name)
     }
-    pub fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
+    pub(crate) fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
         self.spectrograms.get_mut(name)
     }
     pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) {

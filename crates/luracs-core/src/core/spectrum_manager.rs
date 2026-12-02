@@ -451,7 +451,7 @@ impl SpectrumManager {
     pub const fn get_spectra_dict(&self) -> &HashMap<String, Spectrum> {
         &self.spectrum_registry
     }
-    pub const fn get_spectra_dict_mut(&mut self) -> &mut HashMap<String, Spectrum> {
+    pub(crate) const fn get_spectra_dict_mut(&mut self) -> &mut HashMap<String, Spectrum> {
         &mut self.spectrum_registry
     }
     pub fn set_spectrum_instrument(

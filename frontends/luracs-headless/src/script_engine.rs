@@ -305,7 +305,7 @@ impl CompletionSnapshot {
     #[must_use]
     pub fn from_core(core: &AppCore) -> Self {
         let mut spectra: Vec<String> = core
-            .spectrum_manager
+            .spectrum_manager()
             .spectrum_registry
             .keys()
             .cloned()
@@ -313,7 +313,7 @@ impl CompletionSnapshot {
         spectra.sort();
 
         let mut rois: Vec<String> = core
-            .spectrum_manager
+            .spectrum_manager()
             .roi_manager
             .registry()
             .keys()
@@ -322,19 +322,19 @@ impl CompletionSnapshot {
         rois.sort();
 
         let mut spectrograms: Vec<String> = core
-            .spectrogram_manager
+            .spectrogram_manager()
             .spectrogram_registry
             .iter()
             .cloned()
             .collect();
         spectrograms.sort();
 
-        let themes = core.theme_manager.as_ref().map_or_else(Vec::new, |tm| {
+        let themes = core.theme_manager().map_or_else(Vec::new, |tm| {
             tm.registry().names().map(str::to_string).collect()
         });
 
         Self {
-            devices: core.run_manager.list_devices(),
+            devices: core.run_manager().list_devices(),
             spectra,
             rois,
             spectrograms,
@@ -687,7 +687,7 @@ fn dynamic_candidates(
 }
 
 fn list_devices(core: &AppCore, out: &mut ScriptOutput) {
-    let devices = core.run_manager.list_devices();
+    let devices = core.run_manager().list_devices();
     if devices.is_empty() {
         out.line("(no devices connected)");
     } else {
@@ -696,7 +696,7 @@ fn list_devices(core: &AppCore, out: &mut ScriptOutput) {
 }
 
 fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
-    let mut names: Vec<&String> = core.spectrum_manager.spectrum_registry.keys().collect();
+    let mut names: Vec<&String> = core.spectrum_manager().spectrum_registry.keys().collect();
     names.sort();
     if names.is_empty() {
         out.line("(no spectra loaded)");
@@ -712,7 +712,7 @@ fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
 }
 
 fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
-    let mut tags: Vec<&String> = core.spectrum_manager.roi_manager.registry().keys().collect();
+    let mut tags: Vec<&String> = core.spectrum_manager().roi_manager.registry().keys().collect();
     tags.sort();
     if tags.is_empty() {
         out.line("(no ROIs defined)");
@@ -728,7 +728,7 @@ fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
 
 fn list_spectrograms(core: &AppCore, out: &mut ScriptOutput) {
     let mut names: Vec<&String> = core
-        .spectrogram_manager
+        .spectrogram_manager()
         .spectrogram_registry
         .iter()
         .collect();
@@ -787,7 +787,7 @@ fn handle_device(action: DeviceCmd, core: &AppCore, out: &mut ScriptOutput) {
         DeviceCmd::Scan {
             target: ScanTarget::Usb,
         } => {
-            let found = core.run_manager.scan_all_usb();
+            let found = core.run_manager().scan_all_usb();
             if found.is_empty() {
                 out.line("(no USB devices found)");
             } else {
@@ -908,7 +908,7 @@ fn handle_plot(
         return;
     }
 
-    let registry = &core.spectrum_manager.spectrum_registry;
+    let registry = &core.spectrum_manager().spectrum_registry;
     let names: Vec<String> = if target == "all" {
         let mut keys: Vec<String> = registry.keys().cloned().collect();
         keys.sort();
@@ -1023,6 +1023,13 @@ mod tests {
     use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
     fn make_test_core(dir: &Path) -> AppCore {
+        make_test_core_with_spectra(dir, Vec::new())
+    }
+
+    fn make_test_core_with_spectra(
+        dir: &Path,
+        spectra: Vec<(String, luracs_domain::Spectrum)>,
+    ) -> AppCore {
         drop(std::fs::remove_dir_all(dir));
         std::fs::create_dir_all(dir).unwrap();
         let paths = Paths::with_overrides(
@@ -1035,7 +1042,7 @@ mod tests {
         let settings = Arc::new(std::sync::RwLock::new(
             Settings::builder().paths(paths).build().unwrap(),
         ));
-        let sm = SpectrumManager::new(
+        let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.join("app").join("unique_instrument_library"),
             Path::new(concat!(
@@ -1044,6 +1051,9 @@ mod tests {
             )),
         )
         .unwrap();
+        for (name, spec) in spectra {
+            sm.spectrum_registry.insert(name, spec);
+        }
         let io = IoManager::from_settings(&settings.read_settings());
         let rm = RunManager::new(8, PollConfig::default()).unwrap();
         let sg = SpectrogramManager::new();
@@ -1166,7 +1176,6 @@ mod tests {
         use ndarray::Array1;
 
         let dir = std::env::temp_dir().join("luracs_test_script_plot");
-        let mut core = make_test_core(&dir);
 
         let mut spec = Spectrum::new(8, "TestSpec");
         let y = Array1::from_vec(vec![1.0, 4.0, 12.0, 30.0, 18.0, 7.0, 2.0, 1.0]);
@@ -1183,9 +1192,6 @@ mod tests {
             spectrum_name: None,
             instrument: None,
         });
-        core.spectrum_manager
-            .spectrum_registry
-            .insert("TestSpec".into(), spec);
 
         let mut spec2 = Spectrum::new(8, "SecondSpec");
         let y2 = Array1::from_vec(vec![2.0, 6.0, 10.0, 14.0, 9.0, 4.0, 2.0, 1.0]);
@@ -1202,9 +1208,10 @@ mod tests {
             spectrum_name: None,
             instrument: None,
         });
-        core.spectrum_manager
-            .spectrum_registry
-            .insert("SecondSpec".into(), spec2);
+        let mut core = make_test_core_with_spectra(
+            &dir,
+            vec![("TestSpec".into(), spec), ("SecondSpec".into(), spec2)],
+        );
 
         let headless = ScriptEngine::headless();
         let out = headless.eval("plot TestSpec --Emin 1 --Emax 6 --log --cps", &core);

@@ -96,7 +96,7 @@ impl IndexedFile {
             None
         }
     }
-    pub fn as_xml_mut(&mut self) -> Option<&mut XmlParser> {
+    pub(crate) fn as_xml_mut(&mut self) -> Option<&mut XmlParser> {
         if let Self::Xml(p) = self {
             Some(p)
         } else {
@@ -202,7 +202,7 @@ impl Indexer {
     pub fn get(&self, path: &Path) -> Option<&IndexedFile> {
         self.registry.get(path)
     }
-    pub fn get_mut(&mut self, path: &Path) -> Option<&mut IndexedFile> {
+    pub(crate) fn get_mut(&mut self, path: &Path) -> Option<&mut IndexedFile> {
         self.registry.get_mut(path)
     }
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
@@ -398,7 +398,7 @@ impl FileIndex {
         }
     }
 
-    pub const fn indexer_mut(&mut self, kind: IndexKind) -> &mut Indexer {
+    pub(crate) const fn indexer_mut(&mut self, kind: IndexKind) -> &mut Indexer {
         match kind {
             IndexKind::Spectrum => &mut self.spectrum,
             IndexKind::Spectrogram => &mut self.spectrogram,

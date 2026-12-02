@@ -509,6 +509,8 @@ pub enum AppCommand {
         kind: DeviceKind,
         connection: ConnectionType,
     },
+    /// Attach a simulated mock detector device.
+    AddMockDevice,
     RetryBluetooth {
         name: String,
     },
@@ -518,6 +520,8 @@ pub enum AppCommand {
     },
     ConnectMockGps,
     DisconnectGps,
+    /// Inject a GPS reading obtained from an external platform source.
+    PushExternalGpsData(GpsData),
     StartSpectrogram {
         db_name: String,
         device: String,

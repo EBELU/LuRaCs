@@ -233,9 +233,7 @@ mod tests {
     fn test_console_tab_ui_commands_and_history() {
         let dir = std::env::temp_dir().join("luracs_test_console_tab");
         let mut core = make_test_core(&dir);
-        core.spectrum_manager
-            .roi_manager
-            .add_roi(NewRoi::new(10.0, 20.0));
+        drop(core.step_with_commands([AppCommand::AddRoi(Box::new(NewRoi::new(10.0, 20.0)))]));
 
         let mut harness = Harness::new_ui_state(
             |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
@@ -289,7 +287,7 @@ mod tests {
             harness
                 .state()
                 .1
-                .spectrum_manager
+                .spectrum_manager()
                 .roi_manager
                 .get_roi("ROI_1")
                 .is_some()

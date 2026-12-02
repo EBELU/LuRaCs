@@ -401,7 +401,7 @@ impl Gui {
 
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         // --- Theme version bump → retained widgets need re-theming ---
-        if let Some(tm) = core.theme_manager.as_ref()
+        if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
             tm.apply_visuals(ui.ctx());
@@ -523,30 +523,30 @@ impl Gui {
         match self.top_tab {
             TopTab::Spectrum => {
                 let theme_def = core
-                    .theme_manager
+                    .theme_manager()
                     .as_ref()
                     .expect("GUI AppCore has theme_manager")
                     .current();
                 let settings_guard = core.settings.read_settings();
                 self.spectrum_screen.render(
                     ui,
-                    &core.spectrum_manager,
+                    core.spectrum_manager(),
                     &settings_guard,
                     theme_def,
                     self.render_state.as_ref(),
                 );
             }
             TopTab::Spectrogram => {
-                let devices = core.run_manager.list_devices();
+                let devices = core.run_manager().list_devices();
                 let theme = core
-                    .theme_manager
+                    .theme_manager()
                     .as_ref()
                     .expect("GUI AppCore has theme_manager")
                     .current();
                 let settings_guard = core.settings.read_settings();
                 self.spectrogram_screen.render(
                     ui,
-                    &core.spectrogram_manager,
+                    core.spectrogram_manager(),
                     &self.spectrogram_data,
                     &settings_guard,
                     theme,
@@ -595,13 +595,13 @@ impl Gui {
         match self.bottom_tab {
             BottomTab::SpectrumInfo => {
                 self.spectrum_info_tab
-                    .render(ui, &core.spectrum_manager, &core.run_manager)
+                    .render(ui, core.spectrum_manager(), core.run_manager())
             }
             BottomTab::SpectrumRois => {
                 let use_chi2 = core.settings.read_settings().optimizer.use_chi2_weight;
                 self.spectrum_roi_tab.render(
                     ui,
-                    &core.spectrum_manager,
+                    core.spectrum_manager(),
                     &mut self.modal_stack,
                     use_chi2,
                 );
@@ -611,7 +611,7 @@ impl Gui {
                 let compact = self.view_spectrogram_rois_compact;
                 self.spectrogram_roi_tab.render_impl(
                     ui,
-                    &core.spectrogram_manager,
+                    core.spectrogram_manager(),
                     &settings_guard,
                     self.render_state.as_ref(),
                     compact,
@@ -623,11 +623,11 @@ impl Gui {
                 self.real_time_values_tab
                     .render(ui, show_means, &settings_guard);
             }
-            BottomTab::Detectors => self.devices_tab.render(ui, &core.run_manager),
+            BottomTab::Detectors => self.devices_tab.render(ui, core.run_manager()),
             BottomTab::Isotopics => {
                 let settings_guard = core.settings.read_settings();
                 self.isotopics_tab
-                    .render(ui, &core.spectrum_manager, &settings_guard)
+                    .render(ui, core.spectrum_manager(), &settings_guard)
             }
             BottomTab::Console => {
                 self.console_tab.render(ui, core);
@@ -640,9 +640,9 @@ impl Gui {
         // Each window no-ops when `.open == false`.
         self.data_library.render(
             ui,
-            &core.io_manager,
-            &core.spectrum_manager,
-            &core.spectrogram_manager,
+            core.io_manager(),
+            core.spectrum_manager(),
+            core.spectrogram_manager(),
             &core.settings,
         );
         let drivers_dir = core
@@ -656,13 +656,13 @@ impl Gui {
             self.settings_dialog.render(
                 ui,
                 &core.settings,
-                core.theme_manager
+                core.theme_manager()
                     .as_ref()
                     .expect("GUI AppCore has theme_manager"),
                 &mut self.modal_stack,
             );
             let tabbed = core.settings.read_settings().plotting.tabbed_spectrum_view;
-            if core.io_manager.importer.tabbed_spectrum_view != tabbed {
+            if core.io_manager().importer.tabbed_spectrum_view != tabbed {
                 self.pending_commands
                     .push(AppCommand::SetTabbedSpectrumView(tabbed));
             }
@@ -673,11 +673,11 @@ impl Gui {
             };
             self.spectrum_screen.set_mode(desired_mode);
         }
-        let handle = core.run_manager.runtime_handle().clone();
+        let handle = core.run_manager().runtime_handle().clone();
         self.bluetooth_window.render(ui, &handle);
         self.usb_window.render(ui, &handle);
         self.network_window.render(ui);
-        let gps_connected = core.run_manager.has_gps();
+        let gps_connected = core.run_manager().has_gps();
         self.serial_gps_window.render(ui, gps_connected);
         let (doc_dir, bib_path) = {
             let s = core.settings.read_settings();
@@ -689,15 +689,15 @@ impl Gui {
         self.documentation_dialog.render(ui, &doc_dir);
         self.bibliography_dialog.render(ui, &bib_path);
         self.efficiency_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
+            .render(ui, core.spectrum_manager(), core.io_manager());
         self.calibration_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
+            .render(ui, core.spectrum_manager(), core.io_manager());
         self.resolution_window
-            .render(ui, &core.spectrum_manager, &core.io_manager);
+            .render(ui, core.spectrum_manager(), core.io_manager());
         self.deconvolution_window.render(
             ui,
-            &core.spectrum_manager,
-            &core.io_manager,
+            core.spectrum_manager(),
+            core.io_manager(),
             &core.settings,
         );
         self.peak_features_window
@@ -738,7 +738,7 @@ impl Gui {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
                     self.spectrum_screen
-                        .on_roi_created(tag, &core.spectrum_manager);
+                        .on_roi_created(tag, core.spectrum_manager());
                 }
                 AppEvent::Spectrogram(SpectrogramManagerEvent::Started { name }) => {
                     self.spectrogram_screen.selected_spectrogram = Some(name.clone());
@@ -821,7 +821,7 @@ impl Gui {
                     if let Some((title, message)) = self.measure_screen.on_spectrum_updated(
                         name,
                         data,
-                        &core.spectrum_manager,
+                        core.spectrum_manager(),
                         delay,
                     ) {
                         self.modal_stack
@@ -898,7 +898,7 @@ impl Gui {
                 GuiAction::AutoSetIsotopicEmissions => {
                     let matches = self
                         .spectrum_screen
-                        .match_nuclide_to_rois(&core.spectrum_manager, 75.0);
+                        .match_nuclide_to_rois(core.spectrum_manager(), 75.0);
                     let message = format_match_result(&matches);
                     self.modal_stack
                         .push(Modal::root(ModalKind::Info(InfoModal::new(
@@ -926,13 +926,13 @@ impl Gui {
             }
             MenuBarCommand::OpenDataLibrary => self.data_library.open(),
             MenuBarCommand::ExportDataLibrary => {
-                let dlg = build_export_library_dialog(&core.io_manager.exporter.last_opened_dir);
+                let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
                 self.menu_file_dialog
                     .slot
                     .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
             }
             MenuBarCommand::ImportDataLibrary => {
-                let dlg = build_import_library_dialog(&core.io_manager.importer.last_opened_dir);
+                let dlg = build_import_library_dialog(&core.io_manager().importer.last_opened_dir);
                 self.menu_file_dialog
                     .slot
                     .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
@@ -980,14 +980,14 @@ impl Gui {
             }
             MenuBarCommand::OpenBluetooth => self
                 .bluetooth_window
-                .open_and_scan(core.run_manager.runtime_handle(), ctx),
+                .open_and_scan(core.run_manager().runtime_handle(), ctx),
             MenuBarCommand::RetryBluetooth(name) => {
                 self.pending_commands
                     .push(AppCommand::RetryBluetooth { name });
             }
             MenuBarCommand::OpenUsb => self
                 .usb_window
-                .open_and_scan(core.run_manager.runtime_handle(), ctx),
+                .open_and_scan(core.run_manager().runtime_handle(), ctx),
             MenuBarCommand::OpenNetwork => {
                 let last_ip = core.settings.read_settings().session.last_network_ip.clone();
                 self.network_window.open_with_last_ip(&last_ip);
@@ -1125,7 +1125,7 @@ impl Gui {
                 }
                 SpectrogramCommand::ImportRois => {
                     if let Some((path, _)) =
-                        pick_file(&core.io_manager.importer, ImportFilter::Rois)
+                        pick_file(&core.io_manager().importer, ImportFilter::Rois)
                         && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
                     {
                         let rois: Vec<_> = parser.get_rois().to_vec();
@@ -1195,7 +1195,7 @@ impl Gui {
     }
 
     fn open_import_dialog(&mut self, ctx: &egui::Context, core: &AppCore) {
-        let dlg = build_pick_files_dialog(&core.io_manager.importer, ImportFilter::All);
+        let dlg = build_pick_files_dialog(&core.io_manager().importer, ImportFilter::All);
         self.menu_file_dialog
             .slot
             .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));

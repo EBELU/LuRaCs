@@ -30,19 +30,46 @@ pub trait Frontend {
 }
 
 /// Headless-capable application core owning all managers and the dispatcher.
+///
+/// Manager fields are private with read-only getters so frontends can only
+/// mutate domain state through [`AppCommand`] (`send_command` / `step_with_commands` / `tick`).
 pub struct AppCore {
     pub settings: SharedSettings,
-    pub run_manager: RunManager,
-    pub spectrum_manager: SpectrumManager,
-    pub spectrogram_manager: SpectrogramManager,
-    pub io_manager: IoManager,
-    pub theme_manager: Option<ThemeManager>,
-    pub dispatcher: EventDispatcher,
+    run_manager: RunManager,
+    spectrum_manager: SpectrumManager,
+    spectrogram_manager: SpectrogramManager,
+    io_manager: IoManager,
+    theme_manager: Option<ThemeManager>,
+    dispatcher: EventDispatcher,
     pub log_buffer: Arc<LogBuffer>,
     pub closing: bool,
 }
 
 impl AppCore {
+    /// Read-only access to the device/GPS orchestration manager.
+    pub const fn run_manager(&self) -> &RunManager {
+        &self.run_manager
+    }
+
+    /// Read-only access to the spectrum and ROI manager.
+    pub const fn spectrum_manager(&self) -> &SpectrumManager {
+        &self.spectrum_manager
+    }
+
+    /// Read-only access to the spectrogram manager.
+    pub const fn spectrogram_manager(&self) -> &SpectrogramManager {
+        &self.spectrogram_manager
+    }
+
+    /// Read-only access to the file I/O and library manager.
+    pub const fn io_manager(&self) -> &IoManager {
+        &self.io_manager
+    }
+
+    /// Read-only access to the optional theme manager.
+    pub fn theme_manager(&self) -> Option<&ThemeManager> {
+        self.theme_manager.as_ref()
+    }
     /// Construct an [`AppCore`] from already-initialized managers.
     #[expect(
         clippy::too_many_arguments,

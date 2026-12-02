@@ -263,7 +263,7 @@ pub fn run_headless(
     let mut frontend = HeadlessUi::new(stdin_rx, ack_tx);
 
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    core.run_manager.runtime_handle().spawn(async move {
+    core.run_manager().runtime_handle().spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
             let _ = stop_tx.send(());
         }
