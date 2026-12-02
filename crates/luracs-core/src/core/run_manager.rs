@@ -378,7 +378,7 @@ impl RunManager {
     /// Inject a GPS fix obtained from an external platform source (e.g. Android
     /// `LocationManager`), emitting `GpsConnection(true)` on first fix and
     /// `GpsUpdated(data)` into the standard `RunManager` event stream.
-    pub fn push_external_gps_fix(&mut self, data: luracs_clients::GpsData) {
+    pub fn push_external_gps_data(&mut self, data: luracs_clients::GpsData) {
         if !self.has_gps {
             self.has_gps = true;
             drop(

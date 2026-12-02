@@ -33,7 +33,7 @@ pub fn stop_foreground_service(app: AppHandle) -> Result<bool, String> {
 }
 
 /// Starts Android `LocationManager` GPS updates and feeds fixes into
-/// `AppCore::run_manager.push_external_gps_fix(...)` at 1 Hz.
+/// `AppCore::run_manager.push_external_gps_data(...)` at 1 Hz.
 #[tauri::command]
 pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
     let active = tauri::async_runtime::spawn_blocking({
@@ -86,7 +86,7 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
                 };
 
                 if let Ok(mut core_guard) = core.lock() {
-                    core_guard.run_manager.push_external_gps_fix(gps_data);
+                    core_guard.run_manager.push_external_gps_data(gps_data);
                 } else {
                     break;
                 }
