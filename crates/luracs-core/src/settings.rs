@@ -604,6 +604,14 @@ impl Paths {
     }
 }
 
+static APP_DATA_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Override the base application data/config directory (used on Android where
+/// `directories::ProjectDirs` cannot resolve `$HOME` / XDG paths).
+pub fn set_app_data_root(path: PathBuf) {
+    drop(APP_DATA_ROOT_OVERRIDE.set(path));
+}
+
 fn ensure_dir(p: PathBuf) -> SettingsResult<PathBuf> {
     fs::create_dir_all(&p)?;
     Ok(p)
@@ -612,6 +620,9 @@ fn ensure_dir(p: PathBuf) -> SettingsResult<PathBuf> {
 // Creates real per-user directories under $HOME; not exercised by unit tests.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn app_data_dir() -> SettingsResult<PathBuf> {
+    if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
+        return ensure_dir(root.join("data"));
+    }
     let proj = ProjectDirs::from("", "", "LuRaCs").ok_or(SettingsError::NoHomeDir)?;
     ensure_dir(proj.data_local_dir().to_path_buf())
 }
@@ -619,11 +630,17 @@ fn app_data_dir() -> SettingsResult<PathBuf> {
 // Creates real per-user directories under $HOME; not exercised by unit tests.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn config_dir() -> SettingsResult<PathBuf> {
+    if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
+        return ensure_dir(root.join("config"));
+    }
     let proj = ProjectDirs::from("", "", "LuRaCs").ok_or(SettingsError::NoHomeDir)?;
     ensure_dir(proj.config_dir().to_path_buf())
 }
 
 fn home_dir() -> SettingsResult<PathBuf> {
+    if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
+        return ensure_dir(root.clone());
+    }
     directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .ok_or(SettingsError::NoHomeDir)

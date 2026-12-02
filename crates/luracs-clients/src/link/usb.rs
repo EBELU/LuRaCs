@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nusb::transfer::{Bulk, In, Out};
-use nusb::{Device, DeviceInfo, Interface};
+#[cfg(not(target_os = "android"))]
+use nusb::DeviceInfo;
+use nusb::{Device, Interface};
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 
@@ -100,25 +102,36 @@ impl UsbBackend for NusbBackend {
         interface_number: u8,
         name: &str,
     ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError> {
-        let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
-        let device = dev_info
-            .open()
-            .await
-            .map_err(|e| LinkError::Fatal(format!("failed to open USB device {name}: {e}")))?;
+        #[cfg(not(target_os = "android"))]
+        {
+            let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
+            let device = dev_info
+                .open()
+                .await
+                .map_err(|e| LinkError::Fatal(format!("failed to open USB device {name}: {e}")))?;
 
-        let interface = device
-            .detach_and_claim_interface(interface_number)
-            .await
-            .map_err(|e| {
-                LinkError::PermissionDenied(format!(
-                    "failed to claim interface {interface_number}: {e}"
-                ))
-            })?;
+            let interface = device
+                .detach_and_claim_interface(interface_number)
+                .await
+                .map_err(|e| {
+                    LinkError::PermissionDenied(format!(
+                        "failed to claim interface {interface_number}: {e}"
+                    ))
+                })?;
 
-        Ok(Arc::new(NusbInterfaceHandle {
-            _device: device,
-            interface,
-        }))
+            Ok(Arc::new(NusbInterfaceHandle {
+                _device: device,
+                interface,
+            }))
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            let _ = (vendor_id, product_id, serial, interface_number, name);
+            Err(LinkError::Fatal(
+                "Android USB requires UsbManager FD handoff via nusb::Device::from_fd".into(),
+            ))
+        }
     }
 }
 
@@ -196,6 +209,7 @@ impl UsbLink {
         })
     }
 
+    #[cfg(not(target_os = "android"))]
     #[cfg_attr(coverage_nightly, coverage(off))]
     async fn find_device(
         vendor_id: u16,

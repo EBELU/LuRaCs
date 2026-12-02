@@ -27,7 +27,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter};
+#[cfg(not(target_os = "android"))]
 use btleplug::platform::Manager as BleManager;
 use nusb::MaybeFuture;
 use thiserror::Error;
@@ -425,17 +427,25 @@ impl RunManager {
         Ok(())
     }
     pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
-        let Ok(devices) = nusb::list_devices().wait() else {
-            return Vec::new();
-        };
-        devices
-            .map(|d| UsbDeviceInfo {
-                vendor_id: d.vendor_id(),
-                product_id: d.product_id(),
-                bus: d.busnum(),
-                address: d.device_address(),
-            })
-            .collect()
+        #[cfg(not(target_os = "android"))]
+        {
+            let Ok(devices) = nusb::list_devices().wait() else {
+                return Vec::new();
+            };
+            devices
+                .map(|d| UsbDeviceInfo {
+                    vendor_id: d.vendor_id(),
+                    product_id: d.product_id(),
+                    bus: d.busnum(),
+                    address: d.device_address(),
+                })
+                .collect()
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            Vec::new()
+        }
     }
     pub fn shutdown(&mut self) {
         drop(self.shared.event_tx.send(RunManagerEvent::ShutdownStarted));
@@ -571,6 +581,7 @@ impl RunManager {
 // ---------------------------------------------------------------------------
 
 /// Scan for nearby BLE peripherals using `btleplug` for up to `duration` (or until `cancel`).
+#[cfg(not(target_os = "android"))]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn scan_ble_peripherals(
     duration: Duration,
@@ -621,6 +632,15 @@ pub async fn scan_ble_peripherals(
     }
 
     Ok(out)
+}
+
+/// On Android, BLE scanning is handled by the Kotlin `BluetoothLeScanner` plugin.
+#[cfg(target_os = "android")]
+pub async fn scan_ble_peripherals(
+    _duration: Duration,
+    _cancel: watch::Receiver<bool>,
+) -> std::result::Result<Vec<BleDeviceInfo>, String> {
+    Err("BLE scanning on Android must use the Kotlin BluetoothLeScanner plugin".to_string())
 }
 
 async fn add_device_async(

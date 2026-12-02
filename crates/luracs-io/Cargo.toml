@@ -25,5 +25,8 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 walkdir = "2.5.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate", "rayon"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+
 [lints]
 workspace = true

@@ -7,10 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+#[cfg(not(target_os = "android"))]
 use btleplug::api::{
     Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
 };
+#[cfg(not(target_os = "android"))]
 use btleplug::platform::{Adapter, Manager, Peripheral};
+#[cfg(not(target_os = "android"))]
 use futures_util::StreamExt;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
@@ -38,12 +41,14 @@ trait BleBackend: Send + Sync {
     ) -> Result<BleConnected, LinkError>;
 }
 
+#[cfg(not(target_os = "android"))]
 struct BtleplugPeripheral {
     _adapter: Adapter,
     peripheral: Peripheral,
     write_char: Characteristic,
 }
 
+#[cfg(not(target_os = "android"))]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[async_trait]
 impl BlePeripheralHandle for BtleplugPeripheral {
@@ -59,8 +64,10 @@ impl BlePeripheralHandle for BtleplugPeripheral {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct BtleplugBackend;
 
+#[cfg(not(target_os = "android"))]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[async_trait]
 impl BleBackend for BtleplugBackend {
@@ -177,6 +184,24 @@ impl BleBackend for BtleplugBackend {
     }
 }
 
+#[cfg(target_os = "android")]
+struct AndroidBleBackend;
+
+#[cfg(target_os = "android")]
+#[async_trait]
+impl BleBackend for AndroidBleBackend {
+    async fn connect(
+        &self,
+        _target_name: &str,
+        _write_uuid: Uuid,
+        _notify_uuid: Uuid,
+    ) -> Result<BleConnected, LinkError> {
+        Err(LinkError::Fatal(
+            "Android BLE backend is not wired yet (use Kotlin BluetoothGatt plugin)".into(),
+        ))
+    }
+}
+
 /// Native async Bluetooth Low Energy (BLE) transport link.
 pub struct BleLink {
     name: String,
@@ -203,13 +228,12 @@ impl BleLink {
         notify_uuid: Uuid,
         policy: ReconnectPolicy,
     ) -> Self {
-        Self::with_backend(
-            target_name,
-            write_uuid,
-            notify_uuid,
-            policy,
-            Arc::new(BtleplugBackend),
-        )
+        #[cfg(not(target_os = "android"))]
+        let backend: Arc<dyn BleBackend> = Arc::new(BtleplugBackend);
+        #[cfg(target_os = "android")]
+        let backend: Arc<dyn BleBackend> = Arc::new(AndroidBleBackend);
+
+        Self::with_backend(target_name, write_uuid, notify_uuid, policy, backend)
     }
     /// Construct a BLE link with default composable policy (exponential backoff, 10 retries, 2m max).
     #[must_use]

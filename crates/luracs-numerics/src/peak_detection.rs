@@ -10,10 +10,9 @@
 //!    or duplicate centre.
 
 use ndarray::ArrayView1;
-use rsplot::{DEFAULT_DELTACHI, leastsq};
 
 use super::filters::savgol::{SavgolError, median, savgol_filter};
-use super::fitting::multi_gaussian;
+use super::fitting::{DEFAULT_DELTACHI, leastsq, multi_gaussian};
 
 pub use super::filters::savgol::SavgolError as PeakFinderError;
 pub type PeakResult<T> = std::result::Result<T, PeakFinderError>;

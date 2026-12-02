@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-btleplug = "0.13.5"
 chrono = { version = "=0.4.39", features = ["serde"] }
 directories = "6.0.0"
 flate2 = "1.1.11"
@@ -25,6 +24,12 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+btleplug = "0.13.5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 [dev-dependencies]
 async-trait = "0.1.92"
