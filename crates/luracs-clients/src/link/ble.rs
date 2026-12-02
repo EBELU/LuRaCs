@@ -3,6 +3,8 @@
 //! Applies composable reconnection policies (`ReconnectPolicy`) with backoff
 //! and termination limits.
 
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,19 +22,28 @@ use uuid::Uuid;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 
+/// Handle to an active BLE peripheral connection (desktop `btleplug` or Android `BluetoothGatt`).
 #[async_trait]
-trait BlePeripheralHandle: Send + Sync {
+pub trait BlePeripheralHandle: Send + Sync {
     async fn write_without_response(&self, chunk: &[u8]) -> Result<(), LinkError>;
     async fn disconnect(&self);
 }
 
-struct BleConnected {
-    peripheral: Arc<dyn BlePeripheralHandle>,
-    notify_rx: mpsc::Receiver<Vec<u8>>,
+/// Active BLE connection returned by [`BleBackend::connect`].
+pub struct BleConnected {
+    pub peripheral: Arc<dyn BlePeripheralHandle>,
+    pub notify_rx: mpsc::Receiver<Vec<u8>>,
 }
 
+impl std::fmt::Debug for BleConnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BleConnected").finish_non_exhaustive()
+    }
+}
+
+/// Platform BLE backend responsible for scanning, connecting, and subscribing to notifications.
 #[async_trait]
-trait BleBackend: Send + Sync {
+pub trait BleBackend: Send + Sync {
     async fn connect(
         &self,
         target_name: &str,
@@ -185,6 +196,15 @@ impl BleBackend for BtleplugBackend {
 }
 
 #[cfg(target_os = "android")]
+static ANDROID_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
+
+/// Register the Android `BluetoothGatt` BLE backend used by `BleLink::new`.
+#[cfg(target_os = "android")]
+pub fn register_android_ble_backend(backend: Arc<dyn BleBackend>) {
+    drop(ANDROID_BLE_BACKEND.set(backend));
+}
+
+#[cfg(target_os = "android")]
 struct AndroidBleBackend;
 
 #[cfg(target_os = "android")]
@@ -192,13 +212,17 @@ struct AndroidBleBackend;
 impl BleBackend for AndroidBleBackend {
     async fn connect(
         &self,
-        _target_name: &str,
-        _write_uuid: Uuid,
-        _notify_uuid: Uuid,
+        target_name: &str,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError> {
-        Err(LinkError::Fatal(
-            "Android BLE backend is not wired yet (use Kotlin BluetoothGatt plugin)".into(),
-        ))
+        let backend = ANDROID_BLE_BACKEND.get().ok_or_else(|| {
+            LinkError::Fatal(
+                "Android BLE backend not registered; call register_android_ble_backend at startup"
+                    .into(),
+            )
+        })?;
+        backend.connect(target_name, write_uuid, notify_uuid).await
     }
 }
 

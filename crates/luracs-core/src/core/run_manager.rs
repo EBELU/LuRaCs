@@ -634,13 +634,37 @@ pub async fn scan_ble_peripherals(
     Ok(out)
 }
 
-/// On Android, BLE scanning is handled by the Kotlin `BluetoothLeScanner` plugin.
+/// Callback invoked on Android to scan for BLE peripherals via Kotlin `BluetoothLeScanner`.
+#[cfg(target_os = "android")]
+pub type AndroidBleScanner =
+    Arc<dyn Fn(Duration) -> std::result::Result<Vec<BleDeviceInfo>, String> + Send + Sync>;
+
+#[cfg(target_os = "android")]
+static ANDROID_BLE_SCANNER: std::sync::OnceLock<AndroidBleScanner> = std::sync::OnceLock::new();
+
+/// Register the Android BLE scanner callback used by `scan_ble_peripherals`.
+#[cfg(target_os = "android")]
+pub fn register_android_ble_scanner(scanner: AndroidBleScanner) {
+    drop(ANDROID_BLE_SCANNER.set(scanner));
+}
+
+/// On Android, BLE scanning delegates to the registered Kotlin `BluetoothLeScanner` callback.
 #[cfg(target_os = "android")]
 pub async fn scan_ble_peripherals(
-    _duration: Duration,
+    duration: Duration,
     _cancel: watch::Receiver<bool>,
 ) -> std::result::Result<Vec<BleDeviceInfo>, String> {
-    Err("BLE scanning on Android must use the Kotlin BluetoothLeScanner plugin".to_string())
+    let scanner = ANDROID_BLE_SCANNER
+        .get()
+        .ok_or_else(|| {
+            "Android BLE scanner not registered; call register_android_ble_scanner at startup"
+                .to_string()
+        })?
+        .clone();
+
+    tokio::task::spawn_blocking(move || scanner(duration))
+        .await
+        .map_err(|e| format!("Android BLE scan task failed: {e}"))?
 }
 
 async fn add_device_async(
