@@ -376,6 +376,20 @@ impl RunManager {
                 .send(RunManagerEvent::GpsConnection(state)),
         );
     }
+    /// Inject a GPS fix obtained from an external platform source (e.g. Android
+    /// `LocationManager`), emitting `GpsConnection(true)` on first fix and
+    /// `GpsUpdated(data)` into the standard `RunManager` event stream.
+    pub fn push_external_gps_fix(&mut self, data: luracs_clients::GpsData) {
+        if !self.has_gps {
+            self.has_gps = true;
+            drop(
+                self.shared
+                    .event_tx
+                    .send(RunManagerEvent::GpsConnection(true)),
+            );
+        }
+        drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
+    }
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn find_bluetooth(&self, timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
