@@ -453,12 +453,10 @@ pub struct IsotopicsTab {
     /// Search filter (fuzzy finder + element + keV energy search).
     pub filter: String,
     last_filter: String,
-    /// Active structured filter options applied to the nuclide list.
+    /// Active structured filter options applied live to the nuclide list.
     pub filter_options: NuclideFilterOptions,
     /// Whether the floating filter popover menu is open.
     pub filter_menu_open: bool,
-    /// Working draft edited inside the filter popover until Apply/Cancel.
-    filter_draft: NuclideFilterOptions,
     all_rows: Vec<RowItem>,
     filtered_rows: Vec<usize>,
 
@@ -496,7 +494,6 @@ impl IsotopicsTab {
             last_filter: String::new(),
             filter_options: NuclideFilterOptions::default(),
             filter_menu_open: false,
-            filter_draft: NuclideFilterOptions::default(),
             all_rows: Vec::new(),
             filtered_rows: Vec::new(),
             selected_info: None,
@@ -615,12 +612,7 @@ impl IsotopicsTab {
                         .add_sized([btn_w, ROW_HEIGHT], btn)
                         .on_hover_text("Toggle nuclide filter menu");
                     if toggle_resp.clicked() {
-                        if self.filter_menu_open {
-                            self.filter_menu_open = false;
-                        } else {
-                            self.filter_draft = self.filter_options;
-                            self.filter_menu_open = true;
-                        }
+                        self.filter_menu_open = !self.filter_menu_open;
                     }
                 });
 
@@ -650,8 +642,9 @@ impl IsotopicsTab {
             return;
         }
 
-        let mut close_and_apply = false;
-        let mut close_cancel = false;
+        let prev_options = self.filter_options;
+        let mut force_apply = false;
+        let mut close_menu = false;
 
         egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
             .order(egui::Order::Foreground)
@@ -671,10 +664,10 @@ impl IsotopicsTab {
                         ui.separator();
                         ui.add_space(4.0);
 
-                        // Source filter ("Out of")
+                        // Dataset filter
                         ui.label(egui::RichText::new("Dataset").small().weak());
                         egui::ComboBox::from_id_salt("isotopics_filter_source")
-                            .selected_text(self.filter_draft.source.label())
+                            .selected_text(self.filter_options.source.label())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for opt in [
@@ -683,7 +676,7 @@ impl IsotopicsTab {
                                     SourceFilter::EnsdfWithEmissions,
                                 ] {
                                     ui.selectable_value(
-                                        &mut self.filter_draft.source,
+                                        &mut self.filter_options.source,
                                         opt,
                                         opt.label(),
                                     );
@@ -692,10 +685,10 @@ impl IsotopicsTab {
 
                         ui.add_space(6.0);
 
-                        // Radiation filter ("Based on")
+                        // Radiation filter
                         ui.label(egui::RichText::new("Radiation").small().weak());
                         egui::ComboBox::from_id_salt("isotopics_filter_radiation")
-                            .selected_text(self.filter_draft.radiation.label())
+                            .selected_text(self.filter_options.radiation.label())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for opt in [
@@ -707,7 +700,7 @@ impl IsotopicsTab {
                                     RadiationFilter::Beta,
                                 ] {
                                     ui.selectable_value(
-                                        &mut self.filter_draft.radiation,
+                                        &mut self.filter_options.radiation,
                                         opt,
                                         opt.label(),
                                     );
@@ -719,7 +712,7 @@ impl IsotopicsTab {
                         // Min half-life filter
                         ui.label(egui::RichText::new("Min Half-Life").small().weak());
                         egui::ComboBox::from_id_salt("isotopics_filter_halflife")
-                            .selected_text(self.filter_draft.min_half_life.label())
+                            .selected_text(self.filter_options.min_half_life.label())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for opt in [
@@ -731,7 +724,7 @@ impl IsotopicsTab {
                                     MinHalfLifeFilter::OneYear,
                                 ] {
                                     ui.selectable_value(
-                                        &mut self.filter_draft.min_half_life,
+                                        &mut self.filter_options.min_half_life,
                                         opt,
                                         opt.label(),
                                     );
@@ -740,39 +733,49 @@ impl IsotopicsTab {
 
                         ui.add_space(6.0);
 
-                        ui.checkbox(&mut self.filter_draft.include_isomers, "Include isomers (m)");
-                        ui.checkbox(&mut self.filter_draft.include_chains, "Include decay chains");
                         ui.checkbox(
-                            &mut self.filter_draft.hide_no_emissions,
+                            &mut self.filter_options.include_isomers,
+                            "Include isomers (m)",
+                        );
+                        ui.checkbox(
+                            &mut self.filter_options.include_chains,
+                            "Include decay chains",
+                        );
+                        ui.checkbox(
+                            &mut self.filter_options.hide_no_emissions,
                             "Hide nuclides without emissions",
                         );
+
+                        if self.filter_options != prev_options {
+                            self.update_filter();
+                        }
 
                         ui.add_space(6.0);
                         ui.separator();
 
-                        // Live preview count (matching the reference card's Preview section)
-                        let preview_count =
-                            filter_and_rank_rows(&self.all_rows, &self.filter, self.filter_draft)
-                                .len();
-                        ui.label(egui::RichText::new("Preview:").small().weak());
+                        ui.label(egui::RichText::new("Matching:").small().weak());
                         ui.label(
-                            egui::RichText::new(format!("{preview_count} matching entries"))
-                                .strong(),
+                            egui::RichText::new(format!(
+                                "{} entries",
+                                self.filtered_rows.len()
+                            ))
+                            .strong(),
                         );
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui.button("Reset").clicked() {
-                                self.filter_draft = NuclideFilterOptions::default();
+                                self.filter_options = NuclideFilterOptions::default();
+                                self.update_filter();
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui.button("Apply").clicked() {
-                                        close_and_apply = true;
+                                        force_apply = true;
                                     }
-                                    if ui.button("Cancel").clicked() {
-                                        close_cancel = true;
+                                    if ui.button("Close").clicked() {
+                                        close_menu = true;
                                     }
                                 },
                             );
@@ -780,11 +783,10 @@ impl IsotopicsTab {
                     });
             });
 
-        if close_and_apply {
-            self.filter_options = self.filter_draft;
-            self.filter_menu_open = false;
+        if force_apply {
             self.update_filter();
-        } else if close_cancel {
+        }
+        if close_menu {
             self.filter_menu_open = false;
         }
     }
