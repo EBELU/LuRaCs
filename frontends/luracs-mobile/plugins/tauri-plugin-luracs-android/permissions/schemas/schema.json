@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the connect_ble_gatt command without any pre-configured scope."
         },
         {
+          "description": "Enables the copy_content_uri_to_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-copy-content-uri-to-path",
+          "markdownDescription": "Enables the copy_content_uri_to_path command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_content_uri_to_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-copy-content-uri-to-path",
+          "markdownDescription": "Denies the copy_content_uri_to_path command without any pre-configured scope."
+        },
+        {
           "description": "Enables the disconnect_ble_gatt command without any pre-configured scope.",
           "type": "string",
           "const": "allow-disconnect-ble-gatt",
@@ -367,6 +379,18 @@
           "markdownDescription": "Denies the open_usb_device_fd command without any pre-configured scope."
         },
         {
+          "description": "Enables the pick_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-file",
+          "markdownDescription": "Enables the pick_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-file",
+          "markdownDescription": "Denies the pick_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ping command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ping",
@@ -389,6 +413,18 @@
           "type": "string",
           "const": "deny-read-ble-notification",
           "markdownDescription": "Denies the read_ble_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_file_with_saf command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-file-with-saf",
+          "markdownDescription": "Enables the save_file_with_saf command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_file_with_saf command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-file-with-saf",
+          "markdownDescription": "Denies the save_file_with_saf command without any pre-configured scope."
         },
         {
           "description": "Enables the scan_ble_devices command without any pre-configured scope.",

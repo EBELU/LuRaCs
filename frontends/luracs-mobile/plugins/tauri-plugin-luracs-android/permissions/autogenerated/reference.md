@@ -62,6 +62,32 @@ Denies the connect_ble_gatt command without any pre-configured scope.
 <tr>
 <td>
 
+`luracs-android:allow-copy-content-uri-to-path`
+
+</td>
+<td>
+
+Enables the copy_content_uri_to_path command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-copy-content-uri-to-path`
+
+</td>
+<td>
+
+Denies the copy_content_uri_to_path command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `luracs-android:allow-disconnect-ble-gatt`
 
 </td>
@@ -166,6 +192,32 @@ Denies the open_usb_device_fd command without any pre-configured scope.
 <tr>
 <td>
 
+`luracs-android:allow-pick-file`
+
+</td>
+<td>
+
+Enables the pick_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-pick-file`
+
+</td>
+<td>
+
+Denies the pick_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `luracs-android:allow-ping`
 
 </td>
@@ -211,6 +263,32 @@ Enables the read_ble_notification command without any pre-configured scope.
 <td>
 
 Denies the read_ble_notification command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-save-file-with-saf`
+
+</td>
+<td>
+
+Enables the save_file_with_saf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-save-file-with-saf`
+
+</td>
+<td>
+
+Denies the save_file_with_saf command without any pre-configured scope.
 
 </td>
 </tr>

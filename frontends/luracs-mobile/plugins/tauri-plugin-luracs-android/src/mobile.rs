@@ -6,11 +6,12 @@ use tauri::{
 
 use crate::models::{
     AndroidGpsFix, BleDeviceSummary, BleNotificationRead, CloseUsbFdRequest, CloseUsbFdResponse,
-    ConnectBleRequest, ConnectedBleGatt, DisconnectBleRequest, DisconnectBleResponse,
-    ForegroundServiceRequest, ForegroundServiceResponse, GpsActiveResponse, LatestGpsFixResponse,
-    ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd, PingRequest, PingResponse,
-    ReadBleRequest, ScanBleRequest, ScanBleResponse, StartGpsRequest, UsbDeviceSummary,
-    WriteBleRequest,
+    ConnectBleRequest, ConnectedBleGatt, CopiedFileResult, CopyContentUriRequest,
+    DisconnectBleRequest, DisconnectBleResponse, ForegroundServiceRequest,
+    ForegroundServiceResponse, GpsActiveResponse, LatestGpsFixResponse, ListUsbDevicesResponse,
+    OpenUsbFdRequest, OpenedUsbFd, PickFileRequest, PickedFileInfo, PingRequest, PingResponse,
+    ReadBleRequest, SaveFileWithSafRequest, SavedFileResult, ScanBleRequest, ScanBleResponse,
+    StartGpsRequest, UsbDeviceSummary, WriteBleRequest,
 };
 
 #[cfg(target_os = "android")]
@@ -151,5 +152,41 @@ impl<R: Runtime> LuracsAndroid<R> {
             .0
             .run_mobile_plugin("stopGps", serde_json::json!({}))?;
         Ok(res.active)
+    }
+
+    pub fn pick_file(&self, mime_type: String) -> crate::Result<PickedFileInfo> {
+        let res: PickedFileInfo = self
+            .0
+            .run_mobile_plugin("pickFile", PickFileRequest { mime_type })?;
+        Ok(res)
+    }
+
+    pub fn copy_content_uri_to_path(
+        &self,
+        uri: String,
+        dest_path: String,
+    ) -> crate::Result<CopiedFileResult> {
+        let res: CopiedFileResult = self.0.run_mobile_plugin(
+            "copyContentUriToPath",
+            CopyContentUriRequest { uri, dest_path },
+        )?;
+        Ok(res)
+    }
+
+    pub fn save_file_with_saf(
+        &self,
+        suggested_name: String,
+        mime_type: String,
+        content: String,
+    ) -> crate::Result<SavedFileResult> {
+        let res: SavedFileResult = self.0.run_mobile_plugin(
+            "saveFileWithSaf",
+            SaveFileWithSafRequest {
+                suggested_name,
+                mime_type,
+                content,
+            },
+        )?;
+        Ok(res)
     }
 }

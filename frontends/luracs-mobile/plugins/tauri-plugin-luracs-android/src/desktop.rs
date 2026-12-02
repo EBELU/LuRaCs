@@ -3,7 +3,8 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::models::{
     AndroidGpsFix, BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt,
-    OpenUsbFdRequest, OpenedUsbFd, UsbDeviceSummary,
+    CopiedFileResult, OpenUsbFdRequest, OpenedUsbFd, PickedFileInfo, SavedFileResult,
+    UsbDeviceSummary,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -90,5 +91,26 @@ impl<R: Runtime> LuracsAndroid<R> {
 
     pub fn stop_gps(&self) -> crate::Result<bool> {
         Ok(false)
+    }
+
+    pub fn pick_file(&self, _mime_type: String) -> crate::Result<PickedFileInfo> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn copy_content_uri_to_path(
+        &self,
+        _uri: String,
+        _dest_path: String,
+    ) -> crate::Result<CopiedFileResult> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn save_file_with_saf(
+        &self,
+        _suggested_name: String,
+        _mime_type: String,
+        _content: String,
+    ) -> crate::Result<SavedFileResult> {
+        Err(crate::Error::UnsupportedPlatform)
     }
 }
