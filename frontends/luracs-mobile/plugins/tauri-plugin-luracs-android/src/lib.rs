@@ -4,7 +4,10 @@ use tauri::{
 };
 
 pub use error::{Error, Result};
-pub use models::{OpenUsbFdRequest, OpenedUsbFd, UsbDeviceSummary};
+pub use models::{
+    BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt, OpenUsbFdRequest,
+    OpenedUsbFd, UsbDeviceSummary,
+};
 
 #[cfg(desktop)]
 mod desktop;

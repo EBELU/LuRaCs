@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-write-ble-characteristic"
+description = "Enables the write_ble_characteristic command without any pre-configured scope."
+commands.allow = ["write_ble_characteristic"]
+
+[[permission]]
+identifier = "deny-write-ble-characteristic"
+description = "Denies the write_ble_characteristic command without any pre-configured scope."
+commands.deny = ["write_ble_characteristic"]

@@ -307,6 +307,30 @@
           "markdownDescription": "Denies the close_usb_device_fd command without any pre-configured scope."
         },
         {
+          "description": "Enables the connect_ble_gatt command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-connect-ble-gatt",
+          "markdownDescription": "Enables the connect_ble_gatt command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the connect_ble_gatt command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-connect-ble-gatt",
+          "markdownDescription": "Denies the connect_ble_gatt command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the disconnect_ble_gatt command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-disconnect-ble-gatt",
+          "markdownDescription": "Enables the disconnect_ble_gatt command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the disconnect_ble_gatt command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-disconnect-ble-gatt",
+          "markdownDescription": "Denies the disconnect_ble_gatt command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_usb_devices command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-usb-devices",
@@ -341,6 +365,42 @@
           "type": "string",
           "const": "deny-ping",
           "markdownDescription": "Denies the ping command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_ble_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-ble-notification",
+          "markdownDescription": "Enables the read_ble_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_ble_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-ble-notification",
+          "markdownDescription": "Denies the read_ble_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scan_ble_devices command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-ble-devices",
+          "markdownDescription": "Enables the scan_ble_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_ble_devices command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-ble-devices",
+          "markdownDescription": "Denies the scan_ble_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the write_ble_characteristic command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-write-ble-characteristic",
+          "markdownDescription": "Enables the write_ble_characteristic command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the write_ble_characteristic command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-write-ble-characteristic",
+          "markdownDescription": "Denies the write_ble_characteristic command without any pre-configured scope."
         }
       ]
     }

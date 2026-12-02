@@ -5,8 +5,10 @@ use tauri::{
 };
 
 use crate::models::{
-    CloseUsbFdRequest, CloseUsbFdResponse, ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd,
-    PingRequest, PingResponse, UsbDeviceSummary,
+    BleDeviceSummary, BleNotificationRead, CloseUsbFdRequest, CloseUsbFdResponse,
+    ConnectBleRequest, ConnectedBleGatt, DisconnectBleRequest, DisconnectBleResponse,
+    ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd, PingRequest, PingResponse,
+    ReadBleRequest, ScanBleRequest, ScanBleResponse, UsbDeviceSummary, WriteBleRequest,
 };
 
 #[cfg(target_os = "android")]
@@ -54,5 +56,50 @@ impl<R: Runtime> LuracsAndroid<R> {
             .0
             .run_mobile_plugin("closeUsbDeviceFd", CloseUsbFdRequest { fd })?;
         Ok(res.closed)
+    }
+
+    pub fn scan_ble_devices(&self, duration_ms: u64) -> crate::Result<Vec<BleDeviceSummary>> {
+        let res: ScanBleResponse = self
+            .0
+            .run_mobile_plugin("scanBleDevices", ScanBleRequest { duration_ms })?;
+        Ok(res.devices)
+    }
+
+    pub fn connect_ble_gatt(&self, req: ConnectBleRequest) -> crate::Result<ConnectedBleGatt> {
+        let res: ConnectedBleGatt = self.0.run_mobile_plugin("connectBleGatt", req)?;
+        Ok(res)
+    }
+
+    pub fn write_ble_characteristic(&self, connection_id: i32, data: Vec<u8>) -> crate::Result<()> {
+        let _: serde_json::Value = self.0.run_mobile_plugin(
+            "writeBleCharacteristic",
+            WriteBleRequest {
+                connection_id,
+                data,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn read_ble_notification(
+        &self,
+        connection_id: i32,
+        timeout_ms: u64,
+    ) -> crate::Result<BleNotificationRead> {
+        let res: BleNotificationRead = self.0.run_mobile_plugin(
+            "readBleNotification",
+            ReadBleRequest {
+                connection_id,
+                timeout_ms,
+            },
+        )?;
+        Ok(res)
+    }
+
+    pub fn disconnect_ble_gatt(&self, connection_id: i32) -> crate::Result<bool> {
+        let res: DisconnectBleResponse = self
+            .0
+            .run_mobile_plugin("disconnectBleGatt", DisconnectBleRequest { connection_id })?;
+        Ok(res.disconnected)
     }
 }

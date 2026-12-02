@@ -1,7 +1,10 @@
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
-use crate::models::{OpenUsbFdRequest, OpenedUsbFd, UsbDeviceSummary};
+use crate::models::{
+    BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt, OpenUsbFdRequest,
+    OpenedUsbFd, UsbDeviceSummary,
+};
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
     app: &AppHandle<R>,
@@ -27,6 +30,37 @@ impl<R: Runtime> LuracsAndroid<R> {
     }
 
     pub fn close_usb_device_fd(&self, _fd: i32) -> crate::Result<bool> {
+        Ok(false)
+    }
+
+    pub fn scan_ble_devices(&self, _duration_ms: u64) -> crate::Result<Vec<BleDeviceSummary>> {
+        Ok(Vec::new())
+    }
+
+    pub fn connect_ble_gatt(&self, _req: ConnectBleRequest) -> crate::Result<ConnectedBleGatt> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn write_ble_characteristic(
+        &self,
+        _connection_id: i32,
+        _data: Vec<u8>,
+    ) -> crate::Result<()> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn read_ble_notification(
+        &self,
+        _connection_id: i32,
+        _timeout_ms: u64,
+    ) -> crate::Result<BleNotificationRead> {
+        Ok(BleNotificationRead {
+            data: None,
+            disconnected: true,
+        })
+    }
+
+    pub fn disconnect_ble_gatt(&self, _connection_id: i32) -> crate::Result<bool> {
         Ok(false)
     }
 }

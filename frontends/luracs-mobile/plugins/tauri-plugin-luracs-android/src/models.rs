@@ -24,6 +24,34 @@ pub struct OpenedUsbFd {
     pub product_id: u16,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BleDeviceSummary {
+    pub name: Option<String>,
+    pub address: String,
+    pub rssi: Option<i16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectBleRequest {
+    pub target_name: String,
+    pub write_uuid: String,
+    pub notify_uuid: String,
+    pub scan_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectedBleGatt {
+    pub connection_id: i32,
+    pub address: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BleNotificationRead {
+    pub data: Option<Vec<u8>>,
+    pub disconnected: bool,
+}
+
 #[cfg(mobile)]
 #[derive(Debug, Serialize)]
 pub(crate) struct PingRequest {
@@ -52,4 +80,42 @@ pub(crate) struct CloseUsbFdRequest {
 #[derive(Debug, Deserialize)]
 pub(crate) struct CloseUsbFdResponse {
     pub closed: bool,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct ScanBleRequest {
+    pub duration_ms: u64,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Deserialize)]
+pub(crate) struct ScanBleResponse {
+    pub devices: Vec<BleDeviceSummary>,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct WriteBleRequest {
+    pub connection_id: i32,
+    pub data: Vec<u8>,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct ReadBleRequest {
+    pub connection_id: i32,
+    pub timeout_ms: u64,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Serialize)]
+pub(crate) struct DisconnectBleRequest {
+    pub connection_id: i32,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Deserialize)]
+pub(crate) struct DisconnectBleResponse {
+    pub disconnected: bool,
 }
