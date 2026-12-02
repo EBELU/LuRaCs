@@ -13,6 +13,11 @@ export default defineConfig({
       preprocess: vitePreprocess(),
     }),
   ],
+  resolve: {
+    alias: {
+      $lib: new URL('./src/lib', import.meta.url).pathname,
+    },
+  },
   clearScreen: false,
   server: {
     port: 5173,
