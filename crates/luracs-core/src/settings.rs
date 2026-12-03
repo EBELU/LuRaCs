@@ -679,7 +679,7 @@ impl Temp {
     pub const fn new() -> Self {
         Self {
             spectrum_view_cursor: false,
-            spectrum_view_emission_lines_to_cursor: false,
+            spectrum_view_emission_lines_to_cursor: true,
             spectrum_view_show_roi_labels: true,
             is_si: false,
         }
