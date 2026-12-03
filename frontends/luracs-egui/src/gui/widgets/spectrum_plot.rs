@@ -164,6 +164,7 @@ impl SpectrumPlotState {
             // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
             plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
             plot.set_x_min_pos(Some(0.0));
+            apply_y_axis_lock(&mut plot, true);
             plot
         });
         Self {
@@ -440,8 +441,11 @@ fn sync_bounds_and_cursor(
         && let Some(plot_widget) = &mut state.plot
     {
         let plot = plot_widget.plot_mut();
-        let (x0, x1, _, _) = plot.limits;
-        plot.limits = (x0, x1, lo, hi);
+        let (x0, x1, y0, y1) = plot.limits;
+        if (y0 - lo).abs() > 1e-9 || (y1 - hi).abs() > 1e-9 {
+            plot.limits = (x0, x1, lo, hi);
+            response.response.ctx.request_repaint();
+        }
     }
 
     if state.cursor_enabled
@@ -480,17 +484,7 @@ fn render_toolbar(
         if ui.button(lock_label).clicked() {
             state.y_axis_locked = !state.y_axis_locked;
             if let Some(plot_widget) = &mut state.plot {
-                if state.y_axis_locked {
-                    plot_widget
-                        .plot_mut()
-                        .set_scroll_zoom_axes_override(Some((true, false)));
-                    plot_widget
-                        .plot_mut()
-                        .set_pan_axes_override(Some((true, false)));
-                } else {
-                    plot_widget.plot_mut().set_scroll_zoom_axes_override(None);
-                    plot_widget.plot_mut().set_pan_axes_override(None);
-                }
+                apply_y_axis_lock(plot_widget, state.y_axis_locked);
             }
         }
 
@@ -1146,6 +1140,17 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 ///
 /// Returns `None` when the window contains no finite data (empty region,
 /// spectrum not loaded, or all-zero data in log mode → all NaN).
+fn apply_y_axis_lock(plot_widget: &mut Plot1D, locked: bool) {
+    let plot = plot_widget.plot_mut();
+    if locked {
+        plot.set_scroll_zoom_axes_override(Some((true, false)));
+        plot.set_pan_axes_override(Some((true, false)));
+    } else {
+        plot.set_scroll_zoom_axes_override(None);
+        plot.set_pan_axes_override(None);
+    }
+}
+
 fn refit_y_preserving_x(state: &mut SpectrumPlotState, spectrum_manager: &SpectrumManager) {
     if let Some((lo, hi)) = visible_y_range(state, spectrum_manager)
         && let Some(plot_widget) = &mut state.plot
