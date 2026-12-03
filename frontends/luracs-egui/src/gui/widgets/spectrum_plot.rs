@@ -211,6 +211,7 @@ pub fn render(
     ui: &mut egui::Ui,
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     settings: &Settings,
     theme_def: &ThemeDefinition,
     commands: &mut Vec<luracs_core::AppCommand>,
@@ -221,7 +222,7 @@ pub fn render(
 
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
-    let roi_curves = collect_roi_curves(state, spectrum_manager, theme_def);
+    let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
     let markers = collect_markers(state, spectrum_manager);
 
     let y_bottom = if state.log {
@@ -258,7 +259,7 @@ pub fn render(
         ui,
         &response.response,
         transform.area,
-        &spectrum_manager.roi_manager,
+        roi_manager,
         state.owned_spectrum.as_deref(),
         &mut state.roi_view,
         |x| transform.data_to_pixel(x, 0.0).x,
@@ -279,7 +280,14 @@ pub fn render(
         .map(|p| transform.pixel_to_data(p).0)
         .filter(|x| x.is_finite());
 
-    handle_plot_shortcuts(ui, state, spectrum_manager, hover_data_x, commands);
+    handle_plot_shortcuts(
+        ui,
+        state,
+        spectrum_manager,
+        roi_manager,
+        hover_data_x,
+        commands,
+    );
     handle_double_click_peak_snap(
         &response.response,
         transform,
@@ -287,7 +295,14 @@ pub fn render(
         spectrum_manager,
         commands,
     );
-    draw_live_drag_readout(ui, transform.area, state, spectrum_manager, commands);
+    draw_live_drag_readout(
+        ui,
+        transform.area,
+        state,
+        spectrum_manager,
+        roi_manager,
+        commands,
+    );
 
     sync_bounds_and_cursor(&response, state, spectrum_manager, settings);
 }
@@ -789,6 +804,7 @@ struct RoiCurveGroup {
 fn collect_roi_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     theme_def: &ThemeDefinition,
 ) -> Vec<RoiCurveGroup> {
     let mut out = Vec::new();
@@ -810,7 +826,7 @@ fn collect_roi_curves(
             std::collections::HashSet::new();
         for resolved in spectrum.rois.values() {
             let Some(fit) = &resolved.fit else { continue };
-            let Some(roi) = spectrum_manager.roi_manager.get_roi(&resolved.tag) else {
+            let Some(roi) = roi_manager.get_roi(&resolved.tag) else {
                 continue;
             };
             if roi.owner_spectrum != state.owned_spectrum {
@@ -1338,6 +1354,7 @@ fn draw_live_drag_readout(
     plot_area: egui::Rect,
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     let dragged_tag = match &state.roi_view.interaction {
@@ -1349,10 +1366,7 @@ fn draw_live_drag_readout(
         }
     };
 
-    let current_bounds = spectrum_manager
-        .roi_manager
-        .get_roi(&dragged_tag)
-        .map(|r| r.roi_bound);
+    let current_bounds = roi_manager.get_roi(&dragged_tag).map(|r| r.roi_bound);
     if let Some(bounds) = current_bounds
         && state.last_live_drag_eval.as_ref() != Some(&(dragged_tag.clone(), bounds))
     {
@@ -1365,8 +1379,7 @@ fn draw_live_drag_readout(
 
     let evaluated_roi =
         primary_spectrum_for_view(state, spectrum_manager).and_then(|s| s.rois.get(&dragged_tag));
-    let Some(roi) = evaluated_roi.or_else(|| spectrum_manager.roi_manager.get_roi(&dragged_tag))
-    else {
+    let Some(roi) = evaluated_roi.or_else(|| roi_manager.get_roi(&dragged_tag)) else {
         return;
     };
 
@@ -1416,6 +1429,7 @@ fn handle_plot_shortcuts(
     ui: &egui::Ui,
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     hover_data_x: Option<f64>,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
@@ -1438,12 +1452,7 @@ fn handle_plot_shortcuts(
         )
     });
 
-    if delete_pressed
-        && let Some(tag) = spectrum_manager
-            .roi_manager
-            .selected_roi()
-            .map(str::to_string)
-    {
+    if delete_pressed && let Some(tag) = roi_manager.selected_roi().map(str::to_string) {
         commands.push(luracs_core::AppCommand::RemoveRoi { tag });
     }
     if esc_pressed {
@@ -1460,7 +1469,7 @@ fn handle_plot_shortcuts(
         state.log = !state.log;
         refit_y_preserving_x(state, spectrum_manager);
     }
-    if c_pressed && let Some(width) = spectrum_manager.roi_manager.selected_roi_width() {
+    if c_pressed && let Some(width) = roi_manager.selected_roi_width() {
         ui.ctx().copy_text(format!("roi:{width}"));
     }
     if v_pressed && let Some(center_x) = hover_data_x {
@@ -1574,6 +1583,7 @@ mod tests {
         struct State {
             plot_state: SpectrumPlotState,
             sm: SpectrumManager,
+            rm: luracs_core::RoiManager,
             settings: Settings,
             theme: ThemeDefinition,
         }
@@ -1594,25 +1604,23 @@ mod tests {
                         ui,
                         &mut st.plot_state,
                         &st.sm,
+                        &st.rm,
                         &st.settings,
                         &st.theme,
                         &mut cmds,
                     );
                     for cmd in cmds {
                         if let luracs_core::AppCommand::AddAndFitRoi(roi) = cmd {
-                            let tag = st.sm.roi_manager.add_roi(*roi);
-                            st.sm.roi_manager.on_roi_change(
-                                &mut st.sm.spectrum_registry,
-                                &tag,
-                                true,
-                                true,
-                            );
+                            let tag = st.rm.add_roi(*roi);
+                            st.rm
+                                .on_roi_change(&mut st.sm.spectrum_registry, &tag, true, true);
                         }
                     }
                 },
                 State {
                     plot_state,
                     sm,
+                    rm: luracs_core::RoiManager::new(),
                     settings,
                     theme,
                 },
@@ -1648,7 +1656,7 @@ mod tests {
 
         harness.get_by_label("Add ROI").click();
         harness.run();
-        assert_eq!(harness.state().sm.roi_manager.registry().len(), 1);
+        assert_eq!(harness.state().rm.registry().len(), 1);
 
         harness.get_by_label("Reset Zoom").click();
         harness.run();

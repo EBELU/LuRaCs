@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::core::dispatcher::EventDispatcher;
 use crate::core::events::{AppCommand, AppEvent};
 use crate::core::{
-    IoManager, RunManager, SpectrogramManager, SpectrumManager, shutdown_all,
+    IoManager, RoiManager, RunManager, SpectrogramManager, SpectrumManager, shutdown_all,
 };
 use crate::logging::LogBuffer;
 use crate::settings::SharedSettings;
@@ -37,6 +37,7 @@ pub struct AppCore {
     pub settings: SharedSettings,
     run_manager: RunManager,
     spectrum_manager: SpectrumManager,
+    roi_manager: RoiManager,
     spectrogram_manager: SpectrogramManager,
     io_manager: IoManager,
     theme_manager: Option<ThemeManager>,
@@ -51,9 +52,14 @@ impl AppCore {
         &self.run_manager
     }
 
-    /// Read-only access to the spectrum and ROI manager.
+    /// Read-only access to the spectrum manager.
     pub const fn spectrum_manager(&self) -> &SpectrumManager {
         &self.spectrum_manager
+    }
+
+    /// Read-only access to the ROI manager.
+    pub const fn roi_manager(&self) -> &RoiManager {
+        &self.roi_manager
     }
 
     /// Read-only access to the spectrogram manager.
@@ -71,10 +77,15 @@ impl AppCore {
         self.theme_manager.as_ref()
     }
     /// Construct an [`AppCore`] from already-initialized managers.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "top-level core container receives all initialized managers"
+    )]
     pub const fn new(
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        roi_manager: RoiManager,
         spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         theme_manager: Option<ThemeManager>,
@@ -84,6 +95,7 @@ impl AppCore {
             settings,
             run_manager,
             spectrum_manager,
+            roi_manager,
             spectrogram_manager,
             io_manager,
             theme_manager,
@@ -117,6 +129,7 @@ impl AppCore {
     ) -> Vec<AppEvent> {
         self.dispatcher.dispatch_with_commands(
             &mut self.spectrum_manager,
+            &mut self.roi_manager,
             &mut self.spectrogram_manager,
             &mut self.run_manager,
             &mut self.io_manager,

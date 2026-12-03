@@ -182,8 +182,9 @@ impl CalibrationWindow {
 
     fn sync_rows(&mut self, spectrum_manager: &SpectrumManager) {
         let Some(rois) = spectrum_manager
-            .roi_manager
-            .get_data_from_spectrum(&spectrum_manager.spectrum_registry, &self.selected_spectrum)
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+            .map(|s| &s.rois)
         else {
             self.rows.retain(|row| row.tag.is_none());
             return;
@@ -654,13 +655,13 @@ mod tests {
 
         // Add a real ROI, fit it onto CalSpec, reopen CalibrationWindow -> live sync adds it
         // while keeping the 2 manual rows
+        let mut roi_mgr = luracs_core::RoiManager::new();
         {
             let sm = &mut harness.state_mut().1;
             let mut roi = luracs_core::NewRoi::new(40.0, 60.0);
             roi.alias = Some("CalPeak".into());
-            let tag = sm.roi_manager.add_roi(roi);
-            sm.roi_manager
-                .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+            let tag = roi_mgr.add_roi(roi);
+            roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
         }
         harness.state_mut().0.open();
         harness.run();
@@ -672,9 +673,8 @@ mod tests {
             let sm = &mut harness.state_mut().1;
             let mut roi = luracs_core::NewRoi::new(100.0, 120.0);
             roi.alias = Some("CalPeak2".into());
-            let tag = sm.roi_manager.add_roi(roi);
-            sm.roi_manager
-                .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+            let tag = roi_mgr.add_roi(roi);
+            roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
         }
         harness.run();
         assert_eq!(harness.state().0.rows.len(), 4);

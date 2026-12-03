@@ -125,6 +125,7 @@ fn build_app_core() -> Result<AppCore, Box<dyn std::error::Error>> {
         shared_settings,
         run_manager,
         spectrum_manager,
+        luracs_core::RoiManager::new(),
         spectrogram_manager,
         io_manager,
         None,

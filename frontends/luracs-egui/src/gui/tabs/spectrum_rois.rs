@@ -36,23 +36,24 @@ impl SpectrumRoisTab {
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
         use_chi2_weight: bool,
     ) {
         let _ = use_chi2_weight;
-        self.render_toolbar(ui, spectrum_manager, modal_stack);
+        self.render_toolbar(ui, roi_manager, modal_stack);
         ui.separator();
-        self.render_roi_table(ui, spectrum_manager);
+        self.render_roi_table(ui, spectrum_manager, roi_manager);
 
         if self.info_open {
-            self.render_info_dialog(ui, spectrum_manager);
+            self.render_info_dialog(ui, spectrum_manager, roi_manager);
         }
     }
 
     fn render_toolbar(
         &mut self,
         ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
         ui.horizontal(|ui| {
@@ -70,7 +71,7 @@ impl SpectrumRoisTab {
             if ui.button("ROI Info").clicked() {
                 self.info_open = true;
                 if self.info_selected_tag.is_empty()
-                    && let Some(first) = spectrum_manager.roi_manager.registry().keys().min()
+                    && let Some(first) = roi_manager.registry().keys().min()
                 {
                     self.info_selected_tag = first.clone();
                 }
@@ -78,17 +79,17 @@ impl SpectrumRoisTab {
         });
     }
 
-    fn render_roi_table(&self, ui: &mut egui::Ui, spectrum_manager: &SpectrumManager) {
+    fn render_roi_table(
+        &self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
         let mut spec_names: Vec<String> =
             spectrum_manager.spectrum_registry.keys().cloned().collect();
         spec_names.sort();
 
-        let mut roi_tags: Vec<String> = spectrum_manager
-            .roi_manager
-            .registry()
-            .keys()
-            .cloned()
-            .collect();
+        let mut roi_tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
         roi_tags.sort();
 
         if roi_tags.is_empty() || spec_names.is_empty() {
@@ -127,7 +128,7 @@ impl SpectrumRoisTab {
                         ui.end_row();
 
                         for tag in &roi_tags {
-                            let Some(base_roi) = spectrum_manager.roi_manager.get_roi(tag) else {
+                            let Some(base_roi) = roi_manager.get_roi(tag) else {
                                 continue;
                             };
                             for spec_name in &spec_names {
@@ -150,14 +151,14 @@ impl SpectrumRoisTab {
             });
     }
 
-    fn render_info_dialog(&mut self, ui: &egui::Ui, spectrum_manager: &SpectrumManager) {
+    fn render_info_dialog(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
         let mut open = self.info_open;
-        let mut tags: Vec<String> = spectrum_manager
-            .roi_manager
-            .registry()
-            .keys()
-            .cloned()
-            .collect();
+        let mut tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
         tags.sort();
         if !tags.contains(&self.info_selected_tag) {
             self.info_selected_tag = tags.first().cloned().unwrap_or_default();
@@ -168,8 +169,7 @@ impl SpectrumRoisTab {
             .default_size([500.0, 400.0])
             .resizable(true)
             .show(ui.ctx(), |ui| {
-                let selected_label = spectrum_manager
-                    .roi_manager
+                let selected_label = roi_manager
                     .get_roi(&self.info_selected_tag)
                     .map_or_else(|| "(none)".to_string(), |r| r.alias.clone());
 
@@ -177,8 +177,7 @@ impl SpectrumRoisTab {
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
                         for tag in &tags {
-                            let label = spectrum_manager
-                                .roi_manager
+                            let label = roi_manager
                                 .get_roi(tag)
                                 .map_or_else(|| tag.clone(), |r| r.alias.clone());
                             ui.selectable_value(&mut self.info_selected_tag, tag.clone(), label);
@@ -430,22 +429,25 @@ mod tests {
         )
         .unwrap();
 
+        let roi_mgr = luracs_core::RoiManager::new();
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (tab, sm, modals): &mut (SpectrumRoisTab, SpectrumManager, Vec<Modal>)| {
-                    tab.render(ui, sm, modals, false);
+                |ui,
+                 (tab, sm, rm, modals): &mut (
+                    SpectrumRoisTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Vec<Modal>,
+                )| {
+                    tab.render(ui, sm, rm, modals, false);
                     for ev in tab.gui_actions.drain() {
                         if let crate::gui::GuiAction::Command(cmd) = ev {
-                            sm.roi_manager.handle_command(
-                                &cmd,
-                                &mut sm.spectrum_registry,
-                                false,
-                            );
+                            rm.handle_command(&cmd, &mut sm.spectrum_registry, false);
                         }
                     }
                 },
-                (SpectrumRoisTab::default(), sm, Vec::new()),
+                (SpectrumRoisTab::default(), sm, roi_mgr, Vec::new()),
             );
 
         // 1. Empty state
@@ -462,7 +464,7 @@ mod tests {
 
         // 2. Populate Gaussian + No-Fit ROIs and a visible + hidden spectrum
         {
-            let sm = &mut harness.state_mut().1;
+            let (_, sm, rm, _) = harness.state_mut();
             let y: Array1<f64> = (0..100)
                 .map(|i| {
                     let d = i as f64 - 50.0;
@@ -496,16 +498,14 @@ mod tests {
             gauss.fit_type = FitType::Gaussian;
             gauss.bkg_type = BkgType::Linear;
             gauss.emission = Some(Emission::annihilation());
-            let g_tag = sm.roi_manager.add_roi(gauss);
-            sm.roi_manager
-                .on_roi_change(&mut sm.spectrum_registry, &g_tag, false, false);
+            let g_tag = rm.add_roi(gauss);
+            rm.on_roi_change(&mut sm.spectrum_registry, &g_tag, false, false);
 
             let mut nofit = NewRoi::new(10.0, 20.0);
             nofit.alias = Some("Plain15".into());
             nofit.fit_type = FitType::None;
-            let n_tag = sm.roi_manager.add_roi(nofit);
-            sm.roi_manager
-                .on_roi_change(&mut sm.spectrum_registry, &n_tag, false, false);
+            let n_tag = rm.add_roi(nofit);
+            rm.on_roi_change(&mut sm.spectrum_registry, &n_tag, false, false);
         }
         harness.run();
         assert!(harness.query_all_by_label("Gauss50").next().is_some());
@@ -523,12 +523,12 @@ mod tests {
         harness.get_by_label("CPS").click();
         harness.run();
         assert!(harness.state().0.cps);
-        assert!(harness.state().1.roi_manager.spectrum_is_cps());
+        assert!(harness.state().2.spectrum_is_cps());
 
         // 4. Clear ROIs pushes confirmation modal onto modal_stack
         harness.get_by_label("Clear ROIs").click();
         harness.run();
-        assert_eq!(harness.state().2.len(), 1);
+        assert_eq!(harness.state().3.len(), 1);
 
         // 5. Open ROI Info Viewer
         harness.get_by_label("ROI Info").click();

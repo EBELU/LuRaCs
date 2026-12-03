@@ -222,6 +222,7 @@ mod tests {
             settings,
             rm,
             sm,
+            luracs_core::RoiManager::new(),
             sg,
             io,
             None,
@@ -287,8 +288,7 @@ mod tests {
             harness
                 .state()
                 .1
-                .spectrum_manager()
-                .roi_manager
+                .roi_manager()
                 .get_roi("ROI_1")
                 .is_some()
         );

@@ -180,7 +180,7 @@ fn dispatch_cli_args(
     cli: &Cli,
     _shared_settings: &SharedSettings,
     run_manager: &mut RunManager,
-    spectrum_manager: &mut SpectrumManager,
+    roi_manager: &mut luracs_core::RoiManager,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if cli.debug {
         run_manager.add_mock_device();
@@ -217,9 +217,7 @@ fn dispatch_cli_args(
 
     if let Some(bounds) = &cli.roi {
         for chunk in bounds.as_chunks::<2>().0 {
-            spectrum_manager
-                .roi_manager
-                .add_roi(NewRoi::new(chunk[0], chunk[1]));
+            roi_manager.add_roi(NewRoi::new(chunk[0], chunk[1]));
         }
     }
 
@@ -256,11 +254,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_settings = load_settings(cli.headless)?;
 
     // --- 4. Managers ---
-    let (mut run_manager, mut spectrum_manager, spectrogram_manager, mut io_manager) = {
+    let (mut run_manager, spectrum_manager, mut roi_manager, spectrogram_manager, mut io_manager) = {
         let s = shared_settings.read_settings();
         (
             RunManager::from_settings(&s)?,
             SpectrumManager::from_settings(&s)?,
+            luracs_core::RoiManager::new(),
             SpectrogramManager::new(),
             IoManager::from_settings(&s),
         )
@@ -271,18 +270,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     io_manager.load_indexed_instruments();
 
     // --- 6. CLI argument dispatch (was Python's `parse_cli_args` after startup) ---
-    dispatch_cli_args(
-        &cli,
-        &shared_settings,
-        &mut run_manager,
-        &mut spectrum_manager,
-    )?;
+    dispatch_cli_args(&cli, &shared_settings, &mut run_manager, &mut roi_manager)?;
 
     // --- 8. Delegate to UI or headless ---
     if cli.headless {
         luracs_headless::run_headless(
             run_manager,
             spectrum_manager,
+            roi_manager,
             spectrogram_manager,
             io_manager,
             shared_settings,
@@ -297,6 +292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shared_settings,
             run_manager,
             spectrum_manager,
+            roi_manager,
             spectrogram_manager,
             io_manager,
             log_buffer,
@@ -400,7 +396,7 @@ mod tests {
     fn test_bootstrap_helpers_dispatch_cli_and_shutdown() {
         let (shared, dir) = test_settings("bootstrap");
 
-        let (mut spectrum_manager, mut io_manager, mut run_manager) = {
+        let (_spectrum_manager, mut io_manager, mut run_manager) = {
             let s = shared.read_settings();
             (
                 SpectrumManager::from_settings(&s).unwrap(),
@@ -408,6 +404,7 @@ mod tests {
                 RunManager::from_settings(&s).unwrap(),
             )
         };
+        let mut roi_manager = luracs_core::RoiManager::new();
 
         let spectrum_file = dir.join("dummy.n42");
         std::fs::write(&spectrum_file, b"").unwrap();
@@ -434,12 +431,9 @@ mod tests {
         ];
         let cli = Cli::try_parse_from(args).unwrap();
 
-        dispatch_cli_args(&cli, &shared, &mut run_manager, &mut spectrum_manager).unwrap();
+        dispatch_cli_args(&cli, &shared, &mut run_manager, &mut roi_manager).unwrap();
 
-        let roi = spectrum_manager
-            .roi_manager
-            .get_roi("ROI_0")
-            .expect("ROI from --roi");
+        let roi = roi_manager.get_roi("ROI_0").expect("ROI from --roi");
         assert_eq!(roi.roi_bound, (100.0, 200.0));
         assert!(run_manager.has_gps());
 

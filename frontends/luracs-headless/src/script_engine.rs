@@ -313,8 +313,7 @@ impl CompletionSnapshot {
         spectra.sort();
 
         let mut rois: Vec<String> = core
-            .spectrum_manager()
-            .roi_manager
+            .roi_manager()
             .registry()
             .keys()
             .cloned()
@@ -712,7 +711,7 @@ fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
 }
 
 fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
-    let mut tags: Vec<&String> = core.spectrum_manager().roi_manager.registry().keys().collect();
+    let mut tags: Vec<&String> = core.roi_manager().registry().keys().collect();
     tags.sort();
     if tags.is_empty() {
         out.line("(no ROIs defined)");
@@ -1062,6 +1061,7 @@ mod tests {
             settings,
             rm,
             sm,
+            luracs_core::RoiManager::new(),
             sg,
             io,
             None,

@@ -1207,7 +1207,6 @@ mod tests {
         .enumerate()
         .map(|(i, (e, c))| make_nuclide_roi(&format!("roi_{i}"), &format!("Peak {i}"), *e, *c))
         .collect();
-        sm.roi_manager.load_rois(&rois);
         if let Some(spec) = sm.spectrum_registry.get_mut("spec_a") {
             for roi in rois {
                 spec.set_roi(roi);
@@ -1415,11 +1414,12 @@ mod tests {
         let nuclide_str = harness
             .state()
             .sm
-            .roi_manager
-            .get_roi("roi_0")
+            .spectrum_registry
+            .get("spec_a")
+            .and_then(|s| s.rois.get("roi_0"))
             .and_then(|r| r.emission.as_ref())
             .and_then(|e| e.parent_nuclide)
-            .map(|n| n.to_string())
+            .map(|n| n.to_name())
             .unwrap();
         harness.state_mut().win.sources[0].nuclide = nuclide_str;
         harness.state_mut().win.sources[0].ref_activity_bq = 3.7e7;

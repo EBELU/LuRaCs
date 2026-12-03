@@ -193,6 +193,7 @@ impl SpectrumScreen {
     pub fn sync_spectra(
         &mut self,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         render_state: Option<&RenderState>,
     ) {
         let alive: HashSet<String> = spectrum_manager
@@ -212,10 +213,7 @@ impl SpectrumScreen {
         for name in &dead {
             self.tabs.remove(name);
 
-            // Collect the doomed ROI tags first, then remove them, so we
-            // don't hold a borrow on `roi_manager` across a mutable call.
-            let doomed: Vec<String> = spectrum_manager
-                .roi_manager
+            let doomed: Vec<String> = roi_manager
                 .registry()
                 .values()
                 .filter(|r| r.owner_spectrum.as_deref() == Some(name.as_str()))
@@ -289,13 +287,17 @@ impl SpectrumScreen {
     ///
     /// (Button-created ROIs already carry `owner_spectrum = current tab`,
     /// so the adoption step is a no-op for them — harmless.)
-    pub fn on_roi_created(&mut self, tag: &str, spectrum_manager: &SpectrumManager) {
+    pub fn on_roi_created(
+        &mut self,
+        tag: &str,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
         if self.mode == PlotMode::Tabbed {
             if spectrum_manager.spectrum_registry.is_empty() {
                 return;
             }
-            let needs_owner = spectrum_manager
-                .roi_manager
+            let needs_owner = roi_manager
                 .get_roi(tag)
                 .map(|r| r.owner_spectrum.is_none())
                 .unwrap_or(false);
@@ -333,6 +335,7 @@ impl SpectrumScreen {
     pub fn match_nuclide_to_rois(
         &mut self,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         energy_search_window: f64,
     ) -> Vec<NuclideMatch> {
         let current_owner: Option<String> = self.current_owner().map(String::from);
@@ -340,15 +343,10 @@ impl SpectrumScreen {
         let mut pending: Vec<(String, Emission)> = Vec::new();
         let mut results: Vec<NuclideMatch> = Vec::new();
 
-        let roi_tags: Vec<String> = spectrum_manager
-            .roi_manager
-            .registry()
-            .keys()
-            .cloned()
-            .collect();
+        let roi_tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
 
         for tag in &roi_tags {
-            let Some(roi) = spectrum_manager.roi_manager.get_roi(tag) else {
+            let Some(roi) = roi_manager.get_roi(tag) else {
                 continue;
             };
 
@@ -365,9 +363,7 @@ impl SpectrumScreen {
             // Build a list of resolved ROI data for this tag across all
             // spectra that hold one. `match_roi_to_nuclide` uses their fit
             // centroids (counts common nuclide across spectra).
-            let data = spectrum_manager
-                .roi_manager
-                .get_data_from_roi(&spectrum_manager.spectrum_registry, tag);
+            let data = roi_manager.get_data_from_roi(&spectrum_manager.spectrum_registry, tag);
             let rois_refs: Vec<&Roi> = data.iter().map(|(_, r)| *r).collect();
             if rois_refs.is_empty() {
                 continue;
@@ -416,11 +412,12 @@ impl SpectrumScreen {
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
         theme_def: &theme::ThemeDefinition,
         render_state: Option<&RenderState>,
     ) {
-        self.sync_spectra(spectrum_manager, render_state);
+        self.sync_spectra(spectrum_manager, roi_manager, render_state);
 
         if spectrum_manager.get_spectra_dict().is_empty() {
             render_empty_state(ui, &mut self.gui_actions);
@@ -434,6 +431,7 @@ impl SpectrumScreen {
                     ui,
                     &mut self.combined,
                     spectrum_manager,
+                    roi_manager,
                     settings,
                     theme_def,
                     &mut commands,
@@ -450,6 +448,7 @@ impl SpectrumScreen {
                                 ui,
                                 state,
                                 spectrum_manager,
+                                roi_manager,
                                 settings,
                                 theme_def,
                                 &mut commands,

@@ -1,8 +1,8 @@
 //! Top-level spectrum manager.
 //!
-//! Owns the spectrum registry, the ROI manager, and the instrument and
-//! nuclide libraries. GUI elements call into this to mutate state, and the
-//! manager emits `SpectrumManagerEvent`s the GUI drains each frame.
+//! Owns the spectrum registry and the nuclide library. GUI elements call into
+//! this to mutate state, and the manager emits `SpectrumManagerEvent`s the GUI
+//! drains each frame.
 //!
 //! Replaces `_SpectrumManager` + `EmittedSignals` from the Python.
 //! The Python's Qt signals `roiCreated` / `roiUpdated` / `roiRemoved` and
@@ -31,7 +31,6 @@ use crate::core::events::{
     AppCommand, AppEvent, ImportOptions, NewRoi, RunManagerEvent, SpectrumImportBundle,
     SpectrumManagerEvent,
 };
-use crate::core::roi_manager::RoiManager;
 use crate::core::{InstrumentLibraryError, NuclideLibrary, NuclideLibraryError};
 use crate::settings::Settings;
 use crate::theme::{ColorRotator, ColorScheme};
@@ -110,7 +109,6 @@ pub enum ForegroundInput {
 pub struct SpectrumManager {
     pub color_rotation: ColorRotator,
     pub spectrum_registry: HashMap<String, Spectrum>,
-    pub roi_manager: RoiManager,
     pub nuclide_library: NuclideLibrary,
     pub unique_instrument_library_dir: PathBuf,
     events: VecDeque<SpectrumManagerEvent>,
@@ -134,7 +132,6 @@ impl SpectrumManager {
         Ok(Self {
             color_rotation: ColorRotator::new(color_scheme),
             spectrum_registry: HashMap::new(),
-            roi_manager: RoiManager::new(),
             nuclide_library: NuclideLibrary::load_from_dir(nuclide_data_dir)?,
             unique_instrument_library_dir,
             events: VecDeque::new(),

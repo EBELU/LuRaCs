@@ -301,6 +301,7 @@ impl IsotopicsTab {
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
     ) {
         self.ensure_rows(spectrum_manager);
@@ -315,7 +316,14 @@ impl IsotopicsTab {
             ui.separator();
             self.render_info_pane(spectrum_manager, total_w * 0.45, total_h, ui);
             ui.separator();
-            self.render_peak_search_pane(spectrum_manager, settings, total_w * 0.25, total_h, ui);
+            self.render_peak_search_pane(
+                spectrum_manager,
+                roi_manager,
+                settings,
+                total_w * 0.25,
+                total_h,
+                ui,
+            );
         });
 
         self.render_debug_window(ui);
@@ -409,6 +417,7 @@ impl IsotopicsTab {
     fn render_peak_search_pane(
         &mut self,
         spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
         width: f32,
         height: f32,
@@ -425,7 +434,7 @@ impl IsotopicsTab {
 
                 ui.add_space(4.0);
                 if ui.button("Search peaks").clicked() {
-                    self.run_peak_search(spectrum_manager, settings);
+                    self.run_peak_search(spectrum_manager, roi_manager, settings);
                 }
 
                 ui.add_space(4.0);
@@ -658,7 +667,12 @@ impl IsotopicsTab {
         }
     }
 
-    fn run_peak_search(&mut self, spectrum_manager: &SpectrumManager, settings: &Settings) {
+    fn run_peak_search(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+        settings: &Settings,
+    ) {
         let Some(name) = self.search_spectrum.clone() else {
             tracing::warn!("Peak search: no spectrum selected");
             return;
@@ -668,7 +682,7 @@ impl IsotopicsTab {
             return;
         };
 
-        let y_axis = if spectrum_manager.roi_manager.spectrum_is_bkg_sub() {
+        let y_axis = if roi_manager.spectrum_is_bkg_sub() {
             spectrum
                 .get_bkg_sub(false)
                 .map(|a| a.to_vec())
@@ -818,15 +832,22 @@ mod tests {
         )
         .unwrap();
 
+        let roi_mgr = luracs_core::RoiManager::new();
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (tab, sm, settings): &mut (IsotopicsTab, SpectrumManager, Settings)| {
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    tab.render(ui, sm, settings);
+                    tab.render(ui, sm, rm, settings);
                 },
-                (IsotopicsTab::new(None), sm, settings),
+                (IsotopicsTab::new(None), sm, roi_mgr, settings),
             );
 
         // Initial render populates nuclide list

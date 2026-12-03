@@ -553,9 +553,9 @@ mod tests {
         let mut roi = NewRoi::new(40.0, 60.0);
         roi.alias = Some("Peak50".into());
         roi.fit_type = FitType::Gaussian;
-        let tag = sm.roi_manager.add_roi(roi);
-        sm.roi_manager
-            .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        let mut roi_mgr = luracs_core::RoiManager::new();
+        let tag = roi_mgr.add_roi(roi);
+        roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
         let collected = ResolutionWindow::collect_peaks(&sm);
         assert_eq!(collected.len(), 1);
         assert_eq!(collected[0].roi_alias, "Peak50");

@@ -7,6 +7,7 @@ use crate::core::events::{
 };
 use crate::core::instrument_library::Instrument;
 use crate::core::io_manager::{ImportFilter, ImportOutcome, IoManager};
+use crate::core::roi_manager::RoiManager;
 use crate::core::run_manager::RunManager;
 use crate::core::spectrogram_manager::SpectrogramManager;
 use crate::core::spectrum_manager::SpectrumManager;
@@ -52,9 +53,14 @@ impl EventDispatcher {
         self.event_inbox.extend(events);
     }
     /// Run a single-frame dispatch cycle without extra commands (used by headless mode).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "coordinator dispatches across all top-level managers"
+    )]
     pub fn dispatch(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
+        roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
@@ -63,6 +69,7 @@ impl EventDispatcher {
     ) -> Vec<AppEvent> {
         self.dispatch_with_commands(
             spectrum_mgr,
+            roi_mgr,
             spectrogram_mgr,
             run_mgr,
             io_mgr,
@@ -83,6 +90,7 @@ impl EventDispatcher {
     pub fn dispatch_with_commands(
         &mut self,
         spectrum_mgr: &mut SpectrumManager,
+        roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
@@ -102,11 +110,7 @@ impl EventDispatcher {
             tracing::trace!(target: "luracs::commands", command = ?cmd, "executing command");
             io_mgr.handle_command(cmd);
             spectrum_mgr.handle_command(cmd, load_calibration);
-            spectrum_mgr.roi_manager.handle_command(
-                cmd,
-                &mut spectrum_mgr.spectrum_registry,
-                use_chi2,
-            );
+            roi_mgr.handle_command(cmd, &mut spectrum_mgr.spectrum_registry, use_chi2);
             spectrogram_mgr.handle_command(cmd);
             run_mgr.handle_command(cmd);
             if let AppCommand::SetTheme { name } = cmd
@@ -118,6 +122,7 @@ impl EventDispatcher {
             Self::handle_coordinated_command(
                 cmd,
                 spectrum_mgr,
+                roi_mgr,
                 spectrogram_mgr,
                 run_mgr,
                 io_mgr,
@@ -130,6 +135,7 @@ impl EventDispatcher {
             .extend(run_mgr.poll().into_iter().map(AppEvent::Run));
         self.event_inbox.extend(Self::collect_manager_events(
             spectrum_mgr,
+            roi_mgr,
             spectrogram_mgr,
             io_mgr,
             theme_mgr.as_deref_mut(),
@@ -176,11 +182,7 @@ impl EventDispatcher {
             }
 
             // ROI manager ingests ROI commands and spectrum lifecycle events
-            spectrum_mgr.roi_manager.handle_event(
-                ev,
-                &mut spectrum_mgr.spectrum_registry,
-                use_chi2,
-            );
+            roi_mgr.handle_event(ev, &mut spectrum_mgr.spectrum_registry, use_chi2);
 
             // Spectrogram manager ingests device/GPS updates
             spectrogram_mgr.handle_event(ev);
@@ -201,6 +203,7 @@ impl EventDispatcher {
         // 4. Queue any events emitted while handling this batch for the next frame.
         self.event_inbox.extend(Self::collect_manager_events(
             spectrum_mgr,
+            roi_mgr,
             spectrogram_mgr,
             io_mgr,
             theme_mgr,
@@ -211,6 +214,7 @@ impl EventDispatcher {
     }
     fn collect_manager_events(
         spectrum_mgr: &mut SpectrumManager,
+        roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
         io_mgr: &mut IoManager,
         theme_mgr: Option<&mut ThemeManager>,
@@ -226,7 +230,7 @@ impl EventDispatcher {
         for ev in spectrum_mgr.drain_events() {
             collected.push(AppEvent::Spectrum(ev));
         }
-        for ev in spectrum_mgr.roi_manager.drain_events() {
+        for ev in roi_mgr.drain_events() {
             collected.push(AppEvent::Roi(ev));
         }
         for ev in spectrogram_mgr.drain_events() {
@@ -256,6 +260,7 @@ impl EventDispatcher {
     fn handle_coordinated_command(
         cmd: &AppCommand,
         spectrum_mgr: &mut SpectrumManager,
+        roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &RunManager,
         io_mgr: &mut IoManager,
@@ -412,7 +417,7 @@ impl EventDispatcher {
                             }
                         }
                         ImportOutcome::Rois(rois) => {
-                            spectrum_mgr.roi_manager.load_rois(&rois);
+                            roi_mgr.load_rois(&rois);
                             tracing::info!(count = rois.len(), "Imported ROIs");
                         }
                         ImportOutcome::Instrument(inst) => {
@@ -556,6 +561,7 @@ mod tests {
                 .unwrap(),
         ));
 
+        let mut roi_mgr = RoiManager::new();
         dispatcher.send_command(AppCommand::CalibrateSpectrum {
             name: "s1".to_string(),
             coefficients: vec![2.0, 0.0],
@@ -563,6 +569,7 @@ mod tests {
         dispatcher.send_command(AppCommand::AddRoi(Box::new(NewRoi::new(2.0, 6.0))));
         let frame_events = dispatcher.dispatch(
             &mut spec_mgr,
+            &mut roi_mgr,
             &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
@@ -572,7 +579,7 @@ mod tests {
 
         assert!(!frame_events.is_empty());
         assert!(spec_mgr.get_spectrum("s1").is_some());
-        assert_eq!(spec_mgr.roi_manager.registry().len(), 1);
+        assert_eq!(roi_mgr.registry().len(), 1);
 
         // Exercise From<...> impls, ThemeChanged persistence, and remaining AppCommands
         drop(AppEvent::from(RunManagerEvent::DeviceRemoved {
@@ -608,6 +615,7 @@ mod tests {
         dispatcher.send_command(AppCommand::RemoveSpectrum { name: "s1".into() });
         dispatcher.dispatch(
             &mut spec_mgr,
+            &mut roi_mgr,
             &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
@@ -617,9 +625,10 @@ mod tests {
         assert!(spec_mgr.get_spectrum("s1").is_none());
 
         // Direct manager mutations (with empty inbox) must still be harvested and dispatched.
-        let direct_tag = spec_mgr.roi_manager.add_roi(NewRoi::new(1.0, 3.0));
+        let direct_tag = roi_mgr.add_roi(NewRoi::new(1.0, 3.0));
         let direct_events = dispatcher.dispatch(
             &mut spec_mgr,
+            &mut roi_mgr,
             &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
@@ -637,6 +646,7 @@ mod tests {
         });
         dispatcher.dispatch(
             &mut spec_mgr,
+            &mut roi_mgr,
             &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,
@@ -648,6 +658,7 @@ mod tests {
         // Extra commands passed to dispatch_with_commands execute and emit events.
         let cmd_events = dispatcher.dispatch_with_commands(
             &mut spec_mgr,
+            &mut roi_mgr,
             &mut sg_mgr,
             &mut run_mgr,
             &mut io_mgr,

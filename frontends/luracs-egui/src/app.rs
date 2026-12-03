@@ -85,11 +85,16 @@ pub struct EguiApp {
 }
 
 impl EguiApp {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "top-level application constructor receives all managers"
+    )]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        roi_manager: luracs_core::RoiManager,
         spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
@@ -105,6 +110,7 @@ impl EguiApp {
             settings,
             run_manager,
             spectrum_manager,
+            roi_manager,
             spectrogram_manager,
             io_manager,
             log_buffer,
@@ -126,6 +132,7 @@ impl EguiApp {
             settings,
             run_manager,
             spectrum_manager,
+            luracs_core::RoiManager::new(),
             spectrogram_manager,
             io_manager,
             log_buffer,
@@ -142,6 +149,7 @@ impl EguiApp {
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
+        roi_manager: luracs_core::RoiManager,
         spectrogram_manager: SpectrogramManager,
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
@@ -194,6 +202,7 @@ impl EguiApp {
             settings,
             run_manager,
             spectrum_manager,
+            roi_manager,
             spectrogram_manager,
             io_manager,
             Some(theme_manager),
@@ -527,6 +536,7 @@ impl Gui {
                 self.spectrum_screen.render(
                     ui,
                     core.spectrum_manager(),
+                    core.roi_manager(),
                     &settings_guard,
                     theme_def,
                     self.render_state.as_ref(),
@@ -598,6 +608,7 @@ impl Gui {
                 self.spectrum_roi_tab.render(
                     ui,
                     core.spectrum_manager(),
+                    core.roi_manager(),
                     &mut self.modal_stack,
                     use_chi2,
                 );
@@ -622,8 +633,12 @@ impl Gui {
             BottomTab::Detectors => self.devices_tab.render(ui, core.run_manager()),
             BottomTab::Isotopics => {
                 let settings_guard = core.settings.read_settings();
-                self.isotopics_tab
-                    .render(ui, core.spectrum_manager(), &settings_guard)
+                self.isotopics_tab.render(
+                    ui,
+                    core.spectrum_manager(),
+                    core.roi_manager(),
+                    &settings_guard,
+                )
             }
             BottomTab::Console => {
                 self.console_tab.render(ui, core);
@@ -734,7 +749,7 @@ impl Gui {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
                     self.spectrum_screen
-                        .on_roi_created(tag, core.spectrum_manager());
+                        .on_roi_created(tag, core.spectrum_manager(), core.roi_manager());
                 }
                 AppEvent::Spectrogram(sp_ev) => match sp_ev.as_ref() {
                     SpectrogramManagerEvent::Started { name } => {
@@ -895,9 +910,11 @@ impl Gui {
                     }
                 }
                 GuiAction::AutoSetIsotopicEmissions => {
-                    let matches = self
-                        .spectrum_screen
-                        .match_nuclide_to_rois(core.spectrum_manager(), 75.0);
+                    let matches = self.spectrum_screen.match_nuclide_to_rois(
+                        core.spectrum_manager(),
+                        core.roi_manager(),
+                        75.0,
+                    );
                     let message = format_match_result(&matches);
                     self.modal_stack
                         .push(Modal::root(ModalKind::Info(InfoModal::new(

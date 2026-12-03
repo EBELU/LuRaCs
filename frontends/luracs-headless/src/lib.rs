@@ -220,6 +220,7 @@ fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
 pub fn run_headless(
     run_manager: RunManager,
     spectrum_manager: SpectrumManager,
+    roi_manager: luracs_core::RoiManager,
     spectrogram_manager: SpectrogramManager,
     io_manager: IoManager,
     shared_settings: SharedSettings,
@@ -230,6 +231,7 @@ pub fn run_headless(
         shared_settings,
         run_manager,
         spectrum_manager,
+        roi_manager,
         spectrogram_manager,
         io_manager,
         None,
