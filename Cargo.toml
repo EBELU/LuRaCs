@@ -1,18 +1,4 @@
-[workspace]
-members = [
-    ".",
-    "crates/luracs-clients",
-    "crates/luracs-core",
-    "crates/luracs-domain",
-    "crates/luracs-io",
-    "crates/luracs-numerics",
-    "frontends/luracs-egui",
-    "frontends/luracs-headless",
-]
-exclude = [
-    "frontends/luracs-mobile/src-tauri",
-    "frontends/luracs-mobile/plugins/tauri-plugin-luracs-android",
-]
+# cspell:ignore luracs frontends egui tauri
 
 [package]
 name = "LuRaCs"
@@ -29,6 +15,22 @@ tracing = "0.1.44"
 
 [lints]
 workspace = true
+
+[workspace]
+members = [
+    ".",
+    "crates/luracs-clients",
+    "crates/luracs-core",
+    "crates/luracs-domain",
+    "crates/luracs-io",
+    "crates/luracs-numerics",
+    "frontends/luracs-egui",
+    "frontends/luracs-headless",
+]
+exclude = [
+    "frontends/luracs-mobile/src-tauri",
+    "frontends/luracs-mobile/plugins/tauri-plugin-luracs-android",
+]
 
 [workspace.lints.clippy]
 cargo = "warn"
