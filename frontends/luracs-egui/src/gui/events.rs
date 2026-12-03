@@ -18,7 +18,7 @@ pub enum GuiAction {
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),
     AutoSetIsotopicEmissions,
-    Command(luracs_core::AppCommand),
+    Command(Box<luracs_core::AppCommand>),
 }
 
 #[derive(Debug, Default)]
@@ -39,7 +39,7 @@ impl GuiActionQueue {
     }
 
     pub fn push_cmd(&mut self, cmd: luracs_core::AppCommand) {
-        self.actions.push(GuiAction::Command(cmd));
+        self.actions.push(GuiAction::Command(Box::new(cmd)));
     }
 
     pub fn drain(&mut self) -> Vec<GuiAction> {

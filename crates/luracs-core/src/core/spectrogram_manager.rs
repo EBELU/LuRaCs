@@ -209,7 +209,8 @@ impl SpectrogramManager {
     pub fn handle_command(&mut self, cmd: &AppCommand) {
         match cmd {
             AppCommand::AddSpectrogram { name, spectrogram } => {
-                if let Some(sp) = spectrogram.lock().unwrap().take() {
+                let sp = spectrogram.lock().unwrap().take();
+                if let Some(sp) = sp {
                     self.add_spectrogram(name.clone(), sp);
                 }
             }

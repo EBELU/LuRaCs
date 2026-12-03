@@ -493,7 +493,7 @@ impl RunManager {
     pub const fn poll_start_time(&self) -> Instant {
         self.poll_start_time
     }
-    fn handle_device_event(&mut self, ev: DeviceEvent) {
+    fn handle_device_event(&self, ev: DeviceEvent) {
         match ev {
             DeviceEvent::RealTimeUpdated { name, data } => {
                 // Update CPS/DR buffers

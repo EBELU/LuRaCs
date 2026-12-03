@@ -924,7 +924,8 @@ fn handle_plot(
         return;
     };
 
-    let mut series: Vec<(String, Vec<(f32, f32)>, u64, RGB8)> = Vec::new();
+    type PlotSeries = (String, Vec<(f32, f32)>, u64, RGB8);
+    let mut series: Vec<PlotSeries> = Vec::new();
     for spec_name in names {
         let Some(spectrum) = registry.get(&spec_name) else {
             continue;

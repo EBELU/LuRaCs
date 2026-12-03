@@ -2071,7 +2071,7 @@ mod tests {
             .drain()
             .into_iter()
             .filter_map(|ev| match ev {
-                GuiAction::Command(cmd) => Some(cmd),
+                GuiAction::Command(cmd) => Some(*cmd),
                 _ => None,
             })
             .collect();
@@ -2105,7 +2105,7 @@ mod tests {
                         .drain()
                         .into_iter()
                         .filter_map(|ev| match ev {
-                            GuiAction::Command(cmd) => Some(cmd),
+                            GuiAction::Command(cmd) => Some(*cmd),
                             _ => None,
                         })
                         .collect();

@@ -67,15 +67,11 @@ impl AppCore {
     }
 
     /// Read-only access to the optional theme manager.
-    pub fn theme_manager(&self) -> Option<&ThemeManager> {
+    pub const fn theme_manager(&self) -> Option<&ThemeManager> {
         self.theme_manager.as_ref()
     }
     /// Construct an [`AppCore`] from already-initialized managers.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "top-level core container receives all initialized managers"
-    )]
-    pub fn new(
+    pub const fn new(
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,

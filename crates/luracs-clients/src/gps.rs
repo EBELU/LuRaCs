@@ -275,10 +275,7 @@ impl PlatformSerialPort {
         if matches!(port.bytes_to_read(), Ok(0)) {
             return 0;
         }
-        match std::io::Read::read(port, buf) {
-            Ok(n) => n,
-            Err(_) => 0,
-        }
+        std::io::Read::read(port, buf).unwrap_or(0)
     }
 }
 

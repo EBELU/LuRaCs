@@ -148,7 +148,7 @@ impl SgRoiInteraction {
             _ => None,
         }
     }
-    fn active_range(&self) -> Option<(f64, f64)> {
+    const fn active_range(&self) -> Option<(f64, f64)> {
         match self {
             Self::Idle => None,
             Self::Creating {
@@ -925,12 +925,10 @@ impl SpectrogramScreen {
             let mut data = vec![0.0f32; n_rows * channels];
             let mut max_val = 0.0f32;
 
-            for r in 0..n_rows {
-                let spec = &p.spectrogram[r];
-                let count = spec.len().min(channels);
+            for (r, spec) in p.spectrogram.iter().enumerate().take(n_rows) {
                 let row_offset = r * channels;
-                for c in 0..count {
-                    let v = spec[c] as f32;
+                for (c, &val) in spec.iter().enumerate().take(channels) {
+                    let v = val as f32;
                     data[row_offset + c] = v;
                     if v.is_finite() && v > max_val {
                         max_val = v;
@@ -1107,7 +1105,7 @@ impl SpectrogramScreen {
 
         for i in 0..n_ticks {
             let frac = i as f64 / (n_ticks - 1) as f64;
-            let y_pos = y_lo_vis + frac * y_span;
+            let y_pos = frac.mul_add(y_span, y_lo_vis);
             let py = transform.data_to_pixel(x_origin, y_pos).y;
             if py < area.top() - 1.0 || py > area.bottom() + 1.0 {
                 continue;
@@ -2090,7 +2088,7 @@ fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
         let e_last = x_axis[x_axis.len() - 1];
         let step = (e_last - e0) / (x_axis.len() - 1) as f64;
         if step.is_finite() && step > 0.0 {
-            return (e0 - 0.5 * step, step, e_last + 0.5 * step);
+            return (0.5f64.mul_add(-step, e0), step, 0.5f64.mul_add(step, e_last));
         }
     }
     (0.0, 1.0, channels as f64)
@@ -2623,14 +2621,20 @@ mod tests {
         assert!(harness.state().screen.edit_roi_dialog.is_none());
         assert!(harness.state().actions.iter().any(|a| matches!(
             a,
-            GuiAction::Command(AppCommand::UpdateSpectrogramRoiBounds {
-                recompute: true,
-                ..
-            })
+            GuiAction::Command(cmd) if matches!(
+                cmd.as_ref(),
+                AppCommand::UpdateSpectrogramRoiBounds {
+                    recompute: true,
+                    ..
+                }
+            )
         )));
         assert!(harness.state().actions.iter().any(|a| matches!(
             a,
-            GuiAction::Command(AppCommand::UpdateSpectrogramRoiAlias { .. })
+            GuiAction::Command(cmd) if matches!(
+                cmd.as_ref(),
+                AppCommand::UpdateSpectrogramRoiAlias { .. }
+            )
         )));
 
         // Reopen and test Delete
@@ -2642,7 +2646,10 @@ mod tests {
         assert!(harness.state().screen.edit_roi_dialog.is_none());
         assert!(harness.state().actions.iter().any(|a| matches!(
             a,
-            GuiAction::Command(AppCommand::RemoveSpectrogramRoi { tag: t }) if t == &tag
+            GuiAction::Command(cmd) if matches!(
+                cmd.as_ref(),
+                AppCommand::RemoveSpectrogramRoi { tag: t } if t == &tag
+            )
         )));
 
         drop(std::fs::remove_dir_all(&dir));

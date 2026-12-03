@@ -243,7 +243,7 @@ mod tests {
                     .drain()
                     .into_iter()
                     .filter_map(|e| match e {
-                        GuiAction::Command(c) => Some(c),
+                        GuiAction::Command(c) => Some(*c),
                         _ => None,
                     })
                     .collect();

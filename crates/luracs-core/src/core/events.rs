@@ -552,11 +552,11 @@ pub enum AppEvent {
     Run(RunManagerEvent),
     Spectrum(SpectrumManagerEvent),
     Roi(RoiManagerEvent),
-    Spectrogram(SpectrogramManagerEvent),
+    Spectrogram(Box<SpectrogramManagerEvent>),
     FileIndex(FileIndexEvent),
     Io(IoManagerEvent),
     Theme(ThemeManagerEvent),
-    Instrument(InstrumentLibraryEvent),
+    Instrument(Box<InstrumentLibraryEvent>),
     Nuclide(NuclideLibraryEvent),
     Settings(SettingsEvent),
 }
@@ -581,7 +581,7 @@ impl From<RoiManagerEvent> for AppEvent {
 
 impl From<SpectrogramManagerEvent> for AppEvent {
     fn from(ev: SpectrogramManagerEvent) -> Self {
-        Self::Spectrogram(ev)
+        Self::Spectrogram(Box::new(ev))
     }
 }
 
@@ -605,7 +605,7 @@ impl From<ThemeManagerEvent> for AppEvent {
 
 impl From<InstrumentLibraryEvent> for AppEvent {
     fn from(ev: InstrumentLibraryEvent) -> Self {
-        Self::Instrument(ev)
+        Self::Instrument(Box::new(ev))
     }
 }
 

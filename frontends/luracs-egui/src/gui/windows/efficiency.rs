@@ -1254,7 +1254,7 @@ mod tests {
         )
         .unwrap();
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = IoManager::new(
+        let io = IoManager::new(
             std::path::Path::new("."),
             std::path::PathBuf::from("."),
             false,
@@ -1264,7 +1264,7 @@ mod tests {
             noop(),
         );
         let mut harness = Harness::builder().build_ui(|ui| {
-            win.render(ui, &sm, &mut io);
+            win.render(ui, &sm, &io);
         });
         harness.run();
         drop(harness);
@@ -1298,7 +1298,7 @@ mod tests {
                 |ui, state: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    state.win.render_contents(ui, &state.sm, &mut state.io);
+                    state.win.render_contents(ui, &state.sm, &state.io);
                 },
                 State { win, sm, io },
             );

@@ -31,7 +31,7 @@ struct HeadlessUi {
 }
 
 impl HeadlessUi {
-    fn new(
+    const fn new(
         stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
         ack_tx: Option<std::sync::mpsc::Sender<()>>,
     ) -> Self {
@@ -107,9 +107,9 @@ mod repl {
 
     use super::{CompletionSnapshot, ScriptEngine, StdinInput};
 
-    pub(super) struct ReplHelper {
-        pub(super) engine: ScriptEngine,
-        pub(super) snapshot: Arc<RwLock<CompletionSnapshot>>,
+    pub struct ReplHelper {
+        pub engine: ScriptEngine,
+        pub snapshot: Arc<RwLock<CompletionSnapshot>>,
     }
 
     impl Completer for ReplHelper {
@@ -160,7 +160,7 @@ mod repl {
     impl Validator for ReplHelper {}
     impl Helper for ReplHelper {}
 
-    pub(super) fn spawn_repl_thread(
+    pub fn spawn_repl_thread(
         stdin_tx: std::sync::mpsc::Sender<StdinInput>,
         ack_rx: std::sync::mpsc::Receiver<()>,
         snapshot: Arc<RwLock<CompletionSnapshot>>,

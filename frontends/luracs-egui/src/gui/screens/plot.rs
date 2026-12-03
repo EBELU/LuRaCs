@@ -304,7 +304,7 @@ impl SpectrumScreen {
                 self.gui_actions
                     .push_cmd(luracs_core::AppCommand::SetRoiOwner {
                         tag: tag.to_string(),
-                        owner: Some(current.clone()),
+                        owner: Some(current),
                     });
             }
         }
@@ -403,8 +403,8 @@ impl SpectrumScreen {
         for (tag, em) in pending {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetRoiEmission {
-                    tag: tag.clone(),
-                    emission: Some(em.clone()),
+                    tag,
+                    emission: Some(em),
                 });
         }
 

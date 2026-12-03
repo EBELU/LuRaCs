@@ -85,10 +85,6 @@ pub struct EguiApp {
 }
 
 impl EguiApp {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "top-level application constructor receives all managers"
-    )]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         settings: SharedSettings,
@@ -740,10 +736,43 @@ impl Gui {
                     self.spectrum_screen
                         .on_roi_created(tag, core.spectrum_manager());
                 }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::Started { name }) => {
-                    self.spectrogram_screen.selected_spectrogram = Some(name.clone());
-                    self.map_screen.on_spectrogram_added(name);
-                }
+                AppEvent::Spectrogram(sp_ev) => match sp_ev.as_ref() {
+                    SpectrogramManagerEvent::Started { name } => {
+                        self.spectrogram_screen.selected_spectrogram = Some(name.clone());
+                        self.map_screen.on_spectrogram_added(name);
+                    }
+                    SpectrogramManagerEvent::Closed { name } => {
+                        self.map_screen.on_spectrogram_closed(name);
+                        self.spectrogram_roi_tab.on_spectrogram_closed(name);
+                    }
+                    SpectrogramManagerEvent::RoiAdded { roi } => {
+                        self.map_screen.on_roi_added(roi);
+                    }
+                    SpectrogramManagerEvent::RoiUpdated { roi } => {
+                        self.map_screen.on_roi_updated(roi);
+                    }
+                    SpectrogramManagerEvent::RoiRemoved { roi } => {
+                        self.map_screen.on_roi_removed(&roi.tag);
+                        self.spectrogram_roi_tab.on_roi_removed(&roi.tag);
+                    }
+                    SpectrogramManagerEvent::RoiCountsUpdated {
+                        logger_name,
+                        counts,
+                    } => {
+                        self.spectrogram_roi_tab
+                            .on_counts_updated(logger_name, counts);
+                    }
+                    SpectrogramManagerEvent::MapBufferUpdated {
+                        logger_name,
+                        buffer,
+                    } => {
+                        self.map_screen.on_map_buffer_updated(logger_name, buffer);
+                    }
+                    SpectrogramManagerEvent::DataUpdated { name, data } => {
+                        self.spectrogram_data.insert(name.clone(), data.clone());
+                    }
+                    _ => {}
+                },
                 AppEvent::Run(RunManagerEvent::GpsError { title, message })
                 | AppEvent::Io(IoManagerEvent::Error { title, message }) => {
                     self.modal_stack
@@ -752,42 +781,12 @@ impl Gui {
                 AppEvent::Io(IoManagerEvent::StatusMessage(msg)) => {
                     self.toast(msg.clone());
                 }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::Closed { name }) => {
-                    self.map_screen.on_spectrogram_closed(name);
-                    self.spectrogram_roi_tab.on_spectrogram_closed(name);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiAdded { roi }) => {
-                    self.map_screen.on_roi_added(roi);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiUpdated { roi }) => {
-                    self.map_screen.on_roi_updated(roi);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiRemoved { roi }) => {
-                    self.map_screen.on_roi_removed(&roi.tag);
-                    self.spectrogram_roi_tab.on_roi_removed(&roi.tag);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::RoiCountsUpdated {
-                    logger_name,
-                    counts,
-                }) => {
-                    self.spectrogram_roi_tab
-                        .on_counts_updated(logger_name, counts);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::MapBufferUpdated {
-                    logger_name,
-                    buffer,
-                }) => {
-                    self.map_screen.on_map_buffer_updated(logger_name, buffer);
-                }
                 AppEvent::Run(RunManagerEvent::GpsConnection(connected)) => {
                     self.map_screen.on_gps_connection(*connected);
                 }
                 AppEvent::Run(RunManagerEvent::GpsUpdated(data)) => {
                     let max_rate = core.settings.read_settings().gps.move_to_current_max_rate_s;
                     self.map_screen.on_gps_updated(data, max_rate);
-                }
-                AppEvent::Spectrogram(SpectrogramManagerEvent::DataUpdated { name, data }) => {
-                    self.spectrogram_data.insert(name.clone(), data.clone());
                 }
                 AppEvent::Run(RunManagerEvent::DeviceWrapped { name }) => {
                     self.devices_tab.on_device_wrapped(name);
@@ -907,7 +906,7 @@ impl Gui {
                         ))));
                 }
                 GuiAction::Command(cmd) => {
-                    app_commands.push(cmd);
+                    app_commands.push(*cmd);
                 }
             }
         }
@@ -989,7 +988,12 @@ impl Gui {
                 .usb_window
                 .open_and_scan(core.run_manager().runtime_handle(), ctx),
             MenuBarCommand::OpenNetwork => {
-                let last_ip = core.settings.read_settings().session.last_network_ip.clone();
+                let last_ip = core
+                    .settings
+                    .read_settings()
+                    .session
+                    .last_network_ip
+                    .clone();
                 self.network_window.open_with_last_ip(&last_ip);
             }
             MenuBarCommand::OpenSerialGps => self.serial_gps_window.open_and_scan(),
@@ -1003,7 +1007,8 @@ impl Gui {
                 self.bottom_tab = BottomTab::SpectrogramRois;
             }
             MenuBarCommand::OpenSettings => {
-                self.settings_dialog.open_with(&core.settings.read_settings());
+                self.settings_dialog
+                    .open_with(&core.settings.read_settings());
             }
             MenuBarCommand::ToggleSiMode(enter) => {
                 let (message, action) = if enter {
@@ -1075,16 +1080,18 @@ impl Gui {
                     });
                 }
                 SpectrogramCommand::Pause { db_name } => {
-                    self.pending_commands.push(AppCommand::SetSpectrogramPaused {
-                        name: db_name,
-                        paused: true,
-                    });
+                    self.pending_commands
+                        .push(AppCommand::SetSpectrogramPaused {
+                            name: db_name,
+                            paused: true,
+                        });
                 }
                 SpectrogramCommand::Resume { db_name } => {
-                    self.pending_commands.push(AppCommand::SetSpectrogramPaused {
-                        name: db_name,
-                        paused: false,
-                    });
+                    self.pending_commands
+                        .push(AppCommand::SetSpectrogramPaused {
+                            name: db_name,
+                            paused: false,
+                        });
                 }
                 SpectrogramCommand::Close { db_name } => {
                     self.spectrogram_data.remove(&db_name);
@@ -1219,7 +1226,8 @@ impl Gui {
                     .push(AppCommand::ImportDriverFiles { files });
             }
             MenuFileResult::ImportFiles(Some(paths)) => {
-                self.pending_commands.push(AppCommand::ImportPaths { paths });
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths });
             }
             _ => {}
         }

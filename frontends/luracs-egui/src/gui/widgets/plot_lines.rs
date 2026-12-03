@@ -45,9 +45,9 @@ impl VLine {
 
 /// Draw a vertical line on `plot` as either a full-height `Marker::vline` or a bounded curve.
 pub fn add_vline(plot: &mut Plot1D, line: VLine) {
-    if let Some((y_lo, y_hi)) = line.y_span {
+    if let Some(y_span) = line.y_span {
         let xs = [line.x, line.x];
-        let ys = [y_lo, y_hi];
+        let ys: [f64; 2] = y_span.into();
         let handle = plot.add_curve(&xs, &ys, line.color);
         let mut spec = CurveSpec::new(&xs, &ys, line.color);
         spec.line_style = line.style;

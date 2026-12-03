@@ -230,13 +230,13 @@ impl EventDispatcher {
             collected.push(AppEvent::Roi(ev));
         }
         for ev in spectrogram_mgr.drain_events() {
-            collected.push(AppEvent::Spectrogram(ev));
+            collected.push(AppEvent::Spectrogram(Box::new(ev)));
         }
         for ev in io_mgr.unique_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
+            collected.push(AppEvent::Instrument(Box::new(ev)));
         }
         for ev in io_mgr.generic_instrument_library.drain_events() {
-            collected.push(AppEvent::Instrument(ev));
+            collected.push(AppEvent::Instrument(Box::new(ev)));
         }
         for ev in spectrum_mgr.nuclide_library.drain_events() {
             collected.push(AppEvent::Nuclide(ev));

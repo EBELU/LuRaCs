@@ -69,7 +69,7 @@ fn invert_matrix(m: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
             let factor = row[col];
             if factor != 0.0 {
                 for (cell, &pv) in row.iter_mut().zip(pivot_row.iter()) {
-                    *cell -= factor * pv;
+                    *cell = f64::mul_add(factor, -pv, *cell);
                 }
             }
         }
@@ -142,13 +142,11 @@ where
     while iiter > 0 {
         iteration_counter += 1;
 
-        let yfit0 = if let Some(ev) = &last_evaluation {
-            ev.clone()
-        } else {
+        let yfit0 = last_evaluation.as_ref().map_or_else(|| {
             let ev = model(xdata, &fittedpar);
             nfev += 1;
             ev
-        };
+        }, |ev| ev.clone());
 
         let delta: Vec<f64> = fittedpar
             .iter()
@@ -194,7 +192,7 @@ where
         for i in 0..n_param {
             let mut s = 0.0;
             for j in 0..m {
-                s += help0[j] * deriv[i][j];
+                s = help0[j].mul_add(deriv[i][j], s);
             }
             beta[i] = s;
         }
@@ -204,7 +202,7 @@ where
             for k in 0..n_param {
                 let mut s = 0.0;
                 for j in 0..m {
-                    s += deriv[i][j] * weight0[j] * deriv[k][j];
+                    s = (deriv[i][j] * weight0[j]).mul_add(deriv[k][j], s);
                 }
                 alpha[i][k] = s;
             }
@@ -231,7 +229,7 @@ where
             for (k, dp) in deltapar.iter_mut().enumerate() {
                 let mut s = 0.0;
                 for (i, &b) in beta.iter().enumerate() {
-                    s += b * inv_alpha[i][k];
+                    s = f64::mul_add(b, inv_alpha[i][k], s);
                 }
                 *dp = s;
             }
