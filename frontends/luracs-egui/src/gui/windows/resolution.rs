@@ -183,39 +183,52 @@ impl ResolutionWindow {
     }
     fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
         let mut out = Vec::new();
-        for roi in spectrum_manager.roi_manager.registry().values() {
-            let Some(energy_kev) = roi
-                .get_count_data(CountField::Mu, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-            else {
-                continue;
-            };
-            let Some(fwhm_kev) = roi
-                .get_count_data(CountField::Fwhm, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-            else {
-                continue;
-            };
-            let fwhm_err_kev = roi
-                .get_count_data(CountField::FwhmErr, false)
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(0.0);
-            let nuclide = roi
-                .emission
-                .as_ref()
-                .and_then(|em| em.parent_nuclide)
-                .map_or_else(|| "None".to_string(), |n| n.to_string());
-            out.push(ResolutionPeakRow {
-                tag: roi.tag.clone(),
-                roi_alias: roi.alias.clone(),
-                spectrum: roi.spectrum.clone(),
-                nuclide,
-                energy_kev,
-                fwhm_kev,
-                fwhm_err_kev,
-                resolution: fwhm_kev / energy_kev,
-            });
+        for (spec_name, spec) in &spectrum_manager.spectrum_registry {
+            for roi in spec.rois.values() {
+                let Some(energy_kev) = roi
+                    .get_count_data(CountField::Mu, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                else {
+                    continue;
+                };
+                let Some(fwhm_kev) = roi
+                    .get_count_data(CountField::Fwhm, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                else {
+                    continue;
+                };
+                let fwhm_err_kev = roi
+                    .get_count_data(CountField::FwhmErr, false)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(0.0);
+                let nuclide = roi
+                    .emission
+                    .as_ref()
+                    .and_then(|em| em.parent_nuclide)
+                    .map_or_else(|| "None".to_string(), |n| n.to_string());
+                let spectrum = if roi.spectrum.is_empty() {
+                    spec_name.clone()
+                } else {
+                    roi.spectrum.clone()
+                };
+                out.push(ResolutionPeakRow {
+                    tag: format!("{spectrum}::{}", roi.tag),
+                    roi_alias: roi.alias.clone(),
+                    spectrum,
+                    nuclide,
+                    energy_kev,
+                    fwhm_kev,
+                    fwhm_err_kev,
+                    resolution: fwhm_kev / energy_kev,
+                });
+            }
         }
+        out.sort_by(|a, b| {
+            a.spectrum
+                .cmp(&b.spectrum)
+                .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
         out
     }
     fn calculate(&mut self, peaks: &[ResolutionPeakRow]) {
@@ -543,6 +556,10 @@ mod tests {
         let tag = sm.roi_manager.add_roi(roi);
         sm.roi_manager
             .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        let collected = ResolutionWindow::collect_peaks(&sm);
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].roi_alias, "Peak50");
+        assert_eq!(collected[0].spectrum, "ResSpec");
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let g = GenericInstrument {

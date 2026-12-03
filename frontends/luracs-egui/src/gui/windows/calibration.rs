@@ -22,6 +22,7 @@ pub struct CalibrationRow {
 
 pub struct CalibrationWindow {
     pub open: bool,
+    needs_refresh: bool,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
     poly_degree: usize,
@@ -45,6 +46,7 @@ impl CalibrationWindow {
         });
         Self {
             open: false,
+            needs_refresh: true,
             selected_spectrum: String::new(),
             rows: Vec::new(),
             poly_degree: 2,
@@ -58,6 +60,7 @@ impl CalibrationWindow {
     }
     pub const fn open(&mut self) {
         self.open = true;
+        self.needs_refresh = true;
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
@@ -83,12 +86,19 @@ impl CalibrationWindow {
             return;
         }
 
-        let spectra: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
+        let mut spectra: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
+        spectra.sort();
         if self.selected_spectrum.is_empty()
-            && let Some(first) = spectra.first()
+            || !spectrum_manager
+                .spectrum_registry
+                .contains_key(&self.selected_spectrum)
         {
-            self.selected_spectrum = first.clone();
+            self.selected_spectrum = spectra.first().cloned().unwrap_or_default();
+            self.needs_refresh = true;
+        }
+        if self.needs_refresh {
             self.populate_table(spectrum_manager);
+            self.needs_refresh = false;
         }
 
         let instr_name = spectrum_manager
@@ -170,10 +180,20 @@ impl CalibrationWindow {
     }
     fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
         self.rows.clear();
-        for roi in spectrum_manager.roi_manager.registry().values() {
-            if roi.spectrum != self.selected_spectrum {
-                continue;
-            }
+        let Some(rois) = spectrum_manager
+            .roi_manager
+            .get_data_from_spectrum(&spectrum_manager.spectrum_registry, &self.selected_spectrum)
+        else {
+            return;
+        };
+        let mut sorted: Vec<_> = rois.values().collect();
+        sorted.sort_by(|a, b| {
+            a.roi_bound
+                .0
+                .total_cmp(&b.roi_bound.0)
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
+        for roi in sorted {
             let measured = roi
                 .get_count_data(CountField::Mu, false)
                 .filter(|v| v.is_finite())
@@ -337,6 +357,9 @@ impl CalibrationWindow {
                     }
                 });
             if self.selected_spectrum != prev {
+                self.populate_table(spectrum_manager);
+            }
+            if ui.button("Refresh ROIs").clicked() {
                 self.populate_table(spectrum_manager);
             }
             if ui.button("Add New Point").clicked() {
@@ -603,6 +626,20 @@ mod tests {
         harness.get_by_label("Close").click();
         harness.run();
         assert!(!harness.state().0.open);
+
+        // Add a real ROI, fit it onto CalSpec, reopen CalibrationWindow -> ROI appears in table
+        {
+            let sm = &mut harness.state_mut().1;
+            let mut roi = luracs_core::NewRoi::new(40.0, 60.0);
+            roi.alias = Some("CalPeak".into());
+            let tag = sm.roi_manager.add_roi(roi);
+            sm.roi_manager
+                .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        }
+        harness.state_mut().0.open();
+        harness.run();
+        assert_eq!(harness.state().0.rows.len(), 1);
+        assert_eq!(harness.state().0.rows[0].roi_name, "CalPeak");
 
         drop(std::fs::remove_dir_all(&dir));
     }

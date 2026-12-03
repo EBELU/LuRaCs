@@ -574,47 +574,60 @@ impl EfficiencyWindow {
     }
     fn collect_peaks(&self, spectrum_manager: &SpectrumManager) -> Vec<PeakRow> {
         let mut out = Vec::new();
-        for roi in spectrum_manager.roi_manager.registry().values() {
-            let Some(em) = &roi.emission else {
-                continue;
-            };
-            let nuclide = em
-                .parent_nuclide
-                .map_or_else(|| "Other".to_string(), |n| n.to_string());
-            let energy_kev = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
-            let (yield_frac, yield_uncert) =
-                em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
-                    (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
-                });
-            let counts = roi
-                .get_count_data(CountField::PeakArea, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(roi.roi_counts);
-            let counts_uncert = roi
-                .get_count_data(CountField::PeakAreaErr, false)
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or_else(|| counts.max(1.0).sqrt());
-            let source_name = self
-                .sources
-                .iter()
-                .find(|s| {
-                    s.nuclide == nuclide && (s.spectrum == "None" || s.spectrum == roi.spectrum)
-                })
-                .map_or_else(|| "—".to_string(), |s| s.name.clone());
+        for (spec_name, spec) in &spectrum_manager.spectrum_registry {
+            for roi in spec.rois.values() {
+                let Some(em) = &roi.emission else {
+                    continue;
+                };
+                let nuclide = em
+                    .parent_nuclide
+                    .map_or_else(|| "Other".to_string(), |n| n.to_string());
+                let energy_kev = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
+                let (yield_frac, yield_uncert) =
+                    em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
+                        (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
+                    });
+                let counts = roi
+                    .get_count_data(CountField::PeakArea, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(roi.roi_counts);
+                let counts_uncert = roi
+                    .get_count_data(CountField::PeakAreaErr, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or_else(|| counts.max(1.0).sqrt());
+                let spectrum = if roi.spectrum.is_empty() {
+                    spec_name.clone()
+                } else {
+                    roi.spectrum.clone()
+                };
+                let source_name = self
+                    .sources
+                    .iter()
+                    .find(|s| {
+                        s.nuclide == nuclide && (s.spectrum == "None" || s.spectrum == spectrum)
+                    })
+                    .map_or_else(|| "—".to_string(), |s| s.name.clone());
 
-            out.push(PeakRow {
-                tag: roi.tag.clone(),
-                source_name,
-                roi_alias: roi.alias.clone(),
-                spectrum: roi.spectrum.clone(),
-                counts,
-                counts_uncert,
-                yield_frac,
-                yield_uncert,
-                energy_kev,
-                nuclide,
-            });
+                out.push(PeakRow {
+                    tag: format!("{spectrum}::{}", roi.tag),
+                    source_name,
+                    roi_alias: roi.alias.clone(),
+                    spectrum,
+                    counts,
+                    counts_uncert,
+                    yield_frac,
+                    yield_uncert,
+                    energy_kev,
+                    nuclide,
+                });
+            }
         }
+        out.sort_by(|a, b| {
+            a.spectrum
+                .cmp(&b.spectrum)
+                .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
         out
     }
     fn sync_draft_to_selected(&mut self) {
@@ -1154,6 +1167,11 @@ mod tests {
         .map(|(i, (e, c))| make_nuclide_roi(&format!("roi_{i}"), &format!("Peak {i}"), *e, *c))
         .collect();
         sm.roi_manager.load_rois(&rois);
+        if let Some(spec) = sm.spectrum_registry.get_mut("spec_a") {
+            for roi in rois {
+                spec.set_roi(roi);
+            }
+        }
         sm
     }
 
@@ -1338,12 +1356,12 @@ mod tests {
             .state_mut()
             .win
             .selected_peaks
-            .insert("roi_0".into());
+            .insert("spec_a::roi_0".into());
         harness
             .state_mut()
             .win
             .selected_peaks
-            .insert("roi_1".into());
+            .insert("spec_a::roi_1".into());
         harness.get_by_label("Calculate").click();
         harness.run();
         assert!(harness.state().win.status_msg.contains("need >= 4 points"));
@@ -1366,12 +1384,12 @@ mod tests {
             .state_mut()
             .win
             .selected_peaks
-            .insert("roi_2".into());
+            .insert("spec_a::roi_2".into());
         harness
             .state_mut()
             .win
             .selected_peaks
-            .insert("roi_3".into());
+            .insert("spec_a::roi_3".into());
         harness.get_by_label("Calculate").click();
         harness.run();
         assert_eq!(
