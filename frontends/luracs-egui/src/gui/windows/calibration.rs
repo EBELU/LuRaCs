@@ -13,16 +13,17 @@ use luracs_numerics::calibration::calibrate_x_axis;
 
 #[derive(Debug, Clone)]
 pub struct CalibrationRow {
+    pub tag: Option<String>,
     pub checked: bool,
     pub roi_name: String,
     pub nuclide: String,
     pub measured: f64,
     pub reference: f64,
+    last_emission_ref: Option<f64>,
 }
 
 pub struct CalibrationWindow {
     pub open: bool,
-    needs_refresh: bool,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
     poly_degree: usize,
@@ -46,7 +47,6 @@ impl CalibrationWindow {
         });
         Self {
             open: false,
-            needs_refresh: true,
             selected_spectrum: String::new(),
             rows: Vec::new(),
             poly_degree: 2,
@@ -60,7 +60,6 @@ impl CalibrationWindow {
     }
     pub const fn open(&mut self) {
         self.open = true;
-        self.needs_refresh = true;
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
@@ -94,11 +93,9 @@ impl CalibrationWindow {
                 .contains_key(&self.selected_spectrum)
         {
             self.selected_spectrum = spectra.first().cloned().unwrap_or_default();
-            self.needs_refresh = true;
-        }
-        if self.needs_refresh {
             self.populate_table(spectrum_manager);
-            self.needs_refresh = false;
+        } else {
+            self.sync_rows(spectrum_manager);
         }
 
         let instr_name = spectrum_manager
@@ -180,12 +177,21 @@ impl CalibrationWindow {
     }
     fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
         self.rows.clear();
+        self.sync_rows(spectrum_manager);
+    }
+
+    fn sync_rows(&mut self, spectrum_manager: &SpectrumManager) {
         let Some(rois) = spectrum_manager
             .roi_manager
             .get_data_from_spectrum(&spectrum_manager.spectrum_registry, &self.selected_spectrum)
         else {
+            self.rows.retain(|row| row.tag.is_none());
             return;
         };
+
+        self.rows
+            .retain(|row| row.tag.as_ref().is_none_or(|t| rois.contains_key(t)));
+
         let mut sorted: Vec<_> = rois.values().collect();
         sorted.sort_by(|a, b| {
             a.roi_bound
@@ -193,28 +199,48 @@ impl CalibrationWindow {
                 .total_cmp(&b.roi_bound.0)
                 .then_with(|| a.tag.cmp(&b.tag))
         });
+
         for roi in sorted {
             let measured = roi
                 .get_count_data(CountField::Mu, false)
                 .filter(|v| v.is_finite())
                 .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
-            let (nuclide, reference) = roi.emission.as_ref().map_or_else(
-                || ("None".to_string(), 0.0),
+            let (nuclide, emission_ref) = roi.emission.as_ref().map_or_else(
+                || ("None".to_string(), None),
                 |em| {
                     let nuc = em
                         .parent_nuclide
                         .map_or_else(|| "None".to_string(), |n| n.to_string());
-                    let e = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
+                    let e = em.energy_kev.as_ref().map(|q| q.value.mean());
                     (nuc, e)
                 },
             );
-            self.rows.push(CalibrationRow {
-                checked: true,
-                roi_name: roi.alias.clone(),
-                nuclide,
-                measured,
-                reference,
-            });
+
+            if let Some(existing) = self
+                .rows
+                .iter_mut()
+                .find(|row| row.tag.as_deref() == Some(roi.tag.as_str()))
+            {
+                existing.roi_name.clone_from(&roi.alias);
+                existing.measured = measured;
+                existing.nuclide = nuclide;
+                if emission_ref != existing.last_emission_ref {
+                    if let Some(e) = emission_ref {
+                        existing.reference = e;
+                    }
+                    existing.last_emission_ref = emission_ref;
+                }
+            } else {
+                self.rows.push(CalibrationRow {
+                    tag: Some(roi.tag.clone()),
+                    checked: true,
+                    roi_name: roi.alias.clone(),
+                    nuclide,
+                    measured,
+                    reference: emission_ref.unwrap_or(0.0),
+                    last_emission_ref: emission_ref,
+                });
+            }
         }
     }
     fn set_coeffs_from_high_first(&mut self, coeffs: &[f64]) {
@@ -359,16 +385,15 @@ impl CalibrationWindow {
             if self.selected_spectrum != prev {
                 self.populate_table(spectrum_manager);
             }
-            if ui.button("Refresh ROIs").clicked() {
-                self.populate_table(spectrum_manager);
-            }
             if ui.button("Add New Point").clicked() {
                 self.rows.push(CalibrationRow {
+                    tag: None,
                     checked: true,
                     roi_name: "None".into(),
                     nuclide: "None".into(),
                     measured: 0.0,
                     reference: 0.0,
+                    last_emission_ref: None,
                 });
             }
         });
@@ -627,7 +652,8 @@ mod tests {
         harness.run();
         assert!(!harness.state().0.open);
 
-        // Add a real ROI, fit it onto CalSpec, reopen CalibrationWindow -> ROI appears in table
+        // Add a real ROI, fit it onto CalSpec, reopen CalibrationWindow -> live sync adds it
+        // while keeping the 2 manual rows
         {
             let sm = &mut harness.state_mut().1;
             let mut roi = luracs_core::NewRoi::new(40.0, 60.0);
@@ -638,8 +664,21 @@ mod tests {
         }
         harness.state_mut().0.open();
         harness.run();
-        assert_eq!(harness.state().0.rows.len(), 1);
-        assert_eq!(harness.state().0.rows[0].roi_name, "CalPeak");
+        assert_eq!(harness.state().0.rows.len(), 3);
+        assert!(harness.state().0.rows.iter().any(|r| r.roi_name == "CalPeak"));
+
+        // Adding another ROI while open live-updates on the next frame
+        {
+            let sm = &mut harness.state_mut().1;
+            let mut roi = luracs_core::NewRoi::new(100.0, 120.0);
+            roi.alias = Some("CalPeak2".into());
+            let tag = sm.roi_manager.add_roi(roi);
+            sm.roi_manager
+                .on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        }
+        harness.run();
+        assert_eq!(harness.state().0.rows.len(), 4);
+        assert!(harness.state().0.rows.iter().any(|r| r.roi_name == "CalPeak2"));
 
         drop(std::fs::remove_dir_all(&dir));
     }

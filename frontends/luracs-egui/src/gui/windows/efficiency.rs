@@ -576,17 +576,27 @@ impl EfficiencyWindow {
         let mut out = Vec::new();
         for (spec_name, spec) in &spectrum_manager.spectrum_registry {
             for roi in spec.rois.values() {
-                let Some(em) = &roi.emission else {
-                    continue;
-                };
-                let nuclide = em
-                    .parent_nuclide
-                    .map_or_else(|| "Other".to_string(), |n| n.to_string());
-                let energy_kev = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
-                let (yield_frac, yield_uncert) =
-                    em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
-                        (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
-                    });
+                let (nuclide, energy_kev, yield_frac, yield_uncert) =
+                    roi.emission.as_ref().map_or_else(
+                        || {
+                            let energy = roi
+                                .get_count_data(CountField::Mu, false)
+                                .filter(|v| v.is_finite())
+                                .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
+                            ("None".to_string(), energy, 0.0, 0.0)
+                        },
+                        |em| {
+                            let nuc = em
+                                .parent_nuclide
+                                .map_or_else(|| "Other".to_string(), |n| n.to_string());
+                            let energy = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
+                            let (yf, yu) =
+                                em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
+                                    (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
+                                });
+                            (nuc, energy, yf, yu)
+                        },
+                    );
                 let counts = roi
                     .get_count_data(CountField::PeakArea, false)
                     .filter(|v| v.is_finite() && *v > 0.0)
