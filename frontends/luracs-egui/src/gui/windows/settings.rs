@@ -398,14 +398,6 @@ impl SettingsDialog {
             ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
         });
 
-        if self.draft.draw_mode != DrawMode::Pen {
-            ui.label(
-                egui::RichText::new("Brush fill is disabled in logarithmic view.")
-                    .small()
-                    .italics()
-                    .color(ui.visuals().weak_text_color()),
-            );
-        }
         ui.add(
             egui::DragValue::new(&mut self.draft.energy_max)
                 .range(100.0..=10_000.0)

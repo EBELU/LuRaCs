@@ -22,13 +22,10 @@
 //! * Pointer position: `response.transform.pixel_to_data(pos)` after
 //!   `plot.show(ui)`.
 //!
-//! **Fill-under-line**: linear-mode only. `update_curve_spec` (required
-//!   to set `spec.fill`) breaks the log transform in rsplot 0.6.1 — every
-//!   curve disappears, not just the filled one. Fill is gated on
-//!   `!state.log` in the two collectors; the spectrum toolbar shows a
-//!   muted "fill disabled in log" hint when both Log and Brush are on,
-//!   and the settings dialog shows a footnote. Revisit if rsplot fixes
-//!   the spec path or exposes a fill-at-construction API.
+//! * **Fill-under-line**: works in both linear and log mode. In log mode,
+//!   `spec.baseline` is set to the positive log floor (`y_bottom > 0.0`) and
+//!   non-positive fill vertices are clamped to `y_bottom` so `fill.wgsl` never
+//!   evaluates `log(0.0)`.
 //! ## Bugs fixed vs Python
 //!
 //! * **CPS desync**: returning from Overlay/Subtract to None used to leave
@@ -220,7 +217,7 @@ pub fn render(
 ) {
     state.sync_settings(settings);
 
-    render_toolbar(state, spectrum_manager, settings, ui, commands);
+    render_toolbar(state, spectrum_manager, ui, commands);
 
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
@@ -228,7 +225,12 @@ pub fn render(
     let markers = collect_markers(state, spectrum_manager);
 
     let y_bottom = if state.log {
-        state.y_range.0.max(1e-6)
+        if state.y_axis_locked {
+            visible_y_range(state, spectrum_manager)
+                .map_or_else(|| state.y_range.0.max(1e-6), |(lo, _)| lo)
+        } else {
+            state.y_range.0.max(1e-6)
+        }
     } else {
         0.0
     };
@@ -319,6 +321,11 @@ fn configure_and_rebuild_plot(
     plot.set_graph_x_label("Energy [keV]");
     plot.set_graph_y_label(if cps { "CPS" } else { "Counts" }, YAxis::Left);
     plot.set_y_log(log);
+    plot.set_graph_grid_mode(if log {
+        rsplot::GraphGrid::MajorAndMinor
+    } else {
+        rsplot::GraphGrid::Major
+    });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
     plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
     if !log {
@@ -336,13 +343,13 @@ fn configure_and_rebuild_plot(
 
     plot.clear();
     for curve in bg_curves {
-        add_solid_curve(plot, curve, CurveInterpolation::StepPost);
+        add_solid_curve(plot, curve, CurveInterpolation::StepPost, log, y_bottom);
     }
     for curve in primary_curves {
-        add_solid_curve(plot, curve, CurveInterpolation::StepPost);
+        add_solid_curve(plot, curve, CurveInterpolation::StepPost, log, y_bottom);
     }
     for group in roi_curves {
-        add_solid_curve(plot, group.gaussian, CurveInterpolation::Linear);
+        add_solid_curve(plot, group.gaussian, CurveInterpolation::Linear, log, y_bottom);
         if let Some(lin) = group.linear {
             add_dashed_curve(plot, lin);
         }
@@ -467,7 +474,6 @@ fn sync_bounds_and_cursor(
 fn render_toolbar(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
-    settings: &Settings,
     ui: &mut egui::Ui,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
@@ -490,23 +496,6 @@ fn render_toolbar(
 
         if ui.toggle_value(&mut state.log, "Log").changed() {
             refit_y_preserving_x(state, spectrum_manager);
-        }
-        // Warn when log is on and the user has brush configured: the fill is
-        // silently disabled in log mode (update_curve_spec poisons the log
-        // transform), so the brush setting is being ignored right now.
-        if state.log && settings.plotting.brush {
-            ui.label(
-                egui::RichText::new("ⓘ fill disabled in log")
-                    .small()
-                    .italics()
-                    .color(ui.visuals().weak_text_color()),
-            )
-            .on_hover_text(
-                "Brush fill only works in linear mode.\n\n\
-                 The plotting library's log transform does not survive the \
-                 fill path, so fill is turned off in log view. The spectrum \
-                 outline still renders. Switch off Log to see the fill.",
-            );
         }
 
         let cps_enabled = state.bkg_mode == BkgDisplayMode::None;
@@ -589,10 +578,24 @@ struct CurveData {
     legend: Option<String>,
 }
 
-fn add_solid_curve(plot: &mut Plot1D, c: CurveData, interpolation: CurveInterpolation) {
+fn add_solid_curve(
+    plot: &mut Plot1D,
+    c: CurveData,
+    interpolation: CurveInterpolation,
+    log: bool,
+    y_bottom: f64,
+) {
     if c.x.is_empty() || c.x.len() != c.y.len() {
         return;
     }
+
+    let baseline = rsplot::Baseline::Scalar(if log { y_bottom.max(1e-6) } else { 0.0 });
+    let clamped_fill_y = |y: &[f64]| -> Vec<f64> {
+        let floor = y_bottom.max(1e-6);
+        y.iter()
+            .map(|&v| if v.is_finite() && v > floor { v } else { floor })
+            .collect()
+    };
 
     match (c.stroke, c.fill) {
         (None, None) => {} // nothing to draw
@@ -615,14 +618,22 @@ fn add_solid_curve(plot: &mut Plot1D, c: CurveData, interpolation: CurveInterpol
             // Brush-only: filled area, no stroke. Fill inherits `spec.color`,
             // so `spec.color` is the fill colour (already alpha-blended by
             // the collector via `with_alpha`).
-            let handle = match &c.legend {
-                Some(name) => plot.add_curve_with_legend(&c.x, &c.y, fill, name),
-                None => plot.add_curve(&c.x, &c.y, fill),
+            let fill_y;
+            let y_slice: &[f64] = if log {
+                fill_y = clamped_fill_y(&c.y);
+                &fill_y
+            } else {
+                &c.y
             };
-            let mut spec = CurveSpec::new(&c.x, &c.y, fill);
+            let handle = match &c.legend {
+                Some(name) => plot.add_curve_with_legend(&c.x, y_slice, fill, name),
+                None => plot.add_curve(&c.x, y_slice, fill),
+            };
+            let mut spec = CurveSpec::new(&c.x, y_slice, fill);
             spec.line_style = LineStyle::None;
             spec.line_width = 1.0; // ignored when line_style is None
             spec.fill = true;
+            spec.baseline = baseline;
             spec.interpolation = interpolation;
             plot.update_curve_spec(handle, spec);
         }
@@ -631,11 +642,19 @@ fn add_solid_curve(plot: &mut Plot1D, c: CurveData, interpolation: CurveInterpol
             // Pen + brush: fill first (under), stroke second (over).
             // Legend goes on the stroke curve — the picker shows one entry
             // per spectrum, not two.
-            let fill_handle = plot.add_curve(&c.x, &c.y, fill);
-            let mut fill_spec = CurveSpec::new(&c.x, &c.y, fill);
+            let fill_y;
+            let y_slice: &[f64] = if log {
+                fill_y = clamped_fill_y(&c.y);
+                &fill_y
+            } else {
+                &c.y
+            };
+            let fill_handle = plot.add_curve(&c.x, y_slice, fill);
+            let mut fill_spec = CurveSpec::new(&c.x, y_slice, fill);
             fill_spec.line_style = LineStyle::None;
             fill_spec.line_width = 1.0;
             fill_spec.fill = true;
+            fill_spec.baseline = baseline;
             fill_spec.interpolation = interpolation;
             plot.update_curve_spec(fill_handle, fill_spec);
 
@@ -710,8 +729,7 @@ fn collect_primary_curves(
             x: x.to_vec(),
             y: y.to_vec(),
             stroke: pen.then_some(spectrum.color_foreground.to_egui()),
-            fill: (brush && !state.log)
-                .then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
+            fill: brush.then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
             width: 2.0,
             legend: Some(name.clone()),
         });
@@ -751,8 +769,7 @@ fn collect_background_curves(
             x: x.to_vec(),
             y: y.to_vec(),
             stroke: pen.then_some(spectrum.color_background.to_egui()),
-            fill: (brush && !state.log)
-                .then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
+            fill: brush.then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
             width: 2.0,
             legend: Some(format!("{name} (bkg)")),
         });
@@ -1170,6 +1187,7 @@ fn visible_y_range(
         return None;
     }
 
+    let mut y_min = f64::INFINITY;
     let mut y_max = f64::NEG_INFINITY;
     let mut any = false;
 
@@ -1194,6 +1212,9 @@ fn visible_y_range(
         for (&xi, &yi) in x.iter().zip(y.iter()) {
             if xi >= xmin && xi <= xmax && yi.is_finite() && (!state.log || yi > 0.0) {
                 any = true;
+                if yi < y_min {
+                    y_min = yi;
+                }
                 if yi > y_max {
                     y_max = yi;
                 }
@@ -1206,7 +1227,9 @@ fn visible_y_range(
     }
 
     if state.log {
-        Some(((y_max * 1e-5).max(1e-6), (y_max * 3.0).max(1e-3)))
+        let lo = (y_min * 0.7).max(1e-6);
+        let hi = (y_max * 1.5).max(lo * 10.0);
+        Some((lo, hi))
     } else {
         Some((0.0, f64::mul_add(y_max, 1.05, 1.0)))
     }
@@ -1608,7 +1631,12 @@ mod tests {
         harness.get_by_label("Log").click();
         harness.run();
         assert!(harness.state().plot_state.log);
-        assert!(harness.query_by_label("ⓘ fill disabled in log").is_some());
+        let log_curves = collect_primary_curves(
+            &harness.state().plot_state,
+            &harness.state().sm,
+            &harness.state().settings,
+        );
+        assert!(log_curves.iter().all(|c| c.fill.is_some()));
 
         harness.get_by_label("CPS").click();
         harness.run();
