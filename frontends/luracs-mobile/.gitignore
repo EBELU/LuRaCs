@@ -5,4 +5,5 @@ src-tauri/gen/
 plugins/tauri-plugin-luracs-android/target/
 plugins/tauri-plugin-luracs-android/android/build/
 plugins/tauri-plugin-luracs-android/android/.tauri/
+plugins/tauri-plugin-luracs-android/android/.gradle/
 .vite/
