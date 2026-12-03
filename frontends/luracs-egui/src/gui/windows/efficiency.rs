@@ -13,6 +13,7 @@ use physure_core::quantity::Quantity;
 use rsplot::{Marker, Plot1D, YAxis, leastsq};
 use serde::{Deserialize, Serialize};
 
+use nucleide_nuclei::NuclideId;
 use luracs_domain::{CountField, dimensionless};
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::EfficiencySignature;
@@ -201,7 +202,7 @@ impl Default for EfficiencySource {
         let now = Utc::now();
         Self {
             name: "Source 1".to_string(),
-            nuclide: "Cs-137".to_string(),
+            nuclide: "Cs137".to_string(),
             spectrum: "None".to_string(),
             half_life_s: 30.08 * 86_400.0 * 365.24,
             ref_activity_bq: 37_000.0,
@@ -428,6 +429,16 @@ pub fn compute_point_efficiency(
 // Efficiency Window
 // ---------------------------------------------------------------------------
 
+fn nuclides_match(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (NuclideId::from_name(a), NuclideId::from_name(b)) {
+        (Ok(na), Ok(nb)) => na == nb,
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PeakRow {
     tag: String,
@@ -517,6 +528,7 @@ impl EfficiencyWindow {
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
     ) {
+        self.sync_draft_to_selected();
         let peaks = self.collect_peaks(spectrum_manager);
         let nuclides = spectrum_manager.nuclide_library.sorted_nuclide_names(false);
         let spectra: Vec<String> = std::iter::once("None".to_string())
@@ -588,7 +600,7 @@ impl EfficiencyWindow {
                         |em| {
                             let nuc = em
                                 .parent_nuclide
-                                .map_or_else(|| "Other".to_string(), |n| n.to_string());
+                                .map_or_else(|| "Other".to_string(), |n| n.to_name());
                             let energy = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
                             let (yf, yu) =
                                 em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
@@ -614,7 +626,8 @@ impl EfficiencyWindow {
                     .sources
                     .iter()
                     .find(|s| {
-                        s.nuclide == nuclide && (s.spectrum == "None" || s.spectrum == spectrum)
+                        nuclides_match(&s.nuclide, &nuclide)
+                            && (s.spectrum == "None" || s.spectrum == spectrum)
                     })
                     .map_or_else(|| "—".to_string(), |s| s.name.clone());
 
@@ -654,13 +667,18 @@ impl EfficiencyWindow {
         self.fit_params.clear();
         self.fit_uncerts.clear();
 
+        let mut first_skip: Option<String> = None;
         for row in peaks {
             if !self.selected_peaks.contains(&row.tag) {
                 continue;
             }
             let Some(src) = self.sources.iter().find(|s| {
-                s.nuclide == row.nuclide && (s.spectrum == "None" || s.spectrum == row.spectrum)
+                nuclides_match(&s.nuclide, &row.nuclide)
+                    && (s.spectrum == "None" || s.spectrum == row.spectrum)
             }) else {
+                first_skip.get_or_insert_with(|| {
+                    format!("no matching source for {} ({})", row.roi_alias, row.nuclide)
+                });
                 continue;
             };
             match compute_point_efficiency(
@@ -676,17 +694,30 @@ impl EfficiencyWindow {
                     self.energies.push(row.energy_kev);
                     self.efficiencies.push((eff, unc.max(1e-12)));
                 }
-                Ok(_) => {}
+                Ok(_) => {
+                    first_skip
+                        .get_or_insert_with(|| format!("non-positive efficiency for {}", row.roi_alias));
+                }
                 Err(e) => {
-                    self.status_msg = format!("Skipped {}: {e}", row.roi_alias);
+                    first_skip.get_or_insert_with(|| format!("{}: {e}", row.roi_alias));
                 }
             }
         }
 
         if self.efficiencies.len() < 4 {
-            self.status_msg = format!(
-                "Calculated {} points (need >= 4 points to fit exp_polynomial).",
-                self.efficiencies.len()
+            self.status_msg = first_skip.map_or_else(
+                || {
+                    format!(
+                        "Calculated {} points (need >= 4 points to fit exp_polynomial).",
+                        self.efficiencies.len()
+                    )
+                },
+                |reason| {
+                    format!(
+                        "Calculated {} points (need >= 4 points to fit exp_polynomial; skipped: {reason}).",
+                        self.efficiencies.len()
+                    )
+                },
             );
             self.rebuild_plot();
             return;
@@ -1338,7 +1369,11 @@ mod tests {
         assert_eq!(harness.state().win.sources.len(), 2);
         assert_eq!(harness.state().win.selected_source, Some(1));
 
-        harness.get_by_label("Source 1").click();
+        harness
+            .get_all_by_label("Source 1")
+            .last()
+            .expect("Source 1 selector")
+            .click();
         harness.run();
         assert_eq!(harness.state().win.selected_source, Some(0));
 
