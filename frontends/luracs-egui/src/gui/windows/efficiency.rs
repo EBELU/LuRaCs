@@ -1108,10 +1108,10 @@ impl EfficiencyWindow {
             if ui.button("Assign to All of Model").clicked() {
                 do_assign_model = true;
             }
-            if !self.status_msg.is_empty() {
-                ui.label(&self.status_msg);
-            }
         });
+        if !self.status_msg.is_empty() {
+            ui.add(egui::Label::new(&self.status_msg).wrap());
+        }
 
         if do_calc {
             self.calculate(peaks);
