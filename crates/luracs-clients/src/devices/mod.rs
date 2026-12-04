@@ -122,6 +122,12 @@ pub async fn connect_device(
     kind: DeviceKind,
     conn_type: ConnectionType,
 ) -> Result<ConnectedDriver, DeviceError> {
+    tracing::info!(
+        address = %address.display_name(),
+        kind = %kind,
+        ?conn_type,
+        "Connecting detector"
+    );
     match kind {
         DeviceKind::Mock => {
             let link = MockLink::usb_mock("MOCK");

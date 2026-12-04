@@ -265,7 +265,9 @@ static CUSTOM_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
 
 /// Register a custom platform [`BleBackend`] used by [`BleLink::new`] and [`scan_ble_peripherals`].
 pub fn register_ble_backend(backend: Arc<dyn BleBackend>) {
-    drop(CUSTOM_BLE_BACKEND.set(backend));
+    if CUSTOM_BLE_BACKEND.set(backend).is_ok() {
+        tracing::debug!("Registered custom BLE backend");
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -319,7 +321,13 @@ pub async fn scan_ble_peripherals(
     duration: Duration,
     cancel: watch::Receiver<bool>,
 ) -> Result<Vec<BleDeviceInfo>, String> {
-    default_ble_backend().scan(duration, cancel).await
+    tracing::debug!(duration_ms = duration.as_millis() as u64, "Starting BLE peripheral scan");
+    let res = default_ble_backend().scan(duration, cancel).await;
+    match &res {
+        Ok(devs) => tracing::debug!(count = devs.len(), "BLE peripheral scan completed"),
+        Err(e) => tracing::warn!(error = %e, "BLE peripheral scan failed"),
+    }
+    res
 }
 
 /// Native async Bluetooth Low Energy (BLE) transport link.

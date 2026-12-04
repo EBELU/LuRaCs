@@ -349,6 +349,7 @@ impl Gps {
         // Preserve data across reopen (matching Python), but reset the
         // rate counter — the Python bug was rate inflation across sessions.
         self.state.reset_rate();
+        tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
         Ok(())
     }
 
@@ -359,15 +360,20 @@ impl Gps {
         self.mock = Some(mock);
         self.port.close();
         self.buffer.clear();
+        tracing::info!("Opened mock GPS");
     }
 
     pub fn close(&mut self) {
+        let was_open = self.is_open();
         self.port.close();
         if let Some(m) = self.mock.as_mut() {
             m.close();
         }
         self.mock = None;
         self.buffer.clear();
+        if was_open {
+            tracing::debug!("Closed GPS");
+        }
     }
 
     pub fn is_open(&self) -> bool {

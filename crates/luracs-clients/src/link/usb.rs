@@ -271,6 +271,14 @@ impl UsbLink {
             .open_interface(vendor_id, product_id, serial, interface_number, &name)
             .await?;
 
+        tracing::info!(
+            device = %name,
+            interface = interface_number,
+            in_ep = format_args!("{in_endpoint:#04x}"),
+            out_ep = format_args!("{out_endpoint:#04x}"),
+            "Opened USB link"
+        );
+
         Ok(Self {
             name,
             in_endpoint,

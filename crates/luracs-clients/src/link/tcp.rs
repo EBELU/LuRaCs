@@ -44,6 +44,7 @@ impl TcpLink {
             .map_err(|_| LinkError::Timeout(Duration::from_secs(3)))?
             .map_err(|e| LinkError::Disconnected(format!("TCP connect to {addr} failed: {e}")))?;
         let (rx, tx) = stream.into_split();
+        tracing::info!(addr = %addr, "Connected TCP link");
 
         Ok(Self {
             name,
@@ -124,6 +125,7 @@ impl DeviceLink for TcpLink {
 
     async fn reconnect(&self) -> Result<(), LinkError> {
         let addr = format!("{}:{}", self.host, self.port);
+        tracing::debug!(addr = %addr, "Reconnecting TCP link");
         let stream = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(&addr))
             .await
             .map_err(|_| LinkError::Timeout(Duration::from_secs(3)))?
@@ -133,6 +135,7 @@ impl DeviceLink for TcpLink {
         *self.reader.lock().await = Some(rx);
         *self.writer.lock().await = Some(tx);
         self.connected.store(true, Ordering::Relaxed);
+        tracing::info!(addr = %addr, "Reconnected TCP link");
         Ok(())
     }
 
@@ -140,6 +143,7 @@ impl DeviceLink for TcpLink {
         *self.reader.lock().await = None;
         *self.writer.lock().await = None;
         self.connected.store(false, Ordering::Relaxed);
+        tracing::debug!(name = %self.name, "Closed TCP link");
         Ok(())
     }
 }
