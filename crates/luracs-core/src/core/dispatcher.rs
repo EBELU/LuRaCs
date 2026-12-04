@@ -175,9 +175,13 @@ impl EventDispatcher {
                 } else {
                     None
                 };
-                drop(spectrum_mgr.set_spectrum_instrument(name, u));
-                if let Some(c) = coeffs {
-                    drop(spectrum_mgr.calibrate_spectrum(name, c));
+                if let Err(e) = spectrum_mgr.set_spectrum_instrument(name, u) {
+                    tracing::warn!(spectrum = %name, error = %e, "Failed to attach library instrument to spectrum");
+                }
+                if let Some(c) = coeffs
+                    && let Err(e) = spectrum_mgr.calibrate_spectrum(name, c)
+                {
+                    tracing::warn!(spectrum = %name, error = %e, "Failed to apply instrument calibration to spectrum");
                 }
             }
 
