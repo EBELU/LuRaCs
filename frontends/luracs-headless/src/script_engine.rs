@@ -1250,4 +1250,35 @@ mod tests {
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
     }
+
+    #[test]
+    fn script_engine_exec_handles_missing_file_and_recursion_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_script_exec_edge_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut core = make_test_core_with_spectra(&dir, Vec::new());
+        let engine = ScriptEngine::headless();
+
+        let missing = engine.eval("exec does_not_exist.lrc", &core);
+        assert!(missing.lines.iter().any(|l| l.contains("file not found")));
+
+        let loop_script = dir.join("loop.lrc");
+        std::fs::write(&loop_script, format!("exec {}\n", loop_script.display())).unwrap();
+        let looped = engine.eval(&format!("exec {}", loop_script.display()), &core);
+        assert!(
+            looped
+                .lines
+                .iter()
+                .any(|l| l.contains("max recursion depth")),
+            "expected recursion limit message, got: {:?}",
+            looped.lines
+        );
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
 }

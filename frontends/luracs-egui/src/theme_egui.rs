@@ -22,7 +22,8 @@ pub trait FromEguiColor {
 
 impl FromEguiColor for egui::Color32 {
     fn to_domain(self) -> Color {
-        Color::from_rgba_unmultiplied(self.r(), self.g(), self.b(), self.a())
+        let [r, g, b, a] = self.to_srgba_unmultiplied();
+        Color::from_rgba_unmultiplied(r, g, b, a)
     }
 }
 
@@ -174,4 +175,59 @@ pub fn apply_current_theme(
     theme_manager.refresh_current()?;
     apply_theme_to_ctx(theme_manager.current(), ctx);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luracs_core::theme::{catppuccin_latte, catppuccin_mocha, names};
+
+    #[test]
+    fn color_and_stroke_roundtrip_between_domain_and_egui() {
+        let opaque = Color::from_rgb(12, 34, 56);
+        assert_eq!(opaque.to_egui().to_domain(), opaque);
+
+        // Translucent colors undergo 8-bit premultiply/unpremultiply in egui::Color32,
+        // so each RGB channel stays within 1 step of the original (not darkened by a/255).
+        let translucent = Color::from_rgba_unmultiplied(120, 180, 240, 128);
+        let rt = translucent.to_egui().to_domain();
+        assert_eq!(rt.a, 128);
+        assert!(rt.r.abs_diff(translucent.r) <= 1);
+        assert!(rt.g.abs_diff(translucent.g) <= 1);
+        assert!(rt.b.abs_diff(translucent.b) <= 1);
+
+        let stroke = Stroke::new(1.5, Color::RED).to_egui();
+        assert_eq!(stroke.width, 1.5);
+        assert_eq!(stroke.color, Color::RED.to_egui());
+    }
+
+    #[test]
+    fn build_visuals_reflects_dark_and_light_theme_variants() {
+        let dark = catppuccin_mocha();
+        let dark_v = build_visuals(&dark);
+        assert!(dark_v.dark_mode);
+        assert_eq!(dark_v.panel_fill, dark.colors.background.to_egui());
+        assert_eq!(dark_v.override_text_color, Some(dark.colors.text.to_egui()));
+        assert_eq!(dark_v.error_fg_color, dark.colors.error.to_egui());
+
+        let light = catppuccin_latte();
+        let light_v = build_visuals(&light);
+        assert!(!light_v.dark_mode);
+        assert_eq!(light_v.panel_fill, light.colors.background.to_egui());
+    }
+
+    #[test]
+    fn apply_theme_by_name_updates_context_and_rejects_unknown_theme() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_theme_egui_{}",
+            std::process::id()
+        ));
+        let mut mgr = ThemeManager::new(&dir, &dir, Some(names::CATPPUCCIN_MOCHA));
+        let ctx = egui::Context::default();
+
+        apply_theme_by_name(&mut mgr, &ctx, names::LIGHT).unwrap();
+        assert_eq!(mgr.current_name(), names::LIGHT);
+
+        assert!(apply_theme_by_name(&mut mgr, &ctx, "nonexistent-theme").is_err());
+    }
 }

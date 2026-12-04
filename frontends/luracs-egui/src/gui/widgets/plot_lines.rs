@@ -62,3 +62,20 @@ pub fn add_vline(plot: &mut Plot1D, line: VLine) {
         plot.add_marker_data(&marker);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vline_builders_set_expected_fields() {
+        let solid = VLine::solid(661.7, Color32::YELLOW, 2.0);
+        assert_eq!(solid.x, 661.7);
+        assert_eq!(solid.color, Color32::YELLOW);
+        assert_eq!(solid.width, 2.0);
+        assert!(solid.y_span.is_none());
+
+        let bounded = VLine::dashed(511.0, Color32::RED, 1.5).with_y_span(0.0, 100.0);
+        assert_eq!(bounded.y_span, Some((0.0, 100.0)));
+    }
+}
