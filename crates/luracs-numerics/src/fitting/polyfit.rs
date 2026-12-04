@@ -96,30 +96,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_polyfit_weighted_and_errors() {
+    fn polyfit_linear_recovers_exact_coefficients() {
         let x = [0.0, 1.0, 2.0, 3.0];
         let y = [1.0, 3.0, 5.0, 7.0]; // y = 2x + 1
-        let w = [1.0, 1.0, 1.0, 1.0];
 
-        let res_unscaled = polyfit_weighted(&x, &y, None, 1, false).unwrap();
-        assert!((res_unscaled.coefficients[0] - 2.0).abs() < 1e-9);
-        assert!((res_unscaled.coefficients[1] - 1.0).abs() < 1e-9);
+        let res = polyfit_weighted(&x, &y, None, 1, false).unwrap();
 
-        let res_scaled = polyfit_weighted(&x, &y, Some(&w), 1, true).unwrap();
-        assert!((res_scaled.coefficients[0] - 2.0).abs() < 1e-9);
-        assert_eq!(res_scaled.covariance.nrows(), 2);
+        assert!((res.coefficients[0] - 2.0).abs() < 1e-9);
+        assert!((res.coefficients[1] - 1.0).abs() < 1e-9);
+        assert_eq!(res.covariance.nrows(), 2);
+        assert_eq!(res.covariance.ncols(), 2);
+    }
+
+    #[test]
+    fn polyfit_quadratic_recovers_all_three_terms() {
+        let x = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&v| 3.0f64.mul_add(-v, (0.5 * v).mul_add(v, 4.0)))
+            .collect();
+
+        let res = polyfit_weighted(&x, &y, None, 2, false).unwrap();
+
+        assert!((res.coefficients[0] - 0.5).abs() < 1e-9);
+        assert!((res.coefficients[1] + 3.0).abs() < 1e-9);
+        assert!((res.coefficients[2] - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn polyfit_weighted_downweights_outlier_and_scales_covariance() {
+        let x = [0.0, 1.0, 2.0, 3.0];
+        let y = [1.0, 3.0, 5.0, 100.0];
+        let w = [1000.0, 1000.0, 1000.0, 0.001];
+
+        let res = polyfit_weighted(&x, &y, Some(&w), 1, true).unwrap();
+
+        assert!((res.coefficients[0] - 2.0).abs() < 1e-3);
+        assert!((res.coefficients[1] - 1.0).abs() < 1e-3);
+        assert_eq!(res.covariance.nrows(), 2);
+    }
+
+    #[test]
+    fn polyfit_rejects_mismatched_lengths_and_too_few_points() {
+        let x = [0.0, 1.0, 2.0, 3.0];
+        let y = [1.0, 3.0, 5.0, 7.0];
 
         assert!(matches!(
             polyfit_weighted(&[1.0], &[1.0, 2.0], None, 1, false),
-            Err(PolyfitError::SizeMismatch { .. })
+            Err(PolyfitError::SizeMismatch { nx: 1, ny: 2 })
         ));
         assert!(matches!(
             polyfit_weighted(&[1.0], &[1.0], None, 1, false),
-            Err(PolyfitError::TooFewPoints { .. })
+            Err(PolyfitError::TooFewPoints {
+                degree: 1,
+                got: 1,
+                needed: 2
+            })
         ));
         assert!(matches!(
             polyfit_weighted(&x, &y, Some(&[1.0]), 1, false),
-            Err(PolyfitError::SizeMismatch { .. })
+            Err(PolyfitError::SizeMismatch { nx: 4, ny: 1 })
         ));
     }
 }
