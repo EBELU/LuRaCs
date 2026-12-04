@@ -333,6 +333,7 @@ mod tests {
 
         let file_contents = std::fs::read_to_string(&log_path).unwrap();
         assert!(file_contents.contains("file line"));
+        assert!(file_contents.contains("detail=persisted"));
         assert!(!file_contents.contains("err msg"));
         drop(std::fs::remove_file(&log_path));
     }

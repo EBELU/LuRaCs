@@ -243,3 +243,202 @@ pub fn resolve_connection_command(
         connection,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{IoManager, RoiManager, RunManager, SpectrogramManager, SpectrumManager};
+    use crate::logging::LogBuffer;
+    use crate::settings::{PathOverrides, Paths, Settings};
+    use crate::theme::ColorScheme;
+    use luracs_clients::PollConfig;
+    use std::path::PathBuf;
+    use std::sync::{Arc, RwLock};
+
+    fn test_app_core(tag: &str) -> (AppCore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_conn_{tag}_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Arc::new(RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        let run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
+        let spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let io_mgr = IoManager::from_settings(&settings.read_settings());
+        let core = AppCore::new(
+            settings,
+            run_mgr,
+            spec_mgr,
+            RoiManager::new(),
+            SpectrogramManager::new(),
+            io_mgr,
+            None,
+            Arc::new(LogBuffer::new(16)),
+        );
+        (core, dir)
+    }
+
+    #[test]
+    fn ble_device_kind_resolve_matches_known_names_and_rejects_unknown() {
+        assert_eq!(
+            BleDeviceKind::Auto.resolve("RadiaCode-102"),
+            Some(BleDeviceKind::Radiacode)
+        );
+        assert_eq!(
+            BleDeviceKind::Auto.resolve("RaySID-01"),
+            Some(BleDeviceKind::Raysid)
+        );
+        assert_eq!(BleDeviceKind::Auto.resolve("UnknownBLE"), None);
+        assert_eq!(
+            BleDeviceKind::Radiacode.resolve("AnyName"),
+            Some(BleDeviceKind::Radiacode)
+        );
+    }
+
+    #[test]
+    fn usb_device_kind_resolve_matches_vid_pid_and_name_fallback() {
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0483, 0xF123, ""),
+            Some(UsbDeviceKind::Radiacode)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x001F, ""),
+            Some(UsbDeviceKind::DigiBaseRh)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x0005, ""),
+            Some(UsbDeviceKind::DigiDart)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x9999, ""),
+            Some(UsbDeviceKind::DigiBase)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "My digiDART"),
+            Some(UsbDeviceKind::DigiDart)
+        );
+        assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
+    }
+
+    #[test]
+    fn resolve_connection_command_handles_ble_usb_network_and_gps() {
+        let (mut core, dir) = test_app_core("resolve");
+
+        // BLE auto-detect success persists recent connection
+        let ble_cmd = resolve_connection_command(
+            &core,
+            ConnectionCommand::Ble {
+                name: "RadiaCode-103".into(),
+                address: "AA:BB".into(),
+                kind: BleDeviceKind::Auto,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            ble_cmd,
+            AppCommand::ConnectDevice {
+                kind: DeviceKind::Radiacode,
+                connection: ConnectionType::Ble,
+                ..
+            }
+        ));
+        assert!(
+            core.settings
+                .read_settings()
+                .connections
+                .recent
+                .iter()
+                .any(|c| c == "RadiaCode-103")
+        );
+
+        // BLE unknown auto-detect returns error tuple
+        assert!(
+            resolve_connection_command(
+                &core,
+                ConnectionCommand::Ble {
+                    name: "Mystery".into(),
+                    address: "00:11".into(),
+                    kind: BleDeviceKind::Auto,
+                },
+            )
+            .is_err()
+        );
+
+        // USB unknown auto-detect returns error tuple
+        assert!(
+            resolve_connection_command(
+                &core,
+                ConnectionCommand::Usb {
+                    vendor_id: 0x0001,
+                    product_id: 0x0002,
+                    serial: None,
+                    product: "Keyboard".into(),
+                    kind: UsbDeviceKind::Auto,
+                },
+            )
+            .is_err()
+        );
+
+        // Network persists last_network_ip
+        let net_cmd = resolve_connection_command(
+            &core,
+            ConnectionCommand::Network {
+                address: "10.0.0.42".into(),
+                kind: NetworkDeviceKind::DetectiveX,
+                use_gps: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            net_cmd,
+            AppCommand::ConnectDevice {
+                kind: DeviceKind::DetectiveX,
+                connection: ConnectionType::Network,
+                ..
+            }
+        ));
+        assert_eq!(
+            core.settings.read_settings().session.last_network_ip,
+            "10.0.0.42"
+        );
+
+        // GPS commands
+        assert!(matches!(
+            resolve_connection_command(&core, ConnectionCommand::MockGps),
+            Ok(Some(AppCommand::ConnectMockGps))
+        ));
+        assert!(matches!(
+            resolve_connection_command(&core, ConnectionCommand::DisconnectGps),
+            Ok(Some(AppCommand::DisconnectGps))
+        ));
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}

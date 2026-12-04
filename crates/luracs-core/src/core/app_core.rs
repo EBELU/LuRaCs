@@ -160,3 +160,111 @@ impl AppCore {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::events::{NewRoi, RoiManagerEvent};
+    use crate::settings::{PathOverrides, Paths, Settings, SharedSettingsExt};
+    use crate::theme::ColorScheme;
+    use luracs_clients::PollConfig;
+    use std::path::PathBuf;
+    use std::sync::RwLock;
+
+    struct FakeFrontend {
+        outgoing: Vec<AppCommand>,
+        created_rois: Vec<String>,
+    }
+
+    impl Frontend for FakeFrontend {
+        fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
+            for ev in events {
+                if let AppEvent::Roi(RoiManagerEvent::Created { tag }) = ev {
+                    self.created_rois.push(tag.clone());
+                }
+            }
+        }
+
+        fn drain_commands(&mut self) -> Vec<AppCommand> {
+            std::mem::take(&mut self.outgoing)
+        }
+    }
+
+    fn make_core(tag: &str) -> (AppCore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_app_core_{tag}_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Arc::new(RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        let run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
+        let spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let io_mgr = IoManager::from_settings(&settings.read_settings());
+        let core = AppCore::new(
+            settings,
+            run_mgr,
+            spec_mgr,
+            RoiManager::new(),
+            SpectrogramManager::new(),
+            io_mgr,
+            None,
+            Arc::new(LogBuffer::new(16)),
+        );
+        (core, dir)
+    }
+
+    #[test]
+    fn app_core_tick_dispatches_frontend_commands_and_delivers_events() {
+        let (mut core, dir) = make_core("tick");
+        let mut frontend = FakeFrontend {
+            outgoing: vec![AppCommand::AddRoi(Box::new(NewRoi::new(50.0, 150.0)))],
+            created_rois: Vec::new(),
+        };
+
+        core.tick(&mut frontend);
+
+        assert_eq!(core.roi_manager().registry().len(), 1);
+        assert_eq!(frontend.created_rois.len(), 1);
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn app_core_shutdown_is_idempotent() {
+        let (mut core, dir) = make_core("shutdown");
+
+        assert!(!core.closing);
+        core.shutdown();
+        assert!(core.closing);
+        // Second call must be a clean no-op
+        core.shutdown();
+        assert!(core.closing);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}
