@@ -144,6 +144,14 @@ impl XmlParser {
         let doc = Document::parse(&content)?;
         let root = doc.root_element();
         let data = Self::dispatch(root, &file_name, meta_only)?;
+        tracing::debug!(
+            path = %path.display(),
+            meta_only,
+            has_fg = data.foreground.is_some(),
+            has_bg = data.background.is_some(),
+            peaks = data.peaks.len(),
+            "Parsed XML/N42 file"
+        );
         Ok(Self {
             path,
             file_name,

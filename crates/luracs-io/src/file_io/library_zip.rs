@@ -59,9 +59,11 @@ pub fn zip_library(
 ) -> LibraryZipResult<()> {
     let library_path = library_path.as_ref().canonicalize()?;
 
-    let out = File::create(output_file.as_ref())?;
+    let out_path = output_file.as_ref();
+    let out = File::create(out_path)?;
     let mut zip = ZipWriter::new(out);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut file_count = 0usize;
 
     for entry in WalkDir::new(&library_path).follow_links(false) {
         let entry = entry?;
@@ -99,9 +101,16 @@ pub fn zip_library(
         zip.start_file(&arcname, options)?;
         let mut f = File::open(path)?;
         io::copy(&mut f, &mut zip)?;
+        file_count += 1;
     }
 
     zip.finish()?.flush()?;
+    tracing::debug!(
+        src = %library_path.display(),
+        dst = %out_path.display(),
+        files = file_count,
+        "Zipped library archive"
+    );
     Ok(())
 }
 
@@ -119,8 +128,10 @@ pub fn unzip_library(
     let library_path = library_path.as_ref();
     fs::create_dir_all(library_path)?;
 
-    let file = File::open(zip_file.as_ref())?;
+    let zip_path = zip_file.as_ref();
+    let file = File::open(zip_path)?;
     let mut archive = ZipArchive::new(file)?;
+    let entry_count = archive.len();
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
@@ -158,6 +169,12 @@ pub fn unzip_library(
         }
     }
 
+    tracing::debug!(
+        src = %zip_path.display(),
+        dst = %library_path.display(),
+        entries = entry_count,
+        "Extracted library archive"
+    );
     Ok(())
 }
 

@@ -45,7 +45,13 @@ impl TkaParser {
             .to_string();
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
-        Self::parse(&content, name)
+        let parsed = Self::parse(&content, name)?;
+        tracing::debug!(
+            path = %path.display(),
+            channels = parsed.spectrum.channels,
+            "Parsed TKA spectrum"
+        );
+        Ok(parsed)
     }
 
     pub fn parse(content: &str, name: String) -> Result<Self, TkaParseError> {

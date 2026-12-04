@@ -66,7 +66,14 @@ impl SpeParser {
         // Python opens with errors="ignore"; lossy decode is the closest match.
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
-        Self::parse(&content, name)
+        let parsed = Self::parse(&content, name)?;
+        tracing::debug!(
+            path = %path.display(),
+            channels = parsed.spectrum.channels,
+            rois = parsed.roi_bounds.len(),
+            "Parsed SPE spectrum"
+        );
+        Ok(parsed)
     }
 
     pub fn parse(content: &str, name: String) -> Result<Self, SpeParseError> {

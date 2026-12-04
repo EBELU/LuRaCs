@@ -293,12 +293,14 @@ pub mod csv_export {
     use super::*;
 
     pub fn spectrum(spectrum: &Spectrum, path: impl AsRef<Path>) -> CsvXlsxResult<()> {
-        let mut wtr = csv::Writer::from_path(with_extension(path, "csv"))?;
+        let out_path = with_extension(path, "csv");
+        let mut wtr = csv::Writer::from_path(&out_path)?;
         wtr.write_record(SPECTRUM_HEADERS)?;
         for row in spectrum_rows(spectrum) {
             wtr.write_record(row.iter().map(Cell::to_csv_field))?;
         }
         wtr.flush()?;
+        tracing::info!(path = %out_path.display(), spectrum = %spectrum.name, "Exported spectrum to CSV");
         Ok(())
     }
 
@@ -306,12 +308,16 @@ pub mod csv_export {
         rois: impl IntoIterator<Item = &'a Roi>,
         path: impl AsRef<Path>,
     ) -> CsvXlsxResult<()> {
-        let mut wtr = csv::Writer::from_path(with_extension(path, "csv"))?;
+        let out_path = with_extension(path, "csv");
+        let mut wtr = csv::Writer::from_path(&out_path)?;
         wtr.write_record(ROI_HEADERS)?;
+        let mut count = 0usize;
         for roi in rois {
             wtr.write_record(roi_row(roi).iter().map(Cell::to_csv_field))?;
+            count += 1;
         }
         wtr.flush()?;
+        tracing::info!(path = %out_path.display(), count, "Exported ROIs to CSV");
         Ok(())
     }
 }
@@ -421,7 +427,14 @@ pub mod xlsx_export {
             ws.set_name("Empty")?;
         }
 
-        workbook.save(with_extension(path, "xlsx"))?;
+        let out_path = with_extension(path, "xlsx");
+        workbook.save(&out_path)?;
+        tracing::info!(
+            path = %out_path.display(),
+            spectrum = %spectrum.name,
+            sheets = sheets_written,
+            "Exported spectrum to XLSX"
+        );
         Ok(())
     }
 
@@ -435,7 +448,13 @@ pub mod xlsx_export {
         ws.set_name("ROIs")?;
         let rows: Vec<[Cell; ROI_COLS]> = rois.into_iter().map(roi_row).collect();
         write_roi_table(ws, &rows)?;
-        workbook.save(with_extension(path, "xlsx"))?;
+        let out_path = with_extension(path, "xlsx");
+        workbook.save(&out_path)?;
+        tracing::info!(
+            path = %out_path.display(),
+            count = rows.len(),
+            "Exported ROIs to XLSX"
+        );
         Ok(())
     }
 }

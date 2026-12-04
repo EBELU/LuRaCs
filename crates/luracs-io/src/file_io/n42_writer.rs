@@ -328,7 +328,8 @@ impl<'a> N42Writer<'a> {
             }
             root.write_to(&mut writer)?;
         }
-        std::fs::write(&path, buf)?;
+        std::fs::write(&path, &buf)?;
+        tracing::debug!(path = %path.display(), bytes = buf.len(), "Wrote N42 XML file");
         Ok(())
     }
 

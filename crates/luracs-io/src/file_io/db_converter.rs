@@ -225,7 +225,13 @@ impl DbWriter {
             data_to_sheet(&data, include_spectrogram_data).write(ws)?;
         }
 
-        workbook.save(new_name.as_ref())?;
+        let out_path = new_name.as_ref();
+        workbook.save(out_path)?;
+        tracing::info!(
+            path = %out_path.display(),
+            include_spectrogram_data,
+            "Exported spectrogram database to XLSX"
+        );
         Ok(())
     }
 

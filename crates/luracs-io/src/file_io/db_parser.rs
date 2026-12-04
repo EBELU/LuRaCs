@@ -126,8 +126,11 @@ impl DbParser {
     /// Open a database from a file path. Immediately reads the header,
     /// matching Python's `__init__`.
     pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
+        let path = path.as_ref();
         let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        let parser = Self::from_connection(conn)?;
+        tracing::debug!(path = %path.display(), channels = parser.channels, "Opened spectrogram database");
+        Ok(parser)
     }
     /// Wrap an existing `rusqlite::Connection`.
     pub fn from_connection(conn: Connection) -> DbResult<Self> {
