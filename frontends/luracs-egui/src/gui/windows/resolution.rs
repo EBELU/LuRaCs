@@ -271,8 +271,10 @@ impl ResolutionWindow {
                 let k = self.params.first().copied().unwrap_or(0.0);
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
                 self.status_msg.clear();
+                tracing::info!(k, r2, points = self.energy_points.len(), "Resolution curve fitted");
             }
             Err(e) => {
+                tracing::warn!(error = ?e, points = self.energy_points.len(), "Resolution fit failed");
                 self.status_msg = format!("Resolution fit failed: {e:?}");
             }
         }

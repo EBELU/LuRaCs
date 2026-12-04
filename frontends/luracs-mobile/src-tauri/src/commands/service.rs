@@ -96,6 +96,7 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
     });
 
     state.replace_gps_task(handle)?;
+    tracing::info!("Started Android GPS polling task");
     Ok(true)
 }
 
@@ -106,6 +107,7 @@ pub fn stop_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, S
     state.with_core(|core| {
         let _ = core.step_with_commands([AppCommand::DisconnectGps]);
     })?;
+    tracing::info!("Stopped Android GPS polling task");
     app.luracs_android().stop_gps().map_err(|e| e.to_string())
 }
 

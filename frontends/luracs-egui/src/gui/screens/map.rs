@@ -1137,10 +1137,13 @@ impl MapScreen {
             }
             PendingMapFileOp::ImportTrack => {
                 if let Err(e) = self.import_track_from_file(&path) {
+                    tracing::error!(path = %path.display(), error = %e, "Failed to import map track");
                     modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                         "Import Track Failed",
                         e,
                     ))));
+                } else {
+                    tracing::info!(path = %path.display(), "Imported map track");
                 }
             }
             PendingMapFileOp::ExportGeoJson(geojson) => {
@@ -1149,12 +1152,14 @@ impl MapScreen {
                     .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
                 {
                     Ok(()) => {
+                        tracing::info!(path = %path.display(), "Exported GeoJSON track");
                         modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                             "GeoJSON Exported",
                             format!("Saved track to {}", path.display()),
                         ))));
                     }
                     Err(e) => {
+                        tracing::error!(path = %path.display(), error = %e, "Failed to export GeoJSON track");
                         modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                             "Export Failed",
                             e,

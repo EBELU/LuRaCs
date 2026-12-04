@@ -505,6 +505,7 @@ impl DeconvolutionWindow {
         let (resp, idx, bin) = match load_response_npz(&path) {
             Ok(v) => v,
             Err(e) => {
+                tracing::error!(path = %path, error = %e, "Failed to load deconvolution response matrix");
                 self.set_error(e);
                 return;
             }
@@ -513,11 +514,19 @@ impl DeconvolutionWindow {
         // Persist the last-used path.
         {
             let mut settings = settings.write_settings();
-            settings.session.last_deconv_response_file = path;
-            drop(settings.save());
+            settings.session.last_deconv_response_file = path.clone();
+            if let Err(e) = settings.save() {
+                tracing::warn!(error = %e, "Failed to save settings after updating response matrix path");
+            }
         }
 
         let iterations = self.mlem_iterations as usize;
+        tracing::info!(
+            spectrum = %source_key,
+            response_file = %path,
+            iterations,
+            "Starting ML-EM deconvolution worker"
+        );
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || run_mlem_worker(tx, y_axis, resp, idx, bin, x_axis, iterations));
 

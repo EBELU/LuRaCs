@@ -9,7 +9,9 @@ const EXPOSE_HEADERS: &str = "Content-Range, Content-Length, Accept-Ranges";
 /// Ensures a small file-backed `sample.pmtiles` exists in `pmtiles_dir` for
 /// offline Range-request verification even before importing a real archive.
 pub fn ensure_sample_pmtiles(pmtiles_dir: &Path) {
-    let _ = std::fs::create_dir_all(pmtiles_dir);
+    if let Err(e) = std::fs::create_dir_all(pmtiles_dir) {
+        tracing::warn!(dir = %pmtiles_dir.display(), error = %e, "Failed to create pmtiles dir");
+    }
     let sample = pmtiles_dir.join("sample.pmtiles");
     if !sample.exists() {
         let mut buf = vec![0u8; 4096];
@@ -18,7 +20,11 @@ pub fn ensure_sample_pmtiles(pmtiles_dir: &Path) {
         for (i, byte) in buf[header.len()..].iter_mut().enumerate() {
             *byte = (i % 251) as u8;
         }
-        let _ = std::fs::write(&sample, &buf);
+        if let Err(e) = std::fs::write(&sample, &buf) {
+            tracing::warn!(path = %sample.display(), error = %e, "Failed to write sample.pmtiles");
+        } else {
+            tracing::debug!(path = %sample.display(), "Created sample.pmtiles");
+        }
     }
 }
 

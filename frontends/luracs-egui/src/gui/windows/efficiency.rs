@@ -754,8 +754,14 @@ impl EfficiencyWindow {
                     self.efficiencies.len(),
                     res.chisq
                 );
+                tracing::info!(
+                    points = self.efficiencies.len(),
+                    chisq = res.chisq,
+                    "Efficiency curve fitted"
+                );
             }
             Err(e) => {
+                tracing::warn!(error = ?e, points = self.efficiencies.len(), "Efficiency fit failed");
                 self.status_msg = format!("Efficiency fit failed: {e:?}");
             }
         }
@@ -840,13 +846,17 @@ impl EfficiencyWindow {
                     serde_json::from_str::<Vec<EfficiencySource>>(&s).map_err(|e| e.to_string())
                 }) {
                 Ok(loaded) if !loaded.is_empty() => {
+                    tracing::info!(path = %path.display(), count = loaded.len(), "Loaded efficiency sources");
                     self.sources = loaded;
                     self.selected_source = Some(0);
                     self.draft = self.sources.first().map(SourceUiDraft::from_source);
                     self.status_msg = format!("Loaded sources from {}", path.display());
                 }
                 Ok(_) => self.status_msg = "JSON contained no sources.".into(),
-                Err(e) => self.status_msg = format!("Load failed: {e}"),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed to load efficiency sources");
+                    self.status_msg = format!("Load failed: {e}");
+                }
             }
         }
         if let Some(Some(path)) = self.export_slot.take_ready() {
@@ -855,8 +865,14 @@ impl EfficiencyWindow {
                 .map_err(|e| e.to_string())
                 .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
             {
-                Ok(()) => self.status_msg = format!("Saved {}", path.display()),
-                Err(e) => self.status_msg = format!("Save failed: {e}"),
+                Ok(()) => {
+                    tracing::info!(path = %path.display(), count = self.sources.len(), "Saved efficiency sources");
+                    self.status_msg = format!("Saved {}", path.display());
+                }
+                Err(e) => {
+                    tracing::error!(path = %path.display(), error = %e, "Failed to save efficiency sources");
+                    self.status_msg = format!("Save failed: {e}");
+                }
             }
         }
     }

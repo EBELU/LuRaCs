@@ -2643,6 +2643,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-luracs-android",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -2658,6 +2659,7 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror 2.0.21",
+ "tracing",
  "zip",
 ]
 

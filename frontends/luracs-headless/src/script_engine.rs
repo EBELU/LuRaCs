@@ -495,10 +495,12 @@ impl ScriptEngine {
         };
 
         if let Err(msg) = cli.command.check_context(self.context) {
+            tracing::debug!(context = ?self.context, "Script command rejected for context");
             out.line(msg);
             return out;
         }
 
+        tracing::debug!(command = ?cli.command, context = ?self.context, "Executing script command");
         match cli.command {
             ConsoleCmd::Clear => out.clear_requested = true,
             ConsoleCmd::Exit => {
@@ -565,6 +567,7 @@ impl ScriptEngine {
         out: &mut ScriptOutput,
     ) {
         if depth >= MAX_EXEC_DEPTH {
+            tracing::warn!(path = %raw_path, depth, "Script exec exceeded max recursion depth");
             out.line(format!("exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"));
             return;
         }
@@ -577,6 +580,7 @@ impl ScriptEngine {
             if appdata_path.is_file() {
                 appdata_path
             } else {
+                tracing::warn!(path = %raw_path, "Script file not found");
                 out.line(format!("exec: file not found: {raw_path}"));
                 return;
             }
@@ -585,10 +589,13 @@ impl ScriptEngine {
         let content = match std::fs::read_to_string(&resolved) {
             Ok(c) => c,
             Err(e) => {
+                tracing::warn!(path = %resolved.display(), error = %e, "Failed to read script file");
                 out.line(format!("exec: failed to read {}: {e}", resolved.display()));
                 return;
             }
         };
+
+        tracing::info!(path = %resolved.display(), depth, "Executing script file");
 
         out.line(format!("Executing {}…", resolved.display()));
         for (idx, line) in content.lines().enumerate() {

@@ -288,9 +288,11 @@ impl BluetoothWindow {
             self.rx = None;
             match res {
                 Ok(devs) => {
+                    tracing::debug!(count = devs.len(), "BLE scan UI updated");
                     self.devices = sort_ble_devices(devs);
                 }
                 Err(err) => {
+                    tracing::warn!(error = %err, "BLE scan failed");
                     self.error_message = Some(err);
                 }
             }

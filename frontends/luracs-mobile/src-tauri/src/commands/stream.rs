@@ -60,11 +60,13 @@ pub fn start_spectrum_stream(
         }
     });
 
+    tracing::info!("Started mobile spectrum stream");
     state.replace_stream_task(handle)
 }
 
 #[tauri::command]
 pub fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String> {
+    tracing::info!("Stopping mobile spectrum stream");
     state.with_core(|core| {
         let _ = core.step_with_commands([AppCommand::StopAcquisitionAll]);
     })?;

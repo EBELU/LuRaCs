@@ -301,8 +301,20 @@ impl CalibrationWindow {
                     plot.set_auto_reset_zoom(true);
                 }
                 self.status_msg = format!("Calibrated degree-{} polynomial.", self.poly_degree);
+                tracing::info!(
+                    spectrum = %self.selected_spectrum,
+                    degree = self.poly_degree,
+                    points = self.ref_channels.len(),
+                    "Energy calibration fitted"
+                );
             }
             Err(e) => {
+                tracing::warn!(
+                    spectrum = %self.selected_spectrum,
+                    degree = self.poly_degree,
+                    error = %e,
+                    "Energy calibration failed"
+                );
                 self.status_msg = format!("Calibration failed: {e}");
             }
         }

@@ -1747,8 +1747,14 @@ fn run_copy_export(selected: &[PathBuf], ext: &str, dest: &Path) -> (String, boo
     if selected.len() == 1 {
         let dest = dest.with_extension(ext);
         match std::fs::copy(&selected[0], &dest) {
-            Ok(_) => (format!("Exported to {}", dest.display()), false),
-            Err(e) => (format!("Export failed: {e}"), true),
+            Ok(_) => {
+                tracing::info!(src = %selected[0].display(), dst = %dest.display(), "Exported library file");
+                (format!("Exported to {}", dest.display()), false)
+            }
+            Err(e) => {
+                tracing::error!(src = %selected[0].display(), dst = %dest.display(), error = %e, "Library file copy export failed");
+                (format!("Export failed: {e}"), true)
+            }
         }
     } else {
         let mut count = 0;
@@ -1779,10 +1785,16 @@ fn run_spectrum_export<E: std::fmt::Display>(
                 || ("File contains no foreground spectrum".into(), true),
                 |spec| match exporter(&spec, &dest) {
                     Ok(()) => (format!("Exported to {}", dest.display()), false),
-                    Err(e) => (format!("Export failed: {e}"), true),
+                    Err(e) => {
+                        tracing::error!(path = %dest.display(), error = %e, "Spectrum export failed");
+                        (format!("Export failed: {e}"), true)
+                    }
                 },
             ),
-            Err(e) => (format!("Failed to read XML: {e}"), true),
+            Err(e) => {
+                tracing::error!(path = %selected[0].display(), error = %e, "Failed to read spectrum XML for export");
+                (format!("Failed to read XML: {e}"), true)
+            }
         }
     } else {
         let mut count = 0;
@@ -1818,9 +1830,15 @@ fn run_spectrogram_xlsx_export(
         match DbParser::open(&selected[0]) {
             Ok(parser) => match DbWriter::export_full_xlsx(&parser, &dest, export_spectrum_data) {
                 Ok(()) => (format!("Exported to {}", dest.display()), false),
-                Err(e) => (format!("Export failed: {e}"), true),
+                Err(e) => {
+                    tracing::error!(path = %dest.display(), error = %e, "Spectrogram XLSX export failed");
+                    (format!("Export failed: {e}"), true)
+                }
             },
-            Err(e) => (format!("Failed to read DB: {e}"), true),
+            Err(e) => {
+                tracing::error!(path = %selected[0].display(), error = %e, "Failed to open spectrogram DB for export");
+                (format!("Failed to read DB: {e}"), true)
+            }
         }
     } else {
         let mut count = 0;

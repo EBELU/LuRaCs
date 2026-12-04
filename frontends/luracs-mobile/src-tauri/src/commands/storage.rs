@@ -71,6 +71,12 @@ pub async fn import_pmtiles_via_saf(
     .await
     .map_err(|e| format!("SAF copy task failed: {e}"))??;
 
+    tracing::info!(
+        name = %safe_name,
+        bytes = copied.bytes_copied,
+        "Imported PMTiles archive via SAF"
+    );
+
     Ok(LocalPmtilesFile {
         name: safe_name,
         size_bytes: copied.bytes_copied,

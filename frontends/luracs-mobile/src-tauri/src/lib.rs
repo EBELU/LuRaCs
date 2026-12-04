@@ -13,16 +13,22 @@ pub use state::MobileState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     drop(rustls::crypto::ring::default_provider().install_default());
+    drop(luracs_core::logging::init_logging(cfg!(debug_assertions)));
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "LuRaCs mobile starting");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_luracs_android::init())
         .setup(|app| {
             let pmtiles_dir = match app.path().app_data_dir() {
                 Ok(app_data_dir) => {
+                    tracing::info!(dir = %app_data_dir.display(), "Using mobile app data directory");
                     luracs_core::settings::set_app_data_root(app_data_dir.clone());
                     app_data_dir.join("pmtiles")
                 }
-                Err(_) => std::env::temp_dir().join("luracs-pmtiles"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to resolve app_data_dir, falling back to temp dir");
+                    std::env::temp_dir().join("luracs-pmtiles")
+                }
             };
             pmtiles::ensure_sample_pmtiles(&pmtiles_dir);
 

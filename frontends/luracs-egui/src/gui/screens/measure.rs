@@ -677,12 +677,14 @@ impl MeasureScreen {
             }
             match self.export_report_to_path(&path) {
                 Ok(()) => {
+                    tracing::info!(path = %path.display(), "Exported measurement report");
                     modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                         "Report Exported",
                         format!("Saved measurement report to {}", path.display()),
                     ))));
                 }
                 Err(e) => {
+                    tracing::error!(path = %path.display(), error = %e, "Failed to export measurement report");
                     modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                         "Report Export Failed",
                         e,

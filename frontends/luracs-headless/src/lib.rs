@@ -166,9 +166,13 @@ mod repl {
         snapshot: Arc<RwLock<CompletionSnapshot>>,
     ) {
         std::thread::spawn(move || {
-            let Ok(mut rl) = rustyline::Editor::new() else {
-                drop(stdin_tx.send(StdinInput::Eof));
-                return;
+            let mut rl = match rustyline::Editor::new() {
+                Ok(ed) => ed,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to initialize rustyline editor");
+                    drop(stdin_tx.send(StdinInput::Eof));
+                    return;
+                }
             };
             rl.set_helper(Some(ReplHelper {
                 engine: ScriptEngine::new(),
@@ -267,6 +271,7 @@ pub fn run_headless(
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     core.run_manager().runtime_handle().spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
+            tracing::info!("Received Ctrl+C signal");
             let _ = stop_tx.send(());
         }
     });
