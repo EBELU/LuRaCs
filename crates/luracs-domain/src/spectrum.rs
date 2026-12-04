@@ -309,12 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn test_spectrum_lifecycle_calibration_and_data_accessors() {
-        let mut spec = Spectrum::new(4, "TestSpec");
+    fn spectrum_empty_returns_zero_foreground_and_none_background() {
+        let spec = Spectrum::new(4, "EmptySpec");
+
         assert_eq!(spec.channels, 4);
         assert_eq!(spec.x_axis.as_slice().unwrap(), &[0.0, 1.0, 2.0, 3.0]);
-
-        // No foreground -> zeros
         assert_eq!(
             spec.get_foreground(false, false)
                 .unwrap()
@@ -324,36 +323,21 @@ mod tests {
         );
         assert!(spec.get_background(false, false).is_none());
         assert!(spec.get_bkg_sub(false).is_none());
+    }
 
-        // Instrument management
-        let inst = UniqueInstrument::from_template("Det-1", &GenericInstrument::default());
-        spec.set_instrument(inst);
-        assert!(spec.get_instrument().is_some());
-
-        // Set foreground (adopts spectrum's instrument)
+    #[test]
+    fn spectrum_foreground_and_background_counts_cps_and_log() {
+        let mut spec = Spectrum::new(4, "RateSpec");
         spec.set_foreground(
             make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0),
             Some(Color::RED),
         );
-        assert_eq!(spec.color_foreground, Color::RED);
-        assert!(spec.foreground.as_ref().unwrap().instrument.is_some());
-
-        // Bkg-sub falls back to foreground cps when no background
-        assert_eq!(
-            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
-            &[5.0, 10.0, 0.0, 20.0]
-        );
-
-        // Log foreground
-        let fg_log = spec.get_foreground(true, false).unwrap();
-        assert!((fg_log[0] - 1.0).abs() < 1e-12);
-        assert!(fg_log[2].is_nan());
-
-        // Set background
         spec.set_background(
             make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0),
             Some(Color::BLUE),
         );
+
+        assert_eq!(spec.color_foreground, Color::RED);
         assert_eq!(spec.color_background, Color::BLUE);
         assert_eq!(
             spec.get_background(false, true)
@@ -362,11 +346,38 @@ mod tests {
                 .unwrap(),
             &[1.0, 2.0, 0.0, 5.0]
         );
+
+        let fg_log = spec.get_foreground(true, false).unwrap();
+        assert!((fg_log[0] - 1.0).abs() < 1e-12);
+        assert!(fg_log[2].is_nan());
+
         let bg_log = spec.get_background(true, false).unwrap();
         assert!(bg_log[2].is_nan());
         assert!((bg_log[3] - 1.0).abs() < 1e-12);
+    }
 
-        // Bkg-sub with background (linear & log)
+    #[test]
+    fn spectrum_zero_live_time_returns_none_for_cps() {
+        let mut spec = Spectrum::new(4, "ZeroLt");
+        spec.set_foreground(make_data(vec![1.0; 4], 0.0), None);
+        spec.set_background(make_data(vec![1.0; 4], 0.0), None);
+
+        assert!(spec.get_foreground(false, true).is_none());
+        assert!(spec.get_background(false, true).is_none());
+    }
+
+    #[test]
+    fn spectrum_background_subtraction_computes_cps_difference_and_fallback() {
+        let mut spec = Spectrum::new(4, "BkgSubSpec");
+        spec.set_foreground(make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0), None);
+
+        // Without background, falls back to foreground CPS.
+        assert_eq!(
+            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
+            &[5.0, 10.0, 0.0, 20.0]
+        );
+
+        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), None);
         assert_eq!(
             spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
             &[4.0, 8.0, 0.0, 15.0]
@@ -374,28 +385,36 @@ mod tests {
         let sub_log = spec.get_bkg_sub(true).unwrap();
         assert!(sub_log[2].is_nan());
         assert!((sub_log[0] - 4.0_f64.log10()).abs() < 1e-12);
+    }
 
-        // Zero live_time -> None when cps == true
-        spec.set_foreground(make_data(vec![1.0; 4], 0.0), None);
-        assert!(spec.get_foreground(false, true).is_none());
-        spec.set_background(make_data(vec![1.0; 4], 0.0), None);
-        assert!(spec.get_background(false, true).is_none());
+    #[test]
+    fn spectrum_calibration_updates_axis_and_channel_lookup() {
+        let mut spec = Spectrum::new(4, "CalSpec");
 
-        // Calibration & get_channel_from_energy
         assert_eq!(spec.get_channel_from_energy(2.4), 2);
-        spec.apply_calibration(vec![1.0, 0.0]); // identity: [1, 0] -> calibrated = false
+        spec.apply_calibration(vec![1.0, 0.0]); // identity -> calibrated stays false
         assert!(!spec.calibrated);
         assert_eq!(spec.get_channel_from_energy(2.4), 2);
 
-        spec.apply_calibration(vec![10.0, 0.0]); // E = 10 * ch -> calibrated = true
+        spec.apply_calibration(vec![10.0, 0.0]); // E = 10 * ch
         assert!(spec.calibrated);
         assert_eq!(spec.get_channel_from_energy(20.0), 2);
+    }
 
-        // ROI management
+    #[test]
+    fn spectrum_instrument_and_roi_lifecycle() {
+        let mut spec = Spectrum::new(4, "MetaSpec");
+        let inst = UniqueInstrument::from_template("Det-1", &GenericInstrument::default());
+        spec.set_instrument(inst);
+        spec.set_foreground(make_data(vec![1.0; 4], 1.0), None);
+
+        assert!(spec.get_instrument().is_some());
+        assert!(spec.foreground.as_ref().unwrap().instrument.is_some());
+
         let roi = Roi {
             tag: "r1".to_string(),
             alias: "Peak".to_string(),
-            spectrum: "TestSpec".to_string(),
+            spectrum: "MetaSpec".to_string(),
             roi_bound: (1.0, 3.0),
             region_bound: (0.0, 4.0),
             fit_type: FitType::None,

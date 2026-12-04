@@ -58,3 +58,32 @@ impl Stroke {
         Self { width, color }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_constructors_and_accessors_preserve_channels() {
+        let rgb = Color::from_rgb(10, 20, 30);
+        assert_eq!((rgb.r(), rgb.g(), rgb.b(), rgb.a()), (10, 20, 30, 255));
+        assert_eq!(rgb.to_array(), [10, 20, 30, 255]);
+
+        let rgba = Color::from_rgba_unmultiplied(1, 2, 3, 128);
+        assert_eq!(rgba.to_array(), [1, 2, 3, 128]);
+        assert_eq!(Color::TRANSPARENT.to_array(), [0, 0, 0, 0]);
+        assert_eq!(Color::WHITE.to_array(), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn color_serde_roundtrip_and_stroke_construction() {
+        let orig = Color::from_rgba_unmultiplied(12, 34, 56, 78);
+        let json = serde_json::to_string(&orig).unwrap();
+        let decoded: Color = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, orig);
+
+        let stroke = Stroke::new(2.5, Color::RED);
+        assert_eq!(stroke.width, 2.5);
+        assert_eq!(stroke.color, Color::RED);
+    }
+}
