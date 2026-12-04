@@ -126,8 +126,62 @@ fn format_nuclide_info(n: &Nuclide) -> String {
         "Half-Life = {}\n",
         format_duration(n.half_life_s.value.mean())
     ));
-    out.push_str(&format!("Z = {}\n\n", n.element.atomic_number()));
-    out.push_str("Emissions:\n");
+    out.push_str(&format!(
+        "Z = {}, N = {}, A = {}\n",
+        n.nuclide.z(),
+        n.nuclide.n(),
+        n.nuclide.a()
+    ));
+
+    if let Some(rec) = DecayDb::all().get(n.nuclide) {
+        let jp = rec.spin_parity();
+        if !jp.is_empty() {
+            out.push_str(&format!("Spin-Parity (Jπ) = {jp}\n"));
+        }
+        if !n.nuclide.is_ground_state() {
+            let ex = rec.excitation_kev();
+            if ex.value.is_finite() && ex.value > 0.0 {
+                out.push_str(&format!("Excitation Energy = {:.2} keV\n", ex.value));
+            }
+        }
+        if let Some(ab) = rec.natural_abundance_pct() {
+            out.push_str(&format!("Natural Abundance = {:.4}%\n", ab.value));
+        }
+        if let Some(q) = rec.q_beta_minus_kev()
+            && q.value > 0.0
+        {
+            out.push_str(&format!("Q(β-) = {:.2} keV\n", q.value));
+        }
+        if let Some(q) = rec.q_alpha_kev()
+            && q.value > 0.0
+        {
+            out.push_str(&format!("Q(α) = {:.2} keV\n", q.value));
+        }
+        if let Some(q) = rec.q_ec_kev()
+            && q.value > 0.0
+        {
+            out.push_str(&format!("Q(EC) = {:.2} keV\n", q.value));
+        }
+        let gamma_const = rec.gamma_constant();
+        if gamma_const > 0.0 {
+            out.push_str(&format!(
+                "Gamma Constant (Γ20) = {gamma_const:.4} µGy·m²/(h·MBq)\n"
+            ));
+        }
+        let mean_e = rec.mean_energies_kev();
+        if mean_e.total_kev > 0.0 {
+            out.push_str(&format!(
+                "Mean Energy / Decay = {:.2} keV (photons: {:.2} keV)\n",
+                mean_e.total_kev,
+                mean_e.photon_kev()
+            ));
+        }
+        if let Some(xs) = rec.thermal_absorption_barns() {
+            out.push_str(&format!("Thermal Neutron σ_abs = {:.4} b\n", xs.value));
+        }
+    }
+
+    out.push_str("\nEmissions:\n");
     out.push_str(&format_emissions(&n.emissions));
     out.push_str("\n\nDaughter Products:\n");
     // Assumes `Nuclide.daughters: Vec<(NuclideId, String, f64)>` — see port note.
