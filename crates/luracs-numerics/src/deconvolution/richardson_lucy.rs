@@ -101,6 +101,13 @@ pub fn richardson_lucy(
     assert!(x_axis.len() >= n, "x_axis must be at least as long as y");
     assert_eq!(sensitivity.len(), n, "sensitivity length mismatch");
 
+    tracing::debug!(
+        channels = n,
+        k,
+        iterations = opts.iterations,
+        "Running Richardson-Lucy deconvolution"
+    );
+
     let axis = x_axis.slice(ndarray::s![..n]);
 
     let sigma = Array1::from_iter(axis.iter().map(|&energy| get_sigma(k, energy)));

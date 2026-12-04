@@ -164,6 +164,13 @@ pub fn fit_gaussians(
         (region_min, region_max),
     );
 
+    tracing::debug!(
+        peaks = results.len(),
+        reduced_chisq = fit_result.reduced_chisq,
+        iterations = fit_result.niter,
+        "Gaussian fit completed"
+    );
+
     Ok(GaussianFitOutcome {
         fits: results,
         // BUG FIX vs Python: propagate the LM flag instead of returning True.

@@ -129,6 +129,13 @@ pub fn calibrate_x_axis(
     let x_axis: Array1<f64> =
         Array1::from_iter((0..axis_len).map(|i| polyval(&coefficients, i as f64)));
 
+    tracing::debug!(
+        degree = polynomial_degree,
+        points = ref_channel_points.len(),
+        axis_len,
+        "Calibrated energy axis"
+    );
+
     Ok(CalibrationResult {
         x_axis,
         coefficients,

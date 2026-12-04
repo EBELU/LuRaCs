@@ -196,6 +196,13 @@ pub fn find_peaks(
 
     let (accepted, log_info) = peak_discriminator(spectrum_y, spectrum_x, &peak_regions);
 
+    tracing::debug!(
+        candidates = peak_regions.len(),
+        accepted = accepted.len(),
+        window_length,
+        "Peak detection completed"
+    );
+
     Ok(PeakFinderResult {
         peaks: accepted,
         d1,

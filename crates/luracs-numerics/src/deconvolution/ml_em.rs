@@ -128,6 +128,12 @@ pub fn ml_em(
     assert_eq!(matrix.ncols(), n, "matrix must be square");
     assert_eq!(sensitivity.len(), n, "sensitivity length mismatch");
 
+    tracing::debug!(
+        channels = n,
+        iterations = opts.iterations,
+        "Running ML-EM deconvolution"
+    );
+
     let mut x = Array1::ones(n);
     let mut estimate = Array1::zeros(n);
     let mut ratio = Array1::zeros(n);
