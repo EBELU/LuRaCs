@@ -214,11 +214,15 @@ impl Indexer {
     /// Scan the glob and load any new files. Emits `ItemAdded` per new file
     /// and `IndexUpdated` once at the end if anything changed.
     pub fn run_index(&mut self) {
-        let Ok(paths) = luracs_io::match_glob_paths(&self.path_pattern) else {
-            return;
+        let paths = match luracs_io::match_glob_paths(&self.path_pattern) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(pattern = %self.path_pattern, error = %e, "Indexer glob failed");
+                return;
+            }
         };
 
-        let mut changed = false;
+        let mut added = 0usize;
         for entry in paths {
             if self.registry.contains_key(&entry) {
                 continue;
@@ -230,14 +234,15 @@ impl Indexer {
                         which: self.kind,
                         path: entry,
                     });
-                    changed = true;
+                    added += 1;
                 }
                 Err(e) => {
-                    tracing::warn!(path = %entry.display(), "indexer: {e}");
+                    tracing::warn!(path = %entry.display(), error = %e, "Indexer failed to load file");
                 }
             }
         }
-        if changed {
+        if added > 0 {
+            tracing::debug!(kind = ?self.kind, added, total = self.registry.len(), "Index updated");
             self.events.push_back(FileIndexEvent::IndexUpdated {
                 which: self.kind,
             });
@@ -572,10 +577,31 @@ impl Importer {
             .and_then(|s| s.to_str())?
             .to_ascii_lowercase();
         match ext.as_str() {
-            "xml" | "n42" => XmlParser::open(path, false).ok().map(|p| p.into_data()),
-            "spe" => SpeParser::open(path).ok().map(|p| p.into_data()),
-            "tka" => TkaParser::open(path).ok().map(|p| p.into_data()),
-            _ => None,
+            "xml" | "n42" => match XmlParser::open(path, false) {
+                Ok(p) => Some(p.into_data()),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse XML/N42 spectrum");
+                    None
+                }
+            },
+            "spe" => match SpeParser::open(path) {
+                Ok(p) => Some(p.into_data()),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse SPE spectrum");
+                    None
+                }
+            },
+            "tka" => match TkaParser::open(path) {
+                Ok(p) => Some(p.into_data()),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse TKA spectrum");
+                    None
+                }
+            },
+            _ => {
+                tracing::warn!(path = %path.display(), ext = %ext, "Unsupported spectrum file extension");
+                None
+            }
         }
     }
     pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
@@ -583,14 +609,27 @@ impl Importer {
         Ok(())
     }
     fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
-        std::fs::create_dir_all(library_dir).ok()?;
+        if let Err(e) = std::fs::create_dir_all(library_dir) {
+            tracing::warn!(dir = %library_dir.display(), error = %e, "Failed to create spectrogram library dir");
+            return None;
+        }
         let name = path.file_name()?.to_string_lossy().into_owned();
         let dest = library_dir.join(name).with_extension("db");
-        std::fs::copy(path, &dest).ok()?;
+        if let Err(e) = std::fs::copy(path, &dest) {
+            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %e, "Failed to copy spectrogram db");
+            return None;
+        }
+        tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
         Some(dest.file_stem()?.to_string_lossy().into_owned())
     }
     fn import_rois(&self, path: &Path) -> Option<Vec<Roi>> {
-        let parser = XmlParser::open(path, false).ok()?;
+        let parser = match XmlParser::open(path, false) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to parse ROIs XML");
+                return None;
+            }
+        };
         let name = parser.get_header().name;
         let mut out = Vec::new();
         for peak in parser.get_rois().iter() {
@@ -603,7 +642,13 @@ impl Importer {
         Some(out)
     }
     fn import_instrument(&self, path: &Path) -> Option<InstrumentData> {
-        XmlParser::open(path, true).ok()?.get_instrument_owned()
+        match XmlParser::open(path, true) {
+            Ok(p) => p.get_instrument_owned(),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to parse instrument XML");
+                None
+            }
+        }
     }
 }
 
@@ -802,12 +847,15 @@ impl IoManager {
             self.exporter.set_last_opened_dir(parent.to_path_buf());
         }
         match self.exporter.do_export_library(appdata, zip_path) {
-            Ok(()) => self.emit(IoManagerEvent::StatusMessage(format!(
-                "Exported library to {}",
-                zip_path.display()
-            ))),
+            Ok(()) => {
+                tracing::info!(path = %zip_path.display(), "Exported data library");
+                self.emit(IoManagerEvent::StatusMessage(format!(
+                    "Exported library to {}",
+                    zip_path.display()
+                )));
+            }
             Err(e) => {
-                tracing::error!("Library export failed: {e}");
+                tracing::error!(path = %zip_path.display(), error = %e, "Library export failed");
                 self.emit(IoManagerEvent::StatusMessage(format!(
                     "Library export failed: {e}"
                 )));
@@ -817,11 +865,14 @@ impl IoManager {
 
     pub fn import_data_library(&mut self, zip_path: &Path, appdata: &Path) {
         match self.importer.do_import_library(zip_path, appdata) {
-            Ok(()) => self.emit(IoManagerEvent::StatusMessage(
-                "Imported data library".into(),
-            )),
+            Ok(()) => {
+                tracing::info!(path = %zip_path.display(), "Imported data library");
+                self.emit(IoManagerEvent::StatusMessage(
+                    "Imported data library".into(),
+                ));
+            }
             Err(e) => {
-                tracing::error!("Library import failed: {e}");
+                tracing::error!(path = %zip_path.display(), error = %e, "Library import failed");
                 self.emit(IoManagerEvent::StatusMessage(format!(
                     "Library import failed: {e}"
                 )));

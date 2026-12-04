@@ -860,7 +860,24 @@ impl RoiManager {
             bkg_est_channels,
         ) {
             Ok(outcome) if outcome.converged => Some(outcome.fits),
-            _ => None,
+            Ok(_) => {
+                tracing::debug!(
+                    spectrum = %spectrum.name,
+                    roi_count = bounds.len(),
+                    fit_type = ?first.fit_type,
+                    "ROI Gaussian fit did not converge"
+                );
+                None
+            }
+            Err(e) => {
+                tracing::debug!(
+                    spectrum = %spectrum.name,
+                    roi_count = bounds.len(),
+                    error = %e,
+                    "ROI Gaussian fit failed"
+                );
+                None
+            }
         }
     }
     fn commit_results(&mut self, spectrum: &mut Spectrum, results: Vec<Roi>) {

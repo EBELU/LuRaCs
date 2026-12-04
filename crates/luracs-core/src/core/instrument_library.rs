@@ -334,12 +334,12 @@ impl InstrumentLibrary {
             instrument.clone()
         };
 
-        // Optional logging — drop in `tracing::debug!` if you use tracing:
-        //   tracing::debug!(
-        //       name = %instrument_clone.name_or_model(),
-        //       changes = %changes.join(", "),
-        //       "Instrument updated"
-        //   );
+        tracing::debug!(
+            key = %key,
+            name = %instrument_clone.name_or_model(),
+            changes = %changes.join(", "),
+            "Instrument updated"
+        );
 
         self.emit(InstrumentLibraryEvent::InstrumentUpdated {
             key: key.to_string(),

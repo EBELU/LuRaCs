@@ -126,7 +126,9 @@ impl SpectrogramManager {
                         // Handled in add_spectrogram.
                     }
                     SpectrogramEvent::DataUpdated { db_name, data } => {
-                        drop(self.receive_buffer(&db_name, &data));
+                        if let Err(e) = self.receive_buffer(&db_name, &data) {
+                            tracing::warn!(spectrogram = %db_name, error = %e, "Failed to process spectrogram buffer");
+                        }
                         self.emit(SpectrogramManagerEvent::DataUpdated {
                             name: db_name,
                             data,
@@ -197,9 +199,11 @@ impl SpectrogramManager {
                 }
             }
             AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
-                for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
-                        drop(sp.receive_spectrum(name, data));
+                for (db_name, sp) in &mut self.spectrograms {
+                    if sp.device_id() == name
+                        && let Err(e) = sp.receive_spectrum(name, data)
+                    {
+                        tracing::warn!(spectrogram = %db_name, device = %name, error = %e, "Spectrogram receive_spectrum failed");
                     }
                 }
             }

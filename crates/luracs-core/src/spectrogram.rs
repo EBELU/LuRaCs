@@ -357,6 +357,13 @@ impl Spectrogram {
                 sp.load_from_db()?;
                 sp.paused = true;
                 sp.state = SpectrogramState::Loaded;
+                tracing::info!(
+                    db = %sp.db_name,
+                    path = %sp.db_path.display(),
+                    channels = sp.spect_channels,
+                    rows = sp.buffers.spectrum_view_queue.len(),
+                    "Resumed spectrogram database"
+                );
                 // Emit the loaded state so the UI has something to render on frame 1.
                 sp.request_data();
             }
@@ -386,6 +393,14 @@ impl Spectrogram {
                 }
 
                 sp.state = SpectrogramState::Active;
+                tracing::info!(
+                    db = %sp.db_name,
+                    path = %sp.db_path.display(),
+                    device = %sp.device_id,
+                    channels = sp.spect_channels,
+                    save_interval = sp.save_interval,
+                    "Created spectrogram database"
+                );
             }
         }
 

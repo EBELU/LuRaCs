@@ -548,6 +548,12 @@ impl ThemeManager {
             .or_else(|| registry.iter().next().cloned())
             .unwrap_or_else(catppuccin_mocha);
 
+        tracing::debug!(
+            active = %current.meta.name,
+            total_themes = registry.len(),
+            "Initialized theme manager"
+        );
+
         Self {
             registry,
             current,

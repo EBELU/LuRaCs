@@ -138,6 +138,11 @@ impl NuclideLibrary {
         for n in nuclides {
             lib.insert_internal(n)?;
         }
+        tracing::info!(
+            dir = %nuclide_data_dir.display(),
+            count = lib.nuclides.len(),
+            "Loaded nuclide library"
+        );
         Ok(lib)
     }
     /// Create an empty library. Useful for tests and dynamic building.

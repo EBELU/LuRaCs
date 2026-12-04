@@ -269,6 +269,7 @@ impl RunManager {
             }
             AppCommand::ConnectSerialGps { port, baud_rate } => {
                 if let Err(e) = self.connect_serial_gps(port, *baud_rate) {
+                    tracing::error!(port = %port, baud_rate = *baud_rate, error = %e, "Failed to connect serial GPS");
                     self.shared.emit(RunManagerEvent::GpsError {
                         title: "Serial GPS Error".into(),
                         message: format!("Failed to open {port} at {baud_rate} baud: {e}"),
@@ -277,6 +278,7 @@ impl RunManager {
             }
             AppCommand::ConnectMockGps => {
                 if let Err(e) = self.connect_mock_gps() {
+                    tracing::error!(error = %e, "Failed to start mock GPS");
                     self.shared.emit(RunManagerEvent::GpsError {
                         title: "Mock GPS Error".into(),
                         message: format!("Failed to start Mock GPS: {e}"),
@@ -353,6 +355,7 @@ impl RunManager {
         gps.open(port, baud_rate)?;
         self.gps = Some(gps);
         self.has_gps = true;
+        tracing::info!(port = %port, baud_rate, "Connected GPS");
         drop(
             self.shared
                 .event_tx
@@ -446,17 +449,23 @@ impl RunManager {
     pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
         #[cfg(not(target_os = "android"))]
         {
-            let Ok(devices) = nusb::list_devices().wait() else {
-                return Vec::new();
+            let devices = match nusb::list_devices().wait() {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to enumerate USB devices");
+                    return Vec::new();
+                }
             };
-            devices
+            let list: Vec<UsbDeviceInfo> = devices
                 .map(|d| UsbDeviceInfo {
                     vendor_id: d.vendor_id(),
                     product_id: d.product_id(),
                     bus: d.busnum(),
                     address: d.device_address(),
                 })
-                .collect()
+                .collect();
+            tracing::debug!(count = list.len(), "Enumerated USB devices");
+            list
         }
 
         #[cfg(target_os = "android")]
@@ -562,6 +571,7 @@ impl RunManager {
                 state,
                 reason,
             } => {
+                tracing::error!(device = %name, ?state, reason = %reason, "Device poll failed");
                 drop(
                     self.shared
                         .event_tx
@@ -576,6 +586,7 @@ impl RunManager {
                 }));
             }
             DeviceEvent::TaskPanicked { name, reason } => {
+                tracing::error!(device = %name, reason = %reason, "Device runner task panicked");
                 drop(
                     self.shared
                         .event_tx
@@ -620,6 +631,7 @@ async fn add_device_async(
     let connected = match connect_res {
         Ok(c) => c,
         Err(e) => {
+            tracing::error!(address = %addr_key, ?conn_type, error = %e, "Device connection failed");
             shared.emit(RunManagerEvent::DeviceStateUpdated {
                 name: addr_key.clone(),
                 state: DeviceState::ConnectionFailed,
@@ -639,6 +651,7 @@ async fn add_device_async(
     let dup_link = {
         let mut devices = shared.devices.lock().unwrap();
         if devices.contains_key(&name) {
+            tracing::warn!(device = %name, "Duplicate device connection ignored");
             Some(connected.link)
         } else {
             shared.emit(RunManagerEvent::DeviceStateUpdated {
@@ -671,6 +684,7 @@ async fn add_device_async(
         return;
     }
 
+    tracing::info!(device = %name, channels, ?conn_type, "Device connected");
     shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
     shared.emit(RunManagerEvent::DeviceSpectrumRequested {
         device_name: name.clone(),
@@ -684,6 +698,7 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
     let removed = entry.is_some();
 
     if removed {
+        tracing::info!(device = %name, remove_spectrum, "Disconnecting device");
         shared.emit(RunManagerEvent::DeviceStateUpdated {
             name: name.clone(),
             state: DeviceState::Stopping,

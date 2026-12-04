@@ -188,11 +188,13 @@ fn dispatch_cli_args(
     }
 
     if let Some(names) = &cli.bluetooth {
+        tracing::info!(count = names.len(), "--bluetooth: connecting devices");
         run_manager.connect_bluetooth_list(names, Duration::from_secs(5))?;
     }
 
     if cli.usb.is_some() {
         let devices = run_manager.scan_all_usb();
+        tracing::info!(count = devices.len(), "--usb: scanned USB devices");
         for dev in devices {
             // Match by product name against registered wrapper types…
             tracing::debug!(?dev, "USB device found");
@@ -210,15 +212,19 @@ fn dispatch_cli_args(
         for path in paths {
             if path.is_file() {
                 // io_manager.importer.parse_spectrum(path) → spectrum_manager.import_spectrum(...)
-                tracing::info!(?path, "--import_spectrum: dispatch via IoManager");
+                tracing::info!(path = %path.display(), "--import_spectrum: dispatch via IoManager");
+            } else {
+                tracing::warn!(path = %path.display(), "--import_spectrum: path is not a file, skipping");
             }
         }
     }
 
     if let Some(bounds) = &cli.roi {
-        for chunk in bounds.as_chunks::<2>().0 {
+        let chunks = bounds.as_chunks::<2>().0;
+        for chunk in chunks {
             roi_manager.add_roi(NewRoi::new(chunk[0], chunk[1]));
         }
+        tracing::info!(count = chunks.len(), "--roi: added ROIs");
     }
 
     if cli.map_url.is_some() && cli.map_file.is_some() {
@@ -226,6 +232,7 @@ fn dispatch_cli_args(
     }
 
     if let Some(port) = &cli.serial_gps {
+        tracing::info!(port = %port, "--serial_gps: connecting");
         run_manager.connect_serial_gps(port, 9600)?;
     }
 

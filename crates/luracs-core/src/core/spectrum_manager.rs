@@ -503,7 +503,7 @@ impl SpectrumManager {
         opts: ImportOptions,
     ) -> Result<()> {
         let Some(fg) = bundle.foreground.clone() else {
-            // Python: warn and return. Nothing to import.
+            tracing::warn!(spectrum = %bundle.name, "Skipping spectrum import: no foreground data");
             return Ok(());
         };
         let channels = fg.channels;
@@ -563,6 +563,12 @@ impl SpectrumManager {
             }
         }
 
+        tracing::info!(
+            spectrum = %bundle.name,
+            channels,
+            peaks = bundle.peaks.len(),
+            "Imported spectrum"
+        );
         self.emit(SpectrumManagerEvent::SpectrumUpdated(bundle.name));
         Ok(())
     }

@@ -795,10 +795,13 @@ impl Settings {
     pub fn load_from(&mut self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let path = path.as_ref();
         if !path.exists() {
+            tracing::debug!(path = %path.display(), "Settings file not found, using defaults");
             return Ok(());
         }
         let text = fs::read_to_string(path)?;
-        self.load_from_str(&text)
+        self.load_from_str(&text)?;
+        tracing::info!(path = %path.display(), "Loaded settings");
+        Ok(())
     }
     /// Load from a JSON string.
     pub fn load_from_str(&mut self, text: &str) -> SettingsResult<()> {
@@ -825,9 +828,11 @@ impl Settings {
     }
     /// Write to an explicit file. Pretty-printed.
     pub fn save_to(&self, path: impl AsRef<Path>) -> SettingsResult<()> {
+        let path = path.as_ref();
         let file = self.to_file();
         let text = serde_json::to_string_pretty(&file)?;
         fs::write(path, text)?;
+        tracing::debug!(path = %path.display(), "Saved settings");
         Ok(())
     }
     /// Current on-disk representation.

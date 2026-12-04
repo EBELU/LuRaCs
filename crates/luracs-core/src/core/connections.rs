@@ -158,6 +158,7 @@ pub fn resolve_connection_command(
             kind,
         } => {
             let Some(resolved) = kind.resolve(&name) else {
+                tracing::warn!(device = %name, "Could not auto-detect BLE device driver");
                 return Err((
                     "Unknown Bluetooth Device",
                     format!(
@@ -181,6 +182,12 @@ pub fn resolve_connection_command(
             kind,
         } => {
             let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
+                tracing::warn!(
+                    product = %product,
+                    vendor_id = format_args!("{vendor_id:04x}"),
+                    product_id = format_args!("{product_id:04x}"),
+                    "Could not auto-detect USB device driver"
+                );
                 return Err((
                     "Unknown USB Device",
                     format!(
