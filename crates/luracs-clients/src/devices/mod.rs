@@ -232,3 +232,76 @@ async fn connect_radiacode(
         ConnectionType::Network => Err(DeviceError::NotSupported("RadiaCode network")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_kind_from_name_maps_all_known_detectors_case_insensitively() {
+        let cases = [
+            ("mock", DeviceKind::Mock),
+            ("MOCK", DeviceKind::Mock),
+            ("Detective-X 123", DeviceKind::DetectiveX),
+            ("identiFINDER R400", DeviceKind::Identifinder400),
+            ("r400-lab", DeviceKind::Identifinder400),
+            ("RaySID-10", DeviceKind::Raysid),
+            ("RadiaCode-102", DeviceKind::Radiacode),
+            ("digiBASE-RH", DeviceKind::DigiBase),
+            ("digiDART", DeviceKind::DigiDart),
+            ("CustomSensor", DeviceKind::Custom("CustomSensor".into())),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(
+                DeviceKind::from_name(input),
+                expected,
+                "failed for input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn device_kind_display_formats_canonical_keys() {
+        assert_eq!(DeviceKind::DetectiveX.to_string(), "detective_x");
+        assert_eq!(DeviceKind::Identifinder400.to_string(), "identifinder_400");
+        assert_eq!(DeviceKind::Raysid.to_string(), "raysid");
+        assert_eq!(DeviceKind::Radiacode.to_string(), "radiacode");
+        assert_eq!(DeviceKind::DigiBase.to_string(), "digibase");
+        assert_eq!(DeviceKind::DigiDart.to_string(), "digidart");
+        assert_eq!(DeviceKind::Mock.to_string(), "mock");
+        assert_eq!(DeviceKind::Custom("acme".into()).to_string(), "acme");
+    }
+
+    #[tokio::test]
+    async fn connect_device_mock_succeeds_and_unknown_custom_fails() {
+        let mock = connect_device(
+            DeviceAddress::Other("Mock-1".into()),
+            DeviceKind::Mock,
+            ConnectionType::Ble,
+        )
+        .await
+        .expect("mock device should connect");
+        assert_eq!(mock.driver.info().connection_type, ConnectionType::Ble);
+
+        let err = connect_device(
+            DeviceAddress::Other("nope".into()),
+            DeviceKind::Custom("unregistered_driver_xyz".into()),
+            ConnectionType::Usb,
+        )
+        .await
+        .err()
+        .expect("unregistered custom driver should fail");
+        assert!(matches!(err, DeviceError::NotSupported(_)));
+
+        let net_rc_err = connect_device(
+            DeviceAddress::from_network_str("127.0.0.1"),
+            DeviceKind::Radiacode,
+            ConnectionType::Network,
+        )
+        .await
+        .err()
+        .expect("radiacode over network should fail");
+        assert!(matches!(net_rc_err, DeviceError::NotSupported(_)));
+    }
+}
