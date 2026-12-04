@@ -151,45 +151,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_tka_parser_open_parse_and_errors() {
-        let dir = std::env::temp_dir().join("luracs_test_tka");
+    fn tka_open_parses_live_real_time_and_channel_counts() {
+        let dir = std::env::temp_dir().join(format!("luracs_test_tka_open_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.tka");
         std::fs::write(&path, "10\n12\n5\n15\n25\n").unwrap();
 
         let parser = TkaParser::open(&path).unwrap();
         let spec = parser.get_spectrum().unwrap();
-        assert_eq!(spec.channels, 3);
         let fg = spec.foreground.as_ref().unwrap();
+
+        assert_eq!(spec.channels, 3);
         assert_eq!(fg.total_counts, 45);
         assert!((fg.live_time - 10.0).abs() < 1e-12);
         assert_eq!(fg.real_time, Some(12.0));
+        assert_eq!(parser.into_data().name, "sample.tka");
 
-        let data = parser.into_data();
-        assert_eq!(data.name, "sample.tka");
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
-        // Error cases
+    #[test]
+    fn tka_parse_accepts_zero_channel_body() {
+        let parser = TkaParser::parse("5\n6\n", "empty_body.tka".into()).unwrap();
+        let spec = parser.get_spectrum().unwrap();
+
+        assert_eq!(spec.channels, 0);
+        assert_eq!(spec.foreground.as_ref().unwrap().total_counts, 0);
+    }
+
+    #[test]
+    fn tka_parse_rejects_missing_lines_and_invalid_numbers() {
         assert!(matches!(
             TkaParser::parse("", "empty.tka".into()),
             Err(TkaParseError::MissingLine { .. })
         ));
         assert!(matches!(
-            TkaParser::parse("abc\n10\n", "bad1.tka".into()),
-            Err(TkaParseError::InvalidNumber { line: 1, .. })
-        ));
-        assert!(matches!(
             TkaParser::parse("10\n", "no_real.tka".into()),
             Err(TkaParseError::MissingLine { .. })
         ));
-        assert!(matches!(
-            TkaParser::parse("10\nxyz\n", "bad2.tka".into()),
-            Err(TkaParseError::InvalidNumber { line: 2, .. })
-        ));
-        assert!(matches!(
-            TkaParser::parse("10\n12\nfoo\n", "bad3.tka".into()),
-            Err(TkaParseError::InvalidNumber { line: 3, .. })
-        ));
-
-        drop(std::fs::remove_dir_all(&dir));
+        for (case, input, expected_line) in [
+            ("bad_live_time", "abc\n10\n", 1),
+            ("bad_real_time", "10\nxyz\n", 2),
+            ("bad_channel_count", "10\n12\nfoo\n", 3),
+        ] {
+            let err = TkaParser::parse(input, format!("{case}.tka")).err().unwrap();
+            assert!(
+                matches!(err, TkaParseError::InvalidNumber { line, .. } if line == expected_line),
+                "case {case}: unexpected error {err:?}"
+            );
+        }
     }
 }

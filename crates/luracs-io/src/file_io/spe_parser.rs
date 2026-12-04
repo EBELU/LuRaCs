@@ -360,7 +360,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_spe_parser_full_file_and_errors() {
+    fn spe_open_parses_calibrated_spectrum_and_rois() {
         let spe = "\
 $SPEC_ID:
 Test sample
@@ -380,41 +380,65 @@ $ROI:
 1
 1 2
 ";
-        let dir = std::env::temp_dir().join("luracs_test_spe");
+        let dir = std::env::temp_dir().join(format!("luracs_test_spe_open_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.spe");
         std::fs::write(&path, spe).unwrap();
 
         let parser = SpeParser::open(&path).unwrap();
-        assert_eq!(parser.roi_bounds(), &[(1, 2)]);
         let spec = parser.get_spectrum().unwrap();
+        let fg = spec.foreground.as_ref().unwrap();
+
+        assert_eq!(parser.roi_bounds(), &[(1, 2)]);
         assert_eq!(spec.channels, 4);
         assert!(spec.calibrated);
-        let fg = spec.foreground.as_ref().unwrap();
         assert_eq!(fg.total_counts, 80);
         assert!((fg.live_time - 10.0).abs() < 1e-12);
         assert_eq!(fg.real_time, Some(12.0));
-
-        let data = parser.into_data();
-        assert_eq!(data.name, "sample.spe");
-
-        // Error cases
-        assert!(SpeParser::parse("$DATE_MEA:\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$DATE_MEA:\nbad-date\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$MEAS_TIM:\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$DATA:\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$DATA:\n0\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$DATA:\nbad 3\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$DATA:\n0 bad\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ENER_FIT:\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ENER_FIT:\n0.0 bad\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\nbad\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\n1\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\n1\n5\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\n1\nbad 5\n", "d.spe".into()).is_err());
-        assert!(SpeParser::parse("$ROI:\n1\n5 bad\n", "d.spe".into()).is_err());
+        assert_eq!(parser.into_data().name, "sample.spe");
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn spe_parse_handles_uncalibrated_and_truncated_data() {
+        let spe = "$DATA:\n0 5\n10\n20\n";
+
+        let parser = SpeParser::parse(spe, "trunc.spe".into()).unwrap();
+        let spec = parser.get_spectrum().unwrap();
+
+        assert!(!spec.calibrated);
+        assert_eq!(spec.channels, 2);
+        assert_eq!(spec.foreground.as_ref().unwrap().total_counts, 30);
+        assert!(parser.roi_bounds().is_empty());
+    }
+
+    #[test]
+    fn spe_parse_rejects_malformed_sections() {
+        let cases = [
+            ("missing_date", "$DATE_MEA:\n"),
+            ("bad_date", "$DATE_MEA:\nbad-date\n"),
+            ("missing_meas_tim", "$MEAS_TIM:\n"),
+            ("missing_data_hdr", "$DATA:\n"),
+            ("incomplete_data_hdr", "$DATA:\n0\n"),
+            ("bad_data_start", "$DATA:\nbad 3\n"),
+            ("bad_data_end", "$DATA:\n0 bad\n"),
+            ("missing_ener_fit", "$ENER_FIT:\n"),
+            ("bad_ener_fit", "$ENER_FIT:\n0.0 bad\n"),
+            ("missing_roi_count", "$ROI:\n"),
+            ("bad_roi_count", "$ROI:\nbad\n"),
+            ("missing_roi_line", "$ROI:\n1\n"),
+            ("incomplete_roi_line", "$ROI:\n1\n5\n"),
+            ("bad_roi_lo", "$ROI:\n1\nbad 5\n"),
+            ("bad_roi_hi", "$ROI:\n1\n5 bad\n"),
+        ];
+
+        for (case, content) in cases {
+            assert!(
+                SpeParser::parse(content, format!("{case}.spe")).is_err(),
+                "case {case} should fail"
+            );
+        }
     }
 }

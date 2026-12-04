@@ -183,8 +183,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_zip_and_unzip_library_and_zip_slip_guard() {
-        let dir = std::env::temp_dir().join("luracs_test_lib_zip");
+    fn zip_and_unzip_library_preserves_tree_and_skips_settings_json() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_lib_zip_roundtrip_{}",
+            std::process::id()
+        ));
         drop(std::fs::remove_dir_all(&dir));
         let src = dir.join("src_lib");
         let sub = src.join("sub");
@@ -201,21 +204,34 @@ mod tests {
 
         assert!(dst.join("nuclide.json").exists());
         assert!(dst.join("sub").join("det.xml").exists());
-        // settings.json must be skipped
         assert!(!dst.join("settings.json").exists());
 
-        // Zip Slip guard
+        drop(fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn unzip_library_rejects_zip_slip_traversal_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_lib_zip_slip_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let dst = dir.join("dst_lib");
+        fs::create_dir_all(&dir).unwrap();
         let evil_zip = dir.join("evil.zip");
         {
             let f = File::create(&evil_zip).unwrap();
             let mut zw = ZipWriter::new(f);
-            let opts = SimpleFileOptions::default();
-            zw.start_file("../escape.txt", opts).unwrap();
+            zw.start_file("../escape.txt", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"pwn").unwrap();
             zw.finish().unwrap();
         }
+
         let err = unzip_library(&evil_zip, &dst).unwrap_err();
+
         assert!(matches!(err, LibraryZipError::UnsafeEntry { .. }));
+        assert!(!dir.join("escape.txt").exists());
 
         drop(fs::remove_dir_all(&dir));
     }
