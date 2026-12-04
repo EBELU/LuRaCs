@@ -13,7 +13,9 @@ struct KotlinUsbCloseGuard {
 
 impl Drop for KotlinUsbCloseGuard {
     fn drop(&mut self) {
-        let _ = self.app.luracs_android().close_usb_device_fd(self.fd);
+        if let Err(e) = self.app.luracs_android().close_usb_device_fd(self.fd) {
+            tracing::warn!(fd = self.fd, error = %e, "Failed to close Android USB fd in Kotlin");
+        }
     }
 }
 
@@ -30,18 +32,30 @@ pub fn register_usb_bridge(app: &AppHandle) {
             })
             .map_err(|e| LinkError::PermissionDenied(e.to_string()))?;
 
-        // Duplicate the raw fd so `nusb::Device::from_fd` owns its own fd while
-        // Kotlin keeps `UsbDeviceConnection` alive until `KotlinUsbCloseGuard` drops.
+        if opened.fd < 0 {
+            return Err(LinkError::Fatal(format!(
+                "Android USB plugin returned invalid fd: {}",
+                opened.fd
+            )));
+        }
+
+        // Guard Kotlin's `UsbDeviceConnection` immediately so a `dup` failure
+        // still closes the original descriptor instead of leaking it.
+        let close_guard = KotlinUsbCloseGuard {
+            app: app_handle.clone(),
+            fd: opened.fd,
+        };
+
+        // SAFETY: `opened.fd` was just checked non-negative and was returned by
+        // `open_usb_device_fd`, which keeps the underlying Android
+        // `UsbDeviceConnection` open until `close_guard` is dropped.
         let owned_fd = unsafe { BorrowedFd::borrow_raw(opened.fd) }
             .try_clone_to_owned()
             .map_err(|e| LinkError::Fatal(format!("failed to dup Android USB fd: {e}")))?;
 
         Ok(UsbFdHandle {
             fd: owned_fd,
-            close_guard: Some(Box::new(KotlinUsbCloseGuard {
-                app: app_handle.clone(),
-                fd: opened.fd,
-            })),
+            close_guard: Some(Box::new(close_guard)),
         })
     }));
 }
