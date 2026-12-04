@@ -381,3 +381,86 @@ fn test_library_save_fns_and_load_indexed_instruments() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
+    let dir = std::env::temp_dir().join("luracs_test_io_update_preserves_on_err");
+    drop(std::fs::remove_dir_all(&dir));
+    let spec_dir = dir.join("spectrum_library");
+    let roi_dir = dir.join("roi_library");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::create_dir_all(&roi_dir).unwrap();
+
+    let mut s1 = Spectrum::new(4, "OriginalSpec");
+    s1.set_foreground(
+        SpectrumData {
+            y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
+            channels: 4,
+            total_counts: 10,
+            live_time: 1.0,
+            real_time: None,
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        },
+        None,
+    );
+    let old_spec_path = luracs_io::save_spectrum_to_library(&s1, &spec_dir).unwrap();
+    let old_roi_path = luracs_io::save_rois_to_library(&s1, &roi_dir).unwrap();
+
+    let fail_spec: SaveFn = Box::new(|_| Err("simulated spectrum save failure".into()));
+    let fail_roi: SaveFn = Box::new(|_| Err("simulated roi save failure".into()));
+    let noop = || -> SaveFn { Box::new(|_| Err("unused".into())) };
+    let mut io = IoManager::new(&dir, dir.clone(), false, fail_spec, fail_roi, noop(), noop());
+    io.file_index.run_index_all();
+    assert!(io.file_index.spectrum.get(&old_spec_path).is_some());
+    assert!(io.file_index.roi.get(&old_roi_path).is_some());
+
+    // UpdateLibrarySpectrum fails -> old file and index entry must remain intact, and Error emitted
+    io.handle_command(&AppCommand::UpdateLibrarySpectrum {
+        old_path: old_spec_path.clone(),
+        spectrum: Box::new(s1),
+    });
+    assert!(
+        old_spec_path.exists(),
+        "old spectrum file was deleted despite save failure"
+    );
+    assert!(
+        io.file_index.spectrum.get(&old_spec_path).is_some(),
+        "old spectrum index entry was removed despite save failure"
+    );
+    let events = io.drain_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, IoManagerEvent::Error { .. })),
+        "expected IoManagerEvent::Error when UpdateLibrarySpectrum fails, got: {events:?}"
+    );
+
+    // UpdateLibraryRois fails -> old file and index entry must remain intact, and Error emitted
+    io.handle_command(&AppCommand::UpdateLibraryRois {
+        old_path: old_roi_path.clone(),
+        name: "UpdatedRois".into(),
+        rois: vec![],
+    });
+    assert!(
+        old_roi_path.exists(),
+        "old ROI file was deleted despite save failure"
+    );
+    assert!(
+        io.file_index.roi.get(&old_roi_path).is_some(),
+        "old ROI index entry was removed despite save failure"
+    );
+    let events = io.drain_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, IoManagerEvent::Error { .. })),
+        "expected IoManagerEvent::Error when UpdateLibraryRois fails, got: {events:?}"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}

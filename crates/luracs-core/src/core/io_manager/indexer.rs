@@ -203,17 +203,20 @@ impl Indexer {
         self.run_index();
         Ok(())
     }
-    /// Update an existing item: save it, then remove the old on-disk file
-    /// if the save wrote somewhere else.
+    /// Update an existing item: save it first, then remove the old registry
+    /// entry and on-disk file if the save wrote somewhere else.
     ///
-    /// BUG FIX vs Python: the original deleted the registry key but never
-    /// the file, so `run_index` immediately re-added it. We now remove the
-    /// stale file when the new path differs.
+    /// Saving before removing ensures a failed save never deletes or de-indexes
+    /// the existing library entry.
     pub fn update_file(&mut self, old_key: &Path, input: SaveInput<'_>) -> Result<PathBuf> {
-        self.registry.remove(old_key);
         let new_path = self.save_file(input)?;
-        if new_path != old_key && old_key.exists() {
-            std::fs::remove_file(old_key)?;
+        if new_path != old_key {
+            if let Some(mut item) = self.registry.remove(old_key) {
+                item.close();
+            }
+            if old_key.exists() {
+                std::fs::remove_file(old_key)?;
+            }
         }
         self.events.push_back(FileIndexEvent::IndexUpdated {
             which: self.kind,

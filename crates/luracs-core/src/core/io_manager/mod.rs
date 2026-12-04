@@ -377,7 +377,9 @@ impl IoManager {
                 fwhms,
             } => {
                 self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
-                    drop(lib.set_resolution(key, params, energies, fwhms));
+                    if let Err(e) = lib.set_resolution(key, params, energies, fwhms) {
+                        tracing::warn!(instrument = %key, error = %e, "set_resolution failed");
+                    }
                 });
             }
             AppCommand::SetInstrumentEfficiency {
@@ -388,7 +390,9 @@ impl IoManager {
                 efficiencies,
             } => {
                 self.apply_to_instruments(instrument_name, *include_all_of_model, |lib, key| {
-                    drop(lib.set_efficiency(key, params, energies, efficiencies));
+                    if let Err(e) = lib.set_efficiency(key, params, energies, efficiencies) {
+                        tracing::warn!(instrument = %key, error = %e, "set_efficiency failed");
+                    }
                 });
             }
             AppCommand::RunFileIndex => {
@@ -398,44 +402,65 @@ impl IoManager {
                 kind,
                 path,
                 instrument_key,
-            } => match kind {
-                IndexKind::Spectrum => {
-                    drop(self.file_index.spectrum.delete_file(path));
-                }
-                IndexKind::Spectrogram => {
-                    drop(self.file_index.spectrogram.delete_file(path));
-                }
-                IndexKind::Roi => {
-                    drop(self.file_index.roi.delete_file(path));
-                }
-                IndexKind::UniqueInstrument => {
-                    if let Some(key) = instrument_key {
-                        self.unique_instrument_library.remove_instrument(key);
+            } => {
+                let res = match kind {
+                    IndexKind::Spectrum => self.file_index.spectrum.delete_file(path),
+                    IndexKind::Spectrogram => self.file_index.spectrogram.delete_file(path),
+                    IndexKind::Roi => self.file_index.roi.delete_file(path),
+                    IndexKind::UniqueInstrument => {
+                        if let Some(key) = instrument_key {
+                            self.unique_instrument_library.remove_instrument(key);
+                        }
+                        if path.exists() {
+                            self.file_index.unique_instrument.delete_file(path)
+                        } else {
+                            Ok(())
+                        }
                     }
-                    if path.exists() {
-                        drop(self.file_index.unique_instrument.delete_file(path));
+                    IndexKind::GenericInstrument => {
+                        if let Some(key) = instrument_key {
+                            self.generic_instrument_library.remove_instrument(key);
+                        }
+                        if path.exists() {
+                            self.file_index.generic_instrument.delete_file(path)
+                        } else {
+                            Ok(())
+                        }
                     }
+                };
+                if let Err(e) = res {
+                    tracing::warn!(kind = ?kind, path = %path.display(), error = %e, "Delete library file failed");
+                    self.events.push_back(IoManagerEvent::Error {
+                        title: "Delete Library File Error".into(),
+                        message: format!("Failed to delete {}: {e}", path.display()),
+                    });
                 }
-                IndexKind::GenericInstrument => {
-                    if let Some(key) = instrument_key {
-                        self.generic_instrument_library.remove_instrument(key);
-                    }
-                    if path.exists() {
-                        drop(self.file_index.generic_instrument.delete_file(path));
-                    }
-                }
-            },
+            }
             AppCommand::UpdateLibrarySpectrum { old_path, spectrum } => {
-                drop(self.file_index.spectrum.delete_file(old_path));
-                drop(
-                    self.file_index
-                        .spectrum
-                        .save_file(SaveInput::Spectrum(spectrum)),
-                );
+                if let Err(e) = self
+                    .file_index
+                    .spectrum
+                    .update_file(old_path, SaveInput::Spectrum(spectrum))
+                {
+                    tracing::warn!(old_path = %old_path.display(), error = %e, "Update library spectrum failed");
+                    self.events.push_back(IoManagerEvent::Error {
+                        title: "Update Spectrum Error".into(),
+                        message: format!("Failed to update spectrum {}: {e}", old_path.display()),
+                    });
+                }
             }
             AppCommand::RenameLibrarySpectrogram { old_path, new_path } => {
                 if let Err(e) = self.file_index.spectrogram.rename_file(old_path, new_path) {
-                    tracing::warn!("rename spectrogram failed: {e}");
+                    tracing::warn!(
+                        old_path = %old_path.display(),
+                        new_path = %new_path.display(),
+                        error = %e,
+                        "Rename spectrogram failed"
+                    );
+                    self.events.push_back(IoManagerEvent::Error {
+                        title: "Rename Spectrogram Error".into(),
+                        message: format!("Failed to rename {}: {e}", old_path.display()),
+                    });
                 }
             }
             AppCommand::UpdateLibraryRois {
@@ -443,58 +468,85 @@ impl IoManager {
                 name,
                 rois,
             } => {
-                drop(self.file_index.roi.delete_file(old_path));
-                drop(self.file_index.roi.save_file(SaveInput::Rois { rois, name }));
+                if let Err(e) = self
+                    .file_index
+                    .roi
+                    .update_file(old_path, SaveInput::Rois { rois, name })
+                {
+                    tracing::warn!(old_path = %old_path.display(), name = %name, error = %e, "Update library ROIs failed");
+                    self.events.push_back(IoManagerEvent::Error {
+                        title: "Update ROIs Error".into(),
+                        message: format!("Failed to update ROIs {}: {e}", old_path.display()),
+                    });
+                }
             }
             AppCommand::SaveLibraryInstrument {
                 old_key,
                 instrument,
             } => match instrument.as_ref() {
                 Instrument::Unique(u) => {
-                    if let Some(old) = old_key {
-                        drop(
-                            self.unique_instrument_library
-                                .rename_instrument(old, Instrument::Unique(u.clone())),
-                        );
-                        drop(
-                            self.file_index
-                                .unique_instrument
-                                .delete_file(Path::new(old)),
-                        );
-                    } else {
-                        drop(
-                            self.unique_instrument_library
-                                .add_instrument(Instrument::Unique(u.clone())),
-                        );
-                    }
-                    drop(
-                        self.file_index
+                    if let Err(e) = self
+                        .file_index
+                        .unique_instrument
+                        .save_file(SaveInput::UniqueInstrument(u))
+                    {
+                        tracing::warn!(instrument = %u.name, error = %e, "Save unique instrument failed");
+                        self.events.push_back(IoManagerEvent::Error {
+                            title: "Save Instrument Error".into(),
+                            message: format!("Failed to save instrument {}: {e}", u.name),
+                        });
+                    } else if let Some(old) = old_key {
+                        if let Err(e) = self
+                            .unique_instrument_library
+                            .rename_instrument(old, Instrument::Unique(u.clone()))
+                        {
+                            tracing::warn!(old_key = %old, instrument = %u.name, error = %e, "Rename unique instrument in library failed");
+                        }
+                        if let Err(e) = self
+                            .file_index
                             .unique_instrument
-                            .save_file(SaveInput::UniqueInstrument(u)),
-                    );
+                            .delete_file(Path::new(old))
+                        {
+                            tracing::warn!(old_key = %old, error = %e, "Delete old unique instrument file failed");
+                        }
+                    } else if let Err(e) = self
+                        .unique_instrument_library
+                        .add_instrument(Instrument::Unique(u.clone()))
+                    {
+                        tracing::warn!(instrument = %u.name, error = %e, "Add unique instrument to library failed");
+                    }
                 }
                 Instrument::Generic(g) => {
-                    if let Some(old) = old_key {
-                        drop(
-                            self.generic_instrument_library
-                                .rename_instrument(old, Instrument::Generic(g.clone())),
-                        );
-                        drop(
-                            self.file_index
-                                .generic_instrument
-                                .delete_file(Path::new(old)),
-                        );
-                    } else {
-                        drop(
-                            self.generic_instrument_library
-                                .add_instrument(Instrument::Generic(g.clone())),
-                        );
-                    }
-                    drop(
-                        self.file_index
+                    if let Err(e) = self
+                        .file_index
+                        .generic_instrument
+                        .save_file(SaveInput::GenericInstrument(g))
+                    {
+                        tracing::warn!(instrument = %g.model, error = %e, "Save generic instrument failed");
+                        self.events.push_back(IoManagerEvent::Error {
+                            title: "Save Instrument Error".into(),
+                            message: format!("Failed to save instrument {}: {e}", g.model),
+                        });
+                    } else if let Some(old) = old_key {
+                        if let Err(e) = self
+                            .generic_instrument_library
+                            .rename_instrument(old, Instrument::Generic(g.clone()))
+                        {
+                            tracing::warn!(old_key = %old, instrument = %g.model, error = %e, "Rename generic instrument in library failed");
+                        }
+                        if let Err(e) = self
+                            .file_index
                             .generic_instrument
-                            .save_file(SaveInput::GenericInstrument(g)),
-                    );
+                            .delete_file(Path::new(old))
+                        {
+                            tracing::warn!(old_key = %old, error = %e, "Delete old generic instrument file failed");
+                        }
+                    } else if let Err(e) = self
+                        .generic_instrument_library
+                        .add_instrument(Instrument::Generic(g.clone()))
+                    {
+                        tracing::warn!(instrument = %g.model, error = %e, "Add generic instrument to library failed");
+                    }
                 }
             },
             _ => {}
