@@ -132,3 +132,35 @@ fn build_app_core() -> Result<AppCore, Box<dyn std::error::Error>> {
         Arc::new(LogBuffer::new(1024)),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_state_initializes_core_and_handles_task_aborts() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_mobile_state_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        luracs_core::settings::set_app_data_root(dir.clone());
+
+        let pmtiles_dir = dir.join("pmtiles");
+        let state = MobileState::new(pmtiles_dir.clone()).expect("MobileState::new should succeed");
+
+        assert_eq!(state.pmtiles_dir(), pmtiles_dir.as_path());
+        let device_count = state
+            .with_core(|core| core.run_manager().list_devices().len())
+            .expect("with_core should succeed");
+        assert_eq!(device_count, 0);
+
+        // Aborting when no background task is active is a clean no-op.
+        state.abort_stream_task().unwrap();
+        state.abort_gps_task().unwrap();
+
+        drop(state);
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}
