@@ -1,0 +1,736 @@
+//! Spectrogram screen: filled bar chart of latest/selected spectrum, waterfall
+//! image, horizontal LUT, time selector, break lines, and ROI bands.
+
+mod dialogs;
+mod helpers;
+mod plots;
+mod rois;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::Local;
+use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
+use crate::theme_egui::ResolvedPlotColorsExt;
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
+use rsplot::{ItemHandle, Plot1D, PlotInteractionMode, SyncAxes, YAxis};
+
+use luracs_core::settings::Settings;
+use luracs_core::spectrogram::WrappedSpectrogramData;
+use luracs_core::theme::ThemeDefinition;
+use luracs_core::{AppCommand, SpectrogramManager, SpectrogramRoi};
+use luracs_domain::Edge;
+
+use helpers::{epoch_to_local_string, format_dose, format_duration, format_duration_secs};
+
+pub(super) const ROI_GRAB_PX: f32 = 6.0;
+pub(super) const MIN_SG_ROI_WIDTH: f64 = 1e-3;
+pub(super) const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
+
+#[derive(Debug, Clone)]
+pub struct AddRoiDialogState {
+    pub low: String,
+    pub high: String,
+    pub alias: String,
+}
+
+impl Default for AddRoiDialogState {
+    fn default() -> Self {
+        Self {
+            low: "600".to_string(),
+            high: "720".to_string(),
+            alias: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EditRoiDialogState {
+    pub tag: String,
+    pub alias: String,
+    pub low: String,
+    pub high: String,
+    pub error: Option<String>,
+}
+
+impl EditRoiDialogState {
+    fn from_roi(roi: &SpectrogramRoi) -> Self {
+        let lo = roi.e_region.0.min(roi.e_region.1);
+        let hi = roi.e_region.0.max(roi.e_region.1);
+        Self {
+            tag: roi.tag.clone(),
+            alias: roi.alias.clone(),
+            low: format!("{lo:.2}"),
+            high: format!("{hi:.2}"),
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SavedLutState {
+    lut_state: HistogramLutState,
+    lut_auto: bool,
+    initialized: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SgRoiPlot {
+    Bar,
+    Waterfall,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SgRoiInteraction {
+    Idle,
+    Creating {
+        plot: SgRoiPlot,
+        start_x: f64,
+        current_x: f64,
+    },
+    DraggingEdge {
+        plot: SgRoiPlot,
+        tag: String,
+        edge: Edge,
+        current_region: (f64, f64),
+    },
+    DraggingRegion {
+        plot: SgRoiPlot,
+        tag: String,
+        grab_x: f64,
+        initial_region: (f64, f64),
+        current_region: (f64, f64),
+    },
+}
+
+impl SgRoiInteraction {
+    const fn is_active(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+    const fn plot(&self) -> Option<SgRoiPlot> {
+        match self {
+            Self::Idle => None,
+            Self::Creating { plot, .. }
+            | Self::DraggingEdge { plot, .. }
+            | Self::DraggingRegion { plot, .. } => Some(*plot),
+        }
+    }
+    fn live_override_for(&self, tag: &str) -> Option<(f64, f64)> {
+        match self {
+            Self::DraggingEdge {
+                tag: active_tag,
+                current_region,
+                ..
+            }
+            | Self::DraggingRegion {
+                tag: active_tag,
+                current_region,
+                ..
+            } if active_tag == tag => Some(*current_region),
+            _ => None,
+        }
+    }
+    const fn active_range(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Idle => None,
+            Self::Creating {
+                start_x, current_x, ..
+            } => Some((start_x.min(*current_x), start_x.max(*current_x))),
+            Self::DraggingEdge { current_region, .. }
+            | Self::DraggingRegion { current_region, .. } => Some(*current_region),
+        }
+    }
+}
+
+// ===========================================================================
+// Dialog state
+// ===========================================================================
+
+pub struct StartDialogState {
+    pub devices: Vec<String>,
+    pub device: String,
+    pub db_name: String,
+    pub interval: f64,
+    pub channel_truncation: usize,
+}
+
+impl StartDialogState {
+    fn new(devices: Vec<String>) -> Self {
+        let default_name = format!("Spectrogram_{}", Local::now().format("%Y-%m-%dT%H:%M:%S"));
+        let device = devices.first().cloned().unwrap_or_default();
+        Self {
+            devices,
+            device,
+            db_name: default_name,
+            interval: 1.0,
+            channel_truncation: 1,
+        }
+    }
+}
+
+pub struct ExportDialogState {
+    pub db_name: String,
+    pub spectrum_name: String,
+    pub remark: String,
+    /// `None` → export the accumulated spectrum; `Some((lo, hi))` → export
+    /// rows `lo..hi` (reversed-row space, `0` = newest).
+    pub row_range: Option<(usize, usize)>,
+}
+
+// ===========================================================================
+// Screen state
+// ===========================================================================
+
+pub struct SpectrogramScreen {
+    // Selection / display
+    pub selected_spectrogram: Option<String>,
+    pub pause_visual: bool,
+    pub time_selector_enabled: bool,
+    pub show_break_lines: bool,
+    pub keep_aspect: bool,
+    pub show_date_on_y: bool,
+    /// Reversed-row index range selected by the time selector.
+    pub selector_range: (f64, f64),
+
+    // Dialogs & ROI interaction
+    pub start_dialog: Option<StartDialogState>,
+    pub export_dialog: Option<ExportDialogState>,
+    pub add_roi_dialog: Option<AddRoiDialogState>,
+    pub edit_roi_dialog: Option<EditRoiDialogState>,
+    pub selected_roi: Option<String>,
+    roi_interaction: SgRoiInteraction,
+
+    // Modals
+    pub pending_clear_rois_confirm: bool,
+    pub pending_message: Option<String>,
+
+    // Retained plots
+    bar_plot: Option<Plot1D>,
+    waterfall_plot: Option<Plot1D>,
+    x_sync: SyncAxes,
+
+    // Cached bar data for `pause_visual` freeze.
+    last_bar_x: Vec<f64>,
+    last_bar_heights: Vec<f64>,
+
+    // Waterfall image & marker cache (kept so texture/marker rebuilds only fire
+    // when data, LUT, or marker toggles change).
+    last_image_key: Option<usize>,
+    last_bar_zoom_key: Option<(String, usize)>,
+    last_zoom_spectrogram: Option<String>,
+    last_markers_key: Option<(usize, bool, bool)>,
+    selector_handles: Option<(ItemHandle, ItemHandle)>,
+    lut_state: HistogramLutState,
+    lut_auto: bool,
+    lut_initialized: bool,
+    lut_dirty: bool,
+    active_lut_spectrogram: Option<String>,
+    lut_states: HashMap<String, SavedLutState>,
+    pub gui_actions: GuiActionQueue,
+}
+
+impl SpectrogramScreen {
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let (bar_plot, waterfall_plot) = render_state.map_or((None, None), |rs| {
+            // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
+            // spectrum screen's 0x0 / hash ids, so egui state stays separate.
+            let mut bar_plot = Plot1D::new(rs, 0x2001);
+            bar_plot.set_y_min_pos(Some(0.0));
+            bar_plot.set_graph_x_label("");
+            bar_plot.set_graph_y_label("", YAxis::Left);
+            bar_plot.set_graph_grid(true);
+            bar_plot.plot_mut().set_zoom_enabled_axes(false, true);
+
+            let mut waterfall_plot = Plot1D::new(rs, 0x2002);
+            waterfall_plot.set_graph_x_label("Energy [keV]");
+            waterfall_plot.set_graph_y_label("", YAxis::Left);
+            waterfall_plot.set_y_min_pos(Some(0.0));
+            waterfall_plot.set_y_inverted(false);
+            waterfall_plot.set_y_tick_count(Some(0));
+            waterfall_plot.set_graph_grid(true);
+            waterfall_plot.set_show_colorbar(false);
+
+            bar_plot.set_interaction_mode(PlotInteractionMode::Select);
+            waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
+            (Some(bar_plot), Some(waterfall_plot))
+        });
+
+        let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
+        lut_state.auto_level();
+        lut_state.auto_range();
+
+        Self {
+            selected_spectrogram: None,
+            pause_visual: false,
+            time_selector_enabled: false,
+            show_break_lines: true,
+            keep_aspect: false,
+            show_date_on_y: false,
+            selector_range: (1.0, 9.0),
+            start_dialog: None,
+            export_dialog: None,
+            add_roi_dialog: None,
+            edit_roi_dialog: None,
+            selected_roi: None,
+            roi_interaction: SgRoiInteraction::Idle,
+            pending_clear_rois_confirm: false,
+            pending_message: None,
+            bar_plot,
+            waterfall_plot,
+            x_sync: SyncAxes::new().with_sync_y(false),
+            last_bar_x: Vec::new(),
+            last_bar_heights: Vec::new(),
+            last_image_key: None,
+            last_bar_zoom_key: None,
+            last_zoom_spectrogram: None,
+            last_markers_key: None,
+            selector_handles: None,
+            lut_state,
+            lut_auto: true,
+            lut_initialized: false,
+            lut_dirty: false,
+            active_lut_spectrogram: None,
+            lut_states: HashMap::new(),
+            gui_actions: GuiActionQueue::new(),
+        }
+    }
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.bar_plot {
+            colors.apply_to(plot);
+        }
+        if let Some(plot) = &mut self.waterfall_plot {
+            colors.apply_to(plot);
+        }
+    }
+    /// Persist the outgoing spectrogram's LUT state and restore (or initialize at
+    /// zoom-fit + Auto) the newly selected spectrogram's LUT state.
+    fn sync_active_lut_state(&mut self, spectrogram_manager: &SpectrogramManager) {
+        self.lut_states
+            .retain(|k, _| spectrogram_manager.spectrogram_registry.contains(k));
+        if self.active_lut_spectrogram == self.selected_spectrogram {
+            return;
+        }
+        if let Some(prev) = self.active_lut_spectrogram.take()
+            && spectrogram_manager.spectrogram_registry.contains(&prev)
+        {
+            self.lut_states.insert(
+                prev,
+                SavedLutState {
+                    lut_state: self.lut_state.clone(),
+                    lut_auto: self.lut_auto,
+                    initialized: self.lut_initialized,
+                },
+            );
+        }
+        if let Some(next) = self.selected_spectrogram.clone() {
+            if let Some(saved) = self.lut_states.remove(&next) {
+                self.lut_state = saved.lut_state;
+                self.lut_auto = saved.lut_auto;
+                self.lut_initialized = saved.initialized;
+            } else {
+                let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
+                lut_state.auto_level();
+                lut_state.auto_range();
+                self.lut_state = lut_state;
+                self.lut_auto = true;
+                self.lut_initialized = false;
+            }
+            self.lut_dirty = true;
+            self.active_lut_spectrogram = Some(next);
+        }
+    }
+    #[cfg(test)]
+    fn apply_lut_data(&mut self, samples: &[f64], max_val: f32) -> bool {
+        helpers::apply_lut_data(
+            &mut self.lut_state,
+            &mut self.lut_auto,
+            &mut self.lut_initialized,
+            samples,
+            max_val,
+        )
+    }
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrogram_manager: &SpectrogramManager,
+        spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: &Settings,
+        theme_def: &ThemeDefinition,
+        devices: &[String],
+    ) {
+        let mut commands = Vec::new();
+
+        // First frame: pick the first available spectrogram.
+        if self.selected_spectrogram.is_none() {
+            self.selected_spectrogram = spectrogram_manager
+                .spectrogram_registry
+                .iter()
+                .next()
+                .cloned();
+        }
+        // Prune stale selection.
+        if let Some(name) = &self.selected_spectrogram
+            && !spectrogram_manager.spectrogram_registry.contains(name)
+        {
+            self.selected_spectrogram = None;
+        }
+
+        // Prune stale ROI selection / dialog / interaction state if an ROI was removed externally.
+        if let Some(tag) = &self.selected_roi
+            && !spectrogram_manager.roi_registry.contains_key(tag)
+        {
+            self.selected_roi = None;
+        }
+        if let Some(dialog) = &self.edit_roi_dialog
+            && !spectrogram_manager.roi_registry.contains_key(&dialog.tag)
+        {
+            self.edit_roi_dialog = None;
+        }
+        match &self.roi_interaction {
+            SgRoiInteraction::DraggingEdge { tag, .. }
+            | SgRoiInteraction::DraggingRegion { tag, .. }
+                if !spectrogram_manager.roi_registry.contains_key(tag) =>
+            {
+                self.roi_interaction = SgRoiInteraction::Idle;
+            }
+            _ => {}
+        }
+
+        // Keyboard shortcuts for selected ROI / active drag.
+        if !ui.ctx().egui_wants_keyboard_input() {
+            let (delete_pressed, esc_pressed) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if delete_pressed && let Some(tag) = self.selected_roi.take() {
+                self.gui_actions
+                    .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
+            }
+            if esc_pressed {
+                if self.roi_interaction.is_active() {
+                    self.roi_interaction = SgRoiInteraction::Idle;
+                } else if self.edit_roi_dialog.is_some() {
+                    self.edit_roi_dialog = None;
+                } else {
+                    self.selected_roi = None;
+                }
+            }
+        }
+
+        // ---- Left column: controls + info ----
+        egui::Panel::left("spectrogram_controls")
+            .resizable(true)
+            .default_size(280.0)
+            .show(ui, |ui| {
+                self.render_controls(spectrogram_manager, &mut commands, devices, ui);
+                ui.separator();
+                self.render_info_pane(spectrogram_data, ui);
+            });
+
+        // Save/restore per-spectrogram LUT state after any selection change in controls.
+        self.sync_active_lut_state(spectrogram_manager);
+
+        // ---- Central column: resizable bar plot (1:4) + waterfall + bottom horizontal LUT ----
+        egui::CentralPanel::default().show(ui, |ui| {
+            // Compact horizontal LUT strip directly below the waterfall (Python: row=1, col=0).
+            // Chrome (axis + ticks + gradient + gaps) takes ~68px, so 116px leaves ~40px for the
+            // interactive histogram/pan/zoom region.
+            egui::Panel::bottom("spectrogram_lut_panel")
+                .exact_size(116.0)
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        let avail_w = (ui.available_width() - 62.0).max(120.0);
+                        let resp = HistogramLutWidget::new("spectrogram_lut_widget")
+                            .orientation(Orientation::Horizontal)
+                            .size(egui::vec2(avail_w, 108.0))
+                            .show(ui, &mut self.lut_state);
+                        if resp.levels_changed {
+                            if !self.lut_state.is_at_auto_level() {
+                                self.lut_auto = false;
+                            }
+                            self.lut_dirty = true;
+                        }
+                        if resp.levels_drag_stopped {
+                            if self.lut_state.is_at_auto_level() {
+                                self.lut_auto = true;
+                                self.lut_state.auto_level();
+                                self.lut_dirty = true;
+                            } else {
+                                self.lut_auto = false;
+                            }
+                        }
+                        if resp.gradient_changed {
+                            self.lut_dirty = true;
+                        }
+                        if ui.checkbox(&mut self.lut_auto, "Auto").changed() && self.lut_auto {
+                            self.lut_state.auto_level();
+                            self.lut_dirty = true;
+                        }
+                    });
+                });
+
+            // Optional time-selector numeric controls (in their own bottom panel so they never overflow).
+            if self.time_selector_enabled {
+                egui::Panel::bottom("spectrogram_time_selector_panel")
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        self.render_time_selector(spectrogram_data, ui);
+                    });
+            }
+
+            // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+            if let (Some(wf), Some(bar)) = (&mut self.waterfall_plot, &mut self.bar_plot) {
+                self.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
+            }
+
+            // Resizable top bar plot (~1:4 split vs waterfall, matching Python's right_splitter).
+            let default_bar_h = (ui.available_height() * 0.22).max(80.0);
+            egui::Panel::top("spectrogram_bar_panel")
+                .resizable(true)
+                .default_size(default_bar_h)
+                .min_size(70.0)
+                .show(ui, |ui| {
+                    self.draw_bar_plot(spectrogram_manager, spectrogram_data, &mut commands, ui);
+                });
+
+            // Waterfall occupies the remaining space of this CentralPanel directly.
+            self.draw_waterfall_plot(
+                spectrogram_manager,
+                spectrogram_data,
+                theme_def,
+                settings,
+                &mut commands,
+                ui,
+            );
+        });
+
+        // ---- Modals ----
+        self.render_start_dialog(&mut commands, ui);
+        self.render_export_dialog(&mut commands, ui);
+        self.render_add_roi_dialog(&mut commands, ui);
+        self.render_edit_roi_dialog(ui);
+        self.render_confirm_clear_rois(spectrogram_manager, &mut commands, ui);
+
+        for cmd in commands {
+            self.gui_actions.push(GuiAction::Spectrogram(cmd));
+        }
+    }
+    fn render_controls(
+        &mut self,
+        spectrogram_manager: &SpectrogramManager,
+        commands: &mut Vec<SpectrogramCommand>,
+        devices: &[String],
+        ui: &mut egui::Ui,
+    ) {
+        ui.horizontal(|ui| {
+            if ui.button("Start New").clicked() {
+                self.start_dialog = Some(StartDialogState::new(devices.to_vec()));
+            }
+            if ui.button("Unload").clicked()
+                && let Some(name) = &self.selected_spectrogram
+            {
+                commands.push(SpectrogramCommand::Close {
+                    db_name: name.clone(),
+                });
+            }
+            if ui.button("Load").clicked() {
+                self.gui_actions
+                    .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Spectrogram)));
+            }
+        });
+
+        ui.separator();
+
+        // Spectrogram selector
+        let available: Vec<String> = spectrogram_manager
+            .spectrogram_registry
+            .iter()
+            .cloned()
+            .collect();
+        let current_label = self
+            .selected_spectrogram
+            .clone()
+            .unwrap_or_else(|| "(none)".into());
+        egui::ComboBox::from_id_salt("spectrogram_selection")
+            .selected_text(current_label)
+            .width(240.0)
+            .show_ui(ui, |ui| {
+                for name in &available {
+                    let is_sel = self.selected_spectrogram.as_deref() == Some(name.as_str());
+                    if ui.selectable_label(is_sel, name).clicked() {
+                        self.selected_spectrogram = Some(name.clone());
+                    }
+                }
+            });
+
+        ui.separator();
+
+        // Stop / Resume / menu
+        ui.horizontal(|ui| {
+            let is_paused = spectrogram_manager
+                .spectrogram_registry
+                .contains(&self.selected_spectrogram.clone().unwrap_or_default())
+                && self.is_paused(spectrogram_manager);
+
+            ui.add_enabled_ui(!is_paused, |ui| {
+                if ui.button("Stop").clicked()
+                    && let Some(name) = &self.selected_spectrogram
+                {
+                    commands.push(SpectrogramCommand::Pause {
+                        db_name: name.clone(),
+                    });
+                }
+            });
+            ui.add_enabled_ui(is_paused, |ui| {
+                if ui.button("Resume").clicked()
+                    && let Some(name) = &self.selected_spectrogram
+                {
+                    commands.push(SpectrogramCommand::Resume {
+                        db_name: name.clone(),
+                    });
+                }
+            });
+
+            ui.menu_button("…", |ui| {
+                ui.checkbox(&mut self.pause_visual, "Pause Visual Updates");
+                if ui
+                    .checkbox(&mut self.time_selector_enabled, "Time Selector")
+                    .changed()
+                    && !self.time_selector_enabled
+                {
+                    // reset selector info text; derived on next frame
+                }
+                if ui.button("Selection to Spectrum").clicked() {
+                    self.begin_export(true);
+                }
+                if ui.button("Accumulated to Spectrum").clicked() {
+                    self.begin_export(false);
+                }
+                ui.separator();
+                ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
+                ui.checkbox(&mut self.keep_aspect, "Keep Aspect Ratio");
+                ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
+                ui.separator();
+                if ui.button("Add ROI").clicked() {
+                    self.add_roi_dialog = Some(AddRoiDialogState::default());
+                }
+                if ui.button("Load ROIs").clicked() {
+                    self.gui_actions
+                        .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi)));
+                }
+                if ui.button("Import ROIs").clicked() {
+                    commands.push(SpectrogramCommand::ImportRois);
+                }
+                if ui.button("Clear ROIs").clicked() {
+                    self.pending_clear_rois_confirm = true;
+                }
+            });
+        });
+    }
+    const fn is_paused(&self, _spectrogram_manager: &SpectrogramManager) -> bool {
+        // Pause state isn't stored in the manager's registry (which is just
+        // names), so we reflect the local toggle. Replace with a manager
+        // lookup once `Spectrogram::paused` is accessible from App.
+        false
+    }
+    fn render_info_pane(
+        &self,
+        spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
+        ui: &mut egui::Ui,
+    ) {
+        let text = self
+            .selected_spectrogram
+            .as_ref()
+            .and_then(|name| spectrogram_data.get(name))
+            .map(|p| self.build_info_text(p))
+            .unwrap_or_default();
+
+        egui::ScrollArea::vertical()
+            .id_salt("spectrogram_info_pane")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut view = text.as_str();
+                ui.add(
+                    egui::TextEdit::multiline(&mut view)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Monospace)
+                        .interactive(false),
+                );
+            });
+    }
+    fn build_info_text(&self, p: &WrappedSpectrogramData) -> String {
+        let (dose, dose_unit) = format_dose(p.estimated_dose);
+        let start = epoch_to_local_string(p.start_date);
+        let duration = format_duration(p.duration);
+
+        let total = format!(
+            "Database:\n  {}\n\
+             Instrument: {}\n\
+             Start Date: {}\n\
+             Duration: {}\n\
+             Estimated Dose: {:.3} {}\n\
+             Time Interval: {}s\n\
+             Spectrum Concat Factor: {}\n\
+             Spectrum Channels: {}",
+            p.db_name,
+            p.instrument,
+            start,
+            duration,
+            dose,
+            dose_unit,
+            p.save_interval,
+            p.concat,
+            p.spect_channels,
+        );
+
+        if self.time_selector_enabled && !p.spectrogram.is_empty() {
+            let n_rows = p.spectrogram.len();
+            let (lo, hi) = self.normalise_selector(n_rows);
+            // Reversed-row space: `0` is newest, `n_rows - 1` is oldest.
+            // Half-open `[lo, hi)`: oldest included row is `hi - 1`, newest is `lo`.
+            let oldest_rev = hi.saturating_sub(1).min(n_rows - 1);
+            let newest_rev = lo.min(n_rows - 1);
+            let start_ts = p
+                .timestamp_deque
+                .get(n_rows - 1 - oldest_rev)
+                .copied()
+                .unwrap_or(0.0);
+            let stop_ts = p
+                .timestamp_deque
+                .get(n_rows - 1 - newest_rev)
+                .copied()
+                .unwrap_or(0.0);
+            let duration = hi.saturating_sub(lo) as f64 * p.save_interval;
+            format!(
+                "{}\n\n= Time Selector =\nDuration: {}\n{} -> {}",
+                total,
+                format_duration_secs(duration),
+                epoch_to_local_string(start_ts),
+                epoch_to_local_string(stop_ts),
+            )
+        } else {
+            total
+        }
+    }
+    fn normalise_selector(&self, n_rows: usize) -> (usize, usize) {
+        let max = n_rows as f64;
+        let a = self.selector_range.0.round().clamp(0.0, max) as usize;
+        let b = self.selector_range.1.round().clamp(0.0, max) as usize;
+        let (lo, mut hi) = (a.min(b), a.max(b));
+        if hi == lo && n_rows > 0 {
+            if hi < n_rows {
+                hi += 1;
+            } else if lo > 0 {
+                return (lo - 1, hi);
+            }
+        }
+        (lo, hi)
+    }
+}
