@@ -166,7 +166,10 @@ impl DeviceRunner {
 
         let mut is_connected = false;
         let mut loops_since_spectrum: usize = 0;
-        let mut last_cfg = *self.config.read().unwrap();
+        let mut last_cfg = *self
+            .config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         loop {
             let iter_start = Instant::now();
@@ -179,7 +182,10 @@ impl DeviceRunner {
             }
 
             // 2. Refresh poll delays
-            let cfg = *self.config.read().unwrap();
+            let cfg = *self
+                .config
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if cfg.update_loop_delay != last_cfg.update_loop_delay
                 || cfg.spectrum_update_delay != last_cfg.spectrum_update_delay
             {

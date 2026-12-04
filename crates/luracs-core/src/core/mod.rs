@@ -24,7 +24,7 @@ pub use run_manager::*;
 pub use spectrogram_manager::*;
 pub use spectrum_manager::*;
 
-use crate::settings::SharedSettings;
+use crate::settings::{SharedSettings, SharedSettingsExt};
 
 /// Persist settings, close every loaded spectrogram, and stop the run manager.
 pub fn shutdown_all(
@@ -32,7 +32,7 @@ pub fn shutdown_all(
     spectrogram_manager: &mut SpectrogramManager,
     shared_settings: &SharedSettings,
 ) {
-    let value = shared_settings.read().unwrap().save();
+    let value = shared_settings.read_settings().save();
     if let Err(e) = value {
         tracing::error!("Save settings failed: {e}");
     }

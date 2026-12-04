@@ -65,7 +65,10 @@ impl LogBuffer {
 
     /// Append a line, dropping the oldest if the buffer is full.
     pub fn push(&self, line: String) {
-        let mut buf = self.messages.lock().unwrap();
+        let mut buf = self
+            .messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while buf.len() >= self.capacity {
             buf.pop_front();
         }
@@ -74,12 +77,20 @@ impl LogBuffer {
 
     /// Snapshot every line currently buffered (oldest first).
     pub fn snapshot(&self) -> Vec<String> {
-        self.messages.lock().unwrap().iter().cloned().collect()
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Clear the buffer (called from the Log tab's "Clear" button).
     pub fn clear(&self) {
-        self.messages.lock().unwrap().clear();
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     pub const fn capacity(&self) -> usize {
@@ -87,7 +98,10 @@ impl LogBuffer {
     }
 
     pub fn len(&self) -> usize {
-        self.messages.lock().unwrap().len()
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 }
 
@@ -336,5 +350,25 @@ mod tests {
         assert!(file_contents.contains("detail=persisted"));
         assert!(!file_contents.contains("err msg"));
         drop(std::fs::remove_file(&log_path));
+    }
+
+    #[test]
+    fn log_buffer_recovers_after_mutex_poison() {
+        let buf = Arc::new(LogBuffer::new(4));
+        let poisoned = Arc::clone(&buf);
+        drop(
+            std::thread::spawn(move || {
+                let _guard = poisoned.messages.lock().unwrap();
+                panic!("simulate panic while holding log buffer lock");
+            })
+            .join(),
+        );
+
+        assert!(buf.messages.is_poisoned());
+        buf.push("after-panic".into());
+        assert_eq!(buf.len(), 1);
+        assert_eq!(buf.snapshot(), vec!["after-panic".to_string()]);
+        buf.clear();
+        assert_eq!(buf.len(), 0);
     }
 }

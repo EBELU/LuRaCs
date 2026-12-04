@@ -104,6 +104,30 @@ impl RunManagerShared {
     fn emit(&self, ev: RunManagerEvent) {
         drop(self.event_tx.send(ev));
     }
+
+    fn lock_devices(&self) -> std::sync::MutexGuard<'_, HashMap<String, DeviceEntry>> {
+        self.devices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn lock_pending_adds(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.pending_adds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn read_poll_config(&self) -> std::sync::RwLockReadGuard<'_, PollConfig> {
+        self.poll_config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write_poll_config(&self) -> std::sync::RwLockWriteGuard<'_, PollConfig> {
+        self.poll_config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -184,31 +208,23 @@ impl RunManager {
     }
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
         self.shared
-            .devices
-            .lock()
-            .unwrap()
+            .lock_devices()
             .get(name)
             .map(|e| e.info.clone())
     }
     pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
-        if let Some(entry) = self.shared.devices.lock().unwrap().get(name) {
+        if let Some(entry) = self.shared.lock_devices().get(name) {
             drop(entry.handle.try_send_command(cmd));
         }
     }
     pub fn list_devices(&self) -> Vec<String> {
-        self.shared
-            .devices
-            .lock()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect()
+        self.shared.lock_devices().keys().cloned().collect()
     }
     pub fn set_poll_config(&self, cfg: PollConfig) {
-        *self.shared.poll_config.write().unwrap() = cfg;
+        *self.shared.write_poll_config() = cfg;
     }
     pub fn poll_config_get(&self) -> PollConfig {
-        *self.shared.poll_config.read().unwrap()
+        *self.shared.read_poll_config()
     }
     /// Drain device and GPS events, update buffers, and return
     /// accumulated UI events. Call once per frame.
@@ -320,13 +336,13 @@ impl RunManager {
         }
     }
     pub fn reset_all_spectra(&self) {
-        let devices = self.shared.devices.lock().unwrap();
+        let devices = self.shared.lock_devices();
         for entry in devices.values() {
             drop(entry.handle.try_send_command(DeviceCommand::ResetSpectrum));
         }
     }
     pub fn start_acquisition_all(&self) {
-        let devices = self.shared.devices.lock().unwrap();
+        let devices = self.shared.lock_devices();
         for entry in devices.values() {
             drop(
                 entry
@@ -336,7 +352,7 @@ impl RunManager {
         }
     }
     pub fn stop_acquisition_all(&self) {
-        let devices = self.shared.devices.lock().unwrap();
+        let devices = self.shared.lock_devices();
         for entry in devices.values() {
             drop(
                 entry
@@ -479,8 +495,7 @@ impl RunManager {
         // Remove all devices gracefully.
         let shared = Arc::clone(&self.shared);
         self._runtime.block_on(async move {
-            let device_names: Vec<String> =
-                shared.devices.lock().unwrap().keys().cloned().collect();
+            let device_names: Vec<String> = shared.lock_devices().keys().cloned().collect();
             let mut tasks = Vec::new();
             for name in device_names {
                 let s = Arc::clone(&shared);
@@ -507,7 +522,7 @@ impl RunManager {
             DeviceEvent::RealTimeUpdated { name, data } => {
                 // Update CPS/DR buffers
                 let (cps_vec, dr_vec) = {
-                    let mut devices = self.shared.devices.lock().unwrap();
+                    let mut devices = self.shared.lock_devices();
                     if let Some(entry) = devices.get_mut(&name) {
                         entry.cps_buffer.push(data.cps);
                         entry.dr_buffer.push(data.dr);
@@ -618,15 +633,15 @@ async fn add_device_async(
 ) {
     let addr_key = address.display_name();
     {
-        let devices = shared.devices.lock().unwrap();
-        let mut pending = shared.pending_adds.lock().unwrap();
+        let devices = shared.lock_devices();
+        let mut pending = shared.lock_pending_adds();
         if devices.contains_key(&addr_key) || !pending.insert(addr_key.clone()) {
             return;
         }
     }
 
     let connect_res = connect_device(address, kind, conn_type).await;
-    shared.pending_adds.lock().unwrap().remove(&addr_key);
+    shared.lock_pending_adds().remove(&addr_key);
 
     let connected = match connect_res {
         Ok(c) => c,
@@ -649,7 +664,7 @@ async fn add_device_async(
     let channels = info.channels;
 
     let dup_link = {
-        let mut devices = shared.devices.lock().unwrap();
+        let mut devices = shared.lock_devices();
         if devices.contains_key(&name) {
             tracing::warn!(device = %name, "Duplicate device connection ignored");
             Some(connected.link)
@@ -694,7 +709,7 @@ async fn add_device_async(
 }
 
 async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove_spectrum: bool) {
-    let entry = shared.devices.lock().unwrap().remove(&name);
+    let entry = shared.lock_devices().remove(&name);
     let removed = entry.is_some();
 
     if removed {
