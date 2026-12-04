@@ -1,0 +1,179 @@
+use std::path::Path;
+
+use eframe::egui;
+use walkers::sources::{Attribution, TileSource};
+use walkers::{Style, TileId};
+
+// ---------------------------------------------------------------------------
+// Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
+// ---------------------------------------------------------------------------
+
+pub(super) struct CustomUrlSource {
+    pub(super) template: String,
+    pub(super) is_vector: bool,
+}
+
+impl TileSource for CustomUrlSource {
+    fn tile_url(&self, tile_id: TileId) -> String {
+        self.template
+            .replace("{z}", &tile_id.zoom.to_string())
+            .replace("{x}", &tile_id.x.to_string())
+            .replace("{y}", &tile_id.y.to_string())
+    }
+
+    fn attribution(&self) -> Attribution {
+        Attribution {
+            text: "Custom Map",
+            url: "",
+            logo_light: None,
+            logo_dark: None,
+        }
+    }
+
+    fn tile_size(&self) -> u32 {
+        if self.is_vector { 512 } else { 256 }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Load Online Map Dialog
+// ---------------------------------------------------------------------------
+
+pub(super) fn offline_vector_style() -> Style {
+    Style::openfreemap_bright()
+}
+
+/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
+pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 100];
+    if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
+        return false;
+    }
+    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
+    matches!(header[99], 1 | 6)
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadOnlineMapDialog {
+    pub open: bool,
+    pub url: String,
+    pub is_vector: bool,
+    pub save_url: bool,
+}
+
+impl Default for LoadOnlineMapDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            url: String::new(),
+            is_vector: false,
+            save_url: true,
+        }
+    }
+}
+
+impl LoadOnlineMapDialog {
+    pub fn open_with_url(&mut self, last_url: &str) {
+        if self.url.is_empty() {
+            if last_url.is_empty() {
+                self.url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into();
+            } else {
+                self.url = last_url.to_string();
+            }
+        }
+        self.open = true;
+    }
+    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
+        let mut submitted = None;
+        let mut close_requested = false;
+
+        egui::Grid::new("load_online_map_grid")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                ui.label("Source URL (+ API Key):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.url)
+                        .desired_width(360.0)
+                        .hint_text("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+                );
+                ui.end_row();
+
+                ui.label("Tile Type:");
+                egui::ComboBox::from_id_salt("online_map_tile_type")
+                    .selected_text(if self.is_vector {
+                        "Vector Tiles"
+                    } else {
+                        "Raster Tiles"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.is_vector, false, "Raster Tiles");
+                        ui.selectable_value(&mut self.is_vector, true, "Vector Tiles");
+                    });
+                ui.end_row();
+
+                ui.label("");
+                ui.checkbox(&mut self.save_url, "Save URL");
+                ui.end_row();
+            });
+
+        ui.add_space(10.0);
+        ui.separator();
+
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.url.trim().is_empty(), egui::Button::new("OK"))
+                .clicked()
+            {
+                submitted = Some((self.url.trim().to_string(), self.is_vector, self.save_url));
+                close_requested = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close_requested = true;
+            }
+        });
+
+        (submitted, close_requested)
+    }
+    pub(super) fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
+        if !self.open {
+            return None;
+        }
+
+        let mut submitted = None;
+        let mut close_requested = false;
+
+        let viewport_id = egui::ViewportId::from_hash_of("map_load_online_dialog");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Load Online Map")
+            .with_inner_size([560.0, 175.0])
+            .with_resizable(false);
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if ui.input(|i| i.viewport().close_requested()) {
+                    close_requested = true;
+                }
+
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let (sub, close) = self.render_contents(ui);
+                    if sub.is_some() {
+                        submitted = sub;
+                    }
+                    close_requested |= close;
+                });
+            });
+
+        if close_requested {
+            self.open = false;
+        }
+
+        submitted
+    }
+}
+
