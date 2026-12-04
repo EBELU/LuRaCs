@@ -185,7 +185,18 @@ impl<S: Subscriber> Layer<S> for FileLayer {
         let mut visitor = MsgVisitor::new();
         event.record(&mut visitor);
         let meta = event.metadata();
-        let line = format!("[{}] {}: {}\n", meta.level(), meta.target(), visitor.text);
+        let mut line = format!("[{}] {}: {}", meta.level(), meta.target(), visitor.text);
+        if !visitor.fields.is_empty() {
+            let kv = visitor
+                .fields
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            line.push_str(" | ");
+            line.push_str(&kv);
+        }
+        line.push('\n');
         if let Ok(mut guard) = self.0.lock() {
             if guard.is_none() {
                 *guard = std::fs::OpenOptions::new()
