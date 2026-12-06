@@ -1,0 +1,158 @@
+import {
+  gps as gpsBridge,
+  map as mapBridge,
+  type ExportModeDto,
+  type ExportResultDto,
+  type GpsFixDto,
+  type GpsStatusDto,
+  type LocalPmtilesFile,
+  type MapTrackDto,
+  type MappingBufferDto,
+  type PmtilesHeaderInfoDto,
+  type TrackPointDto,
+} from '$lib/bridge';
+
+class MapStore {
+  gpsConnected = $state(false);
+  androidGpsActive = $state(false);
+  latestFix = $state<GpsFixDto | null>(null);
+  deviceFixes = $state<Record<string, GpsFixDto>>({});
+  breadcrumbs = $state<TrackPointDto[]>([]);
+  mappingBuffers = $state<Record<string, MappingBufferDto>>({});
+  importedTracks = $state<MapTrackDto[]>([]);
+  pmtilesFiles = $state<LocalPmtilesFile[]>([]);
+  selectedPmtiles = $state<string | null>(null);
+  pmtilesHeaders = $state<Record<string, PmtilesHeaderInfoDto>>({});
+
+  hydrateGps(gps: GpsStatusDto): void {
+    this.gpsConnected = gps.connected;
+    this.androidGpsActive = gps.androidGpsActive;
+    this.latestFix = gps.latestFix;
+    if (gps.latestFix) {
+      this.appendBreadcrumbFromFix(gps.latestFix);
+    }
+  }
+
+  setGpsConnection(connected: boolean): void {
+    this.gpsConnected = connected;
+    if (!connected) {
+      this.androidGpsActive = false;
+    }
+  }
+
+  updateGpsFix(fix: GpsFixDto): void {
+    this.latestFix = fix;
+    this.gpsConnected = true;
+    this.appendBreadcrumbFromFix(fix);
+  }
+
+  updateDeviceGpsFix(name: string, fix: GpsFixDto): void {
+    this.deviceFixes = { ...this.deviceFixes, [name]: fix };
+  }
+
+  updateMappingBuffer(buffer: MappingBufferDto): void {
+    this.mappingBuffers = {
+      ...this.mappingBuffers,
+      [buffer.loggerName]: buffer,
+    };
+  }
+
+  private appendBreadcrumbFromFix(fix: GpsFixDto): void {
+    if (!fix.valid || fix.latitude === null || fix.longitude === null) return;
+    const last = this.breadcrumbs[this.breadcrumbs.length - 1];
+    if (
+      last &&
+      Math.abs(last.latitude - fix.latitude) < 1e-7 &&
+      Math.abs(last.longitude - fix.longitude) < 1e-7
+    ) {
+      return;
+    }
+    const nextPoint: TrackPointDto = {
+      timestamp: fix.timestamp / 1000,
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      countRate: null,
+      doseRate: null,
+    };
+    this.breadcrumbs = [...this.breadcrumbs.slice(-999), nextPoint];
+  }
+
+  clearBreadcrumbs(): void {
+    this.breadcrumbs = [];
+  }
+
+  async startAndroidGps(): Promise<boolean> {
+    const active = await gpsBridge.startGps();
+    this.androidGpsActive = active;
+    this.gpsConnected = active;
+    return active;
+  }
+
+  async stopGps(): Promise<boolean> {
+    const stopped = await gpsBridge.stopGps();
+    this.androidGpsActive = false;
+    this.gpsConnected = false;
+    return stopped;
+  }
+
+  async connectMockGps(): Promise<void> {
+    await gpsBridge.connectMockGps();
+    this.gpsConnected = true;
+  }
+
+  async connectUsbSerialGps(port: string, baudRate?: number): Promise<void> {
+    await gpsBridge.connectUsbSerialGps(port, baudRate);
+  }
+
+  async refreshPmtiles(): Promise<LocalPmtilesFile[]> {
+    const files = await mapBridge.listLocalPmtiles();
+    this.pmtilesFiles = files;
+    if (!this.selectedPmtiles || !files.some((f) => f.name === this.selectedPmtiles)) {
+      this.selectedPmtiles = files[0]?.name ?? null;
+    }
+    return files;
+  }
+
+  async importPmtiles(): Promise<LocalPmtilesFile> {
+    const imported = await mapBridge.importPmtilesViaSaf();
+    await this.refreshPmtiles();
+    this.selectedPmtiles = imported.name;
+    return imported;
+  }
+
+  async deletePmtiles(name: string): Promise<boolean> {
+    const ok = await mapBridge.deleteLocalPmtiles(name);
+    await this.refreshPmtiles();
+    return ok;
+  }
+
+  async probePmtiles(name: string): Promise<PmtilesHeaderInfoDto> {
+    const info = await mapBridge.probePmtilesHeader(name);
+    this.pmtilesHeaders = { ...this.pmtilesHeaders, [name]: info };
+    return info;
+  }
+
+  async importTrack(): Promise<MapTrackDto | null> {
+    const track = await mapBridge.importTrackViaSaf();
+    if (track) {
+      this.importedTracks = [...this.importedTracks, track];
+    }
+    return track;
+  }
+
+  async exportTrackGeojson(options?: {
+    dbName?: string | null;
+    points?: TrackPointDto[] | null;
+    fileName?: string | null;
+    mode?: ExportModeDto;
+  }): Promise<ExportResultDto> {
+    return mapBridge.exportTrackGeojson({
+      dbName: options?.dbName ?? null,
+      points: options?.points ?? (this.breadcrumbs.length > 0 ? this.breadcrumbs : null),
+      fileName: options?.fileName ?? null,
+      mode: options?.mode ?? 'saf',
+    });
+  }
+}
+
+export const mapStore = new MapStore();

@@ -1,10 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { AppInfo } from '../types';
 
-export interface AppInfo {
-  version: string;
-  platform: string;
-  plugin_loaded: boolean;
-}
+export type { AppInfo };
 
 export interface SystemBridge {
   readonly getAppInfo: () => Promise<AppInfo>;
