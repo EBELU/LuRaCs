@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.luracs.android.plugin"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24
