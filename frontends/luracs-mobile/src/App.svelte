@@ -3,11 +3,14 @@
   import { AppHeader, BottomNav, ConfirmSheet } from '$lib/ui';
   import ConnectionsSheet from '$lib/routes/ConnectionsSheet.svelte';
   import CalibrationView from '$lib/routes/CalibrationView.svelte';
+  import SettingsView from '$lib/routes/SettingsView.svelte';
+  import SystemLogView from '$lib/routes/SystemLogView.svelte';
+  import DocsView from '$lib/routes/DocsView.svelte';
   import { SpectrumScreen, PeakFeaturesSheet } from '$lib/screens/spectrum';
+  import { SpectrogramScreen } from '$lib/screens/spectrogram';
   import { MeasureScreen } from '$lib/screens/measure';
+  import { MapScreen } from '$lib/screens/map';
   import { DataLibraryScreen } from '$lib/screens/library';
-  import PlaceholderTabShell from '$lib/screens/PlaceholderTabShell.svelte';
-  import RoutePlaceholderSheet from '$lib/screens/RoutePlaceholderSheet.svelte';
 
   let bootError = $state<string | null>(null);
 
@@ -65,12 +68,14 @@
         </div>
       {:else if appStore.activeTab === 'spectrum'}
         <SpectrumScreen />
+      {:else if appStore.activeTab === 'spectrogram'}
+        <SpectrogramScreen />
       {:else if appStore.activeTab === 'measure'}
         <MeasureScreen />
-      {:else if appStore.activeTab === 'library'}
-        <DataLibraryScreen />
+      {:else if appStore.activeTab === 'map'}
+        <MapScreen />
       {:else}
-        <PlaceholderTabShell />
+        <DataLibraryScreen />
       {/if}
     </main>
   </div>
@@ -89,10 +94,36 @@
     >
       <CalibrationView onClose={() => appStore.closeSheet()} />
     </div>
+  {:else if appStore.activeSheet === 'settings'}
+    <div
+      class="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] text-[var(--text)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+    >
+      <SettingsView onClose={() => appStore.closeSheet()} />
+    </div>
+  {:else if appStore.activeSheet === 'logs'}
+    <div
+      class="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] text-[var(--text)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="System Log"
+    >
+      <SystemLogView onClose={() => appStore.closeSheet()} />
+    </div>
+  {:else if appStore.activeSheet === 'docs'}
+    <div
+      class="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] text-[var(--text)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Documentation"
+    >
+      <DocsView onClose={() => appStore.closeSheet()} />
+    </div>
   {/if}
   {#if appStore.activeTab !== 'spectrum' && appStore.activeSheet === 'peakFeatures'}
     <PeakFeaturesSheet />
   {/if}
-  <RoutePlaceholderSheet />
   <ConfirmSheet />
 </div>
