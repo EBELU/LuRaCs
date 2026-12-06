@@ -4,6 +4,8 @@
   import ConnectionsSheet from '$lib/routes/ConnectionsSheet.svelte';
   import CalibrationView from '$lib/routes/CalibrationView.svelte';
   import { SpectrumScreen, PeakFeaturesSheet } from '$lib/screens/spectrum';
+  import { MeasureScreen } from '$lib/screens/measure';
+  import { DataLibraryScreen } from '$lib/screens/library';
   import PlaceholderTabShell from '$lib/screens/PlaceholderTabShell.svelte';
   import RoutePlaceholderSheet from '$lib/screens/RoutePlaceholderSheet.svelte';
 
@@ -63,6 +65,10 @@
         </div>
       {:else if appStore.activeTab === 'spectrum'}
         <SpectrumScreen />
+      {:else if appStore.activeTab === 'measure'}
+        <MeasureScreen />
+      {:else if appStore.activeTab === 'library'}
+        <DataLibraryScreen />
       {:else}
         <PlaceholderTabShell />
       {/if}
