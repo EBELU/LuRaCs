@@ -9,9 +9,9 @@
 //!
 //! ## Deviations
 //!
-//! - No `Calculator.run` — `find_peaks` is called inline. Add a `thread` +
-//!   `channel` around it if you ever hit a spectra large enough to stall the
-//!   frame.
+//! - No `Calculator.run` — `find_peaks_with_config` is called inline. Add a
+//!   `thread` + `channel` around it if you ever hit a spectra large enough to
+//!   stall the frame.
 //! - No per-nuclide color dialog ("Auto Set Emissions" now finds a nuclide's
 //!   emissions directly from the spectrum rather than via the info pane).
 //! - Debug view draws peak left/center/right as three differently-coloured
@@ -29,10 +29,10 @@ use rsplot::{Plot1D, YAxis};
 
 use crate::gui::{VLine, add_vline};
 
-use luracs_domain::{Emission, Nuclide};
-use luracs_core::{NewRoi, SpectrumManager};
 use luracs_core::settings::Settings;
-use luracs_numerics::find_peaks;
+use luracs_core::{NewRoi, SpectrumManager};
+use luracs_domain::{Emission, Nuclide};
+use luracs_numerics::{PeakFinderConfig, PeakSearchDiagnostics, find_peaks_with_config};
 
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 const ROW_HEIGHT: f32 = 22.0;
@@ -154,8 +154,7 @@ pub struct DebugViewState {
     d2_plot: Option<Plot1D>,
 
     spectrum_y: Option<Vec<f64>>,
-    d1: Option<Vec<f64>>,
-    d2: Option<Vec<f64>>,
+    diagnostics: Option<PeakSearchDiagnostics>,
     peaks: Option<Vec<(usize, usize, usize)>>,
 }
 
@@ -166,26 +165,41 @@ impl DebugViewState {
             d1_plot: render_state.map(|rs| Plot1D::new(rs, 0x1002)),
             d2_plot: render_state.map(|rs| Plot1D::new(rs, 0x1003)),
             spectrum_y: None,
-            d1: None,
-            d2: None,
+            diagnostics: None,
             peaks: None,
         }
     }
 
+    /// Plot titles for the primary and secondary diagnostic panes.
+    const fn curve_labels(&self) -> (&'static str, &'static str) {
+        if let Some(diag) = &self.diagnostics
+            && diag.is_multiscale()
+        {
+            ("Adaptive Continuum", "Multi-Scale Peak SNR")
+        } else {
+            ("First Derivative", "Second Derivative")
+        }
+    }
+
     fn render(&mut self, ui: &mut egui::Ui) {
+        let (d1_label, d2_label) = self.curve_labels();
+        let (d1, d2) = self.diagnostics.as_ref().map_or((None, None), |diag| {
+            let (a, b) = diag.traces();
+            (Some(a), Some(b))
+        });
         ui.label("Spectrum");
         if let Some(p) = &mut self.spectrum_plot {
             render_one_plot(p, self.spectrum_y.as_deref(), self.peaks.as_deref(), ui);
         }
         ui.separator();
-        ui.label("First Derivative");
+        ui.label(d1_label);
         if let Some(p) = &mut self.d1_plot {
-            render_one_plot(p, self.d1.as_deref(), self.peaks.as_deref(), ui);
+            render_one_plot(p, d1, self.peaks.as_deref(), ui);
         }
         ui.separator();
-        ui.label("Second Derivative");
+        ui.label(d2_label);
         if let Some(p) = &mut self.d2_plot {
-            render_one_plot(p, self.d2.as_deref(), self.peaks.as_deref(), ui);
+            render_one_plot(p, d2, self.peaks.as_deref(), ui);
         }
     }
 }
@@ -216,6 +230,84 @@ fn render_one_plot(
         }
     }
     plot.show(ui);
+}
+
+// ===========================================================================
+// Peak-search input helpers
+// ===========================================================================
+
+/// Allowed range of the sensitivity (σ) control.
+const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
+/// Smallest / largest manual Savitzky-Golay window (both odd).
+const MIN_MANUAL_WINDOW: usize = 5;
+const MAX_MANUAL_WINDOW: usize = 1001;
+
+/// Snap a dragged/typed window length to an odd value in
+/// `MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW`, rounding in the direction the
+/// user moved (so stepping down from 7 lands on 5, not back on 7).
+fn snap_odd_window(requested: f64, previous: usize) -> usize {
+    let lo = MIN_MANUAL_WINDOW as f64;
+    let hi = MAX_MANUAL_WINDOW as f64;
+    let v = if requested.is_finite() {
+        requested.clamp(lo, hi)
+    } else {
+        previous as f64
+    };
+    let mut n = if v < previous as f64 {
+        v.floor()
+    } else {
+        v.ceil()
+    } as usize;
+    if n.is_multiple_of(2) {
+        if v < previous as f64 { n -= 1 } else { n += 1 }
+    }
+    n.clamp(MIN_MANUAL_WINDOW, MAX_MANUAL_WINDOW)
+}
+
+/// Build the peak-search input (`y`, optional per-channel variance) in
+/// count space.
+///
+/// With `bkg_sub` and a usable background this is the live-time-scaled net
+/// spectrum `fg - s·bg` with `Var = fg + s²·bg`, `s = fg_lt / bg_lt` (the
+/// same scaling as the Gaussian fitter's `prepare_fit_data`). Otherwise —
+/// including a missing background or non-positive live times — it falls back
+/// to raw foreground counts with no variance (Poisson assumed downstream).
+fn build_search_input(
+    spectrum: &luracs_domain::Spectrum,
+    bkg_sub: bool,
+) -> (Vec<f64>, Option<Vec<f64>>) {
+    let Some(fg) = spectrum.foreground.as_ref() else {
+        return (vec![0.0; spectrum.channels], None);
+    };
+    let fg_y = fg.y_axis.to_vec();
+    if !bkg_sub {
+        return (fg_y, None);
+    }
+    match spectrum.background.as_ref() {
+        Some(bg) if fg.live_time > 0.0 && bg.live_time > 0.0 && bg.y_axis.len() == fg_y.len() => {
+            let scale = fg.live_time / bg.live_time;
+            let scale_sq = scale * scale;
+            let (y_net, var): (Vec<f64>, Vec<f64>) = fg_y
+                .iter()
+                .zip(bg.y_axis.iter())
+                .map(|(&f, &b)| {
+                    (
+                        b.mul_add(-scale, f),
+                        b.max(0.0).mul_add(scale_sq, f.max(0.0)),
+                    )
+                })
+                .unzip();
+            (y_net, Some(var))
+        }
+        Some(_) => {
+            tracing::warn!(
+                "Peak search: background unusable (live time or length mismatch); \
+                 searching foreground counts"
+            );
+            (fg_y, None)
+        }
+        None => (fg_y, None),
+    }
 }
 
 // ===========================================================================
@@ -257,7 +349,13 @@ pub struct IsotopicsTab {
 
     /// Spectrum the peak finder operates on. `None` means "first available".
     pub search_spectrum: Option<String>,
-    /// Channels in the Savitzky-Golay window.
+    /// Detection threshold in σ (`PeakFinderConfig::sensitivity_sigma`).
+    pub sensitivity_sigma: f64,
+    /// Attempt to split broadened two-peak blends.
+    pub split_blends: bool,
+    /// Use a fixed Savitzky-Golay window instead of automatic multi-scale.
+    pub manual_window_enabled: bool,
+    /// Channels in the manual Savitzky-Golay window (odd, ≥ 5).
     pub search_window_length: usize,
 
     pub debug: DebugViewState,
@@ -278,6 +376,9 @@ impl IsotopicsTab {
             nuclide_colors: HashMap::new(),
             chain_checked: HashMap::new(),
             search_spectrum: None,
+            sensitivity_sigma: 4.0,
+            split_blends: true,
+            manual_window_enabled: false,
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
             debug_open: false,
@@ -303,9 +404,18 @@ impl IsotopicsTab {
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
+        active_tab_spectrum: Option<&str>,
     ) {
         self.ensure_rows(spectrum_manager);
-        self.resolve_default_search_spectrum(spectrum_manager);
+        if let Some(active) = active_tab_spectrum {
+            if spectrum_manager.get_spectrum(active).is_some() {
+                self.search_spectrum = Some(active.to_string());
+            } else {
+                self.resolve_default_search_spectrum(spectrum_manager);
+            }
+        } else {
+            self.resolve_default_search_spectrum(spectrum_manager);
+        }
 
         ui.horizontal_top(|ui| {
             let spacing = ui.spacing().item_spacing.x + ui.spacing().item_spacing.x + 16.0;
@@ -320,6 +430,7 @@ impl IsotopicsTab {
                 spectrum_manager,
                 roi_manager,
                 settings,
+                active_tab_spectrum,
                 total_w * 0.25,
                 total_h,
                 ui,
@@ -414,11 +525,13 @@ impl IsotopicsTab {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_peak_search_pane(
         &mut self,
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
+        active_tab_spectrum: Option<&str>,
         width: f32,
         height: f32,
         ui: &mut egui::Ui,
@@ -434,7 +547,12 @@ impl IsotopicsTab {
 
                 ui.add_space(4.0);
                 if ui.button("Search peaks").clicked() {
-                    self.run_peak_search(spectrum_manager, roi_manager, settings);
+                    self.run_peak_search(
+                        spectrum_manager,
+                        roi_manager,
+                        settings,
+                        active_tab_spectrum,
+                    );
                 }
 
                 ui.add_space(4.0);
@@ -449,25 +567,69 @@ impl IsotopicsTab {
                     .as_ref()
                     .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
                     .unwrap_or_else(|| "(none)".into());
-                egui::ComboBox::from_id_salt("isotopics_search_spectrum")
-                    .selected_text(selected_name)
-                    .width(200.0)
-                    .show_ui(ui, |ui| {
-                        for (name, key) in &names {
-                            let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
-                            if ui.selectable_label(is_sel, name).clicked() {
-                                self.search_spectrum = Some(key.clone());
+                let is_tabbed_synced = active_tab_spectrum.is_some();
+                ui.add_enabled_ui(!is_tabbed_synced, |ui| {
+                    egui::ComboBox::from_id_salt("isotopics_search_spectrum")
+                        .selected_text(selected_name)
+                        .width(200.0)
+                        .show_ui(ui, |ui| {
+                            for (name, key) in &names {
+                                let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
+                                if ui.selectable_label(is_sel, name).clicked() {
+                                    self.search_spectrum = Some(key.clone());
+                                }
                             }
-                        }
-                    });
+                        });
+                })
+                .response
+                .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
 
                 ui.add_space(4.0);
-                ui.label("Channels in Search Window");
+                ui.label("Sensitivity (σ)");
                 ui.add(
-                    egui::DragValue::new(&mut self.search_window_length)
-                        .range(3..=1001)
-                        .speed(1),
+                    egui::DragValue::new(&mut self.sensitivity_sigma)
+                        .range(SENSITIVITY_RANGE)
+                        .speed(0.05)
+                        .fixed_decimals(1),
+                )
+                .on_hover_text(
+                    "Detection threshold in standard deviations above the local continuum. \
+                     Lower finds weaker peaks (and more false positives).",
                 );
+
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new("Advanced")
+                    .id_salt("isotopics_peak_search_advanced")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.checkbox(&mut self.split_blends, "Split blended peaks")
+                            .on_hover_text(
+                                "Try to resolve broadened two-peak blends (scintillator spectra).",
+                            );
+                        ui.checkbox(&mut self.manual_window_enabled, "Manual search window")
+                            .on_hover_text(
+                                "Use a fixed Savitzky-Golay window instead of the automatic \
+                                 multi-scale search.",
+                            );
+                        ui.add_enabled_ui(self.manual_window_enabled, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Channels");
+                                let wl = &mut self.search_window_length;
+                                ui.add(
+                                    egui::DragValue::from_get_set(|v| {
+                                        if let Some(v) = v {
+                                            *wl = snap_odd_window(v, *wl);
+                                        }
+                                        *wl as f64
+                                    })
+                                    .range(MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW)
+                                    .speed(1)
+                                    .fixed_decimals(0),
+                                )
+                                .on_hover_text("Odd channel count, at least 5");
+                            });
+                        });
+                    });
 
                 ui.add_space(4.0);
                 if ui.button("View Derivatives").clicked() {
@@ -560,12 +722,7 @@ impl IsotopicsTab {
         }
     }
 
-    fn render_row(
-        &mut self,
-        row: &RowItem,
-        spectrum_manager: &SpectrumManager,
-        ui: &mut egui::Ui,
-    ) {
+    fn render_row(&mut self, row: &RowItem, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
         match row {
             RowItem::Nuclide {
                 id,
@@ -620,13 +777,12 @@ impl IsotopicsTab {
                     }
                     if check_changed {
                         self.nuclide_colors.insert(id, color);
-                        self.gui_actions.push_cmd(
-                            luracs_core::AppCommand::TrackSelectedNuclide {
+                        self.gui_actions
+                            .push_cmd(luracs_core::AppCommand::TrackSelectedNuclide {
                                 id,
                                 show: checked,
                                 color: color.to_domain(),
-                            },
-                        );
+                            });
                     }
                 });
             }
@@ -672,6 +828,7 @@ impl IsotopicsTab {
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
+        active_tab_spectrum: Option<&str>,
     ) {
         let Some(name) = self.search_spectrum.clone() else {
             tracing::warn!("Peak search: no spectrum selected");
@@ -682,35 +839,43 @@ impl IsotopicsTab {
             return;
         };
 
-        let y_axis = if roi_manager.spectrum_is_bkg_sub() {
-            spectrum
-                .get_bkg_sub(false)
-                .map(|a| a.to_vec())
-                .unwrap_or_default()
-        } else {
-            spectrum
-                .get_foreground(false, false)
-                .map(|a| a.to_vec())
-                .unwrap_or_default()
-        };
+        let (y_axis, variance) = build_search_input(&spectrum, roi_manager.spectrum_is_bkg_sub());
         let x_axis: Vec<f64> = spectrum.x_axis.to_vec();
 
-        match find_peaks(&y_axis, &x_axis, self.search_window_length) {
+        let config = PeakFinderConfig {
+            sensitivity_sigma: self
+                .sensitivity_sigma
+                .clamp(*SENSITIVITY_RANGE.start(), *SENSITIVITY_RANGE.end()),
+            manual_window_length: self.manual_window_enabled.then(|| {
+                snap_odd_window(self.search_window_length as f64, self.search_window_length)
+            }),
+            variance: variance.as_deref(),
+            split_blends: self.split_blends,
+        };
+
+        match find_peaks_with_config(&y_axis, &x_axis, &config) {
             Ok(result) => {
                 if settings.logging.verbose_calculations {
                     tracing::info!("{}", result.log_info);
                 }
 
-                self.debug.spectrum_y = Some(y_axis);
-                self.debug.d1 = Some(result.d1);
-                self.debug.d2 = Some(result.d2);
-                self.debug.peaks = Some(result.peaks.clone());
+                let new_rois: Vec<NewRoi> = result
+                    .peaks
+                    .iter()
+                    .map(|&(left, _centre, right)| {
+                        let mut nr = NewRoi::new(x_axis[left], x_axis[right]);
+                        nr.owner_spectrum = active_tab_spectrum.map(str::to_owned);
+                        nr
+                    })
+                    .collect();
 
-                for (left, _centre, right) in &result.peaks {
-                    let (le_e, re_e) = (x_axis[*left], x_axis[*right]);
-                    let nr = NewRoi::new(le_e, re_e);
+                self.debug.spectrum_y = Some(y_axis);
+                self.debug.diagnostics = Some(result.diagnostics);
+                self.debug.peaks = Some(result.peaks);
+
+                if !new_rois.is_empty() {
                     self.gui_actions
-                        .push_cmd(luracs_core::AppCommand::AddRoi(Box::new(nr)));
+                        .push_cmd(luracs_core::AppCommand::AddAndFitRois(new_rois));
                 }
             }
             Err(e) => {
@@ -775,13 +940,95 @@ mod tests {
     }
 
     #[test]
+    fn test_snap_odd_window() {
+        // Already odd and in range: unchanged.
+        assert_eq!(snap_odd_window(31.0, 31), 31);
+        // Stepping up/down from an odd value lands on the next odd value.
+        assert_eq!(snap_odd_window(32.0, 31), 33);
+        assert_eq!(snap_odd_window(30.0, 31), 29);
+        assert_eq!(snap_odd_window(6.0, 7), 5);
+        // Never below 5 (no 3, no even numbers), never above 1001.
+        assert_eq!(snap_odd_window(3.0, 5), 5);
+        assert_eq!(snap_odd_window(4.0, 5), 5);
+        assert_eq!(snap_odd_window(0.0, 31), 5);
+        assert_eq!(snap_odd_window(1002.0, 1001), 1001);
+        assert_eq!(snap_odd_window(5000.0, 31), 1001);
+        // Fractional drag values round in the direction of travel.
+        assert_eq!(snap_odd_window(31.4, 31), 33);
+        assert_eq!(snap_odd_window(30.6, 31), 29);
+        assert_eq!(snap_odd_window(f64::NAN, 31), 31);
+        for prev in (5..=1001).step_by(2) {
+            for req in [prev as f64 - 1.0, prev as f64 + 1.0, prev as f64] {
+                let n = snap_odd_window(req, prev);
+                assert!(
+                    n % 2 == 1 && (5..=1001).contains(&n),
+                    "{req} from {prev} -> {n}"
+                );
+            }
+        }
+    }
+
+    fn spectrum_with(fg: (Vec<f64>, f64), bg: Option<(Vec<f64>, f64)>) -> luracs_domain::Spectrum {
+        use luracs_domain::{Spectrum, SpectrumData};
+        let make = |(y, lt): (Vec<f64>, f64)| SpectrumData {
+            channels: y.len(),
+            total_counts: y.iter().sum::<f64>() as u64,
+            y_axis: ndarray::Array1::from(y),
+            live_time: lt,
+            real_time: Some(lt),
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        };
+        let channels = fg.0.len();
+        let mut s = Spectrum::new(channels, "t");
+        s.foreground = Some(make(fg));
+        s.background = bg.map(make);
+        s
+    }
+
+    #[test]
+    fn test_build_search_input_count_space_bkg_sub() {
+        // fg_lt / bg_lt = 2 → y = fg - 2·bg, var = fg + 4·bg.
+        let s = spectrum_with(
+            (vec![100.0, 50.0, 10.0], 20.0),
+            Some((vec![10.0, 5.0, 8.0], 10.0)),
+        );
+        let (y, var) = build_search_input(&s, true);
+        assert_eq!(y, vec![80.0, 40.0, -6.0]);
+        assert_eq!(var, Some(vec![140.0, 70.0, 42.0]));
+
+        // Not background-subtracting: raw foreground counts, no variance.
+        let (y, var) = build_search_input(&s, false);
+        assert_eq!(y, vec![100.0, 50.0, 10.0]);
+        assert!(var.is_none());
+    }
+
+    #[test]
+    fn test_build_search_input_missing_or_bad_background_falls_back() {
+        let s = spectrum_with((vec![3.0, 4.0], 5.0), None);
+        let (y, var) = build_search_input(&s, true);
+        assert_eq!(y, vec![3.0, 4.0]);
+        assert!(var.is_none());
+
+        // Zero background live time cannot be scaled.
+        let s = spectrum_with((vec![3.0, 4.0], 5.0), Some((vec![1.0, 1.0], 0.0)));
+        let (y, var) = build_search_input(&s, true);
+        assert_eq!(y, vec![3.0, 4.0]);
+        assert!(var.is_none());
+    }
+
+    #[test]
     fn test_isotopics_tab_kittest_filter_info_and_peak_search() {
-        use luracs_domain::SpectrumData;
-        use luracs_core::ForegroundInput;
-        use luracs_core::theme::ColorScheme;
-        use luracs_core::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
+        use luracs_core::ForegroundInput;
+        use luracs_core::settings::{PathOverrides, Paths};
+        use luracs_core::theme::ColorScheme;
+        use luracs_domain::SpectrumData;
         use ndarray::Array1;
         use std::path::Path;
 
@@ -804,7 +1051,10 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         sm.create_spectrum("IsoSpec", 120, None, false).unwrap();
@@ -837,17 +1087,18 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui,
-                 (tab, sm, rm, settings): &mut (
+                 (tab, sm, rm, settings, active_tab): &mut (
                     IsotopicsTab,
                     SpectrumManager,
                     luracs_core::RoiManager,
                     Settings,
+                    Option<String>,
                 )| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    tab.render(ui, sm, rm, settings);
+                    tab.render(ui, sm, rm, settings, active_tab.as_deref());
                 },
-                (IsotopicsTab::new(None), sm, roi_mgr, settings),
+                (IsotopicsTab::new(None), sm, roi_mgr, settings, None),
             );
 
         // Initial render populates nuclide list
@@ -879,15 +1130,83 @@ mod tests {
             [crate::gui::GuiAction::AutoSetIsotopicEmissions]
         ));
 
-        // Search peaks
+        // Advanced section is collapsed by default.
+        assert!(harness.query_by_label("Split blended peaks").is_none());
+        assert!(harness.query_by_label("Sensitivity (σ)").is_some());
+
+        // Search peaks: auto multi-scale by default, one batched add-and-fit.
         harness.get_by_label("Search peaks").click();
         harness.run();
         assert!(harness.state().0.debug.peaks.is_some());
+        assert!(
+            harness
+                .state()
+                .0
+                .debug
+                .diagnostics
+                .as_ref()
+                .is_some_and(PeakSearchDiagnostics::is_multiscale)
+        );
+        assert_eq!(
+            harness.state().0.debug.curve_labels(),
+            ("Adaptive Continuum", "Multi-Scale Peak SNR")
+        );
+        let n_peaks = harness.state().0.debug.peaks.as_ref().map_or(0, Vec::len);
+        assert!(n_peaks >= 1, "synthetic Gaussian at ch 60 should be found");
+        let actions = harness.state_mut().0.gui_actions.drain();
+        let batches: Vec<&Vec<NewRoi>> = actions
+            .iter()
+            .filter_map(|a| match a {
+                crate::gui::GuiAction::Command(cmd) => match cmd.as_ref() {
+                    luracs_core::AppCommand::AddAndFitRois(rois) => Some(rois),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(batches.len(), 1, "expected exactly one AddAndFitRois batch");
+        assert_eq!(batches[0].len(), n_peaks);
+        assert_eq!(actions.len(), 1, "no per-peak commands besides the batch");
+
+        // Manual window override switches the debug view back to derivatives.
+        harness.state_mut().0.manual_window_enabled = true;
+        harness.state_mut().0.search_window_length = 11;
+        harness.get_by_label("Search peaks").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .0
+                .debug
+                .diagnostics
+                .as_ref()
+                .is_some_and(|d| !d.is_multiscale())
+        );
+        assert_eq!(
+            harness.state().0.debug.curve_labels(),
+            ("First Derivative", "Second Derivative")
+        );
+        drop(harness.state_mut().0.gui_actions.drain());
 
         // View Derivatives
         harness.get_by_label("View Derivatives").click();
         harness.run();
         assert!(harness.state().0.debug_open);
+
+        // In Tabbed mode (active_tab = Some("SpecB")), search_spectrum syncs to active tab.
+        harness
+            .state_mut()
+            .1
+            .create_spectrum("SpecB", 16, None, false)
+            .unwrap();
+        harness.state_mut().4 = Some("SpecB".to_string());
+        harness.run();
+        assert_eq!(harness.state().0.search_spectrum.as_deref(), Some("SpecB"));
+
+        // Switching back to Combined mode (None) keeps current selection rather than overwriting.
+        harness.state_mut().4 = None;
+        harness.run();
+        assert_eq!(harness.state().0.search_spectrum.as_deref(), Some("SpecB"));
 
         drop(std::fs::remove_dir_all(&dir));
     }

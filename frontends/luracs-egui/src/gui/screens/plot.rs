@@ -112,13 +112,21 @@ impl NuclideMatch {
     }
 }
 
-/// Format the "Nuclides matched to ROIs" modal message body.
+/// Format the "Nuclides matched to ROIs" modal message body, sorted by
+/// emission intensity (`%`) descending.
 pub fn format_match_result(matches: &[NuclideMatch]) -> String {
     if matches.is_empty() {
         return "No matching nuclides were found".to_string();
     }
+    let mut sorted: Vec<&NuclideMatch> = matches.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.intensity_percent
+            .total_cmp(&a.intensity_percent)
+            .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
+            .then_with(|| a.alias.cmp(&b.alias))
+    });
     let mut out = String::from("Nuclides matched to ROIs:\n\n");
-    for m in matches {
+    for m in sorted {
         out.push_str(&m.display_line());
         out.push('\n');
     }
@@ -283,10 +291,12 @@ impl SpectrumScreen {
     }
     /// Called from `App::dispatch_all_events` on
     /// `RoiManagerEvent::Created`. In tabbed mode, an imported ROI without
-    /// an owner adopts the current tab; then the fit is evaluated.
+    /// an owner adopts the current tab; then the fit is evaluated unless the
+    /// creating command already fitted it (`AddAndFitRoi` / `AddAndFitRois`).
     ///
     /// (Button-created ROIs already carry `owner_spectrum = current tab`,
-    /// so the adoption step is a no-op for them — harmless.)
+    /// so the adoption step is a no-op for them — harmless. `SetRoiOwner`
+    /// refits on its own.)
     pub fn on_roi_created(
         &mut self,
         tag: &str,
@@ -311,6 +321,9 @@ impl SpectrumScreen {
             }
         }
 
+        if roi_already_fitted(spectrum_manager, tag) {
+            return;
+        }
         self.gui_actions.push_cmd(luracs_core::AppCommand::FitRoi {
             tag: tag.to_string(),
             update_all: true,
@@ -404,6 +417,13 @@ impl SpectrumScreen {
                 });
         }
 
+        results.sort_by(|a, b| {
+            b.intensity_percent
+                .total_cmp(&a.intensity_percent)
+                .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
+                .then_with(|| a.alias.cmp(&b.alias))
+        });
+
         results
     }
     /// Render the whole screen. Internally calls `sync_spectra` so callers
@@ -486,6 +506,14 @@ fn render_tab_strip(tab_order: &[String], current_tab: &mut Option<String>, ui: 
     }
 }
 
+/// `true` when any spectrum already holds a fit for ROI `tag`.
+fn roi_already_fitted(spectrum_manager: &SpectrumManager, tag: &str) -> bool {
+    spectrum_manager
+        .spectrum_registry
+        .values()
+        .any(|s| s.rois.get(tag).is_some_and(|r| r.fit.is_some()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,6 +534,32 @@ mod tests {
         assert!(body.contains("Nuclides matched to ROIs:"));
         assert!(body.contains("Cs-137"));
 
+        let unsorted = vec![
+            NuclideMatch {
+                alias: "ROI_low".into(),
+                nuclide: "K-40".into(),
+                energy_kev: 1460.8,
+                intensity_percent: 10.66,
+            },
+            NuclideMatch {
+                alias: "ROI_high".into(),
+                nuclide: "Co-60".into(),
+                energy_kev: 1332.5,
+                intensity_percent: 99.98,
+            },
+            NuclideMatch {
+                alias: "ROI_mid".into(),
+                nuclide: "Cs-137".into(),
+                energy_kev: 661.7,
+                intensity_percent: 85.1,
+            },
+        ];
+        let sorted_body = format_match_result(&unsorted);
+        let pos_high = sorted_body.find("ROI_high").unwrap();
+        let pos_mid = sorted_body.find("ROI_mid").unwrap();
+        let pos_low = sorted_body.find("ROI_low").unwrap();
+        assert!(pos_high < pos_mid && pos_mid < pos_low);
+
         let tabs = vec!["SpecA".to_string(), "SpecB".to_string()];
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
@@ -519,5 +573,89 @@ mod tests {
         harness.get_by_label("SpecB").click();
         harness.run();
         assert_eq!(harness.state().1.as_deref(), Some("SpecB"));
+    }
+
+    fn fit_roi_tags(actions: &[crate::gui::GuiAction]) -> Vec<String> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                crate::gui::GuiAction::Command(cmd) => match cmd.as_ref() {
+                    luracs_core::AppCommand::FitRoi { tag, .. } => Some(tag.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_on_roi_created_skips_refit_for_already_fitted_roi() {
+        use luracs_core::theme::ColorScheme;
+        use luracs_core::{ForegroundInput, NewRoi, RoiManager};
+        use luracs_domain::SpectrumData;
+        use ndarray::Array1;
+        use std::path::Path;
+
+        let dir = std::env::temp_dir().join("luracs_test_plot_on_roi_created");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        sm.create_spectrum("S", 120, None, false).unwrap();
+        let y: Array1<f64> = (0..120)
+            .map(|i| {
+                let d = i as f64 - 60.0;
+                400.0f64.mul_add((-0.5 * d * d / 9.0).exp(), 5.0)
+            })
+            .collect();
+        sm.set_foreground_spectrum(
+            "S",
+            ForegroundInput::Raw(SpectrumData {
+                y_axis: y,
+                channels: 120,
+                total_counts: 1000,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            }),
+        )
+        .unwrap();
+
+        let mut rm = RoiManager::new();
+        let fitted =
+            rm.add_and_fit_rois([NewRoi::new(48.0, 72.0)], &mut sm.spectrum_registry, true);
+        let unfitted = rm.add_rois([NewRoi::new(5.0, 20.0)]);
+        assert!(
+            roi_already_fitted(&sm, &fitted[0]),
+            "batch add-and-fit must store a fit"
+        );
+        assert!(!roi_already_fitted(&sm, &unfitted[0]));
+
+        let mut screen = SpectrumScreen::new(None);
+
+        // Already fitted by AddAndFitRois: no redundant FitRoi.
+        screen.on_roi_created(&fitted[0], &sm, &rm);
+        assert!(fit_roi_tags(&screen.gui_actions.drain()).is_empty());
+
+        // Plain AddRoi (e.g. import): still fitted on creation.
+        screen.on_roi_created(&unfitted[0], &sm, &rm);
+        assert_eq!(
+            fit_roi_tags(&screen.gui_actions.drain()),
+            vec![unfitted[0].clone()]
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

@@ -633,12 +633,14 @@ impl Gui {
             BottomTab::Detectors => self.devices_tab.render(ui, core.run_manager()),
             BottomTab::Isotopics => {
                 let settings_guard = core.settings.read_settings();
+                let active_tab = self.spectrum_screen.current_owner();
                 self.isotopics_tab.render(
                     ui,
                     core.spectrum_manager(),
                     core.roi_manager(),
                     &settings_guard,
-                )
+                    active_tab,
+                );
             }
             BottomTab::Console => {
                 self.console_tab.render(ui, core);
@@ -913,7 +915,7 @@ impl Gui {
                     let matches = self.spectrum_screen.match_nuclide_to_rois(
                         core.spectrum_manager(),
                         core.roi_manager(),
-                        75.0,
+                        30.0,
                     );
                     let message = format_match_result(&matches);
                     self.modal_stack

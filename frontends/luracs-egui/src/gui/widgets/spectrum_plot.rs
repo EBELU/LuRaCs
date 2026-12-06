@@ -822,8 +822,18 @@ fn collect_roi_curves(
             continue;
         }
 
-        let mut seen_groups: std::collections::HashSet<(u64, u64, usize)> =
-            std::collections::HashSet::new();
+        // Group fitted ROIs sharing the same fit region `(region_lower, region_upper)`
+        // so merged multi-ROI fits plot the composite sum `G1 + G2 + ... + bkg`
+        // instead of dropping every peak after the first.
+        struct FitGroup {
+            x_min: f64,
+            x_max: f64,
+            params: Vec<f64>,
+            bkg_coeffs: Option<Vec<f64>>,
+            show_linear: bool,
+        }
+        let mut groups: std::collections::HashMap<(u64, u64), FitGroup> =
+            std::collections::HashMap::new();
         for resolved in spectrum.rois.values() {
             let Some(fit) = &resolved.fit else { continue };
             let Some(roi) = roi_manager.get_roi(&resolved.tag) else {
@@ -837,41 +847,58 @@ fn collect_roi_curves(
                 (Some(lo), Some(hi)) => (lo, hi),
                 _ => roi.roi_bound,
             };
-            if !seen_groups.insert((x_min.to_bits(), x_max.to_bits(), fit.params.len())) {
-                continue;
+            let key = (x_min.to_bits(), x_max.to_bits());
+            let entry = groups.entry(key).or_insert_with(|| FitGroup {
+                x_min,
+                x_max,
+                params: Vec::new(),
+                bkg_coeffs: None,
+                show_linear: false,
+            });
+            if let Some(slice) = fit.params.as_slice() {
+                entry.params.extend_from_slice(slice);
             }
+            if roi.bkg_type != BkgType::None {
+                entry.show_linear = true;
+                if entry.bkg_coeffs.is_none()
+                    && let Some(bp) = &fit.bkg_params
+                    && let Some(coeffs) = bp.as_slice()
+                {
+                    entry.bkg_coeffs = Some(coeffs.to_vec());
+                }
+            }
+        }
 
+        let lt = spectrum
+            .foreground
+            .as_ref()
+            .map(|f| f.live_time)
+            .unwrap_or(1.0)
+            .max(1e-9);
+        let scale = if state.cps { 1.0 / lt } else { 1.0 };
+
+        for group in groups.into_values() {
             let x_slice: Vec<f64> = spectrum
                 .x_axis
                 .iter()
                 .copied()
-                .filter(|&x| x > x_min && x < x_max)
+                .filter(|&x| x > group.x_min && x < group.x_max)
                 .collect();
             if x_slice.is_empty() {
                 continue;
             }
 
             let x_arr = Array1::from_vec(x_slice.clone());
-            let gauss = multi_gaussian(x_arr.view(), fit.params.as_slice().unwrap_or(&[]));
-            let lin = if roi.bkg_type != BkgType::None {
-                fit.bkg_params
-                    .as_ref()
-                    .map(|bp| {
-                        let coeffs = bp.as_slice().unwrap_or(&[]);
-                        x_arr.mapv(|x| polyval(coeffs, x))
-                    })
+            let gauss = multi_gaussian(x_arr.view(), &group.params);
+            let lin = if group.show_linear {
+                group
+                    .bkg_coeffs
+                    .as_deref()
+                    .map(|coeffs| x_arr.mapv(|x| polyval(coeffs, x)))
                     .unwrap_or_else(|| Array1::zeros(x_arr.len()))
             } else {
                 Array1::zeros(x_arr.len())
             };
-
-            let lt = spectrum
-                .foreground
-                .as_ref()
-                .map(|f| f.live_time)
-                .unwrap_or(1.0)
-                .max(1e-9);
-            let scale = if state.cps { 1.0 / lt } else { 1.0 };
 
             let gauss_y: Vec<f64> = gauss
                 .iter()
@@ -889,7 +916,7 @@ fn collect_roi_curves(
                     width: 2.0,
                     legend: None,
                 },
-                linear: if roi.bkg_type != BkgType::None {
+                linear: if group.show_linear {
                     Some(CurveData {
                         x: x_slice,
                         y: lin_y,
