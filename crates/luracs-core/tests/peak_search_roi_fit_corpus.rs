@@ -1,0 +1,248 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use luracs_core::{NewRoi, RoiManager};
+use luracs_domain::Spectrum;
+use luracs_io::{SpeParser, SpectrumParser, TkaParser, XmlParser};
+use luracs_numerics::{PeakFinderConfig, find_peaks, find_peaks_with_config};
+
+fn spectrum_path(filename: &str) -> PathBuf {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(filename);
+    if local.exists() {
+        return local;
+    }
+    if let Some(dir) = std::env::var_os("LURACS_TEST_DATA_DIR") {
+        let candidate = Path::new(&dir).join(filename);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    local
+}
+
+fn load_spectrum(path: &Path, filename: &str) -> Spectrum {
+    if filename.ends_with(".xml") {
+        XmlParser::open(path, false)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|| panic!("{filename} had no spectrum"))
+    } else if filename.ends_with(".Spe") {
+        SpeParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else if filename.ends_with(".TKA") {
+        TkaParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else {
+        panic!("unsupported test spectrum extension: {filename}");
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FittedRoiSummary {
+    left: usize,
+    centre: usize,
+    right: usize,
+    x_low: f64,
+    x_high: f64,
+    mu: f64,
+    sigma: f64,
+    area: f64,
+}
+
+fn assert_all_rois_fit_in_roi_manager(
+    file: &str,
+    mode_label: &str,
+    spec: &Spectrum,
+    peaks: &[(usize, usize, usize)],
+) -> Vec<FittedRoiSummary> {
+    let x_slice = spec.x_axis.as_slice().expect("contiguous x_axis");
+    let new_rois: Vec<NewRoi> = peaks
+        .iter()
+        .map(|&(l, _, r)| NewRoi::new(x_slice[l], x_slice[r]))
+        .collect();
+
+    let key = file.to_string();
+    let mut spectra = HashMap::from([(key.clone(), spec.clone())]);
+    let mut mgr = RoiManager::new();
+    let tags = mgr.add_and_fit_rois(new_rois, &mut spectra, true);
+    assert_eq!(tags.len(), peaks.len());
+
+    let fitted_spec = &spectra[&key];
+    let mut summary = Vec::with_capacity(tags.len());
+    for (tag, &(l, c, r)) in tags.iter().zip(peaks.iter()) {
+        let roi = fitted_spec
+            .rois
+            .get(tag)
+            .unwrap_or_else(|| panic!("{file} ({mode_label}): missing resolved ROI {tag}"));
+        let fit = roi.fit.as_ref().unwrap_or_else(|| {
+            panic!(
+                "{file} ({mode_label}): RoiManager failed to fit {tag} ch=({l},{c},{r}) bounds=[{:.2}, {:.2}]",
+                x_slice[l], x_slice[r]
+            )
+        });
+        assert!(
+            fit.a().is_finite() && fit.a() > 0.0,
+            "{file} ({mode_label}): non-positive amplitude {} on {tag}",
+            fit.a()
+        );
+        assert!(
+            fit.mu().is_finite() && fit.sigma().is_finite() && fit.sigma() > 0.0,
+            "{file} ({mode_label}): invalid mu/sigma ({}, {}) on {tag}",
+            fit.mu(),
+            fit.sigma()
+        );
+        assert!(
+            fit.peak_area.is_finite() && fit.peak_area > 0.0 && fit.peak_area_err.is_finite(),
+            "{file} ({mode_label}): invalid area {}±{} on {tag}",
+            fit.peak_area,
+            fit.peak_area_err
+        );
+        summary.push(FittedRoiSummary {
+            left: l,
+            centre: c,
+            right: r,
+            x_low: x_slice[l],
+            x_high: x_slice[r],
+            mu: fit.mu(),
+            sigma: fit.sigma(),
+            area: fit.peak_area,
+        });
+    }
+    summary
+}
+
+#[test]
+fn all_corpus_peak_search_rois_converge_in_roi_manager() {
+    let cases: &[(&str, bool, usize)] = &[
+        ("DetX_Th_Cyklotron.xml", true, 70),
+        ("HPGeEU152.TKA", false, 33),
+        ("103-GRF-Eu152.xml", false, 10),
+        ("Raysid-GRF-Eu152.xml", false, 11),
+        ("Raysid-GRF-bkg.xml", false, 0),
+        ("fontan.Spe", false, 8),
+    ];
+
+    let cfg_split = PeakFinderConfig::default();
+    let cfg_nosplit = PeakFinderConfig {
+        split_blends: false,
+        ..PeakFinderConfig::default()
+    };
+
+    for &(file, optional, min_split) in cases {
+        let path = spectrum_path(file);
+        if optional && !path.exists() {
+            continue;
+        }
+        let spec = load_spectrum(&path, file);
+        let y = spec.get_foreground(false, false).unwrap();
+        let y_slice = y.as_slice().unwrap();
+        let x_slice = spec.x_axis.as_slice().unwrap();
+
+        let res_split = find_peaks_with_config(y_slice, x_slice, &cfg_split).unwrap();
+        let res_nosplit = find_peaks_with_config(y_slice, x_slice, &cfg_nosplit).unwrap();
+
+        assert!(
+            res_split.peaks.len() >= min_split,
+            "{file}: expected >= {min_split} ROIs, got {}",
+            res_split.peaks.len()
+        );
+
+        let fits_split =
+            assert_all_rois_fit_in_roi_manager(file, "multiscale+split", &spec, &res_split.peaks);
+        let _fits_nosplit = assert_all_rois_fit_in_roi_manager(
+            file,
+            "multiscale_nosplit",
+            &spec,
+            &res_nosplit.peaks,
+        );
+
+        println!(
+            "[roi-fit] {file:24} | split={}/{} fitted | nosplit={}/{} fitted",
+            fits_split.len(),
+            res_split.peaks.len(),
+            res_nosplit.peaks.len(),
+            res_nosplit.peaks.len(),
+        );
+
+        if file == "DetX_Th_Cyklotron.xml" {
+            assert_eq!(fits_split.len(), 70);
+            let res_s34 = find_peaks_with_config(
+                y_slice,
+                x_slice,
+                &PeakFinderConfig {
+                    sensitivity_sigma: 3.4,
+                    ..PeakFinderConfig::default()
+                },
+            )
+            .unwrap();
+            let fits_s34 = assert_all_rois_fit_in_roi_manager(
+                file,
+                "multiscale_s=3.4",
+                &spec,
+                &res_s34.peaks,
+            );
+            println!(
+                "  DetX s=3.4: {}/{} fitted",
+                fits_s34.len(),
+                res_s34.peaks.len()
+            );
+            assert!(fits_s34.len() >= 72);
+        }
+
+        if file == "fontan.Spe" {
+            for (idx, r) in fits_split.iter().enumerate() {
+                println!(
+                    "  fontan ROI #{idx}: ch=({:3}, {:3}, {:3}) bounds=[{:6.1}, {:6.1}] keV | fit mu={:7.2} keV, sigma={:5.2} keV, area={:8.1}",
+                    r.left, r.centre, r.right, r.x_low, r.x_high, r.mu, r.sigma, r.area
+                );
+            }
+            assert_eq!(fits_split.len(), 8);
+            // ROI #0 must be the ~80-88 keV low-energy peak, starting near the ~32 keV valley,
+            // ending cleanly before the Pb-212 ROI, and fitted cleanly around ~80-95 keV!
+            let r0 = fits_split[0];
+            let r1 = fits_split[1];
+            assert!(
+                (28.0..=42.0).contains(&r0.x_low),
+                "expected fontan low-E ROI left edge near ~32 keV valley, got {:.1} keV",
+                r0.x_low
+            );
+            assert!(
+                (135.0..=180.0).contains(&r0.x_high) && r0.right < r1.left && r0.x_high < r1.x_low,
+                "expected fontan low-E ROI right edge in 135..=180 keV and strictly before Pb-212 ({:.1} keV), got {:.1} keV",
+                r1.x_low,
+                r0.x_high
+            );
+            assert!(
+                (80.0..=95.0).contains(&r0.mu),
+                "expected fontan low-E fitted centroid in 80..=95 keV, got {:.2} keV",
+                r0.mu
+            );
+            assert!(
+                (14.0..=35.0).contains(&r0.sigma),
+                "expected physical fitted sigma on fontan low-E peak, got {:.2} keV",
+                r0.sigma
+            );
+
+            // Also verify manual window wl=31 on fontan.Spe converges 100% in RoiManager!
+            let res_wl31 = find_peaks(y_slice, x_slice, 31).unwrap();
+            let fits_wl31 =
+                assert_all_rois_fit_in_roi_manager(file, "manual_wl=31", &spec, &res_wl31.peaks);
+            println!(
+                "  fontan manual wl=31: {}/{} fitted, first ROI mu={:.2} keV",
+                fits_wl31.len(),
+                res_wl31.peaks.len(),
+                fits_wl31[0].mu
+            );
+            assert!(
+                fits_wl31.iter().any(|r| (80.0..=95.0).contains(&r.mu)),
+                "expected manual wl=31 on fontan.Spe to also recover and fit the ~80-95 keV peak, got {fits_wl31:?}"
+            );
+        }
+    }
+}
