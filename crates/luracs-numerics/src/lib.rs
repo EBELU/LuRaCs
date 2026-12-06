@@ -34,7 +34,9 @@ pub use fitting::*;
 pub use peak_detection::median_filter as peak_median_filter;
 #[allow(unused_imports)]
 pub use peak_detection::{
-    PeakFinderError, PeakFinderResult, PeakResult, enforce_min_separation, find_peaks,
+    PeakFinderConfig, PeakFinderError, PeakFinderResult, PeakResult, PeakRoi,
+    PeakSearchDiagnostics, ResolutionModelKind, SelfCalibratedResolution, anscombe_transform,
+    enforce_min_separation, enforce_min_separation_by_strength, find_peaks, find_peaks_with_config,
     local_mad_threshold, local_maxima, local_minima, mad_threshold, peak_discriminator,
     post_process_peaks,
 };
