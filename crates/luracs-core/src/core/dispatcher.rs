@@ -108,8 +108,22 @@ impl EventDispatcher {
         let cmd_batch: Vec<AppCommand> = self.command_inbox.drain(..).collect();
         for cmd in &cmd_batch {
             tracing::trace!(target: "luracs::commands", command = ?cmd, "executing command");
+            let pre_cal_x_axis = if let AppCommand::CalibrateSpectrum { name, .. } = cmd {
+                spectrum_mgr
+                    .get_spectrum(name)
+                    .map(|s| (name.clone(), s.x_axis.to_vec()))
+            } else {
+                None
+            };
             io_mgr.handle_command(cmd);
             spectrum_mgr.handle_command(cmd, load_calibration);
+            if let Some((spec_name, old_x)) = pre_cal_x_axis
+                && let Some(new_x) = spectrum_mgr
+                    .get_spectrum(&spec_name)
+                    .map(|s| s.x_axis.to_vec())
+            {
+                remap_rois_after_calibration(roi_mgr, &spec_name, &old_x, &new_x);
+            }
             roi_mgr.handle_command(cmd, &mut spectrum_mgr.spectrum_registry, use_chi2);
             spectrogram_mgr.handle_command(cmd);
             run_mgr.handle_command(cmd);
@@ -447,6 +461,43 @@ impl EventDispatcher {
     }
 }
 
+/// Remap ROI energy bounds (`old_keV -> channel -> new_keV`) when `spec_name`
+/// is recalibrated so existing peaks stay centered inside their ROIs.
+///
+/// Remaps ROIs explicitly owned by `spec_name` as well as unowned ROIs, while
+/// leaving ROIs owned by other spectra untouched.
+fn remap_rois_after_calibration(
+    roi_mgr: &mut RoiManager,
+    spec_name: &str,
+    old_x: &[f64],
+    new_x: &[f64],
+) {
+    if old_x.len() != new_x.len() || old_x.len() < 2 {
+        return;
+    }
+    let updates: Vec<(String, (f64, f64))> = roi_mgr
+        .registry()
+        .iter()
+        .filter(|(_, roi)| {
+            roi.owner_spectrum.is_none() || roi.owner_spectrum.as_deref() == Some(spec_name)
+        })
+        .filter_map(|(tag, roi)| {
+            let (lo, hi) = roi.roi_bound;
+            let new_lo = luracs_numerics::interp(lo, old_x, new_x);
+            let new_hi = luracs_numerics::interp(hi, old_x, new_x);
+            if new_lo.is_finite() && new_hi.is_finite() && new_lo < new_hi {
+                Some((tag.clone(), (new_lo, new_hi)))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for (tag, bounds) in updates {
+        roi_mgr.set_roi_bound_raw(&tag, bounds);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +729,31 @@ mod tests {
 
         run_mgr.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn calibrate_spectrum_remaps_owned_and_unowned_roi_bounds_only() {
+        let mut roi_mgr = RoiManager::new();
+        let mut r_unowned = NewRoi::new(10.0, 20.0);
+        r_unowned.owner_spectrum = None;
+        let t_unowned = roi_mgr.add_roi(r_unowned);
+
+        let mut r_s1 = NewRoi::new(30.0, 40.0);
+        r_s1.owner_spectrum = Some("s1".into());
+        let t_s1 = roi_mgr.add_roi(r_s1);
+
+        let mut r_s2 = NewRoi::new(30.0, 40.0);
+        r_s2.owner_spectrum = Some("s2".into());
+        let t_s2 = roi_mgr.add_roi(r_s2);
+
+        let old_x: Vec<f64> = (0..100).map(|i| i as f64).collect();
+        let new_x: Vec<f64> = (0..100).map(|i| (i as f64).mul_add(2.0, 5.0)).collect();
+
+        remap_rois_after_calibration(&mut roi_mgr, "s1", &old_x, &new_x);
+
+        assert_eq!(roi_mgr.get_roi(&t_unowned).unwrap().roi_bound, (25.0, 45.0));
+        assert_eq!(roi_mgr.get_roi(&t_s1).unwrap().roi_bound, (65.0, 85.0));
+        // ROI owned by s2 must remain untouched.
+        assert_eq!(roi_mgr.get_roi(&t_s2).unwrap().roi_bound, (30.0, 40.0));
     }
 }

@@ -429,6 +429,8 @@ pub enum AppCommand {
     },
     AddAndSelectRoi(Box<NewRoi>),
     AddAndFitRoi(Box<NewRoi>),
+    AddRois(Vec<NewRoi>),
+    AddAndFitRois(Vec<NewRoi>),
     PasteRoiAt {
         center_x: f64,
         owner_spectrum: Option<String>,

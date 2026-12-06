@@ -182,9 +182,7 @@ impl RoiManager {
                 self.rename_owner_spectrum(old_name, new_name);
             }
             AppEvent::Spectrum(SpectrumManagerEvent::PeaksImported(peaks)) => {
-                for spec in peaks {
-                    self.add_roi(spec.clone());
-                }
+                drop(self.add_rois(peaks.iter().cloned()));
             }
             AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
                 self.update_roi(spectra, Some(name), None, use_chi2);
@@ -212,6 +210,12 @@ impl RoiManager {
             AppCommand::AddAndFitRoi(roi) => {
                 let tag = self.add_roi(*roi.clone());
                 self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppCommand::AddRois(rois) => {
+                drop(self.add_rois(rois.iter().cloned()));
+            }
+            AppCommand::AddAndFitRois(rois) => {
+                drop(self.add_and_fit_rois(rois.iter().cloned(), spectra, use_chi2));
             }
             AppCommand::PasteRoiAt {
                 center_x,
@@ -276,16 +280,17 @@ impl RoiManager {
             _ => {}
         }
     }
-    pub fn add_roi(&mut self, spec: NewRoi) -> String {
+    fn insert_roi_entry(&mut self, spec: NewRoi) -> String {
         let tag = format!("ROI_{}", self.roi_counter);
         self.roi_counter += 1;
 
+        let (lo, hi) = (spec.x_low.min(spec.x_high), spec.x_low.max(spec.x_high));
         let alias = spec.alias.unwrap_or_else(|| tag.clone());
         let roi = Roi {
             tag: tag.clone(),
             alias,
             spectrum: String::new(),
-            roi_bound: (spec.x_low, spec.x_high),
+            roi_bound: (lo, hi),
             region_bound: (0.0, 0.0),
             fit_type: spec.fit_type,
             bkg_type: spec.bkg_type,
@@ -301,9 +306,36 @@ impl RoiManager {
             movable: spec.movable,
         };
         self.roi_registry.insert(tag.clone(), roi);
-        self.roi_groupings = self.calculate_roi_groups();
         self.emit(RoiManagerEvent::Created { tag: tag.clone() });
         tag
+    }
+    pub fn add_roi(&mut self, spec: NewRoi) -> String {
+        let tag = self.insert_roi_entry(spec);
+        self.roi_groupings = self.calculate_roi_groups();
+        tag
+    }
+    /// Insert a batch of ROIs and recompute overlap groupings once (`O(K log K)`
+    /// instead of `O(K² log K)`).
+    pub fn add_rois(&mut self, specs: impl IntoIterator<Item = NewRoi>) -> Vec<String> {
+        let tags: Vec<String> = specs.into_iter().map(|s| self.insert_roi_entry(s)).collect();
+        if !tags.is_empty() {
+            self.roi_groupings = self.calculate_roi_groups();
+        }
+        tags
+    }
+    /// Insert a batch of ROIs, recompute overlap groupings once, and fit each
+    /// affected ROI group once across matching spectra.
+    pub fn add_and_fit_rois(
+        &mut self,
+        specs: impl IntoIterator<Item = NewRoi>,
+        spectra: &mut HashMap<String, Spectrum>,
+        optimizer_use_chi2_weight: bool,
+    ) -> Vec<String> {
+        let tags = self.add_rois(specs);
+        if !tags.is_empty() {
+            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
+        }
+        tags
     }
     pub fn remove_roi(
         &mut self,
@@ -704,14 +736,22 @@ impl RoiManager {
         };
         let fg_live_time = effective_live_time(fg_ref);
 
-        // Materialize group members; skip unknown tags (Python would KeyError).
-        let roi_list: Vec<&Roi> = roi_group
+        // Materialize group members in deterministic ascending-bound order
+        // (`HashSet` iteration order is randomized across instances).
+        let mut roi_list: Vec<&Roi> = roi_group
             .iter()
             .filter_map(|t| self.roi_registry.get(t))
             .collect();
         if roi_list.is_empty() {
             return;
         }
+        roi_list.sort_by(|a, b| {
+            a.roi_bound
+                .0
+                .total_cmp(&b.roi_bound.0)
+                .then_with(|| a.roi_bound.1.total_cmp(&b.roi_bound.1))
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
 
         let bounds: Vec<(f64, f64)> = roi_list.iter().map(|r| r.roi_bound).collect();
         let group_min = bounds
@@ -766,7 +806,7 @@ impl RoiManager {
         let total = get_roi_counts(&y_axis, &x_axis, group_min, group_max);
 
         // Fit only if there is enough signal and the user asked for one.
-        let fits_opt = if total > 32.0 && fit_type != FitType::None {
+        let fit_list: Vec<Option<Fit>> = if total > 32.0 && fit_type != FitType::None {
             self.fit_roi_group(
                 spectrum,
                 &x_axis,
@@ -776,11 +816,11 @@ impl RoiManager {
                 optimizer_use_chi2_weight,
             )
         } else {
-            None
+            Vec::new()
         };
 
-        let results = match fits_opt {
-            Some(fit_list) if fit_list.len() == roi_list.len() => build_fitted_results(
+        let results = if fit_list.len() == roi_list.len() && fit_list.iter().any(Option::is_some) {
+            build_fitted_results(
                 &roi_list,
                 &spectrum.name,
                 (group_min, group_max),
@@ -788,15 +828,16 @@ impl RoiManager {
                 &per_counts,
                 &fit_list,
                 &meta_data,
-            ),
-            _ => build_unfitted_results(
+            )
+        } else {
+            build_unfitted_results(
                 &roi_list,
                 &spectrum.name,
                 (group_min, group_max),
                 fg_live_time,
                 Some(&per_counts),
                 &meta_data,
-            ),
+            )
         };
 
         self.commit_results(spectrum, results);
@@ -820,6 +861,11 @@ impl RoiManager {
             .collect();
         Some((None, bkg_sub))
     }
+    /// Fit a merged ROI group, returning one `Option<Fit>` per bound.
+    ///
+    /// If the joint multi-Gaussian group fit fails, degrade gracefully by fitting
+    /// every member independently instead of dropping the whole group, so one
+    /// spurious or empty sub-ROI cannot discard its genuine neighbours.
     fn fit_roi_group(
         &self,
         spectrum: &Spectrum,
@@ -828,14 +874,17 @@ impl RoiManager {
         bounds: &[(f64, f64)],
         first: &Roi,
         optimizer_use_chi2_weight: bool,
-    ) -> Option<Vec<Fit>> {
+    ) -> Vec<Option<Fit>> {
         let fg_y_axis = fg_y_axis.unwrap_or_else(|| {
             spectrum
                 .get_foreground(false, false)
                 .map(|a| a.to_vec())
                 .unwrap_or_default()
         });
-        let fg_live = effective_live_time(spectrum.foreground.as_ref()?);
+        let Some(fg) = spectrum.foreground.as_ref() else {
+            return Vec::new();
+        };
+        let fg_live = effective_live_time(fg);
 
         let (bg_y_axis, bg_live) = if self.spectrum_is_bkg_sub {
             let bg = spectrum.get_background(false, false).map(|a| a.to_vec());
@@ -846,39 +895,60 @@ impl RoiManager {
         };
 
         let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
-        match fit_gaussians(
-            x_axis,
-            &fg_y_axis,
-            fg_live,
-            bg_y_axis.as_deref(),
-            bg_live,
-            bounds,
-            first.fit_type,
-            first.poisson_weights,
-            optimizer_use_chi2_weight,
-            first.bkg_type,
-            bkg_est_channels,
-        ) {
-            Ok(outcome) if outcome.converged => Some(outcome.fits),
-            Ok(_) => {
-                tracing::debug!(
-                    spectrum = %spectrum.name,
-                    roi_count = bounds.len(),
-                    fit_type = ?first.fit_type,
-                    "ROI Gaussian fit did not converge"
-                );
-                None
+        let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
+            match fit_gaussians(
+                x_axis,
+                &fg_y_axis,
+                fg_live,
+                bg_y_axis.as_deref(),
+                bg_live,
+                fit_bounds,
+                first.fit_type,
+                first.poisson_weights,
+                optimizer_use_chi2_weight,
+                first.bkg_type,
+                bkg_est_channels,
+            ) {
+                Ok(outcome) if outcome.converged && outcome.fits.len() == fit_bounds.len() => {
+                    Some(outcome.fits)
+                }
+                Ok(_) => {
+                    tracing::debug!(
+                        spectrum = %spectrum.name,
+                        roi_count = fit_bounds.len(),
+                        fit_type = ?first.fit_type,
+                        "ROI Gaussian fit did not converge"
+                    );
+                    None
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        spectrum = %spectrum.name,
+                        roi_count = fit_bounds.len(),
+                        error = %e,
+                        "ROI Gaussian fit failed"
+                    );
+                    None
+                }
             }
-            Err(e) => {
-                tracing::debug!(
-                    spectrum = %spectrum.name,
-                    roi_count = bounds.len(),
-                    error = %e,
-                    "ROI Gaussian fit failed"
-                );
-                None
-            }
+        };
+
+        if let Some(fits) = run_fit(bounds) {
+            return fits.into_iter().map(Some).collect();
         }
+        if bounds.len() < 2 {
+            return vec![None; bounds.len()];
+        }
+
+        tracing::debug!(
+            spectrum = %spectrum.name,
+            roi_count = bounds.len(),
+            "Multiplet group fit failed; falling back to independent per-ROI fits"
+        );
+        bounds
+            .iter()
+            .map(|b| run_fit(std::slice::from_ref(b)).and_then(|fits| fits.into_iter().next()))
+            .collect()
     }
     fn commit_results(&mut self, spectrum: &mut Spectrum, results: Vec<Roi>) {
         for roi in results {
@@ -969,7 +1039,7 @@ fn build_fitted_results(
     group_bounds: (f64, f64),
     fg_live_time: f64,
     per_counts: &[f64],
-    fit_list: &[Fit],
+    fit_list: &[Option<Fit>],
     meta_data: &Map<String, Value>,
 ) -> Vec<Roi> {
     let (group_min, group_max) = group_bounds;
@@ -987,10 +1057,10 @@ fn build_fitted_results(
                 first.fit_type,
                 first.bkg_type,
                 fg_live_time,
-                Some(f.clone()),
+                f.clone(),
                 cnt,
                 meta_data,
-                false,
+                f.is_none(),
             )
         })
         .collect()
@@ -1237,5 +1307,204 @@ mod tests {
         mgr.update_roi(&mut spectra, None, None, false);
         mgr.refit_roi(&mut spectra, Some("s_rt"), Some(&t_far), false);
         mgr.on_roi_change(&mut spectra, &t_far, false, false);
+    }
+
+    fn spectrum_from(name: &str, x: Vec<f64>, y: Vec<f64>, live_time: f64) -> Spectrum {
+        let n = y.len();
+        let mut s = Spectrum::new(n, name.to_string());
+        s.x_axis = Array1::from(x);
+        s.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from(y),
+                channels: n,
+                total_counts: 0,
+                live_time,
+                real_time: Some(live_time),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        s
+    }
+
+    /// Fit `bounds` as one merged group and return `(bound, fit)` sorted by bound.
+    fn fit_group(spec: Spectrum, bounds: &[(f64, f64)]) -> Vec<((f64, f64), Option<Fit>)> {
+        let name = spec.name.clone();
+        let mut spectra = HashMap::from([(name.clone(), spec)]);
+        let mut mgr = RoiManager::new();
+        let specs: Vec<NewRoi> = bounds.iter().map(|&(l, u)| NewRoi::new(l, u)).collect();
+        let tags = mgr.add_and_fit_rois(specs, &mut spectra, true);
+        assert_eq!(mgr.groupings().len(), 1, "fixture ROIs must form a single group");
+        let mut out: Vec<((f64, f64), Option<Fit>)> = tags
+            .iter()
+            .map(|t| {
+                let r = &spectra[&name].rois[t];
+                (r.roi_bound, r.fit.clone())
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        out
+    }
+
+    #[test]
+    fn test_failed_multiplet_group_degrades_to_independent_fits() {
+        // Real DetX_Th_Cyklotron.xml channels 553..614 (101.5..112.5 keV). A spurious
+        // 3-ROI split [103.0,105.5]/[105.4,107.4]/[107.2,111.2] makes both the
+        // joint and the bounded shared-width group fits fail; previously all three
+        // ROIs (including the real Th K-beta2 line at 108.8 keV) came back unfitted.
+        let y: Vec<f64> = [
+            1281, 1295, 1282, 1270, 1275, 1320, 1274, 1337, 1291, 1311, 1289, 1341, 1413, 1393,
+            1498, 1661, 1782, 1979, 2005, 2301, 2356, 2518, 2434, 2419, 2306, 2064, 1871, 1733,
+            1573, 1466, 1353, 1390, 1374, 1389, 1488, 1422, 1465, 1673, 1611, 1660, 1641, 1634,
+            1581, 1547, 1462, 1404, 1343, 1382, 1323, 1275, 1275, 1184, 1228, 1198, 1212, 1196,
+            1228, 1226, 1218, 1210, 1250,
+        ]
+        .iter()
+        .map(|&v| f64::from(v))
+        .collect();
+        let dx = 0.182_981_f64;
+        let x: Vec<f64> = (0..y.len())
+            .map(|k| (k as f64).mul_add(dx, 101.510_836))
+            .collect();
+        let detx = spectrum_from("detx", x, y, 2638.82);
+        let results = fit_group(detx, &[(103.0, 105.5), (105.4, 107.4), (107.2, 111.2)]);
+
+        let kb2 = results[2].1.as_ref().expect("real 108.8 keV line must still be fitted");
+        assert!((kb2.mu() - 108.85).abs() < 0.3, "mu = {}", kb2.mu());
+        for (bound, fit) in &results {
+            if let Some(f) = fit {
+                assert!(f.sigma() >= 0.6 * dx, "{bound:?}: sub-bin sigma {}", f.sigma());
+                assert!(f.mu() >= bound.0 - 1.0 && f.mu() <= bound.1 + 1.0);
+                assert!(f.peak_area.is_finite() && f.peak_area_err.is_finite());
+            }
+        }
+
+        // Three narrow HPGe peaks (sigma = 3 ch) spaced 4 ch (unresolvable) and 17 ch.
+        let x3: Vec<f64> = (0..120).map(f64::from).collect();
+        let y3: Vec<f64> = x3
+            .iter()
+            .map(|&c| {
+                let g = |mu: f64, a: f64| a * (-0.5 * ((c - mu) / 3.0).powi(2)).exp();
+                40.0 + g(50.0, 900.0) + g(54.0, 600.0) + g(71.0, 700.0)
+            })
+            .collect();
+        let hp = spectrum_from("hpge3", x3, y3, 600.0);
+        let results3 = fit_group(hp, &[(40.0, 52.5), (52.0, 61.5), (61.0, 82.0)]);
+        assert!(
+            results3.iter().filter(|(_, f)| f.is_some()).count() >= 2,
+            "group must not be dropped wholesale: {results3:?}"
+        );
+        let resolved = results3[2].1.as_ref().expect("resolvable 71-ch peak must be fitted");
+        assert!((resolved.mu() - 71.0).abs() < 1.0, "mu = {}", resolved.mu());
+        for (bound, fit) in &results3 {
+            if let Some(f) = fit {
+                assert!(f.sigma() >= 0.6 && f.sigma() < 10.0, "{bound:?}: sigma {}", f.sigma());
+            }
+        }
+    }
+
+    #[test]
+    fn test_batch_add_and_fit_rois_matches_sequential_singletons_and_multiplets() {
+        let mut s_base = Spectrum::new(120, "multi".to_string());
+        let y: Array1<f64> = (0..120)
+            .map(|i| {
+                let x = f64::from(i);
+                let bkg = 0.08_f64.mul_add(-x, 25.0);
+                let p1 = 350.0 * (-0.5 * ((x - 22.0) / 2.2).powi(2)).exp();
+                let p2a = 420.0 * (-0.5 * ((x - 54.0) / 2.0).powi(2)).exp();
+                let p2b = 260.0 * (-0.5 * ((x - 60.0) / 2.0).powi(2)).exp();
+                let p3 = 290.0 * (-0.5 * ((x - 95.0) / 2.5).powi(2)).exp();
+                bkg + p1 + p2a + p2b + p3
+            })
+            .collect();
+        s_base.set_foreground(
+            SpectrumData {
+                y_axis: y,
+                channels: 120,
+                total_counts: 10_000,
+                live_time: 30.0,
+                real_time: Some(30.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+
+        let specs = vec![
+            NewRoi::new(14.0, 30.0),
+            NewRoi::new(46.0, 58.0), // overlaps next ROI at valley ~57 -> grouped 2-Gaussian fit
+            NewRoi::new(57.0, 68.0),
+            NewRoi::new(86.0, 104.0),
+        ];
+
+        // 1. Sequential AddAndFitRoi
+        let mut mgr_seq = RoiManager::new();
+        let mut spectra_seq = HashMap::from([("multi".to_string(), s_base.clone())]);
+        for spec in &specs {
+            mgr_seq.handle_command(
+                &AppCommand::AddAndFitRoi(Box::new(spec.clone())),
+                &mut spectra_seq,
+                true,
+            );
+        }
+
+        // 2. Single-pass Batch AddAndFitRois
+        let mut mgr_batch = RoiManager::new();
+        let mut spectra_batch = HashMap::from([("multi".to_string(), s_base)]);
+        mgr_batch.handle_command(
+            &AppCommand::AddAndFitRois(specs),
+            &mut spectra_batch,
+            true,
+        );
+
+        // Empty batch is a clean no-op
+        assert!(
+            mgr_batch
+                .add_and_fit_rois(std::iter::empty(), &mut spectra_batch, true)
+                .is_empty()
+        );
+
+        assert_eq!(mgr_batch.registry().len(), 4);
+        assert_eq!(mgr_batch.groupings().len(), 3, "expected 2 singletons + 1 doublet group");
+        assert_eq!(mgr_batch.groupings(), mgr_seq.groupings());
+
+        let rois_seq = &spectra_seq["multi"].rois;
+        let rois_batch = &spectra_batch["multi"].rois;
+        assert_eq!(rois_batch.len(), 4);
+        assert_eq!(rois_batch.len(), rois_seq.len());
+
+        for (tag, r_seq) in rois_seq {
+            let r_bat = rois_batch.get(tag).expect("batch spectrum missing ROI tag");
+            assert_eq!(r_bat.roi_bound, r_seq.roi_bound);
+            assert_eq!(r_bat.region_bound, r_seq.region_bound);
+            assert!((r_bat.roi_counts - r_seq.roi_counts).abs() < 1e-12);
+            let f_seq = r_seq.fit.as_ref().expect("sequential ROI should be fitted");
+            let f_bat = r_bat.fit.as_ref().expect("batch ROI should be fitted");
+            assert!((f_bat.a() - f_seq.a()).abs() < 1e-10);
+            assert!((f_bat.mu() - f_seq.mu()).abs() < 1e-10);
+            assert!((f_bat.sigma() - f_seq.sigma()).abs() < 1e-10);
+            assert!((f_bat.peak_area - f_seq.peak_area).abs() < 1e-10);
+            assert!((f_bat.peak_area_err - f_seq.peak_area_err).abs() < 1e-10);
+        }
+
+        // Verify Created events were emitted once per added ROI in batch
+        let created_tags: Vec<String> = mgr_batch
+            .drain_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                RoiManagerEvent::Created { tag } => Some(tag),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(created_tags, vec!["ROI_0", "ROI_1", "ROI_2", "ROI_3"]);
     }
 }

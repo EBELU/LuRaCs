@@ -217,21 +217,18 @@ impl NuclideLibrary {
     pub fn match_energy_with(&self, energy: f64, opts: MatchOptions) -> Option<Emission> {
         let candidates = self.collect_matching_emissions(energy, &opts);
 
-        // Weighted energy per candidate (skips ones with missing intensity
-        // when weight_by_intensity is true).
-        let weighted: Vec<(usize, f64)> = candidates
+        // Score each candidate by energy distance (weighted by emission
+        // intensity when requested so exact energy matches stay at minimum
+        // distance while stronger lines win close tie-breaks).
+        let scored: Vec<(usize, f64)> = candidates
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| weighted_energy(e, opts.weight_by_intensity).map(|w| (i, w)))
+            .filter_map(|(i, e)| match_score(e, energy, opts.weight_by_intensity).map(|s| (i, s)))
             .collect();
 
-        let (best_idx, _) = weighted
+        let (best_idx, _) = scored
             .iter()
-            .min_by(|(_, a), (_, b)| {
-                let da = (a - energy).powi(2);
-                let db = (b - energy).powi(2);
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .copied()?;
 
         let closest = candidates[best_idx].clone();
@@ -348,14 +345,19 @@ fn is_eligible(e: &Emission, energy: f64, opts: &MatchOptions) -> bool {
     intensity > opts.filter_by_intensity_percent
 }
 
-fn weighted_energy(e: &Emission, weight_by_intensity: bool) -> Option<f64> {
+/// Lower is better: pure energy distance when `weight_by_intensity` is false,
+/// or `(distance + 0.5 keV) / (intensity / 100)^0.35` when true so exact
+/// energy matches are never displaced by distant stronger lines, while higher
+/// branching ratios still win close tie-breaks.
+fn match_score(e: &Emission, target_energy: f64, weight_by_intensity: bool) -> Option<f64> {
     let e_val = e.energy_kev.as_ref()?.value.mean();
+    let dist = (e_val - target_energy).abs();
     if !weight_by_intensity {
-        return Some(e_val);
+        return Some(dist);
     }
-    // Without an intensity value the weighting is undefined — reject.
     let intensity = e.intensity_percent.as_ref()?.value.mean();
-    Some(e_val * (intensity * 0.01).powf(0.7))
+    let frac = (intensity * 0.01).max(1e-6);
+    Some((dist + 0.5) / frac.powf(0.35))
 }
 
 // ---------------------------------------------------------------------------
@@ -496,5 +498,31 @@ mod tests {
         custom.track_selected_nuclide(ann_nuclide.nuclide, false, Color::RED);
         assert!(!custom.selected().contains(&ann_nuclide.nuclide));
         assert_eq!(custom.drain_events().len(), 2);
+    }
+
+    #[test]
+    fn match_energy_prefers_close_true_peak_over_distant_stronger_line() {
+        let lib = NuclideLibrary::load_from_dir(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data"
+        )))
+        .unwrap();
+
+        let opts = MatchOptions {
+            window: 75.0,
+            ..MatchOptions::default()
+        };
+        let m609 = lib.match_energy_with(609.0, opts).unwrap();
+        assert_eq!(
+            m609.parent_nuclide,
+            Some(NuclideId::from_name("Bi-214").unwrap()),
+            "609 keV should match Bi-214, not distant Cs-137"
+        );
+        let m1455 = lib.match_energy_with(1455.0, opts).unwrap();
+        assert_eq!(
+            m1455.parent_nuclide,
+            Some(NuclideId::from_name("K-40").unwrap()),
+            "1455 keV should match K-40, not distant Eu-152"
+        );
     }
 }
