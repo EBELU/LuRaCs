@@ -1,13 +1,13 @@
 use super::helpers::decompress_counted_zeroes;
 use super::*;
+use crate::file_io::{N42Writer, WriteOptions};
 use chrono::Utc;
 use luracs_domain::{Emission, cm, dimensionless};
 use luracs_numerics::{BkgType, EfficiencySignature, Fit, FitType, ResolutionSignature};
 use ndarray::Array1;
+use ndarray::Array2;
 use physure_core::quantity::Quantity;
 use serde_json::Map;
-use crate::file_io::{N42Writer, WriteOptions};
-use ndarray::Array2;
 
 #[test]
 fn test_n42_write_and_xml_parser_roundtrip() {
@@ -174,6 +174,58 @@ fn test_n42_write_and_xml_parser_roundtrip() {
     // Counted-zeroes decompression
     let decomp = decompress_counted_zeroes(&Array1::from_vec(vec![1.0, 0.0, 3.0, 2.0]));
     assert_eq!(decomp.as_slice().unwrap(), &[1.0, 0.0, 0.0, 0.0, 2.0]);
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_xml_parser_n42_2012_namespace() {
+    let dir = std::env::temp_dir().join(format!("luracs_n42_2012_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let n42_path = dir.join("interspec_2012.n42");
+    std::fs::write(
+        &n42_path,
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<RadInstrumentData xmlns="http://physics.nist.gov/N42/2012/N42">
+  <RadInstrumentInformation id="Inst1">
+    <RadInstrumentModelName>HPGe-40</RadInstrumentModelName>
+  </RadInstrumentInformation>
+  <EnergyCalibration id="Cal0">
+    <CoefficientValues>10.0 0.5 0.0</CoefficientValues>
+  </EnergyCalibration>
+  <RadMeasurement id="Sample1">
+    <MeasurementClassCode>Foreground</MeasurementClassCode>
+    <RealTimeDuration>PT60S</RealTimeDuration>
+    <Spectrum energyCalibrationReference="Cal0">
+      <LiveTimeDuration>PT58S</LiveTimeDuration>
+      <ChannelData>1 2 5 10 3</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+  <RadMeasurement id="Sample2">
+    <MeasurementClassCode>Background</MeasurementClassCode>
+    <RealTimeDuration>PT60S</RealTimeDuration>
+    <Spectrum energyCalibrationReference="Cal0">
+      <LiveTimeDuration>PT59S</LiveTimeDuration>
+      <ChannelData>1 1 1 1 1</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+</RadInstrumentData>"#,
+    )
+    .unwrap();
+
+    let parser = XmlParser::open(&n42_path, false).expect("open N42-2012 file");
+    let spec = parser.get_spectrum().expect("parse N42-2012 spectrum");
+    assert_eq!(spec.instrument_model.as_deref(), Some("HPGe-40"));
+    assert_eq!(
+        spec.get_foreground(false, false)
+            .unwrap()
+            .as_slice()
+            .unwrap(),
+        &[1.0, 2.0, 5.0, 10.0, 3.0]
+    );
+    assert!(spec.background.is_some());
+    assert!((spec.x_axis[0] - 10.0).abs() < 1e-9);
+    assert!((spec.x_axis[4] - 12.0).abs() < 1e-9);
 
     drop(std::fs::remove_dir_all(&dir));
 }

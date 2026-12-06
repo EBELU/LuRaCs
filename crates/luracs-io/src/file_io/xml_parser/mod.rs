@@ -211,10 +211,10 @@ impl XmlParser {
     fn dispatch(root: Node<'_, '_>, name: &str, meta_only: bool) -> XmlParserResult<ParsedData> {
         match root.tag_name().name().to_lowercase().as_str() {
             "radinstrumentdata" => {
-                let is_raysid = descendant(root, Some(N42), "RadInstrumentInformation")
+                let n42_ns = root.tag_name().namespace();
+                let is_raysid = descendant(root, n42_ns, "RadInstrumentInformation")
                     .and_then(|n| n.attribute("id"))
-                    .map(|id| id == "Raysid")
-                    .unwrap_or(false);
+                    .is_some_and(|id| id == "Raysid");
                 if is_raysid {
                     Self::parse_raysid(root, name)
                 } else {
@@ -234,5 +234,4 @@ impl XmlParser {
     pub fn get_instrument_owned(&self) -> Option<InstrumentData> {
         self.data.instrument.clone()
     }
-
 }

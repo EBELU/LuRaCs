@@ -60,7 +60,11 @@ pub(super) fn get_text(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Opt
         .map(String::from)
 }
 
-pub(super) fn get_descendant_text(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Option<String> {
+pub(super) fn get_descendant_text(
+    node: Node<'_, '_>,
+    ns: Option<&str>,
+    local: &str,
+) -> Option<String> {
     descendant(node, ns, local)
         .and_then(|n| n.text())
         .map(String::from)
@@ -94,7 +98,11 @@ pub(super) fn parse_pair(text: Option<&str>) -> Option<(f64, f64)> {
     Some((a, b))
 }
 
-pub(super) fn parse_pair_at(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Option<(f64, f64)> {
+pub(super) fn parse_pair_at(
+    node: Node<'_, '_>,
+    ns: Option<&str>,
+    local: &str,
+) -> Option<(f64, f64)> {
     parse_pair(child(node, ns, local).and_then(|n| n.text()))
 }
 
@@ -183,7 +191,6 @@ pub(super) fn build_spectrum(
         instrument: None,
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Format-specific helpers
@@ -275,4 +282,3 @@ pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
     }
     Array1::from_vec(result)
 }
-

@@ -9,23 +9,29 @@ use luracs_numerics::{BkgType, EfficiencySignature, Fit, FitType, ResolutionSign
 
 use super::helpers::{
     build_spectrum, child, combine_dims, combine_quantity_pairs, decompress_counted_zeroes,
-    descendant, descendants, get_descendant_text, get_float, get_text, meta_from_attr,
-    parse_array, parse_array_opt, parse_emission, parse_iso8601_duration, parse_pair_at, safe_iso,
-    str_to_bool,
+    descendant, descendants, get_descendant_text, get_float, get_text, meta_from_attr, parse_array,
+    parse_array_opt, parse_emission, parse_iso8601_duration, parse_pair_at, safe_iso, str_to_bool,
 };
 use super::{InstrumentData, LRC, N42, ParsedData, PeakExtras, XmlParser, XmlParserResult};
 
 impl XmlParser {
-    pub(super) fn parse_n42(root: Node<'_, '_>, name: &str, meta_only: bool) -> XmlParserResult<ParsedData> {
+    pub(super) fn parse_n42(
+        root: Node<'_, '_>,
+        name: &str,
+        meta_only: bool,
+    ) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
+        // Derive the N42 namespace from the root element so N42-2006, N42-2011,
+        // N42-2012 (e.g. InterSpec/ORTEC/Mirion), and N42-2020 all parse cleanly.
+        let n42 = root.tag_name().namespace();
 
-        data.instrument_id = get_descendant_text(root, Some(N42), "RadInstrumentIdentifier");
-        data.instrument_model = get_descendant_text(root, Some(N42), "RadInstrumentModelName");
-        data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
-        data.remark = get_descendant_text(root, Some(N42), "Remark");
+        data.instrument_id = get_descendant_text(root, n42, "RadInstrumentIdentifier");
+        data.instrument_model = get_descendant_text(root, n42, "RadInstrumentModelName");
+        data.instrument_class_code = get_descendant_text(root, n42, "RadInstrumentClassCode");
+        data.remark = get_descendant_text(root, n42, "Remark");
 
-        if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
-            && let Some(text) = child(ec, Some(N42), "CoefficientValues").and_then(|n| n.text())
+        if let Some(ec) = descendant(root, n42, "EnergyCalibration")
+            && let Some(text) = child(ec, n42, "CoefficientValues").and_then(|n| n.text())
         {
             let mut coeffs: Vec<f64> = text
                 .split_whitespace()
@@ -37,8 +43,8 @@ impl XmlParser {
             }
         }
 
-        for meas in descendants(root, Some(N42), "RadMeasurement") {
-            let code = get_text(meas, Some(N42), "MeasurementClassCode")
+        for meas in descendants(root, n42, "RadMeasurement") {
+            let code = get_text(meas, n42, "MeasurementClassCode")
                 .unwrap_or_default()
                 .to_lowercase();
             let kind = if code.contains("foreground") {
@@ -46,14 +52,14 @@ impl XmlParser {
             } else {
                 "bg"
             };
-            let Some(spec) = child(meas, Some(N42), "Spectrum") else {
+            let Some(spec) = child(meas, n42, "Spectrum") else {
                 continue;
             };
 
             let y = if meta_only {
                 Array1::zeros(0)
             } else {
-                let chan = child(spec, Some(N42), "ChannelData");
+                let chan = child(spec, n42, "ChannelData");
                 let mut parsed = chan
                     .and_then(|n| n.text())
                     .map(parse_array)
@@ -64,19 +70,17 @@ impl XmlParser {
                 parsed
             };
 
-            let live = parse_iso8601_duration(
-                child(spec, Some(N42), "LiveTimeDuration").and_then(|n| n.text()),
-            );
-            let real = parse_iso8601_duration(
-                child(meas, Some(N42), "RealTimeDuration").and_then(|n| n.text()),
-            );
+            let live =
+                parse_iso8601_duration(child(spec, n42, "LiveTimeDuration").and_then(|n| n.text()));
+            let real =
+                parse_iso8601_duration(child(meas, n42, "RealTimeDuration").and_then(|n| n.text()));
             let sd = build_spectrum(
                 y,
                 live,
                 real,
                 None,
-                safe_iso(child(meas, Some(N42), "StartDateTime").and_then(|n| n.text())),
-                safe_iso(child(meas, Some(N42), "EndDateTime").and_then(|n| n.text())),
+                safe_iso(child(meas, n42, "StartDateTime").and_then(|n| n.text())),
+                safe_iso(child(meas, n42, "EndDateTime").and_then(|n| n.text())),
                 Some(name.to_string()),
             );
 
@@ -439,4 +443,3 @@ fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
         date,
     )
 }
-
