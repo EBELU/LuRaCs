@@ -4,47 +4,37 @@
     Palette,
     ScrollText,
     Settings,
-    SlidersHorizontal,
-    Sparkles,
     X,
   } from '@lucide/svelte';
   import { appStore } from '$lib/stores';
 
-  type PlaceholderRoute = 'calibration' | 'peakFeatures' | 'settings' | 'logs' | 'docs';
+  type PlaceholderRoute = 'settings' | 'logs' | 'docs';
 
   const ROUTE_META: Record<
     PlaceholderRoute,
     { title: string; subtitle: string; phase: string }
   > = {
-    calibration: {
-      title: 'Energy Calibration',
-      subtitle: 'Polynomial channel-to-keV calibration editor',
-      phase: 'Scheduled for Phase 4',
-    },
-    peakFeatures: {
-      title: 'Peak Features',
-      subtitle: 'Compton edge, backscatter, single & double escape calculators',
-      phase: 'Scheduled for Phase 3',
-    },
     settings: {
       title: 'Settings & Themes',
       subtitle: 'Appearance, plotting, GPS, and workspace preferences',
-      phase: 'Full settings editor scheduled for Phase 6',
+      phase: 'Full settings editor scheduled for Phase 5',
     },
     logs: {
       title: 'System Log',
       subtitle: 'Real-time Rust core and bridge diagnostics',
-      phase: 'Scheduled for Phase 6',
+      phase: 'Scheduled for Phase 5',
     },
     docs: {
       title: 'Documentation',
       subtitle: 'Offline LuRaCs spectroscopy handbook and reference',
-      phase: 'Scheduled for Phase 6',
+      phase: 'Scheduled for Phase 5',
     },
   };
 
   const activeRoute = $derived<PlaceholderRoute | null>(
-    appStore.activeSheet && appStore.activeSheet !== 'connections'
+    appStore.activeSheet === 'settings' ||
+      appStore.activeSheet === 'logs' ||
+      appStore.activeSheet === 'docs'
       ? appStore.activeSheet
       : null,
   );
@@ -96,11 +86,7 @@
           <div
             class="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]"
           >
-            {#if activeRoute === 'calibration'}
-              <SlidersHorizontal class="h-5 w-5" />
-            {:else if activeRoute === 'peakFeatures'}
-              <Sparkles class="h-5 w-5" />
-            {:else if activeRoute === 'settings'}
+            {#if activeRoute === 'settings'}
               <Settings class="h-5 w-5" />
             {:else if activeRoute === 'logs'}
               <ScrollText class="h-5 w-5" />

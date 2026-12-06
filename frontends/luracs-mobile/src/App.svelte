@@ -2,6 +2,8 @@
   import { initMobileApp, appStore } from '$lib/stores';
   import { AppHeader, BottomNav, ConfirmSheet } from '$lib/ui';
   import ConnectionsSheet from '$lib/routes/ConnectionsSheet.svelte';
+  import CalibrationView from '$lib/routes/CalibrationView.svelte';
+  import { SpectrumScreen, PeakFeaturesSheet } from '$lib/screens/spectrum';
   import PlaceholderTabShell from '$lib/screens/PlaceholderTabShell.svelte';
   import RoutePlaceholderSheet from '$lib/screens/RoutePlaceholderSheet.svelte';
 
@@ -59,6 +61,8 @@
             <p class="text-xs font-medium text-[var(--text-muted)]">Loading LuRaCs Mobile…</p>
           </div>
         </div>
+      {:else if appStore.activeTab === 'spectrum'}
+        <SpectrumScreen />
       {:else}
         <PlaceholderTabShell />
       {/if}
@@ -70,6 +74,19 @@
 
   <!-- Global drawers, modals, USB banner & toast stack -->
   <ConnectionsSheet />
+  {#if appStore.activeSheet === 'calibration'}
+    <div
+      class="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] text-[var(--text)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Energy Calibration"
+    >
+      <CalibrationView onClose={() => appStore.closeSheet()} />
+    </div>
+  {/if}
+  {#if appStore.activeTab !== 'spectrum' && appStore.activeSheet === 'peakFeatures'}
+    <PeakFeaturesSheet />
+  {/if}
   <RoutePlaceholderSheet />
   <ConfirmSheet />
 </div>
