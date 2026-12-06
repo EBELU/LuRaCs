@@ -60,14 +60,6 @@ export interface TrackStats {
 
 export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
   {
-    id: 'carto-dark',
-    label: 'Carto Dark Matter',
-    description: 'High-contrast dark vector-style raster tiles for LUT tracks',
-    url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-    attribution: '© OpenStreetMap contributors © CARTO',
-    maxZoom: 19,
-  },
-  {
     id: 'osm',
     label: 'OpenStreetMap',
     description: 'Standard community street map',
@@ -90,6 +82,14 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics',
     maxZoom: 18,
+  },
+  {
+    id: 'carto-dark',
+    label: 'Carto Dark Matter',
+    description: 'High-contrast dark raster tiles for LUT tracks',
+    url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+    attribution: '© OpenStreetMap contributors © CARTO',
+    maxZoom: 19,
   },
 ];
 

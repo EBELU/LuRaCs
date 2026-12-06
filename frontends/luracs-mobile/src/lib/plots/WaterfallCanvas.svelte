@@ -638,7 +638,7 @@
     ? 'cursor-ns-resize'
     : 'cursor-crosshair'}"
 >
-  <canvas bind:this={canvasEl} class="block h-full w-full"></canvas>
+  <canvas bind:this={canvasEl} class="absolute inset-0 block h-full w-full"></canvas>
 
   <!-- Empty state -->
   {#if !frame || frame.nRows === 0}

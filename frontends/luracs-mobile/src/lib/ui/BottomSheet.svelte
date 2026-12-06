@@ -154,9 +154,9 @@
   >
     <div class="mx-auto mb-2 h-1.5 w-10 rounded-full bg-[var(--border)]"></div>
     <div class="flex items-center justify-between gap-2">
-      <div class="flex min-w-0 items-center gap-2">
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
         {#if title}
-          <h2 class="truncate text-xs font-semibold tracking-wide text-[var(--text)] uppercase">
+          <h2 class="shrink-0 text-xs font-semibold tracking-wide text-[var(--text)] uppercase">
             {title}
           </h2>
         {/if}
@@ -166,12 +166,12 @@
       </div>
 
       <!-- Quick snap buttons -->
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="flex shrink-0 items-center gap-0.5">
         {#each ['peek', 'half', 'full'] as const as level (level)}
           <button
             type="button"
             onclick={() => (snap = level)}
-            class="min-h-[28px] rounded-md px-2 text-[11px] font-medium capitalize transition-colors {snap ===
+            class="min-h-[28px] rounded-md px-1.5 text-[10px] font-medium capitalize transition-colors {snap ===
             level
               ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:bg-[var(--surface-raised)]'}"

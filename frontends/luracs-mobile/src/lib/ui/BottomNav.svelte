@@ -11,7 +11,7 @@
 
   const TAB_META: Record<MobileTab, TabMeta> = {
     spectrum: { id: 'spectrum', label: 'Spectrum', icon: Activity },
-    spectrogram: { id: 'spectrogram', label: 'Spectrogram', icon: Layers },
+    spectrogram: { id: 'spectrogram', label: 'Spectro', icon: Layers },
     measure: { id: 'measure', label: 'Measure', icon: Gauge },
     map: { id: 'map', label: 'Map', icon: MapPin },
     library: { id: 'library', label: 'Library', icon: FolderOpen },
@@ -39,7 +39,7 @@
         type="button"
         onclick={() => appStore.setTab(item.id)}
         aria-current={active ? 'page' : undefined}
-        class="group relative flex min-h-[56px] w-[60px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors {active
+        class="group relative flex min-h-[56px] w-[62px] flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-[10px] font-medium transition-colors {active
           ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
           : 'text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text)]'}"
       >

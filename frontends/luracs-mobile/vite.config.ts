@@ -18,6 +18,9 @@ export default defineConfig({
       $lib: new URL('./src/lib', import.meta.url).pathname,
     },
   },
+  optimizeDeps: {
+    exclude: ['maplibre-gl'],
+  },
   clearScreen: false,
   server: {
     port: 5173,

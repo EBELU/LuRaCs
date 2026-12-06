@@ -113,10 +113,11 @@
     <div class="flex min-w-0 items-center gap-2">
       {#if appStore.siMode}
         <span
-          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--warning)]/40 bg-[var(--warning)]/15 px-2.5 py-1 text-xs font-semibold tracking-wide text-[var(--warning)]"
+          class="inline-flex shrink items-center gap-1 rounded-full border border-[var(--warning)]/40 bg-[var(--warning)]/15 px-2 py-1 text-[11px] font-semibold tracking-wide text-[var(--warning)] sm:gap-1.5 sm:px-2.5 sm:text-xs"
         >
           <ShieldAlert class="h-3.5 w-3.5 shrink-0" />
-          <span class="truncate">Survey Mode</span>
+          <span class="hidden sm:inline">Survey Mode</span>
+          <span class="sm:hidden">Survey</span>
         </span>
         <span class="hidden truncate text-sm font-semibold text-[var(--text)] sm:inline">
           {activeTitle}

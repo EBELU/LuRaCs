@@ -1013,7 +1013,7 @@
 
     <!-- On-Map Compact LUT Legend & Metric Switcher -->
     <div
-      class="absolute bottom-3 left-3 z-10 w-[min(256px,calc(100%-1.5rem))] rounded-xl border border-[var(--border)] bg-[var(--surface)]/90 p-2.5 shadow-lg backdrop-blur-md"
+      class="absolute bottom-9 left-3 z-10 w-[min(220px,calc(100%-1.5rem))] rounded-xl border border-[var(--border)] bg-[var(--surface)]/90 p-2.5 shadow-lg backdrop-blur-md"
     >
       <div class="flex items-center justify-between gap-1.5">
         <div

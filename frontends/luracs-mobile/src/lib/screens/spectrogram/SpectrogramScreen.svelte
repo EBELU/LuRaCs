@@ -51,7 +51,7 @@
     let cancelled = false;
     let cleanup: (() => void) | null = null;
 
-    void spectrogramStore.subscribeFrames(dbName).then((unsub) => {
+    void untrack(() => spectrogramStore.subscribeFrames(dbName)).then((unsub) => {
       if (cancelled) {
         unsub();
       } else {
