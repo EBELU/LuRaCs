@@ -14,12 +14,13 @@ use serde_json::{Map, Value};
 
 use crate::core::instrument_library::{Instrument, InstrumentLibraryEvent};
 use crate::core::nuclide_library::NuclideLibraryEvent;
+use crate::core::roi_manager::RoiSettingsPatch;
 use crate::settings::SettingsEvent;
 use crate::spectrogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
 use crate::theme::ThemeManagerEvent;
 use luracs_clients::{
-    ConnectionType, DeviceAddress, DeviceKind, DeviceState, GpsData, WrappedRealTimePackage,
-    WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, DeviceAddress, DeviceCommand, DeviceKind, DeviceState, GpsData,
+    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use luracs_domain::{Emission, Roi, SpectrumData, UniqueInstrument};
 use luracs_io::{InstrumentData, ParsedData};
@@ -541,6 +542,31 @@ pub enum AppCommand {
     },
     ImportPaths {
         paths: Vec<PathBuf>,
+    },
+    UpdateRoiSettings {
+        tag: String,
+        patch: RoiSettingsPatch,
+    },
+    SendDeviceCommand {
+        name: String,
+        command: DeviceCommand,
+    },
+    SaveSpectrumToLibrary {
+        name: String,
+    },
+    SaveRoisToLibrary {
+        name: String,
+        owner_spectrum: Option<String>,
+    },
+    SetSpectrumBackground {
+        target_spectrum: String,
+        background: SpectrumData,
+    },
+    ExportSpectrogramToSpectrum {
+        db_name: String,
+        spectrum_name: String,
+        remark: String,
+        row_range: Option<(usize, usize)>,
     },
 }
 

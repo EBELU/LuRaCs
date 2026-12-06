@@ -317,7 +317,10 @@ impl RoiManager {
     /// Insert a batch of ROIs and recompute overlap groupings once (`O(K log K)`
     /// instead of `O(K² log K)`).
     pub fn add_rois(&mut self, specs: impl IntoIterator<Item = NewRoi>) -> Vec<String> {
-        let tags: Vec<String> = specs.into_iter().map(|s| self.insert_roi_entry(s)).collect();
+        let tags: Vec<String> = specs
+            .into_iter()
+            .map(|s| self.insert_roi_entry(s))
+            .collect();
         if !tags.is_empty() {
             self.roi_groupings = self.calculate_roi_groups();
         }
@@ -461,6 +464,9 @@ impl RoiManager {
                 }
             }
         }
+
+        // Recompute overlap groupings in case `merge` or `fit_type` changed.
+        self.roi_groupings = self.calculate_roi_groups();
 
         // Re-eval the whole group.
         for t in &group {
@@ -1339,7 +1345,11 @@ mod tests {
         let mut mgr = RoiManager::new();
         let specs: Vec<NewRoi> = bounds.iter().map(|&(l, u)| NewRoi::new(l, u)).collect();
         let tags = mgr.add_and_fit_rois(specs, &mut spectra, true);
-        assert_eq!(mgr.groupings().len(), 1, "fixture ROIs must form a single group");
+        assert_eq!(
+            mgr.groupings().len(),
+            1,
+            "fixture ROIs must form a single group"
+        );
         let mut out: Vec<((f64, f64), Option<Fit>)> = tags
             .iter()
             .map(|t| {
@@ -1374,11 +1384,18 @@ mod tests {
         let detx = spectrum_from("detx", x, y, 2638.82);
         let results = fit_group(detx, &[(103.0, 105.5), (105.4, 107.4), (107.2, 111.2)]);
 
-        let kb2 = results[2].1.as_ref().expect("real 108.8 keV line must still be fitted");
+        let kb2 = results[2]
+            .1
+            .as_ref()
+            .expect("real 108.8 keV line must still be fitted");
         assert!((kb2.mu() - 108.85).abs() < 0.3, "mu = {}", kb2.mu());
         for (bound, fit) in &results {
             if let Some(f) = fit {
-                assert!(f.sigma() >= 0.6 * dx, "{bound:?}: sub-bin sigma {}", f.sigma());
+                assert!(
+                    f.sigma() >= 0.6 * dx,
+                    "{bound:?}: sub-bin sigma {}",
+                    f.sigma()
+                );
                 assert!(f.mu() >= bound.0 - 1.0 && f.mu() <= bound.1 + 1.0);
                 assert!(f.peak_area.is_finite() && f.peak_area_err.is_finite());
             }
@@ -1399,11 +1416,18 @@ mod tests {
             results3.iter().filter(|(_, f)| f.is_some()).count() >= 2,
             "group must not be dropped wholesale: {results3:?}"
         );
-        let resolved = results3[2].1.as_ref().expect("resolvable 71-ch peak must be fitted");
+        let resolved = results3[2]
+            .1
+            .as_ref()
+            .expect("resolvable 71-ch peak must be fitted");
         assert!((resolved.mu() - 71.0).abs() < 1.0, "mu = {}", resolved.mu());
         for (bound, fit) in &results3 {
             if let Some(f) = fit {
-                assert!(f.sigma() >= 0.6 && f.sigma() < 10.0, "{bound:?}: sigma {}", f.sigma());
+                assert!(
+                    f.sigma() >= 0.6 && f.sigma() < 10.0,
+                    "{bound:?}: sigma {}",
+                    f.sigma()
+                );
             }
         }
     }
@@ -1460,11 +1484,7 @@ mod tests {
         // 2. Single-pass Batch AddAndFitRois
         let mut mgr_batch = RoiManager::new();
         let mut spectra_batch = HashMap::from([("multi".to_string(), s_base)]);
-        mgr_batch.handle_command(
-            &AppCommand::AddAndFitRois(specs),
-            &mut spectra_batch,
-            true,
-        );
+        mgr_batch.handle_command(&AppCommand::AddAndFitRois(specs), &mut spectra_batch, true);
 
         // Empty batch is a clean no-op
         assert!(
@@ -1474,7 +1494,11 @@ mod tests {
         );
 
         assert_eq!(mgr_batch.registry().len(), 4);
-        assert_eq!(mgr_batch.groupings().len(), 3, "expected 2 singletons + 1 doublet group");
+        assert_eq!(
+            mgr_batch.groupings().len(),
+            3,
+            "expected 2 singletons + 1 doublet group"
+        );
         assert_eq!(mgr_batch.groupings(), mgr_seq.groupings());
 
         let rois_seq = &spectra_seq["multi"].rois;

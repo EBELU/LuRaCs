@@ -48,6 +48,13 @@ pub enum SpectrumManagerError {
     #[error("spectrum not found: {0:?}")]
     NotFound(String),
 
+    #[error("channel count mismatch for {spectrum:?}: expected {expected}, got {got}")]
+    ChannelMismatch {
+        spectrum: String,
+        expected: usize,
+        got: usize,
+    },
+
     #[error("invalid foreground data")]
     InvalidForegroundData,
 
@@ -368,6 +375,18 @@ impl SpectrumManager {
         let Some(spec) = self.spectrum_registry.get_mut(foreground_name) else {
             return Err(SpectrumManagerError::NotFound(foreground_name.to_string()));
         };
+        let axis_len = spectrum_data.y_axis.len();
+        if spectrum_data.channels != spec.channels || axis_len != spec.channels {
+            return Err(SpectrumManagerError::ChannelMismatch {
+                spectrum: foreground_name.to_string(),
+                expected: spec.channels,
+                got: if spectrum_data.channels != spec.channels {
+                    spectrum_data.channels
+                } else {
+                    axis_len
+                },
+            });
+        }
         spec.set_background(spectrum_data, None);
         self.emit(SpectrumManagerEvent::SpectrumUpdated(
             foreground_name.to_string(),

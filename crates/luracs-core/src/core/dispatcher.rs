@@ -3,14 +3,14 @@
 use std::collections::VecDeque;
 
 use crate::core::events::{
-    AppCommand, AppEvent, ImportOptions, IoManagerEvent, SpectrumManagerEvent,
+    AppCommand, AppEvent, ImportOptions, IoManagerEvent, SpectrumImportBundle, SpectrumManagerEvent,
 };
 use crate::core::instrument_library::Instrument;
-use crate::core::io_manager::{ImportFilter, ImportOutcome, IoManager};
+use crate::core::io_manager::{ImportFilter, ImportOutcome, IoManager, SaveInput};
 use crate::core::roi_manager::RoiManager;
 use crate::core::run_manager::RunManager;
-use crate::core::spectrogram_manager::SpectrogramManager;
-use crate::core::spectrum_manager::SpectrumManager;
+use crate::core::spectrogram_manager::{SpectrogramManager, energy_axis_for};
+use crate::core::spectrum_manager::{ForegroundInput, SpectrumManager};
 use crate::settings::{Category, SharedSettings, SharedSettingsExt};
 use crate::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
@@ -106,17 +106,17 @@ impl EventDispatcher {
         // 1. Execute imperative commands on their target managers.
         self.command_inbox.extend(commands);
         let cmd_batch: Vec<AppCommand> = self.command_inbox.drain(..).collect();
-        for cmd in &cmd_batch {
+        for cmd in cmd_batch {
             tracing::trace!(target: "luracs::commands", command = ?cmd, "executing command");
-            let pre_cal_x_axis = if let AppCommand::CalibrateSpectrum { name, .. } = cmd {
+            let pre_cal_x_axis = if let AppCommand::CalibrateSpectrum { name, .. } = &cmd {
                 spectrum_mgr
                     .get_spectrum(name)
                     .map(|s| (name.clone(), s.x_axis.to_vec()))
             } else {
                 None
             };
-            io_mgr.handle_command(cmd);
-            spectrum_mgr.handle_command(cmd, load_calibration);
+            io_mgr.handle_command(&cmd);
+            spectrum_mgr.handle_command(&cmd, load_calibration);
             if let Some((spec_name, old_x)) = pre_cal_x_axis
                 && let Some(new_x) = spectrum_mgr
                     .get_spectrum(&spec_name)
@@ -124,10 +124,10 @@ impl EventDispatcher {
             {
                 remap_rois_after_calibration(roi_mgr, &spec_name, &old_x, &new_x);
             }
-            roi_mgr.handle_command(cmd, &mut spectrum_mgr.spectrum_registry, use_chi2);
-            spectrogram_mgr.handle_command(cmd);
-            run_mgr.handle_command(cmd);
-            if let AppCommand::SetTheme { name } = cmd
+            roi_mgr.handle_command(&cmd, &mut spectrum_mgr.spectrum_registry, use_chi2);
+            spectrogram_mgr.handle_command(&cmd);
+            run_mgr.handle_command(&cmd);
+            if let AppCommand::SetTheme { name } = &cmd
                 && let Some(tm) = theme_mgr.as_deref_mut()
                 && let Err(e) = tm.set_theme_by_name(name)
             {
@@ -141,6 +141,7 @@ impl EventDispatcher {
                 run_mgr,
                 io_mgr,
                 settings,
+                use_chi2,
             );
         }
 
@@ -275,23 +276,177 @@ impl EventDispatcher {
         collected
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "coordinator dispatches across all top-level managers"
+    )]
     fn handle_coordinated_command(
-        cmd: &AppCommand,
+        cmd: AppCommand,
         spectrum_mgr: &mut SpectrumManager,
         roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
         run_mgr: &RunManager,
         io_mgr: &mut IoManager,
         settings: &SharedSettings,
+        use_chi2: bool,
     ) {
         match cmd {
+            AppCommand::UpdateRoiSettings { tag, patch } => {
+                roi_mgr.update_roi_settings(
+                    &mut spectrum_mgr.spectrum_registry,
+                    &tag,
+                    patch,
+                    use_chi2,
+                );
+            }
+            AppCommand::SendDeviceCommand { name, command } => {
+                run_mgr.send_device_command(&name, command);
+            }
+            AppCommand::SaveSpectrumToLibrary { name } => {
+                let Some(mut spec) = spectrum_mgr.get_spectrum(&name).cloned() else {
+                    tracing::warn!(
+                        spectrum = %name,
+                        "Save spectrum to library failed: spectrum not found"
+                    );
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Save Spectrum Error".into(),
+                        message: format!("Spectrum {name:?} not found"),
+                    });
+                    return;
+                };
+                spec.name.clone_from(&name);
+                match io_mgr
+                    .file_index
+                    .spectrum
+                    .save_file(SaveInput::Spectrum(&spec))
+                {
+                    Ok(path) => {
+                        tracing::info!(
+                            spectrum = %name,
+                            path = %path.display(),
+                            "Saved spectrum to library"
+                        );
+                        io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                            "Saved spectrum {name} to library"
+                        )));
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            spectrum = %name,
+                            error = %e,
+                            "Save spectrum to library failed"
+                        );
+                        io_mgr.emit(IoManagerEvent::Error {
+                            title: "Save Spectrum Error".into(),
+                            message: format!("Failed to save spectrum {name}: {e}"),
+                        });
+                    }
+                }
+            }
+            AppCommand::SaveRoisToLibrary {
+                name,
+                owner_spectrum,
+            } => {
+                if name.trim().is_empty() {
+                    tracing::warn!("Save ROIs to library failed: empty name");
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Save ROIs Error".into(),
+                        message: "ROI library file name cannot be empty".into(),
+                    });
+                    return;
+                }
+                let mut rois: Vec<luracs_domain::Roi> = roi_mgr
+                    .registry()
+                    .values()
+                    .filter(|r| {
+                        owner_spectrum
+                            .as_deref()
+                            .is_none_or(|owner| r.owner_spectrum.as_deref() == Some(owner))
+                    })
+                    .cloned()
+                    .collect();
+                rois.sort_by(|a, b| {
+                    a.roi_bound
+                        .0
+                        .total_cmp(&b.roi_bound.0)
+                        .then_with(|| a.tag.cmp(&b.tag))
+                });
+                match io_mgr.file_index.roi.save_file(SaveInput::Rois {
+                    rois: &rois,
+                    name: &name,
+                }) {
+                    Ok(path) => {
+                        tracing::info!(
+                            name = %name,
+                            count = rois.len(),
+                            path = %path.display(),
+                            "Saved ROIs to library"
+                        );
+                        io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                            "Saved {} ROI(s) to library as {name}",
+                            rois.len()
+                        )));
+                    }
+                    Err(e) => {
+                        tracing::warn!(name = %name, error = %e, "Save ROIs to library failed");
+                        io_mgr.emit(IoManagerEvent::Error {
+                            title: "Save ROIs Error".into(),
+                            message: format!("Failed to save ROIs {name}: {e}"),
+                        });
+                    }
+                }
+            }
+            AppCommand::SetSpectrumBackground {
+                target_spectrum,
+                background,
+            } => match spectrum_mgr.set_background_spectrum(&target_spectrum, background) {
+                Ok(()) => {
+                    if roi_mgr.spectrum_is_bkg_sub() {
+                        roi_mgr.update_roi(
+                            &mut spectrum_mgr.spectrum_registry,
+                            Some(&target_spectrum),
+                            None,
+                            use_chi2,
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        spectrum = %target_spectrum,
+                        error = %e,
+                        "set_background_spectrum failed"
+                    );
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Set Background Error".into(),
+                        message: format!("Failed to set background for {target_spectrum}: {e}"),
+                    });
+                }
+            },
+            AppCommand::ExportSpectrogramToSpectrum {
+                db_name,
+                spectrum_name,
+                remark,
+                row_range,
+            } => {
+                export_spectrogram_to_spectrum(
+                    &db_name,
+                    &spectrum_name,
+                    &remark,
+                    row_range,
+                    spectrogram_mgr,
+                    spectrum_mgr,
+                    roi_mgr,
+                    io_mgr,
+                    use_chi2,
+                );
+            }
             AppCommand::StartSpectrogram {
                 db_name,
                 device,
                 interval,
                 channel_truncation,
             } => {
-                let Some(device_obj) = run_mgr.get_device(device) else {
+                let Some(device_obj) = run_mgr.get_device(&device) else {
                     tracing::warn!(device = %device, "spectrogram start: device not connected");
                     return;
                 };
@@ -327,15 +482,15 @@ impl EventDispatcher {
                 };
 
                 let mode = SpectrogramMode::New {
-                    save_interval: *interval,
+                    save_interval: interval,
                     spect_channels: channels,
                     device_id,
                     calibration_coeff: calibration,
-                    concat_factor: *channel_truncation,
+                    concat_factor: channel_truncation,
                     header_meta: serde_json::json!({"version": 1, "gps_version": 1}),
                 };
 
-                match Spectrogram::open(db_name, &library_dir, config, mode) {
+                match Spectrogram::open(&db_name, &library_dir, config, mode) {
                     Ok(sp) => {
                         spectrogram_mgr.add_spectrogram(db_name.clone(), sp);
                         tracing::info!(name = %db_name, "spectrogram started");
@@ -347,11 +502,11 @@ impl EventDispatcher {
             }
             AppCommand::ExportDataLibrary { zip_path } => {
                 let appdata = settings.read_settings().paths.appdata.clone();
-                io_mgr.export_data_library(&appdata, zip_path);
+                io_mgr.export_data_library(&appdata, &zip_path);
             }
             AppCommand::ImportDataLibrary { zip_path } => {
                 let appdata = settings.read_settings().paths.appdata.clone();
-                io_mgr.import_data_library(zip_path, &appdata);
+                io_mgr.import_data_library(&zip_path, &appdata);
             }
             AppCommand::ImportDriverFiles { files } => {
                 let library = settings
@@ -359,7 +514,7 @@ impl EventDispatcher {
                     .paths
                     .third_party_drivers_library
                     .clone();
-                io_mgr.import_driver_files(files, &library);
+                io_mgr.import_driver_files(&files, &library);
             }
             AppCommand::ImportPaths { paths } => {
                 if paths.is_empty() {
@@ -371,83 +526,28 @@ impl EventDispatcher {
                 }
                 {
                     let mut s = settings.write_settings();
-                    for p in paths {
+                    for p in &paths {
                         s.session.record_recent_file(p);
                     }
                 }
                 let spec_lib = settings.read_settings().paths.spectrogram_library.clone();
                 let outcomes = io_mgr
                     .importer
-                    .import_paths(paths, ImportFilter::All, &spec_lib);
+                    .import_paths(&paths, ImportFilter::All, &spec_lib);
                 let total = outcomes.len();
                 let mut had_toast = false;
 
                 for outcome in outcomes {
-                    match outcome {
-                        ImportOutcome::Spectrum(bundle) => {
-                            if let Err(e) = spectrum_mgr.import_spectrum(
-                                bundle.into(),
-                                ImportOptions {
-                                    external_import: true,
-                                    ..Default::default()
-                                },
-                            ) {
-                                tracing::error!("Spectrum import failed: {e}");
-                                io_mgr.emit(IoManagerEvent::StatusMessage(format!(
-                                    "Spectrum import failed: {e}"
-                                )));
-                                had_toast = true;
-                            }
-                        }
-                        ImportOutcome::Spectrogram(name) => {
-                            let (library_dir, config) = {
-                                let s = settings.read_settings();
-                                (
-                                    s.paths.spectrogram_library.clone(),
-                                    SpectrogramConfig {
-                                        deque_length: s.spectrogram.history_length,
-                                        map_save_extra_gps_data: s.gps.save_extra_gps_data,
-                                        map_save_extra_measurement_time_data: s
-                                            .gps
-                                            .save_extra_measurement_time_data,
-                                    },
-                                )
-                            };
-                            match Spectrogram::open(
-                                &name,
-                                &library_dir,
-                                config,
-                                SpectrogramMode::Resume,
-                            ) {
-                                Ok(sp) => {
-                                    spectrogram_mgr.add_spectrogram(name, sp);
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        name = %name,
-                                        "Spectrogram::open(Resume) failed: {e}"
-                                    );
-                                    io_mgr.emit(IoManagerEvent::Error {
-                                        title: "Import failed".into(),
-                                        message: format!("Could not open {name}: {e}"),
-                                    });
-                                }
-                            }
-                        }
-                        ImportOutcome::Rois(rois) => {
-                            roi_mgr.load_rois(&rois);
-                            tracing::info!(count = rois.len(), "Imported ROIs");
-                        }
-                        ImportOutcome::Instrument(inst) => {
-                            if let InstrumentData::Unique(u) = inst
-                                && let Err(e) = io_mgr
-                                    .unique_instrument_library
-                                    .add_instrument(Instrument::Unique(u))
-                            {
-                                tracing::error!("Instrument import failed: {e}");
-                            }
-                        }
-                        ImportOutcome::SpectrumAsBackground(_) => {}
+                    if Self::apply_import_outcome(
+                        outcome,
+                        spectrum_mgr,
+                        roi_mgr,
+                        spectrogram_mgr,
+                        io_mgr,
+                        settings,
+                        use_chi2,
+                    ) {
+                        had_toast = true;
                     }
                 }
                 if total > 0 && !had_toast {
@@ -459,6 +559,406 @@ impl EventDispatcher {
             _ => {}
         }
     }
+
+    fn apply_import_outcome(
+        outcome: ImportOutcome,
+        spectrum_mgr: &mut SpectrumManager,
+        roi_mgr: &mut RoiManager,
+        spectrogram_mgr: &mut SpectrogramManager,
+        io_mgr: &mut IoManager,
+        settings: &SharedSettings,
+        use_chi2: bool,
+    ) -> bool {
+        let mut had_toast = false;
+        match outcome {
+            ImportOutcome::Spectrum(bundle) => {
+                if let Err(e) = spectrum_mgr.import_spectrum(
+                    bundle.into(),
+                    ImportOptions {
+                        external_import: true,
+                        ..Default::default()
+                    },
+                ) {
+                    tracing::error!("Spectrum import failed: {e}");
+                    io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                        "Spectrum import failed: {e}"
+                    )));
+                    had_toast = true;
+                }
+            }
+            ImportOutcome::Spectrogram(name) => {
+                let (library_dir, config) = {
+                    let s = settings.read_settings();
+                    (
+                        s.paths.spectrogram_library.clone(),
+                        SpectrogramConfig {
+                            deque_length: s.spectrogram.history_length,
+                            map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                            map_save_extra_measurement_time_data: s
+                                .gps
+                                .save_extra_measurement_time_data,
+                        },
+                    )
+                };
+                match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
+                    Ok(sp) => {
+                        spectrogram_mgr.add_spectrogram(name, sp);
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            name = %name,
+                            "Spectrogram::open(Resume) failed: {e}"
+                        );
+                        io_mgr.emit(IoManagerEvent::Error {
+                            title: "Import failed".into(),
+                            message: format!("Could not open {name}: {e}"),
+                        });
+                    }
+                }
+            }
+            ImportOutcome::Rois(rois) => {
+                roi_mgr.load_rois(&rois);
+                tracing::info!(count = rois.len(), "Imported ROIs");
+            }
+            ImportOutcome::Instrument(inst) => {
+                if let InstrumentData::Unique(u) = inst
+                    && let Err(e) = io_mgr
+                        .unique_instrument_library
+                        .add_instrument(Instrument::Unique(u))
+                {
+                    tracing::error!("Instrument import failed: {e}");
+                }
+            }
+            ImportOutcome::SpectrumAsBackground(parsed) => {
+                let bundle: SpectrumImportBundle = parsed.into();
+                let Some(fg) = &bundle.foreground else {
+                    tracing::warn!(
+                        name = %bundle.name,
+                        "Skipping background import: no foreground data"
+                    );
+                    return false;
+                };
+                let Some(target_name) =
+                    select_background_target(spectrum_mgr, &bundle.name, fg.channels)
+                else {
+                    tracing::warn!(
+                        name = %bundle.name,
+                        channels = fg.channels,
+                        "No compatible target spectrum found for background import"
+                    );
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Background Import Error".into(),
+                        message: format!(
+                            "No spectrum with {} channels available to attach background {}",
+                            fg.channels, bundle.name
+                        ),
+                    });
+                    return true;
+                };
+                match spectrum_mgr.import_spectrum_as_background(&target_name, bundle) {
+                    Ok(()) => {
+                        if roi_mgr.spectrum_is_bkg_sub() {
+                            roi_mgr.update_roi(
+                                &mut spectrum_mgr.spectrum_registry,
+                                Some(&target_name),
+                                None,
+                                use_chi2,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            spectrum = %target_name,
+                            error = %e,
+                            "Background import failed"
+                        );
+                        io_mgr.emit(IoManagerEvent::Error {
+                            title: "Background Import Error".into(),
+                            message: format!("Failed to attach background to {target_name}: {e}"),
+                        });
+                        had_toast = true;
+                    }
+                }
+            }
+        }
+        had_toast
+    }
+}
+
+fn select_background_target(
+    spectrum_mgr: &SpectrumManager,
+    preferred_name: &str,
+    channels: usize,
+) -> Option<String> {
+    if spectrum_mgr
+        .get_spectrum(preferred_name)
+        .is_some_and(|s| s.channels == channels)
+    {
+        return Some(preferred_name.to_string());
+    }
+    let mut candidates: Vec<(&String, bool)> = spectrum_mgr
+        .get_spectra_dict()
+        .iter()
+        .filter(|(_, s)| s.channels == channels)
+        .map(|(k, s)| (k, s.show_in_plot))
+        .collect();
+    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    candidates.first().map(|(name, _)| (*name).clone())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "spectrogram export coordinates spectrogram, spectrum, ROI, and I/O managers"
+)]
+fn export_spectrogram_to_spectrum(
+    db_name: &str,
+    spectrum_name: &str,
+    remark: &str,
+    row_range: Option<(usize, usize)>,
+    spectrogram_mgr: &SpectrogramManager,
+    spectrum_mgr: &mut SpectrumManager,
+    roi_mgr: &mut RoiManager,
+    io_mgr: &mut IoManager,
+    use_chi2: bool,
+) {
+    if spectrum_name.trim().is_empty() {
+        tracing::warn!(db = %db_name, "Export spectrogram failed: empty spectrum name");
+        io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: "Target spectrum name cannot be empty".into(),
+        });
+        return;
+    }
+
+    let Some(sp) = spectrogram_mgr.get_spectrogram(db_name) else {
+        tracing::warn!(db = %db_name, "Export spectrogram failed: spectrogram not found");
+        io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: format!("Spectrogram {db_name:?} is not open"),
+        });
+        return;
+    };
+
+    let channels = sp.spect_channels();
+    let rows: Vec<&ndarray::Array1<f64>> = sp.buffers.spectrum_view_queue.iter().collect();
+
+    let (y_axis, summed_time, start_date, end_date) = if !rows.is_empty() {
+        let n_rows = rows.len();
+        let (start, end) = match row_range {
+            Some((a, b)) => {
+                let ca = a.min(n_rows - 1);
+                let cb = b.min(n_rows - 1);
+                (ca.min(cb), ca.max(cb))
+            }
+            None => (0, n_rows - 1),
+        };
+
+        let mut acc = ndarray::Array1::<f64>::zeros(channels);
+        let timedeltas = sp.buffers.timedelta_queue.to_vec();
+        let timestamps = sp.buffers.timestamp_queue.to_vec();
+        let fallback_dt = sp.save_interval().max(0.0);
+        let mut total_dt = 0.0_f64;
+
+        for (offset, row) in rows[start..=end].iter().enumerate() {
+            let idx = start + offset;
+            if row.len() == channels {
+                acc += *row;
+            } else {
+                for (dst, &src) in acc.iter_mut().zip(row.iter()) {
+                    *dst += src;
+                }
+            }
+            let dt = timedeltas
+                .get(idx)
+                .copied()
+                .filter(|&d| d.is_finite() && d > 0.0)
+                .unwrap_or(fallback_dt);
+            total_dt += dt;
+        }
+
+        let first_dt = timedeltas
+            .get(start)
+            .copied()
+            .filter(|&d| d.is_finite() && d > 0.0)
+            .unwrap_or(fallback_dt);
+        let start_dt = timestamps
+            .get(start)
+            .and_then(|&ts| epoch_secs_to_utc(ts - first_dt));
+        let end_dt = timestamps.get(end).and_then(|&ts| epoch_secs_to_utc(ts));
+
+        (acc, total_dt, start_dt, end_dt)
+    } else if row_range.is_none()
+        && let Some(acc) = &sp.buffers.accumulated_spectrum
+    {
+        let total_dt = sp.buffers.duration.max(0.0);
+        (acc.clone(), total_dt, None, None)
+    } else {
+        tracing::warn!(
+            db = %db_name,
+            "Export spectrogram failed: no recorded rows available"
+        );
+        io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: format!("Spectrogram {db_name:?} has no recorded rows to export"),
+        });
+        return;
+    };
+
+    let raw_coeffs = sp.calibration_coeff();
+    let concat = sp.concat_factor().max(1);
+    let step = concat as f64;
+    let effective_coeffs: Vec<f64> = if !raw_coeffs.is_empty() {
+        let deg_max = raw_coeffs.len() - 1;
+        raw_coeffs
+            .iter()
+            .enumerate()
+            .map(|(idx, &c)| {
+                let exp = i32::try_from(deg_max - idx).unwrap_or(0);
+                c * step.powi(exp)
+            })
+            .collect()
+    } else if concat > 1 {
+        vec![step, 0.0]
+    } else {
+        Vec::new()
+    };
+
+    let x_axis = spectrogram_mgr
+        .energy_axes_buffer
+        .get(db_name)
+        .filter(|ax| ax.len() == channels)
+        .cloned()
+        .unwrap_or_else(|| energy_axis_for(sp));
+    let device_id = sp.device_id().to_string();
+
+    let total: f64 = y_axis.iter().sum();
+    let avg_cps = (summed_time > 0.0).then(|| total / summed_time);
+    let fg_data = luracs_domain::SpectrumData {
+        y_axis,
+        channels,
+        total_counts: total.max(0.0).round() as u64,
+        live_time: summed_time,
+        real_time: Some(summed_time),
+        avg_dose_rate: None,
+        avg_cps,
+        start_date,
+        end_date,
+        spectrum_name: Some(spectrum_name.to_string()),
+        instrument: None,
+    };
+
+    if spectrum_mgr.get_spectrum(spectrum_name).is_none() {
+        if let Err(e) = spectrum_mgr.create_spectrum(spectrum_name, channels, None, false) {
+            tracing::error!(
+                spectrum = %spectrum_name,
+                error = %e,
+                "Failed to create exported spectrum"
+            );
+            io_mgr.emit(IoManagerEvent::Error {
+                title: "Export Spectrogram Error".into(),
+                message: format!("Failed to create spectrum {spectrum_name}: {e}"),
+            });
+            return;
+        }
+    } else if spectrum_mgr
+        .get_spectrum(spectrum_name)
+        .is_some_and(|s| s.channels != channels)
+        && let Err(e) = spectrum_mgr.set_spectrum(
+            spectrum_name,
+            luracs_domain::Spectrum::new(channels, spectrum_name),
+        )
+    {
+        tracing::error!(
+            spectrum = %spectrum_name,
+            error = %e,
+            "Failed to resize existing spectrum during export"
+        );
+        io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: format!("Failed to update spectrum {spectrum_name}: {e}"),
+        });
+        return;
+    }
+
+    if let Err(e) =
+        spectrum_mgr.set_foreground_spectrum(spectrum_name, ForegroundInput::Raw(fg_data))
+    {
+        tracing::error!(
+            spectrum = %spectrum_name,
+            error = %e,
+            "Failed to set foreground on exported spectrum"
+        );
+        io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: format!("Failed to set foreground on {spectrum_name}: {e}"),
+        });
+        return;
+    }
+
+    if !effective_coeffs.is_empty()
+        && let Err(e) = spectrum_mgr.calibrate_spectrum(spectrum_name, effective_coeffs)
+    {
+        tracing::warn!(
+            spectrum = %spectrum_name,
+            error = %e,
+            "Failed to calibrate exported spectrum"
+        );
+    }
+
+    if let Some(spec) = spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
+        spec.x_axis = x_axis;
+        spec.remark = remark.to_string();
+        if spec.instrument_id.is_none() && !device_id.is_empty() {
+            spec.instrument_id = Some(device_id);
+        }
+    }
+
+    roi_mgr.refit_roi(
+        &mut spectrum_mgr.spectrum_registry,
+        Some(spectrum_name),
+        None,
+        use_chi2,
+    );
+
+    if let Some(spec) = spectrum_mgr.get_spectrum(spectrum_name) {
+        match io_mgr
+            .file_index
+            .spectrum
+            .save_file(SaveInput::Spectrum(spec))
+        {
+            Ok(path) => {
+                tracing::info!(
+                    db = %db_name,
+                    spectrum = %spectrum_name,
+                    path = %path.display(),
+                    "Exported spectrogram to spectrum and saved to library"
+                );
+                io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                    "Exported spectrogram {db_name} to spectrum {spectrum_name}"
+                )));
+            }
+            Err(e) => {
+                tracing::warn!(
+                    spectrum = %spectrum_name,
+                    error = %e,
+                    "Exported spectrum created in memory, but library save failed"
+                );
+                io_mgr.emit(IoManagerEvent::Error {
+                    title: "Export Spectrogram Error".into(),
+                    message: format!("Failed to save {spectrum_name} to library: {e}"),
+                });
+            }
+        }
+    }
+}
+
+fn epoch_secs_to_utc(secs: f64) -> Option<chrono::DateTime<chrono::Utc>> {
+    if !secs.is_finite() || secs < 0.0 {
+        return None;
+    }
+    let whole = secs.trunc() as i64;
+    let nanos = ((secs - secs.trunc()) * 1_000_000_000.0).round() as u32;
+    chrono::DateTime::from_timestamp(whole, nanos.min(999_999_999))
 }
 
 /// Remap ROI energy bounds (`old_keV -> channel -> new_keV`) when `spec_name`
@@ -755,5 +1255,133 @@ mod tests {
         assert_eq!(roi_mgr.get_roi(&t_s1).unwrap().roi_bound, (65.0, 85.0));
         // ROI owned by s2 must remain untouched.
         assert_eq!(roi_mgr.get_roi(&t_s2).unwrap().roi_bound, (30.0, 40.0));
+    }
+
+    #[test]
+    fn test_import_outcome_spectrum_as_background_attaches_to_target_spectrum() {
+        let dir = std::env::temp_dir().join(format!("luracs_test_disp_bkg_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut roi_mgr = RoiManager::new();
+        let mut sg_mgr = SpectrogramManager::new();
+        let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let paths = crate::settings::Paths::with_overrides(
+            crate::settings::PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = std::sync::Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+
+        spec_mgr
+            .create_spectrum("ActiveSpec", 4, None, false)
+            .unwrap();
+        let parsed = luracs_io::ParsedData {
+            name: "ImportedBkg".into(),
+            foreground: Some(luracs_domain::SpectrumData {
+                y_axis: ndarray::Array1::from_vec(vec![3.0, 4.0, 5.0, 6.0]),
+                channels: 4,
+                total_counts: 18,
+                live_time: 2.0,
+                real_time: Some(2.0),
+                avg_dose_rate: None,
+                avg_cps: Some(9.0),
+                start_date: None,
+                end_date: None,
+                spectrum_name: Some("ImportedBkg".into()),
+                instrument: None,
+            }),
+            background: None,
+            calibration: None,
+            peaks: Vec::new(),
+            peak_data: Vec::new(),
+            instrument: None,
+            remark: None,
+            instrument_model: None,
+            instrument_id: None,
+            instrument_class_code: None,
+        };
+
+        EventDispatcher::apply_import_outcome(
+            ImportOutcome::SpectrumAsBackground(parsed),
+            &mut spec_mgr,
+            &mut roi_mgr,
+            &mut sg_mgr,
+            &mut io_mgr,
+            &settings,
+            false,
+        );
+
+        let attached = spec_mgr
+            .get_spectrum("ActiveSpec")
+            .unwrap()
+            .background
+            .as_ref()
+            .expect("ActiveSpec should receive imported background");
+        assert_eq!(attached.y_axis.as_slice().unwrap(), &[3.0, 4.0, 5.0, 6.0]);
+
+        // Mismatched channel count emits IoManagerEvent::Error and returns had_toast = true.
+        let bad_parsed = luracs_io::ParsedData {
+            name: "BadBkg".into(),
+            foreground: Some(luracs_domain::SpectrumData {
+                y_axis: ndarray::Array1::zeros(16),
+                channels: 16,
+                total_counts: 0,
+                live_time: 1.0,
+                real_time: None,
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            }),
+            background: None,
+            calibration: None,
+            peaks: Vec::new(),
+            peak_data: Vec::new(),
+            instrument: None,
+            remark: None,
+            instrument_model: None,
+            instrument_id: None,
+            instrument_class_code: None,
+        };
+        assert!(EventDispatcher::apply_import_outcome(
+            ImportOutcome::SpectrumAsBackground(bad_parsed),
+            &mut spec_mgr,
+            &mut roi_mgr,
+            &mut sg_mgr,
+            &mut io_mgr,
+            &settings,
+            false,
+        ));
+        assert!(
+            io_mgr
+                .drain_events()
+                .iter()
+                .any(|ev| matches!(ev, IoManagerEvent::Error { .. }))
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

@@ -207,14 +207,33 @@ impl RunManager {
         drop(self.add_device(addr, DeviceKind::DetectiveX, ConnectionType::Network));
     }
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
-        self.shared
-            .lock_devices()
-            .get(name)
-            .map(|e| e.info.clone())
+        self.shared.lock_devices().get(name).map(|e| e.info.clone())
     }
     pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
-        if let Some(entry) = self.shared.lock_devices().get(name) {
-            drop(entry.handle.try_send_command(cmd));
+        let send_err = {
+            let devices = self.shared.lock_devices();
+            match devices.get(name) {
+                Some(entry) => entry
+                    .handle
+                    .try_send_command(cmd)
+                    .err()
+                    .map(|e| format!("Failed to send device command: {e}")),
+                None => {
+                    tracing::warn!(
+                        device = %name,
+                        ?cmd,
+                        "Cannot send command: device not connected"
+                    );
+                    Some(format!("Device {name:?} is not connected"))
+                }
+            }
+        };
+        if let Some(error) = send_err {
+            tracing::warn!(device = %name, %error, "Device command delivery failed");
+            self.shared.emit(RunManagerEvent::DeviceError {
+                name: name.to_string(),
+                error,
+            });
         }
     }
     pub fn list_devices(&self) -> Vec<String> {

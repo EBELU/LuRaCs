@@ -19,6 +19,7 @@ pub use events::*;
 pub use instrument_library::*;
 pub use io_manager::*;
 pub use nuclide_library::*;
+pub use roi_manager::RoiSettingsPatch;
 pub use roi_manager::*;
 pub use run_manager::*;
 pub use spectrogram_manager::*;
