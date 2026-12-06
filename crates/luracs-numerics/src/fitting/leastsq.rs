@@ -142,11 +142,14 @@ where
     while iiter > 0 {
         iteration_counter += 1;
 
-        let yfit0 = last_evaluation.as_ref().map_or_else(|| {
-            let ev = model(xdata, &fittedpar);
-            nfev += 1;
-            ev
-        }, |ev| ev.clone());
+        let yfit0 = last_evaluation.as_ref().map_or_else(
+            || {
+                let ev = model(xdata, &fittedpar);
+                nfev += 1;
+                ev
+            },
+            |ev| ev.clone(),
+        );
 
         let delta: Vec<f64> = fittedpar
             .iter()
@@ -259,8 +262,7 @@ where
                 fittedpar = newpar;
                 let lastdeltachi =
                     100.0 * (absdeltachi / (chisq + if chisq == 0.0 { 1.0 } else { 0.0 }));
-                if iteration_counter >= 2
-                    && (lastdeltachi < deltachi || absdeltachi < sqrt_epsfcn)
+                if iteration_counter >= 2 && (lastdeltachi < deltachi || absdeltachi < sqrt_epsfcn)
                 {
                     iiter = 0;
                 }
@@ -319,8 +321,17 @@ mod tests {
         let xs = [0.0, 1.0, 2.0, 3.0, 4.0];
         let ys = [2.5, 5.5, 8.5, 11.5, 14.5]; // y = 3x + 2.5
 
-        let res = leastsq(linear_model, &xs, &ys, &[1.0, 0.0], None, 100, DEFAULT_DELTACHI, false)
-            .expect("linear fit should converge");
+        let res = leastsq(
+            linear_model,
+            &xs,
+            &ys,
+            &[1.0, 0.0],
+            None,
+            100,
+            DEFAULT_DELTACHI,
+            false,
+        )
+        .expect("linear fit should converge");
 
         assert!((res.parameters[0] - 3.0).abs() < 1e-6);
         assert!((res.parameters[1] - 2.5).abs() < 1e-6);
@@ -334,7 +345,8 @@ mod tests {
     fn leastsq_nonlinear_exponential_converges_with_left_and_central_derivatives() {
         let xs: Vec<f64> = (0..10).map(|i| i as f64 * 0.5).collect();
         let ys: Vec<f64> = xs.iter().map(|&x| 4.0 * (-0.5 * x).exp()).collect();
-        let exp_model = |x: &[f64], p: &[f64]| x.iter().map(|&v| p[0] * (-p[1] * v).exp()).collect();
+        let exp_model =
+            |x: &[f64], p: &[f64]| x.iter().map(|&v| p[0] * (-p[1] * v).exp()).collect();
 
         for left_deriv in [false, true] {
             let res = leastsq(
@@ -383,8 +395,17 @@ mod tests {
         let xs = [0.0, 2.0];
         let ys = [1.0, 5.0];
 
-        let res = leastsq(linear_model, &xs, &ys, &[1.0, 0.0], None, 100, DEFAULT_DELTACHI, false)
-            .expect("exact 2-point linear fit should succeed");
+        let res = leastsq(
+            linear_model,
+            &xs,
+            &ys,
+            &[1.0, 0.0],
+            None,
+            100,
+            DEFAULT_DELTACHI,
+            false,
+        )
+        .expect("exact 2-point linear fit should succeed");
 
         assert!(res.reduced_chisq.is_none());
         assert!((res.parameters[0] - 2.0).abs() < 1e-6);
@@ -397,8 +418,17 @@ mod tests {
         let ys = [1.0, 2.0, 3.0];
 
         assert_eq!(
-            leastsq(linear_model, &[0.0], &ys, &[1.0], None, 50, DEFAULT_DELTACHI, false)
-                .unwrap_err(),
+            leastsq(
+                linear_model,
+                &[0.0],
+                &ys,
+                &[1.0],
+                None,
+                50,
+                DEFAULT_DELTACHI,
+                false
+            )
+            .unwrap_err(),
             LeastSqError::LengthMismatch
         );
         assert_eq!(
@@ -416,12 +446,31 @@ mod tests {
             LeastSqError::LengthMismatch
         );
         assert_eq!(
-            leastsq(linear_model, &xs, &ys, &[], None, 50, DEFAULT_DELTACHI, false).unwrap_err(),
+            leastsq(
+                linear_model,
+                &xs,
+                &ys,
+                &[],
+                None,
+                50,
+                DEFAULT_DELTACHI,
+                false
+            )
+            .unwrap_err(),
             LeastSqError::NoFreeParameters
         );
         assert_eq!(
-            leastsq(linear_model, &[0.0], &[1.0], &[1.0, 0.0], None, 50, DEFAULT_DELTACHI, false)
-                .unwrap_err(),
+            leastsq(
+                linear_model,
+                &[0.0],
+                &[1.0],
+                &[1.0, 0.0],
+                None,
+                50,
+                DEFAULT_DELTACHI,
+                false
+            )
+            .unwrap_err(),
             LeastSqError::NotEnoughData
         );
         assert_eq!(
@@ -455,7 +504,17 @@ mod tests {
         // Constant model ignores p[0] -> singular normal matrix
         let const_model = |x: &[f64], _p: &[f64]| vec![1.0; x.len()];
         assert_eq!(
-            leastsq(const_model, &xs, &ys, &[1.0], None, 50, DEFAULT_DELTACHI, false).unwrap_err(),
+            leastsq(
+                const_model,
+                &xs,
+                &ys,
+                &[1.0],
+                None,
+                50,
+                DEFAULT_DELTACHI,
+                false
+            )
+            .unwrap_err(),
             LeastSqError::SingularMatrix
         );
     }
