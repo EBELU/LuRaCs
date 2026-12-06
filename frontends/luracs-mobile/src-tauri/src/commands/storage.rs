@@ -1,10 +1,25 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use luracs_core::settings::SharedSettingsExt;
+use luracs_core::spectrogram::SpectrogramConfig;
+use luracs_core::{AppCommand, ImportOptions, IndexKind, Instrument, SpectrumImportBundle};
+use luracs_domain::{GenericInstrument, UniqueInstrument};
+use luracs_io::{DbParser, DbWriter, XmlParser, csv_export, write_n42_file, xlsx_export};
 use serde::Serialize;
+use serde_json::{Value, json};
 use tauri::{AppHandle, State};
-use tauri_plugin_luracs_android::{LuracsAndroidExt, SavedFileResult};
+use tauri_plugin_luracs_android::{ImportedSafFile, LuracsAndroidExt, SavedFileResult};
 
-use crate::pmtiles::sanitize_archive_filename;
+use crate::commands::{deliver_staged_files, sanitize_export_filename, staging_export_dir};
+use crate::dto::{
+    DeleteLibraryItemRequestDto, ExportLibraryItemsRequestDto, ExportModeDto, ExportResultDto,
+    LibraryInventoryDto, LibraryItemDto, MapTrackDto, PmtilesHeaderInfoDto,
+    SaveLibraryInstrumentRequestDto, TrackPointDto, UpdateLibraryRoisRequestDto,
+    UpdateLibrarySpectrumRequestDto, finite_opt, finite_or,
+};
+use crate::pmtiles::{probe_pmtiles_file, resolve_safe_filename, sanitize_archive_filename};
 use crate::state::MobileState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,4 +137,1038 @@ pub async fn export_sample_spectrum_via_saf(
     })
     .await
     .map_err(|e| format!("SAF export task failed: {e}"))?
+}
+
+fn parse_index_kind(raw: &str) -> Result<IndexKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "spectrum" | "spectra" => Ok(IndexKind::Spectrum),
+        "spectrogram" | "spectrograms" => Ok(IndexKind::Spectrogram),
+        "roi" | "rois" => Ok(IndexKind::Roi),
+        "uniqueinstrument" | "unique_instrument" | "unique" => Ok(IndexKind::UniqueInstrument),
+        "genericinstrument" | "generic_instrument" | "generic" => Ok(IndexKind::GenericInstrument),
+        other => Err(format!("unknown library item kind: {other}")),
+    }
+}
+
+fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Vec<LibraryItemDto> {
+    let mut paths: Vec<PathBuf> = indexer.paths().cloned().collect();
+    paths.sort();
+
+    paths
+        .into_iter()
+        .map(|path| {
+            let file_name = path
+                .file_name()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let stem = path
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let (size_bytes, modified_unix_s) = std::fs::metadata(&path).map_or((0, None), |m| {
+                let mtime = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs());
+                (m.len(), mtime)
+            });
+
+            let item = indexer.get(&path);
+            if let Some(xml) = item.and_then(luracs_core::IndexedFile::as_xml) {
+                let hdr = xml.get_header();
+                let name = if hdr.name.is_empty() {
+                    stem
+                } else {
+                    hdr.name.clone()
+                };
+                LibraryItemDto {
+                    kind: kind_label.to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    file_name,
+                    name,
+                    remark: hdr.remark.clone(),
+                    instrument_model: hdr.instrument_model.clone(),
+                    instrument_id: hdr.instrument_id.clone(),
+                    size_bytes,
+                    modified_unix_s,
+                }
+            } else if let Some(db) = item.and_then(luracs_core::IndexedFile::as_db) {
+                let hdr = db.get_header().ok();
+                LibraryItemDto {
+                    kind: kind_label.to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    file_name,
+                    name: stem,
+                    remark: None,
+                    instrument_model: hdr.map(|h| h.device_id),
+                    instrument_id: None,
+                    size_bytes,
+                    modified_unix_s,
+                }
+            } else {
+                LibraryItemDto {
+                    kind: kind_label.to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    file_name,
+                    name: stem,
+                    remark: None,
+                    instrument_model: None,
+                    instrument_id: None,
+                    size_bytes,
+                    modified_unix_s,
+                }
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn list_library_items(state: State<'_, MobileState>) -> Result<LibraryInventoryDto, String> {
+    state.execute_commands_now([AppCommand::RunFileIndex])?;
+    state.with_core(|core| {
+        let fi = &core.io_manager().file_index;
+        LibraryInventoryDto {
+            spectra: collect_indexer_items(&fi.spectrum, "spectrum"),
+            spectrograms: collect_indexer_items(&fi.spectrogram, "spectrogram"),
+            rois: collect_indexer_items(&fi.roi, "roi"),
+            unique_instruments: collect_indexer_items(&fi.unique_instrument, "uniqueInstrument"),
+            generic_instruments: collect_indexer_items(&fi.generic_instrument, "genericInstrument"),
+        }
+    })
+}
+
+#[tauri::command]
+pub async fn load_library_item(
+    state: State<'_, MobileState>,
+    kind: String,
+    path: String,
+    target: Option<String>,
+) -> Result<(), String> {
+    let file_path = PathBuf::from(&path);
+    let normalized_kind = kind.trim().to_ascii_lowercase();
+
+    match normalized_kind.as_str() {
+        "spectrum" => {
+            let bundle = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+                let parser = XmlParser::open(&file_path, false).map_err(|e| {
+                    format!(
+                        "failed to read library spectrum {}: {e}",
+                        file_path.display()
+                    )
+                })?;
+                Ok(SpectrumImportBundle::from(parser.into_data()))
+            })
+            .await
+            .map_err(|e| format!("library spectrum load task failed: {e}"))??;
+
+            let options = state.with_core(|core| {
+                let s = core.settings.read_settings();
+                ImportOptions {
+                    external_import: false,
+                    load_rois_on_import: s.importing.load_rois,
+                    load_instrument_on_import: s.importing.load_instrument,
+                    tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
+                    load_calibration_from_instrument: s.importing.load_calibration,
+                }
+            })?;
+
+            state.execute_commands_now([AppCommand::LoadLibrarySpectrum {
+                bundle: Box::new(bundle),
+                options,
+            }])
+        }
+        "spectrogram" => {
+            let name = file_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| format!("invalid spectrogram DB path: {path}"))?
+                .to_string();
+            let library_dir = file_path
+                .parent()
+                .ok_or_else(|| format!("invalid spectrogram parent dir: {path}"))?
+                .to_path_buf();
+            let config = state.with_core(|core| {
+                let s = core.settings.read_settings();
+                SpectrogramConfig {
+                    deque_length: s.spectrogram.history_length,
+                    map_save_extra_gps_data: s.gps.save_extra_gps_data,
+                    map_save_extra_measurement_time_data: s.gps.save_extra_measurement_time_data,
+                }
+            })?;
+
+            state.execute_commands_now([AppCommand::LoadLibrarySpectrogram {
+                name,
+                library_dir,
+                config,
+            }])
+        }
+        "roi" | "rois" => {
+            let mut rois = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+                let parser = XmlParser::open(&file_path, false).map_err(|e| {
+                    format!(
+                        "failed to read ROI library file {}: {e}",
+                        file_path.display()
+                    )
+                })?;
+                Ok(parser.get_rois().to_vec())
+            })
+            .await
+            .map_err(|e| format!("ROI load task failed: {e}"))??;
+
+            if target
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("spectrogram"))
+            {
+                state.execute_commands_now([AppCommand::LoadRoisToSpectrogram(rois)])
+            } else {
+                if let Some(owner) =
+                    target.filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("spectrum"))
+                {
+                    for r in &mut rois {
+                        r.owner_spectrum = Some(owner.clone());
+                    }
+                }
+                state.execute_commands_now([AppCommand::LoadRoisToSpectrum(rois)])
+            }
+        }
+        other => Err(format!("unsupported loadLibraryItem kind: {other}")),
+    }
+}
+
+#[tauri::command]
+pub async fn update_library_spectrum(
+    state: State<'_, MobileState>,
+    request: UpdateLibrarySpectrumRequestDto,
+) -> Result<(), String> {
+    let old_path = PathBuf::from(&request.path);
+    let old_clone = old_path.clone();
+    let updated_spec = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let parser = XmlParser::open(&old_clone, false)
+            .map_err(|e| format!("failed to open {}: {e}", old_clone.display()))?;
+        let mut spec = parser
+            .get_spectrum()
+            .ok_or_else(|| "library spectrum XML contains no foreground data".to_string())?;
+        if let Some(name) = request.name.filter(|s| !s.trim().is_empty()) {
+            spec.name = name.trim().to_string();
+        }
+        if let Some(remark) = request.remark {
+            spec.remark = remark;
+        }
+        if let Some(coeffs) = request.calibration_coefficients {
+            spec.apply_calibration(coeffs);
+        }
+        Ok(spec)
+    })
+    .await
+    .map_err(|e| format!("update library spectrum task failed: {e}"))??;
+
+    state.execute_commands_now([AppCommand::UpdateLibrarySpectrum {
+        old_path,
+        spectrum: Box::new(updated_spec),
+    }])
+}
+
+#[tauri::command]
+pub fn rename_library_spectrogram(
+    state: State<'_, MobileState>,
+    old_path: String,
+    new_name: String,
+) -> Result<(), String> {
+    let old = PathBuf::from(&old_path);
+    let parent = old
+        .parent()
+        .ok_or_else(|| format!("invalid spectrogram path: {old_path}"))?;
+    let safe_file = sanitize_export_filename(new_name.trim(), "spectrogram", "db");
+    let new_path = parent.join(safe_file);
+
+    state.execute_commands_now([AppCommand::RenameLibrarySpectrogram {
+        old_path: old,
+        new_path,
+    }])
+}
+
+#[tauri::command]
+pub async fn update_library_rois(
+    state: State<'_, MobileState>,
+    request: UpdateLibraryRoisRequestDto,
+) -> Result<(), String> {
+    if request.name.trim().is_empty() {
+        return Err("ROI set name must not be empty".to_string());
+    }
+    let old_path = PathBuf::from(&request.path);
+
+    let rois = if let Some(spec_name) = request.source_spectrum.as_deref().filter(|s| !s.is_empty())
+    {
+        state.with_core(|core| {
+            core.spectrum_manager()
+                .get_spectrum(spec_name)
+                .map(|s| s.rois.values().cloned().collect::<Vec<_>>())
+                .ok_or_else(|| format!("spectrum '{spec_name}' not found"))
+        })??
+    } else {
+        let p = old_path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let parser = XmlParser::open(&p, false)
+                .map_err(|e| format!("failed to read {}: {e}", p.display()))?;
+            Ok(parser.get_rois().to_vec())
+        })
+        .await
+        .map_err(|e| format!("read ROI library task failed: {e}"))??
+    };
+
+    state.execute_commands_now([AppCommand::UpdateLibraryRois {
+        old_path,
+        name: request.name.trim().to_string(),
+        rois,
+    }])
+}
+
+#[tauri::command]
+pub fn save_library_instrument(
+    state: State<'_, MobileState>,
+    request: SaveLibraryInstrumentRequestDto,
+) -> Result<(), String> {
+    if request.model.trim().is_empty() {
+        return Err("instrument model must not be empty".to_string());
+    }
+    let generic = GenericInstrument {
+        model: request.model.trim().to_string(),
+        manufacturer: request.manufacturer,
+        detector_type: request.detector_type,
+        detector_material: request.detector_material,
+        detector_shape: request.detector_shape,
+        remark: request.remark,
+        ..Default::default()
+    };
+
+    let instrument = if request.is_unique {
+        let name = request
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "unique instrument name must not be empty".to_string())?
+            .to_string();
+        let mut unique = UniqueInstrument::from_template(name, &generic);
+        if let Some(coeffs) = request.calibration_coefficients {
+            unique.calibration_poly_order = Some(coeffs.len().saturating_sub(1) as u32);
+            unique.calibration_coefficients = Some(coeffs);
+        }
+        Instrument::Unique(unique)
+    } else {
+        Instrument::Generic(generic)
+    };
+
+    state.execute_commands_now([AppCommand::SaveLibraryInstrument {
+        old_key: request.old_key,
+        instrument: Box::new(instrument),
+    }])
+}
+
+#[tauri::command]
+pub fn delete_library_items(
+    state: State<'_, MobileState>,
+    items: Vec<DeleteLibraryItemRequestDto>,
+) -> Result<(), String> {
+    let mut cmds = Vec::with_capacity(items.len());
+    for item in items {
+        let kind = parse_index_kind(&item.kind)?;
+        cmds.push(AppCommand::DeleteLibraryFile {
+            kind,
+            path: PathBuf::from(item.path),
+            instrument_key: item.instrument_key,
+        });
+    }
+    if !cmds.is_empty() {
+        state.execute_commands_now(cmds)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_files_via_saf(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+    mime_types: Option<Vec<String>>,
+) -> Result<Vec<ImportedSafFile>, String> {
+    let mimes = mime_types.unwrap_or_else(|| vec!["*/*".to_string()]);
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        app.luracs_android()
+            .pick_multiple_files(mimes)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("SAF file picker task failed: {e}"))??;
+
+    if !files.is_empty() {
+        let paths: Vec<PathBuf> = files.iter().map(|f| PathBuf::from(&f.local_path)).collect();
+        state.execute_commands_now([AppCommand::ImportPaths { paths }])?;
+    }
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn import_library_zip_via_saf(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+) -> Result<Option<ImportedSafFile>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        app.luracs_android()
+            .pick_multiple_files(vec![
+                "application/zip".to_string(),
+                "application/octet-stream".to_string(),
+                "*/*".to_string(),
+            ])
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("SAF library zip picker failed: {e}"))??;
+
+    let Some(first) = files.into_iter().next() else {
+        return Ok(None);
+    };
+    let zip_path = PathBuf::from(&first.local_path);
+    state.execute_commands_now([
+        AppCommand::ImportDataLibrary { zip_path },
+        AppCommand::RunFileIndex,
+    ])?;
+    Ok(Some(first))
+}
+
+#[tauri::command]
+pub async fn export_library_items(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+    request: ExportLibraryItemsRequestDto,
+) -> Result<ExportResultDto, String> {
+    if request.paths.is_empty() {
+        return Err("no library items selected for export".to_string());
+    }
+    let kind = parse_index_kind(&request.kind)?;
+    let fmt = request
+        .format
+        .as_deref()
+        .unwrap_or(match kind {
+            IndexKind::Spectrogram => "db",
+            _ => "xml",
+        })
+        .trim()
+        .to_ascii_lowercase();
+
+    let export_dir = staging_export_dir(state.app_data_dir())?;
+    let src_paths: Vec<PathBuf> = request.paths.into_iter().map(PathBuf::from).collect();
+    let export_spec_data = request.export_spectrum_data;
+    let fmt_clone = fmt.clone();
+
+    let staged = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PathBuf>, String> {
+        let mut out_files = Vec::with_capacity(src_paths.len());
+        for src in &src_paths {
+            let stem = src
+                .file_stem()
+                .map_or_else(|| "item".to_string(), |s| s.to_string_lossy().into_owned());
+            match (kind, fmt_clone.as_str()) {
+                (_, "xml") | (IndexKind::Spectrogram, "db") => {
+                    let ext = if kind == IndexKind::Spectrogram {
+                        "db"
+                    } else {
+                        "xml"
+                    };
+                    let dst = export_dir.join(sanitize_export_filename(&stem, "item", ext));
+                    std::fs::copy(src, &dst).map_err(|e| {
+                        format!("failed to copy {} to export staging: {e}", src.display())
+                    })?;
+                    out_files.push(dst);
+                }
+                (IndexKind::Spectrum, "csv") => {
+                    let parser = XmlParser::open(src, false)
+                        .map_err(|e| format!("failed to parse {}: {e}", src.display()))?;
+                    let spec = parser.get_spectrum().ok_or_else(|| {
+                        format!("spectrum {} has no foreground data", src.display())
+                    })?;
+                    let dst = export_dir.join(sanitize_export_filename(&stem, "spectrum", "csv"));
+                    csv_export::spectrum(&spec, &dst)
+                        .map_err(|e| format!("CSV export failed: {e}"))?;
+                    out_files.push(dst);
+                }
+                (IndexKind::Spectrum, "xlsx") => {
+                    let parser = XmlParser::open(src, false)
+                        .map_err(|e| format!("failed to parse {}: {e}", src.display()))?;
+                    let spec = parser.get_spectrum().ok_or_else(|| {
+                        format!("spectrum {} has no foreground data", src.display())
+                    })?;
+                    let dst = export_dir.join(sanitize_export_filename(&stem, "spectrum", "xlsx"));
+                    xlsx_export::spectrum(&spec, &dst)
+                        .map_err(|e| format!("XLSX export failed: {e}"))?;
+                    out_files.push(dst);
+                }
+                (IndexKind::Roi, "xlsx") => {
+                    let parser = XmlParser::open(src, false)
+                        .map_err(|e| format!("failed to parse {}: {e}", src.display()))?;
+                    let rois = parser.get_rois();
+                    let dst = export_dir.join(sanitize_export_filename(&stem, "rois", "xlsx"));
+                    xlsx_export::rois(rois, &dst)
+                        .map_err(|e| format!("ROI XLSX export failed: {e}"))?;
+                    out_files.push(dst);
+                }
+                (IndexKind::Spectrogram, "xlsx") => {
+                    let parser = DbParser::open(src)
+                        .map_err(|e| format!("failed to open {}: {e}", src.display()))?;
+                    let dst =
+                        export_dir.join(sanitize_export_filename(&stem, "spectrogram", "xlsx"));
+                    DbWriter::export_full_xlsx(&parser, &dst, export_spec_data)
+                        .map_err(|e| format!("spectrogram XLSX export failed: {e}"))?;
+                    out_files.push(dst);
+                }
+                (IndexKind::Spectrum, "n42") => {
+                    let parser = XmlParser::open(src, false)
+                        .map_err(|e| format!("failed to parse {}: {e}", src.display()))?;
+                    let spec = parser.get_spectrum().ok_or_else(|| {
+                        format!("spectrum {} has no foreground data", src.display())
+                    })?;
+                    let dst = export_dir.join(sanitize_export_filename(&stem, "spectrum", "n42"));
+                    write_n42_file(&spec, &dst).map_err(|e| format!("N42 export failed: {e}"))?;
+                    out_files.push(dst);
+                }
+                _ => {
+                    return Err(format!(
+                        "unsupported export format '{fmt_clone}' for {kind:?}"
+                    ));
+                }
+            }
+        }
+        Ok(out_files)
+    })
+    .await
+    .map_err(|e| format!("library export task failed: {e}"))??;
+
+    let mime = match fmt.as_str() {
+        "csv" => "text/csv",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xml" | "n42" => "application/xml",
+        _ => "*/*",
+    };
+    deliver_staged_files(
+        app,
+        staged,
+        mime.to_string(),
+        "Share LuRaCs Library Items".to_string(),
+        request.mode.unwrap_or(ExportModeDto::Saf),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn export_full_library_zip(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+    mode: Option<ExportModeDto>,
+) -> Result<ExportResultDto, String> {
+    let appdata = state.with_core(|core| core.settings.read_settings().paths.appdata.clone())?;
+    let export_dir = staging_export_dir(state.app_data_dir())?;
+    let ts = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let zip_path = export_dir.join(format!("luracs-library-{ts}.zip"));
+
+    let zip_clone = zip_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        luracs_io::zip_library(&appdata, &zip_clone)
+            .map_err(|e| format!("failed to zip data library: {e}"))
+    })
+    .await
+    .map_err(|e| format!("library zip task failed: {e}"))??;
+
+    deliver_staged_files(
+        app,
+        vec![zip_path],
+        "application/zip".to_string(),
+        "Share LuRaCs Data Library".to_string(),
+        mode.unwrap_or(ExportModeDto::Saf),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn delete_local_pmtiles(state: State<'_, MobileState>, name: String) -> Result<bool, String> {
+    let path = resolve_safe_filename(state.pmtiles_dir(), &name)?;
+    if !path.exists() {
+        return Ok(false);
+    }
+    std::fs::remove_file(&path)
+        .map_err(|e| format!("failed to delete PMTiles archive '{name}': {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn probe_pmtiles_header(
+    state: State<'_, MobileState>,
+    name: String,
+) -> Result<PmtilesHeaderInfoDto, String> {
+    let path = resolve_safe_filename(state.pmtiles_dir(), &name)?;
+    probe_pmtiles_file(&path, &name)
+}
+
+// ===========================================================================
+// Radiation Map Track Import / Export (.geojson, .rctrk, .csv, .tsv)
+// ===========================================================================
+
+pub fn build_geojson_from_points(points: &[TrackPointDto]) -> Value {
+    let mut features = Vec::with_capacity(points.len());
+    for pt in points {
+        if !pt.longitude.is_finite() || !pt.latitude.is_finite() {
+            continue;
+        }
+        let mut props = serde_json::Map::new();
+        props.insert("timestamp".into(), json!(finite_or(pt.timestamp, 0.0)));
+        if let Some(cps) = pt.count_rate.and_then(finite_opt) {
+            props.insert("count_rate".into(), json!(cps));
+        }
+        if let Some(dr) = pt.dose_rate.and_then(finite_opt) {
+            props.insert("dose_rate".into(), json!(dr));
+        }
+        for (tag, val) in &pt.roi_counts {
+            if let Some(v) = (*val).and_then(finite_opt) {
+                props.insert(tag.clone(), json!(v));
+            }
+        }
+        features.push(json!({
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [pt.longitude, pt.latitude],
+            },
+            "properties": props,
+        }));
+    }
+    json!({
+        "type": "FeatureCollection",
+        "features": features,
+    })
+}
+
+pub fn parse_track_file(path: &Path) -> Result<MapTrackDto, String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read track file {}: {e}", path.display()))?;
+    let name = path
+        .file_stem()
+        .map_or_else(|| "Track".to_string(), |s| s.to_string_lossy().into_owned());
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let points = if ext == "geojson" || (ext == "json" && content.contains("\"FeatureCollection\""))
+    {
+        parse_geojson_points(&content)?
+    } else if matches!(ext.as_str(), "rctrk" | "csv" | "tsv" | "json") {
+        parse_rctrk_points(&content)?
+    } else {
+        return Err(format!("unsupported track file extension: .{ext}"));
+    };
+
+    let geojson = build_geojson_from_points(&points);
+    Ok(MapTrackDto {
+        name,
+        points,
+        geojson,
+    })
+}
+
+fn parse_geojson_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
+    let root: Value = serde_json::from_str(content).map_err(|e| format!("invalid GeoJSON: {e}"))?;
+    let features = root
+        .get("features")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "GeoJSON missing 'features' array".to_string())?;
+
+    let mut points = Vec::with_capacity(features.len());
+    for feat in features {
+        let coords = feat
+            .get("geometry")
+            .and_then(|g| g.get("coordinates"))
+            .and_then(Value::as_array);
+        let (Some(lon), Some(lat)) = (
+            coords
+                .and_then(|c| c.first())
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite()),
+            coords
+                .and_then(|c| c.get(1))
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite()),
+        ) else {
+            continue;
+        };
+
+        let props = feat.get("properties").and_then(Value::as_object);
+        let timestamp = props
+            .and_then(|p| p.get("timestamp"))
+            .and_then(Value::as_f64)
+            .map_or(0.0, |v| finite_or(v, 0.0));
+        let count_rate = props
+            .and_then(|p| p.get("count_rate").or_else(|| p.get("cps")))
+            .and_then(Value::as_f64)
+            .and_then(finite_opt);
+        let dose_rate = props
+            .and_then(|p| p.get("dose_rate").or_else(|| p.get("dr")))
+            .and_then(Value::as_f64)
+            .and_then(finite_opt);
+
+        let mut roi_counts = HashMap::new();
+        if let Some(p) = props {
+            for (k, v) in p {
+                if !matches!(
+                    k.as_str(),
+                    "timestamp" | "count_rate" | "cps" | "dose_rate" | "dr"
+                ) && let Some(num) = v.as_f64().and_then(finite_opt)
+                {
+                    roi_counts.insert(k.clone(), Some(num));
+                }
+            }
+        }
+
+        points.push(TrackPointDto {
+            timestamp,
+            longitude: lon,
+            latitude: lat,
+            count_rate,
+            dose_rate,
+            roi_counts,
+        });
+    }
+    Ok(points)
+}
+
+fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
+    if content.trim_start().starts_with('{') {
+        let root: Value =
+            serde_json::from_str(content).map_err(|e| format!("invalid .rctrk JSON: {e}"))?;
+        let markers = root
+            .get("markers")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "no valid track points found in .rctrk file".to_string())?;
+
+        let mut pts = Vec::with_capacity(markers.len());
+        for m in markers {
+            let (Some(lat), Some(lon)) = (
+                m.get("lat").and_then(Value::as_f64),
+                m.get("lon").and_then(Value::as_f64),
+            ) else {
+                continue;
+            };
+            if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
+                continue;
+            }
+            let dr = m.get("doseRate").and_then(Value::as_f64);
+            let cps = m.get("countRate").and_then(Value::as_f64);
+            if dr.is_some_and(|v| v < 0.0) || cps.is_some_and(|v| v < 0.0) {
+                continue;
+            }
+            let ts = m
+                .get("date")
+                .and_then(Value::as_f64)
+                .map_or(0.0, |v| finite_or(v, 0.0));
+            pts.push(TrackPointDto {
+                timestamp: ts,
+                longitude: lon,
+                latitude: lat,
+                count_rate: cps.and_then(finite_opt),
+                dose_rate: dr.and_then(finite_opt),
+                roi_counts: HashMap::new(),
+            });
+        }
+        if pts.is_empty() {
+            return Err("no valid track points found in .rctrk file".to_string());
+        }
+        pts.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
+        return Ok(pts);
+    }
+
+    #[derive(Clone, Copy)]
+    struct RctrkLayout {
+        ts: usize,
+        time: Option<usize>,
+        lat: usize,
+        lon: usize,
+        dr: usize,
+        cps: Option<usize>,
+        min_cols: usize,
+    }
+
+    fn layout_from_header(cols: &[&str]) -> Option<RctrkLayout> {
+        let mut ts = None;
+        let mut time = None;
+        let mut lat = None;
+        let mut lon = None;
+        let mut dr = None;
+        let mut cps = None;
+        for (idx, col) in cols.iter().enumerate() {
+            match col.to_ascii_lowercase().as_str() {
+                "timestamp" => ts = Some(idx),
+                "time" => time = Some(idx),
+                "latitude" | "lat" => lat = Some(idx),
+                "longitude" | "lon" => lon = Some(idx),
+                "doserate" | "dose_rate" => dr = Some(idx),
+                "countrate" | "count_rate" | "cps" => cps = Some(idx),
+                _ => {}
+            }
+        }
+        let (lat, lon) = (lat?, lon?);
+        let min_cols = [Some(lat), Some(lon), dr, cps]
+            .into_iter()
+            .flatten()
+            .max()
+            .map_or(0, |m| m + 1);
+        Some(RctrkLayout {
+            ts: ts.unwrap_or(0),
+            time,
+            lat,
+            lon,
+            dr: dr.unwrap_or(lat + 2),
+            cps,
+            min_cols,
+        })
+    }
+
+    fn parse_rctrk_timestamp(ts_col: Option<&str>, time_col: Option<&str>) -> f64 {
+        const FILETIME_UNIX_DIFF_SECS: f64 = 11_644_473_600.0;
+        if let Some(ts) = ts_col
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        {
+            return if ts > 1e16 {
+                (ts / 10_000_000.0) - FILETIME_UNIX_DIFF_SECS
+            } else {
+                ts
+            };
+        }
+        if let Some(dt) = time_col
+            .and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok())
+        {
+            return dt.and_utc().timestamp() as f64;
+        }
+        0.0
+    }
+
+    let mut pts = Vec::new();
+    let mut header_layout: Option<RctrkLayout> = None;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("Track:") {
+            continue;
+        }
+        let sep = if trimmed.contains('\t') { '\t' } else { ',' };
+        let cols: Vec<&str> = trimmed.split(sep).map(str::trim).collect();
+
+        if header_layout.is_none()
+            && let Some(layout) = layout_from_header(&cols)
+        {
+            header_layout = Some(layout);
+            continue;
+        }
+        if trimmed.starts_with("Timestamp") {
+            continue;
+        }
+
+        let layout = header_layout.unwrap_or_else(|| {
+            if cols.len() >= 7
+                && cols[1].parse::<f64>().is_err()
+                && cols[2].parse::<f64>().is_ok()
+                && cols[3].parse::<f64>().is_ok()
+            {
+                RctrkLayout {
+                    ts: 0,
+                    time: Some(1),
+                    lat: 2,
+                    lon: 3,
+                    dr: 5,
+                    cps: Some(6),
+                    min_cols: 7,
+                }
+            } else {
+                RctrkLayout {
+                    ts: 0,
+                    time: None,
+                    lat: 1,
+                    lon: 2,
+                    dr: 3,
+                    cps: Some(4),
+                    min_cols: 4,
+                }
+            }
+        });
+
+        if cols.len() < layout.min_cols {
+            continue;
+        }
+        let Ok(lat) = cols[layout.lat].parse::<f64>() else {
+            continue;
+        };
+        let Ok(lon) = cols[layout.lon].parse::<f64>() else {
+            continue;
+        };
+        if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
+            continue;
+        }
+        let dr = cols.get(layout.dr).and_then(|s| s.parse::<f64>().ok());
+        let cps = layout
+            .cps
+            .and_then(|i| cols.get(i))
+            .and_then(|s| s.parse::<f64>().ok());
+        if dr.is_some_and(|v| v < 0.0) || cps.is_some_and(|v| v < 0.0) {
+            continue;
+        }
+        let ts = parse_rctrk_timestamp(
+            cols.get(layout.ts).copied(),
+            layout.time.and_then(|i| cols.get(i)).copied(),
+        );
+
+        pts.push(TrackPointDto {
+            timestamp: ts,
+            longitude: lon,
+            latitude: lat,
+            count_rate: cps.and_then(finite_opt),
+            dose_rate: dr.and_then(finite_opt),
+            roi_counts: HashMap::new(),
+        });
+    }
+
+    if pts.is_empty() {
+        return Err("no valid track points found in track file".to_string());
+    }
+    Ok(pts)
+}
+
+#[tauri::command]
+pub async fn import_track_via_saf(app: AppHandle) -> Result<Option<MapTrackDto>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        app.luracs_android()
+            .pick_multiple_files(vec!["*/*".to_string()])
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("SAF track pick task failed: {e}"))??;
+
+    let Some(first) = files.into_iter().next() else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(&first.local_path);
+    let track = tauri::async_runtime::spawn_blocking(move || parse_track_file(&path))
+        .await
+        .map_err(|e| format!("track parse task failed: {e}"))??;
+    Ok(Some(track))
+}
+
+#[tauri::command]
+pub async fn export_track_geojson(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+    db_name: Option<String>,
+    points: Option<Vec<TrackPointDto>>,
+    file_name: Option<String>,
+    mode: Option<ExportModeDto>,
+) -> Result<ExportResultDto, String> {
+    let resolved_points = if let Some(pts) = points {
+        pts
+    } else if let Some(name) = db_name.as_deref()
+        && let Some(snap) = state.cached_spectrogram_snapshot(name)
+    {
+        let mut pts = Vec::new();
+        for i in 0..snap.timestamp_deque.len() {
+            if let Some(Some(gps)) = snap.gps_queue.get(i)
+                && gps.valid
+                && let (Some(lon), Some(lat)) = (
+                    gps.longitude.and_then(finite_opt),
+                    gps.latitude.and_then(finite_opt),
+                )
+            {
+                pts.push(TrackPointDto {
+                    timestamp: finite_or(snap.timestamp_deque[i], 0.0),
+                    longitude: lon,
+                    latitude: lat,
+                    count_rate: snap.count_rate_queue.get(i).copied().and_then(finite_opt),
+                    dose_rate: snap.dose_rate_queue.get(i).copied().and_then(finite_opt),
+                    roi_counts: HashMap::new(),
+                });
+            }
+        }
+        pts
+    } else {
+        return Err("either points or an active spectrogram dbName must be provided".to_string());
+    };
+
+    let geojson = build_geojson_from_points(&resolved_points);
+    let serialized = serde_json::to_string_pretty(&geojson)
+        .map_err(|e| format!("failed to serialize GeoJSON: {e}"))?;
+
+    let export_dir = staging_export_dir(state.app_data_dir())?;
+    let default_stem = db_name.as_deref().unwrap_or("radiation-track");
+    let raw_name = file_name.as_deref().unwrap_or(default_stem);
+    let safe_name = sanitize_export_filename(raw_name, "radiation-track", "geojson");
+    let staged_path = export_dir.join(&safe_name);
+
+    let staged_clone = staged_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::write(&staged_clone, serialized)
+            .map_err(|e| format!("failed to write {}: {e}", staged_clone.display()))
+    })
+    .await
+    .map_err(|e| format!("GeoJSON write task failed: {e}"))??;
+
+    deliver_staged_files(
+        app,
+        vec![staged_path],
+        "application/geo+json".to_string(),
+        format!("Share {safe_name}"),
+        mode.unwrap_or(ExportModeDto::Saf),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_track_file_supports_geojson_rctrk_json_and_csv_round_trip() {
+        let dir =
+            std::env::temp_dir().join(format!("luracs_mobile_track_test_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let csv_path = dir.join("survey.csv");
+        std::fs::write(
+            &csv_path,
+            "Timestamp,Latitude,Longitude,DoseRate,CountRate\n\
+             1700000001,55.6761,12.5683,0.092,28.5\n\
+             1700000002,55.6762,12.5685,0.115,34.0\n",
+        )
+        .unwrap();
+
+        let csv_track = parse_track_file(&csv_path).unwrap();
+        assert_eq!(csv_track.points.len(), 2);
+        assert!((csv_track.points[0].latitude - 55.6761).abs() < 1e-6);
+        assert_eq!(csv_track.points[1].count_rate, Some(34.0));
+
+        let geo_path = dir.join("roundtrip.geojson");
+        std::fs::write(
+            &geo_path,
+            serde_json::to_string_pretty(&csv_track.geojson).unwrap(),
+        )
+        .unwrap();
+        let geo_track = parse_track_file(&geo_path).unwrap();
+        assert_eq!(geo_track.points.len(), 2);
+        assert!((geo_track.points[1].dose_rate.unwrap() - 0.115).abs() < 1e-9);
+
+        let rctrk_path = dir.join("radiacode.rctrk");
+        std::fs::write(
+            &rctrk_path,
+            r#"{"markers":[{"date":1700000010.0,"lat":55.68,"lon":12.57,"doseRate":0.08,"countRate":22.0}]}"#,
+        )
+        .unwrap();
+        let rc_track = parse_track_file(&rctrk_path).unwrap();
+        assert_eq!(rc_track.points.len(), 1);
+        assert!((rc_track.points[0].longitude - 12.57).abs() < 1e-6);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
 }

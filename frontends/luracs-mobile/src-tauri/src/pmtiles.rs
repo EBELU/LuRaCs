@@ -1,10 +1,128 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use tauri::http::{Method, Request, Response, StatusCode, Uri, header, response::Builder};
 
 const MAX_PMTILES_RANGE_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB safety cap per single HTTP range
 const EXPOSE_HEADERS: &str = "Content-Range, Content-Length, Accept-Ranges";
+const PMTILES_V3_MAGIC: &[u8; 8] = b"PMTiles\x03";
+const PMTILES_V3_HEADER_LEN: usize = 127;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PmtilesHeaderInfoDto {
+    pub name: String,
+    pub size_bytes: u64,
+    pub spec_version: u8,
+    pub tile_type_code: u8,
+    pub tile_format: String,
+    pub kind: String,
+    pub is_vector: bool,
+    pub is_raster: bool,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub bounds: Option<[f64; 4]>,
+    pub center: Option<[f64; 3]>,
+}
+
+/// Resolves a single safe archive filename directly inside `pmtiles_dir`,
+/// rejecting empty names, directory separators, and traversal segments.
+pub fn resolve_safe_filename(pmtiles_dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+    {
+        return Err(format!("invalid PMTiles archive filename: {name:?}"));
+    }
+    Ok(pmtiles_dir.join(trimmed))
+}
+
+/// Probes a PMTiles v3 archive header (magic `PMTiles\x03` + byte 99 tile type,
+/// bytes 100..102 zoom bounds, bytes 102..127 geographic bounds & center).
+pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDto, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("failed to open PMTiles archive '{name}': {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to stat PMTiles archive '{name}': {e}"))?;
+    let size_bytes = meta.len();
+
+    let mut header = [0u8; PMTILES_V3_HEADER_LEN];
+    let mut read_total = 0usize;
+    while read_total < PMTILES_V3_HEADER_LEN {
+        match file.read(&mut header[read_total..]) {
+            Ok(0) => break,
+            Ok(n) => read_total += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                return Err(format!("failed to read PMTiles header for '{name}': {e}"));
+            }
+        }
+    }
+
+    if read_total < 102 || &header[..8] != PMTILES_V3_MAGIC {
+        return Err(format!(
+            "archive '{name}' does not have a valid PMTiles v3 header"
+        ));
+    }
+
+    let spec_version = header[7];
+    let tile_type_code = header[99];
+    let (tile_format, kind, is_vector, is_raster) = match tile_type_code {
+        1 => ("mvt", "vector", true, false),
+        2 => ("png", "raster", false, true),
+        3 => ("jpeg", "raster", false, true),
+        4 => ("webp", "raster", false, true),
+        5 => ("avif", "raster", false, true),
+        6 => ("mlt", "vector", true, false),
+        _ => ("unknown", "unknown", false, false),
+    };
+
+    let min_zoom = header[100];
+    let max_zoom = header[101];
+
+    let (bounds, center) = if read_total >= PMTILES_V3_HEADER_LEN {
+        let i32_at = |offset: usize| -> i32 {
+            let mut arr = [0u8; 4];
+            arr.copy_from_slice(&header[offset..offset + 4]);
+            i32::from_le_bytes(arr)
+        };
+        let min_lon = f64::from(i32_at(102)) * 1e-7;
+        let min_lat = f64::from(i32_at(106)) * 1e-7;
+        let max_lon = f64::from(i32_at(110)) * 1e-7;
+        let max_lat = f64::from(i32_at(114)) * 1e-7;
+        let center_zoom = f64::from(header[118]);
+        let center_lon = f64::from(i32_at(119)) * 1e-7;
+        let center_lat = f64::from(i32_at(123)) * 1e-7;
+        (
+            Some([min_lon, min_lat, max_lon, max_lat]),
+            Some([center_lon, center_lat, center_zoom]),
+        )
+    } else {
+        (None, None)
+    };
+
+    Ok(PmtilesHeaderInfoDto {
+        name: name.to_string(),
+        size_bytes,
+        spec_version,
+        tile_type_code,
+        tile_format: tile_format.to_string(),
+        kind: kind.to_string(),
+        is_vector,
+        is_raster,
+        min_zoom,
+        max_zoom,
+        bounds,
+        center,
+    })
+}
 
 /// Ensures a small file-backed `sample.pmtiles` exists in `pmtiles_dir` for
 /// offline Range-request verification even before importing a real archive.
@@ -184,7 +302,8 @@ pub fn handle_request(pmtiles_dir: &Path, request: Request<Vec<u8>>) -> Response
                 let end = raw_end.min(start.saturating_add(MAX_PMTILES_RANGE_BYTES - 1));
                 let len = (end - start + 1) as usize;
                 let mut slice = vec![0u8; len];
-                if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut slice).is_err()
+                if file.seek(SeekFrom::Start(start)).is_err()
+                    || file.read_exact(&mut slice).is_err()
                 {
                     return text_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -253,10 +372,7 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=-50", 1000), Some((950, 999)));
         assert_eq!(parse_byte_range("bytes=-5000", 1000), Some((0, 999)));
         assert_eq!(parse_byte_range("bytes=500-9999", 1000), Some((500, 999)));
-        assert_eq!(
-            parse_byte_range("bytes=10-20, 30-40", 1000),
-            Some((10, 20))
-        );
+        assert_eq!(parse_byte_range("bytes=10-20, 30-40", 1000), Some((10, 20)));
     }
 
     #[test]
@@ -302,13 +418,20 @@ mod tests {
             "pmtiles-local://localhost/a:b.pmtiles",
         ] {
             let uri: Uri = bad.parse().unwrap();
-            assert_eq!(resolve_pmtiles_path(base, &uri), None, "expected None for {bad}");
+            assert_eq!(
+                resolve_pmtiles_path(base, &uri),
+                None,
+                "expected None for {bad}"
+            );
         }
     }
 
     #[test]
     fn sanitize_archive_filename_cleans_unsafe_chars_and_falls_back() {
-        assert_eq!(sanitize_archive_filename("my map (v1).pmtiles"), "my_map__v1_.pmtiles");
+        assert_eq!(
+            sanitize_archive_filename("my map (v1).pmtiles"),
+            "my_map__v1_.pmtiles"
+        );
         assert_eq!(sanitize_archive_filename("..hidden.."), "hidden");
         assert_eq!(sanitize_archive_filename("..."), "imported.pmtiles");
         assert_eq!(sanitize_archive_filename(""), "imported.pmtiles");
@@ -327,7 +450,12 @@ mod tests {
             .unwrap();
         let resp = handle_request(&dir, req);
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-        assert_eq!(resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
+            "*"
+        );
 
         // HEAD metadata
         let req = Request::builder()
@@ -349,7 +477,10 @@ mod tests {
             .unwrap();
         let resp = handle_request(&dir, req);
         assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(resp.headers().get(header::CONTENT_RANGE).unwrap(), "bytes 0-7/4096");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes 0-7/4096"
+        );
         assert_eq!(resp.body().as_slice(), b"PMTiles\x03");
 
         // Unsatisfiable range (416)
@@ -361,7 +492,10 @@ mod tests {
             .unwrap();
         let resp = handle_request(&dir, req);
         assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-        assert_eq!(resp.headers().get(header::CONTENT_RANGE).unwrap(), "bytes */4096");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes */4096"
+        );
 
         // Missing file (404)
         let req = Request::builder()
@@ -371,6 +505,68 @@ mod tests {
             .unwrap();
         let resp = handle_request(&dir, req);
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_pmtiles_file_distinguishes_vector_mvt_and_raster_formats() {
+        let dir = make_temp_dir("probe");
+
+        let write_header = |name: &str, tile_type: u8, min_z: u8, max_z: u8| -> PathBuf {
+            let mut buf = vec![0u8; 256];
+            buf[..8].copy_from_slice(b"PMTiles\x03");
+            buf[99] = tile_type;
+            buf[100] = min_z;
+            buf[101] = max_z;
+            buf[102..106].copy_from_slice(&(115_000_000_i32).to_le_bytes()); // 11.5 deg
+            buf[106..110].copy_from_slice(&(555_000_000_i32).to_le_bytes()); // 55.5 deg
+            buf[110..114].copy_from_slice(&(128_000_000_i32).to_le_bytes()); // 12.8 deg
+            buf[114..118].copy_from_slice(&(562_000_000_i32).to_le_bytes()); // 56.2 deg
+            buf[118] = 10;
+            buf[119..123].copy_from_slice(&(125_683_000_i32).to_le_bytes());
+            buf[123..127].copy_from_slice(&(556_761_000_i32).to_le_bytes());
+            let p = dir.join(name);
+            std::fs::write(&p, &buf).unwrap();
+            p
+        };
+
+        let mvt_path = write_header("vector.pmtiles", 1, 0, 14);
+        let mvt = probe_pmtiles_file(&mvt_path, "vector.pmtiles").unwrap();
+        assert_eq!(mvt.spec_version, 3);
+        assert_eq!(mvt.tile_type_code, 1);
+        assert_eq!(mvt.tile_format, "mvt");
+        assert_eq!(mvt.kind, "vector");
+        assert!(mvt.is_vector);
+        assert!(!mvt.is_raster);
+        assert_eq!(mvt.min_zoom, 0);
+        assert_eq!(mvt.max_zoom, 14);
+        let bounds = mvt.bounds.unwrap();
+        assert!((bounds[0] - 11.5).abs() < 1e-6);
+        assert!((bounds[3] - 56.2).abs() < 1e-6);
+
+        for (fname, code, fmt) in [
+            ("png.pmtiles", 2u8, "png"),
+            ("jpg.pmtiles", 3u8, "jpeg"),
+            ("webp.pmtiles", 4u8, "webp"),
+        ] {
+            let p = write_header(fname, code, 2, 16);
+            let info = probe_pmtiles_file(&p, fname).unwrap();
+            assert_eq!(info.tile_format, fmt);
+            assert_eq!(info.kind, "raster");
+            assert!(!info.is_vector);
+            assert!(info.is_raster);
+            assert_eq!(info.min_zoom, 2);
+            assert_eq!(info.max_zoom, 16);
+        }
+
+        let bad_path = dir.join("not_pmtiles.bin");
+        std::fs::write(&bad_path, b"not-a-pmtiles-archive").unwrap();
+        assert!(probe_pmtiles_file(&bad_path, "not_pmtiles.bin").is_err());
+
+        assert!(resolve_safe_filename(&dir, "vector.pmtiles").is_ok());
+        assert!(resolve_safe_filename(&dir, "../outside.pmtiles").is_err());
+        assert!(resolve_safe_filename(&dir, "sub/inside.pmtiles").is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

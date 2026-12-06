@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use luracs_core::AppCommand;
 use tauri::{AppHandle, State};
 use tauri_plugin_luracs_android::{AndroidGpsFix, LuracsAndroidExt};
@@ -33,8 +31,9 @@ pub fn stop_foreground_service(app: AppHandle) -> Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Starts Android `LocationManager` GPS updates and feeds fixes into
-/// `AppCore::run_manager.push_external_gps_data(...)` at 1 Hz.
+/// Starts Android `LocationManager` GPS updates; the persistent 20 Hz ticker in
+/// `MobileState` polls `get_latest_gps_fix()` on timestamp change and dispatches
+/// `AppCommand::PushExternalGpsData(...)`.
 #[tauri::command]
 pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
     let active = tauri::async_runtime::spawn_blocking({
@@ -48,66 +47,19 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
     .await
     .map_err(|e| format!("GPS start task failed: {e}"))??;
 
-    if !active {
-        return Ok(false);
+    state.set_android_gps_active(active)?;
+    if active {
+        tracing::info!("Enabled Android GPS polling on 20 Hz runtime ticker");
     }
-
-    let core = state.core_handle();
-    let poll_app = app.clone();
-    let handle = tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
-        let mut last_timestamp_ms: Option<u64> = None;
-
-        loop {
-            interval.tick().await;
-            let app_clone = poll_app.clone();
-            let fix = tauri::async_runtime::spawn_blocking(move || {
-                app_clone.luracs_android().get_latest_gps_fix()
-            })
-            .await;
-
-            if let Ok(Ok(Some(fix))) = fix {
-                if last_timestamp_ms == Some(fix.timestamp_ms) {
-                    continue;
-                }
-                last_timestamp_ms = Some(fix.timestamp_ms);
-
-                let gps_data = luracs_clients::GpsData {
-                    latitude: Some(fix.latitude),
-                    longitude: Some(fix.longitude),
-                    altitude: fix.altitude,
-                    speed: fix.speed_mps,
-                    course: fix.bearing,
-                    fix_type: 3,
-                    valid: true,
-                    update_rate: 1.0,
-                    source: format!("Android ({})", fix.provider),
-                    timestamp: fix.timestamp_ms / 1000,
-                    ..Default::default()
-                };
-
-                if let Ok(mut core_guard) = core.lock() {
-                    core_guard.send_command(AppCommand::PushExternalGpsData(gps_data));
-                } else {
-                    break;
-                }
-            }
-        }
-    });
-
-    state.replace_gps_task(handle)?;
-    tracing::info!("Started Android GPS polling task");
-    Ok(true)
+    Ok(active)
 }
 
 /// Stops Android `LocationManager` GPS updates and notifies `RunManager`.
 #[tauri::command]
 pub fn stop_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
-    state.abort_gps_task()?;
-    state.with_core(|core| {
-        let _ = core.step_with_commands([AppCommand::DisconnectGps]);
-    })?;
-    tracing::info!("Stopped Android GPS polling task");
+    state.set_android_gps_active(false)?;
+    state.execute_commands_now([AppCommand::DisconnectGps])?;
+    tracing::info!("Stopped Android GPS polling");
     app.luracs_android().stop_gps().map_err(|e| e.to_string())
 }
 

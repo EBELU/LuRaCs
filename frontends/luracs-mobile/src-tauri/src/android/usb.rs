@@ -22,13 +22,18 @@ impl Drop for KotlinUsbCloseGuard {
 pub fn register_usb_bridge(app: &AppHandle) {
     let app_handle = app.clone();
     register_usb_fd_opener(Arc::new(move |vendor_id, product_id, serial| {
+        let (device_name, clean_serial) = match serial {
+            Some(s) if s.starts_with("/dev/") => (Some(s.to_owned()), None),
+            Some(s) if !s.is_empty() => (None, Some(s.to_owned())),
+            _ => (None, None),
+        };
         let opened = app_handle
             .luracs_android()
             .open_usb_device_fd(OpenUsbFdRequest {
-                device_name: None,
+                device_name,
                 vendor_id: Some(vendor_id),
                 product_id: Some(product_id),
-                serial: serial.map(str::to_owned),
+                serial: clean_serial,
             })
             .map_err(|e| LinkError::PermissionDenied(e.to_string()))?;
 

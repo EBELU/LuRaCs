@@ -6,6 +6,28 @@
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "luracs-android:allow-ping",
+    "luracs-android:allow-list-usb-devices",
+    "luracs-android:allow-open-usb-device-fd",
+    "luracs-android:allow-close-usb-device-fd",
+    "luracs-android:allow-scan-ble-devices",
+    "luracs-android:allow-connect-ble-gatt",
+    "luracs-android:allow-write-ble-characteristic",
+    "luracs-android:allow-read-ble-notification",
+    "luracs-android:allow-disconnect-ble-gatt",
+    "luracs-android:allow-pick-file",
+    "luracs-android:allow-copy-content-uri-to-path",
+    "luracs-android:allow-save-file-with-saf",
+    "luracs-android:allow-export-file-to-saf",
+    "luracs-android:allow-pick-multiple-files",
+    "luracs-android:allow-share-files",
+    "luracs-android:allow-drain-pending-events",
+    "luracs-android:allow-start-foreground-service",
+    "luracs-android:allow-update-foreground-notification",
+    "luracs-android:allow-stop-foreground-service",
+    "luracs-android:allow-start-gps",
+    "luracs-android:allow-stop-gps",
+    "luracs-android:allow-get-latest-gps-fix"
   ]
 }
