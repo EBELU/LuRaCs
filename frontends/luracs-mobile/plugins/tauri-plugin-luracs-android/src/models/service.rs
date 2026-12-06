@@ -1,15 +1,15 @@
-#[cfg(mobile)]
+#[cfg(any(mobile, test))]
 use serde::{Deserialize, Serialize};
 
-#[cfg(mobile)]
-#[derive(Debug, Serialize)]
+#[cfg(any(mobile, test))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ForegroundServiceRequest {
     pub title: String,
     pub text: String,
 }
 
-#[cfg(mobile)]
-#[derive(Debug, Deserialize)]
+#[cfg(any(mobile, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ForegroundServiceResponse {
     pub running: bool,
 }

@@ -1,25 +1,36 @@
+use std::marker::PhantomData;
+
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::models::{
     AndroidGpsFix, BleDeviceSummary, BleNotificationRead, ConnectBleRequest, ConnectedBleGatt,
-    CopiedFileResult, OpenUsbFdRequest, OpenedUsbFd, PickedFileInfo, SavedFileResult,
-    UsbDeviceSummary,
+    CopiedFileResult, ImportedSafFile, OpenUsbFdRequest, OpenedUsbFd, PendingPlatformEvents,
+    PickedFileInfo, SavedFileResult, UsbDeviceSummary,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     _api: PluginApi<R, C>,
 ) -> crate::Result<LuracsAndroid<R>> {
-    Ok(LuracsAndroid(app.clone()))
+    Ok(LuracsAndroid(PhantomData))
 }
 
 /// Access to the `luracs-android` APIs on desktop targets (stub implementation).
-pub struct LuracsAndroid<R: Runtime>(AppHandle<R>);
+pub struct LuracsAndroid<R: Runtime>(PhantomData<fn() -> R>);
 
 impl<R: Runtime> LuracsAndroid<R> {
+    #[cfg(test)]
+    pub(crate) const fn stub_for_test() -> Self {
+        Self(PhantomData)
+    }
+
     pub fn ping(&self, value: String) -> crate::Result<String> {
         Ok(format!("desktop-stub: {value}"))
+    }
+
+    pub fn drain_pending_events(&self) -> crate::Result<PendingPlatformEvents> {
+        Ok(PendingPlatformEvents::default())
     }
 
     pub fn list_usb_devices(&self) -> crate::Result<Vec<UsbDeviceSummary>> {
@@ -97,6 +108,13 @@ impl<R: Runtime> LuracsAndroid<R> {
         Err(crate::Error::UnsupportedPlatform)
     }
 
+    pub fn pick_multiple_files(
+        &self,
+        _mime_types: Vec<String>,
+    ) -> crate::Result<Vec<ImportedSafFile>> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
     pub fn copy_content_uri_to_path(
         &self,
         _uri: String,
@@ -111,6 +129,24 @@ impl<R: Runtime> LuracsAndroid<R> {
         _mime_type: String,
         _content: String,
     ) -> crate::Result<SavedFileResult> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn export_file_to_saf(
+        &self,
+        _src_path: String,
+        _suggested_name: String,
+        _mime_type: String,
+    ) -> crate::Result<SavedFileResult> {
+        Err(crate::Error::UnsupportedPlatform)
+    }
+
+    pub fn share_files(
+        &self,
+        _paths: Vec<String>,
+        _mime_type: String,
+        _title: String,
+    ) -> crate::Result<bool> {
         Err(crate::Error::UnsupportedPlatform)
     }
 }

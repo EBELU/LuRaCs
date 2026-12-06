@@ -42,17 +42,27 @@ internal class BleController(
     private val bleConnSeq = AtomicInteger(1)
     private val seenBleDevices = ConcurrentHashMap<String, BluetoothDevice>()
 
-    private fun hasBlePermissions(): Boolean {
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun hasBluetoothScanPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_SCAN) ==
-                PackageManager.PERMISSION_GRANTED &&
-                ContextCompat.checkSelfPermission(activity, Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
         }
     }
+
+    private fun hasBlePermissions(): Boolean =
+        hasBluetoothConnectPermission() && hasBluetoothScanPermission()
 
     private fun blePermissionAlias(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "ble" else "location"
@@ -141,10 +151,26 @@ internal class BleController(
         }, durationMs)
     }
 
-    @SuppressLint("MissingPermission")
     fun connectGatt(invoke: Invoke) {
         if (!hasBlePermissions()) {
-            invoke.reject("Bluetooth permissions not granted; run scanBleDevices first")
+            host.requestPermission(blePermissionAlias(), invoke, PermissionCallbackId.BLE_CONNECT)
+            return
+        }
+        performConnectGatt(invoke)
+    }
+
+    fun onConnectPermissionResult(invoke: Invoke) {
+        if (!hasBluetoothConnectPermission()) {
+            invoke.reject("Bluetooth connect permission denied by user")
+            return
+        }
+        performConnectGatt(invoke)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun performConnectGatt(invoke: Invoke) {
+        if (!hasBluetoothConnectPermission()) {
+            invoke.reject("BLUETOOTH_CONNECT permission is required")
             return
         }
 
@@ -169,9 +195,19 @@ internal class BleController(
             return
         }
 
-        val cached = findCachedBleDevice(adapter, args.target_name)
+        val cached = try {
+            findCachedBleDevice(adapter, args.target_name)
+        } catch (e: SecurityException) {
+            invoke.reject("BLE connect SecurityException reading cached devices: ${e.message}")
+            return
+        }
         if (cached != null) {
             connectGattToDevice(cached, writeUuid, notifyUuid, invoke)
+            return
+        }
+
+        if (!hasBluetoothScanPermission()) {
+            invoke.reject("Bluetooth scan permission denied; cannot discover '${args.target_name}'")
             return
         }
 
@@ -187,7 +223,11 @@ internal class BleController(
                 val dev = result.device ?: return
                 val addr = dev.address ?: return
                 seenBleDevices[addr] = dev
-                val name = result.scanRecord?.deviceName ?: dev.name ?: ""
+                val name = try {
+                    result.scanRecord?.deviceName ?: dev.name ?: ""
+                } catch (_: SecurityException) {
+                    result.scanRecord?.deviceName ?: ""
+                }
                 if (name.contains(args.target_name, ignoreCase = true) ||
                     addr.equals(args.target_name, ignoreCase = true)
                 ) {
@@ -207,7 +247,12 @@ internal class BleController(
             }
         }
 
-        scanner.startScan(callback)
+        try {
+            scanner.startScan(callback)
+        } catch (e: SecurityException) {
+            invoke.reject("BLE discovery scan SecurityException: ${e.message}")
+            return
+        }
         mainHandler.postDelayed({
             if (found.compareAndSet(false, true)) {
                 try {
@@ -351,7 +396,14 @@ internal class BleController(
             }
         }
 
-        device.connectGatt(activity, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        try {
+            device.connectGatt(activity, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            bleSessions.remove(connId)
+            if (settled.compareAndSet(false, true)) {
+                invoke.reject("BLE connectGatt SecurityException: ${e.message}")
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")

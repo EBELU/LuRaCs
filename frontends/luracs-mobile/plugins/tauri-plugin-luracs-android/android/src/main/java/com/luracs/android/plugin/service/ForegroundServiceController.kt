@@ -2,6 +2,8 @@ package com.luracs.android.plugin.service
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -55,31 +57,48 @@ internal class ForegroundServiceController(
             putExtra(LuracsAcquisitionService.EXTRA_TEXT, args.text)
         }
         try {
+            LuracsAcquisitionService.isForegroundActive = true
             ContextCompat.startForegroundService(activity, intent)
             val ret = JSObject()
             ret.put("running", true)
             invoke.resolve(ret)
         } catch (e: Exception) {
+            LuracsAcquisitionService.isForegroundActive = false
             invoke.reject("Failed to start ForegroundService: ${e.message}")
         }
     }
 
     fun updateNotification(invoke: Invoke) {
         val args = invoke.parseArgs(ForegroundServiceArgs::class.java)
-        val intent = Intent(activity, LuracsAcquisitionService::class.java).apply {
-            action = LuracsAcquisitionService.ACTION_UPDATE
-            putExtra(LuracsAcquisitionService.EXTRA_TITLE, args.title)
-            putExtra(LuracsAcquisitionService.EXTRA_TEXT, args.text)
+        if (!LuracsAcquisitionService.isForegroundActive) {
+            invoke.resolve(JSObject())
+            return
         }
-        activity.startService(intent)
+        try {
+            LuracsAcquisitionService.ensureChannel(activity)
+            val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val notification = LuracsAcquisitionService.buildAcquisitionNotification(
+                activity,
+                args.title,
+                args.text
+            )
+            nm?.notify(LuracsAcquisitionService.NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+            // Best-effort notification update while active; never crash backgrounded acquisition.
+        }
         invoke.resolve(JSObject())
     }
 
     fun stop(invoke: Invoke) {
+        LuracsAcquisitionService.isForegroundActive = false
         val intent = Intent(activity, LuracsAcquisitionService::class.java).apply {
             action = LuracsAcquisitionService.ACTION_STOP
         }
-        activity.stopService(intent)
+        try {
+            activity.stopService(intent)
+        } catch (_: Exception) {
+            // Service was already stopped.
+        }
         val ret = JSObject()
         ret.put("running", false)
         invoke.resolve(ret)

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-drain-pending-events"
+description = "Enables the drain_pending_events command without any pre-configured scope."
+commands.allow = ["drain_pending_events"]
+
+[[permission]]
+identifier = "deny-drain-pending-events"
+description = "Denies the drain_pending_events command without any pre-configured scope."
+commands.deny = ["drain_pending_events"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-export-file-to-saf"
+description = "Enables the export_file_to_saf command without any pre-configured scope."
+commands.allow = ["export_file_to_saf"]
+
+[[permission]]
+identifier = "deny-export-file-to-saf"
+description = "Denies the export_file_to_saf command without any pre-configured scope."
+commands.deny = ["export_file_to_saf"]

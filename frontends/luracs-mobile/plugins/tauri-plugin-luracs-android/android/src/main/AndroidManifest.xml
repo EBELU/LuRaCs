@@ -30,6 +30,16 @@
         <service
             android:name="com.luracs.android.plugin.LuracsAcquisitionService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|location|connectedDevice" />
+            android:foregroundServiceType="location|dataSync|connectedDevice" />
+
+        <provider
+            android:name="com.luracs.android.plugin.saf.LuracsFileProvider"
+            android:authorities="${applicationId}.luracs.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/luracs_file_paths" />
+        </provider>
     </application>
 </manifest>

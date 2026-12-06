@@ -7,11 +7,12 @@ use tauri::{
 use crate::models::{
     AndroidGpsFix, BleDeviceSummary, BleNotificationRead, CloseUsbFdRequest, CloseUsbFdResponse,
     ConnectBleRequest, ConnectedBleGatt, CopiedFileResult, CopyContentUriRequest,
-    DisconnectBleRequest, DisconnectBleResponse, ForegroundServiceRequest,
-    ForegroundServiceResponse, GpsActiveResponse, LatestGpsFixResponse, ListUsbDevicesResponse,
-    OpenUsbFdRequest, OpenedUsbFd, PickFileRequest, PickedFileInfo, PingRequest, PingResponse,
+    DisconnectBleRequest, DisconnectBleResponse, ExportFileToSafRequest, ForegroundServiceRequest,
+    ForegroundServiceResponse, GpsActiveResponse, ImportedSafFile, LatestGpsFixResponse,
+    ListUsbDevicesResponse, OpenUsbFdRequest, OpenedUsbFd, PendingPlatformEvents, PickFileRequest,
+    PickMultipleFilesRequest, PickMultipleFilesResponse, PickedFileInfo, PingRequest, PingResponse,
     ReadBleRequest, SaveFileWithSafRequest, SavedFileResult, ScanBleRequest, ScanBleResponse,
-    StartGpsRequest, UsbDeviceSummary, WriteBleRequest,
+    ShareFilesRequest, ShareFilesResult, StartGpsRequest, UsbDeviceSummary, WriteBleRequest,
 };
 
 #[cfg(target_os = "android")]
@@ -36,10 +37,15 @@ pub struct LuracsAndroid<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> LuracsAndroid<R> {
     pub fn ping(&self, value: String) -> crate::Result<String> {
-        let res: PingResponse = self
-            .0
-            .run_mobile_plugin("ping", PingRequest { value })?;
+        let res: PingResponse = self.0.run_mobile_plugin("ping", PingRequest { value })?;
         Ok(res.value)
+    }
+
+    pub fn drain_pending_events(&self) -> crate::Result<PendingPlatformEvents> {
+        let res: PendingPlatformEvents = self
+            .0
+            .run_mobile_plugin("drainPendingEvents", serde_json::json!({}))?;
+        Ok(res)
     }
 
     pub fn list_usb_devices(&self) -> crate::Result<Vec<UsbDeviceSummary>> {
@@ -148,9 +154,7 @@ impl<R: Runtime> LuracsAndroid<R> {
     }
 
     pub fn stop_gps(&self) -> crate::Result<bool> {
-        let res: GpsActiveResponse = self
-            .0
-            .run_mobile_plugin("stopGps", serde_json::json!({}))?;
+        let res: GpsActiveResponse = self.0.run_mobile_plugin("stopGps", serde_json::json!({}))?;
         Ok(res.active)
     }
 
@@ -159,6 +163,16 @@ impl<R: Runtime> LuracsAndroid<R> {
             .0
             .run_mobile_plugin("pickFile", PickFileRequest { mime_type })?;
         Ok(res)
+    }
+
+    pub fn pick_multiple_files(
+        &self,
+        mime_types: Vec<String>,
+    ) -> crate::Result<Vec<ImportedSafFile>> {
+        let res: PickMultipleFilesResponse = self
+            .0
+            .run_mobile_plugin("pickMultipleFiles", PickMultipleFilesRequest { mime_types })?;
+        Ok(res.files)
     }
 
     pub fn copy_content_uri_to_path(
@@ -188,5 +202,39 @@ impl<R: Runtime> LuracsAndroid<R> {
             },
         )?;
         Ok(res)
+    }
+
+    pub fn export_file_to_saf(
+        &self,
+        src_path: String,
+        suggested_name: String,
+        mime_type: String,
+    ) -> crate::Result<SavedFileResult> {
+        let res: SavedFileResult = self.0.run_mobile_plugin(
+            "exportFileToSaf",
+            ExportFileToSafRequest {
+                src_path,
+                suggested_name,
+                mime_type,
+            },
+        )?;
+        Ok(res)
+    }
+
+    pub fn share_files(
+        &self,
+        paths: Vec<String>,
+        mime_type: String,
+        title: String,
+    ) -> crate::Result<bool> {
+        let res: ShareFilesResult = self.0.run_mobile_plugin(
+            "shareFiles",
+            ShareFilesRequest {
+                paths,
+                mime_type,
+                title,
+            },
+        )?;
+        Ok(res.shared)
     }
 }

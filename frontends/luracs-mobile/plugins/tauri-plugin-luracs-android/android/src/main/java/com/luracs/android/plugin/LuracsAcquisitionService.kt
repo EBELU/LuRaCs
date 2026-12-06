@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -30,42 +32,107 @@ class LuracsAcquisitionService : Service() {
         const val ACTION_STOP = "com.luracs.android.ACTION_STOP_ACQUISITION"
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
+
+        private const val WAKELOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
+        private const val WAKELOCK_RENEWAL_INTERVAL_MS = 4 * 60 * 60 * 1000L
+
+        @Volatile
+        internal var isForegroundActive: Boolean = false
+
+        internal fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "LuRaCs Acquisition",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Persistent notification while acquiring spectra or GPS tracks"
+                    setShowBadge(false)
+                }
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.createNotificationChannel(channel)
+            }
+        }
+
+        internal fun buildAcquisitionNotification(
+            context: Context,
+            title: String,
+            text: String
+        ): Notification {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val pendingIntent = if (launchIntent != null) {
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    launchIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            } else {
+                null
+            }
+
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pendingIntent)
+                .build()
+        }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+
+    @Volatile
+    private var isServiceRunning = false
+
+    private val wakeLockRenewalRunnable = object : Runnable {
+        override fun run() {
+            if (!isServiceRunning) return
+            acquireOrRenewWakeLock()
+            mainHandler.postDelayed(this, WAKELOCK_RENEWAL_INTERVAL_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LuRaCs::AcquisitionWakeLock")?.apply {
-            setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L) // 6-hour safety cap
-        }
+        ensureChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                releaseWakeLockAndCancelRenewal()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
+                if (!isForegroundActive || !isServiceRunning) {
+                    releaseWakeLockAndCancelRenewal()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "LuRaCs Acquiring"
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: "Detector acquisition active"
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(NOTIFICATION_ID, buildNotification(title, text))
+                nm?.notify(NOTIFICATION_ID, buildAcquisitionNotification(this, title, text))
                 return START_STICKY
             }
             else -> {
+                isServiceRunning = true
+                isForegroundActive = true
+                acquireOrRenewWakeLock()
+                scheduleWakeLockRenewal()
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "LuRaCs Acquiring"
                 val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Live spectrum acquisition active"
-                val notification = buildNotification(title, text)
+                val notification = buildAcquisitionNotification(this, title, text)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, notification, computeServiceType())
+                    startForegroundWithFallback(notification)
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
@@ -75,13 +142,74 @@ class LuracsAcquisitionService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLockAndCancelRenewal()
+        super.onDestroy()
+    }
+
+    private fun acquireOrRenewWakeLock() {
+        val wl = wakeLock ?: run {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LuRaCs::AcquisitionWakeLock")?.apply {
+                setReferenceCounted(false)
+            }?.also { wakeLock = it }
+        }
+        wl?.acquire(WAKELOCK_TIMEOUT_MS)
+    }
+
+    private fun scheduleWakeLockRenewal() {
+        mainHandler.removeCallbacks(wakeLockRenewalRunnable)
+        mainHandler.postDelayed(wakeLockRenewalRunnable, WAKELOCK_RENEWAL_INTERVAL_MS)
+    }
+
+    private fun releaseWakeLockAndCancelRenewal() {
+        isForegroundActive = false
+        isServiceRunning = false
+        mainHandler.removeCallbacks(wakeLockRenewalRunnable)
         wakeLock?.let { wl ->
             if (wl.isHeld) {
                 wl.release()
             }
         }
         wakeLock = null
-        super.onDestroy()
+    }
+
+    private fun startForegroundWithFallback(notification: Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification)
+            return
+        }
+        val preferredType = computeServiceType()
+        try {
+            startForeground(NOTIFICATION_ID, notification, preferredType)
+        } catch (_: SecurityException) {
+            // Android 14+ may reject CONNECTED_DEVICE or LOCATION if an active runtime
+            // prerequisite (such as an active USB device grant) is not currently held.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val withoutConnectedDevice =
+                    preferredType and ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE.inv()
+                if (withoutConnectedDevice != preferredType &&
+                    withoutConnectedDevice != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ) {
+                    try {
+                        startForeground(NOTIFICATION_ID, notification, withoutConnectedDevice)
+                        return
+                    } catch (_: SecurityException) {
+                        // Fall through to DATA_SYNC.
+                    }
+                }
+            }
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } catch (_: IllegalArgumentException) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        }
     }
 
     private fun computeServiceType(): Int {
@@ -96,44 +224,16 @@ class LuracsAcquisitionService : Service() {
         if (hasLocation) {
             mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
-        return mask
-    }
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "LuRaCs Acquisition",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Persistent notification while acquiring spectra or GPS tracks"
-                setShowBadge(false)
-            }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(title: String, text: String): Notification {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val pendingIntent = if (launchIntent != null) {
-            PendingIntent.getActivity(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val hasBtConnect = ContextCompat.checkSelfPermission(
                 this,
-                0,
-                launchIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        } else {
-            null
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasUsbHost = packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)
+            if (hasBtConnect || hasUsbHost) {
+                mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            }
         }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(pendingIntent)
-            .build()
+        return mask
     }
 }

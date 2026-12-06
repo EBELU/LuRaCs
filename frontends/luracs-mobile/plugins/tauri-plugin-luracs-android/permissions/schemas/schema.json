@@ -343,6 +343,30 @@
           "markdownDescription": "Denies the disconnect_ble_gatt command without any pre-configured scope."
         },
         {
+          "description": "Enables the drain_pending_events command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-drain-pending-events",
+          "markdownDescription": "Enables the drain_pending_events command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the drain_pending_events command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-drain-pending-events",
+          "markdownDescription": "Denies the drain_pending_events command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the export_file_to_saf command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-export-file-to-saf",
+          "markdownDescription": "Enables the export_file_to_saf command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the export_file_to_saf command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-export-file-to-saf",
+          "markdownDescription": "Denies the export_file_to_saf command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_latest_gps_fix command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-latest-gps-fix",
@@ -391,6 +415,18 @@
           "markdownDescription": "Denies the pick_file command without any pre-configured scope."
         },
         {
+          "description": "Enables the pick_multiple_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-multiple-files",
+          "markdownDescription": "Enables the pick_multiple_files command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_multiple_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-multiple-files",
+          "markdownDescription": "Denies the pick_multiple_files command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ping command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ping",
@@ -437,6 +473,18 @@
           "type": "string",
           "const": "deny-scan-ble-devices",
           "markdownDescription": "Denies the scan_ble_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-files",
+          "markdownDescription": "Enables the share_files command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-files",
+          "markdownDescription": "Denies the share_files command without any pre-configured scope."
         },
         {
           "description": "Enables the start_foreground_service command without any pre-configured scope.",

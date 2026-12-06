@@ -114,6 +114,58 @@ Denies the disconnect_ble_gatt command without any pre-configured scope.
 <tr>
 <td>
 
+`luracs-android:allow-drain-pending-events`
+
+</td>
+<td>
+
+Enables the drain_pending_events command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-drain-pending-events`
+
+</td>
+<td>
+
+Denies the drain_pending_events command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-export-file-to-saf`
+
+</td>
+<td>
+
+Enables the export_file_to_saf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-export-file-to-saf`
+
+</td>
+<td>
+
+Denies the export_file_to_saf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `luracs-android:allow-get-latest-gps-fix`
 
 </td>
@@ -218,6 +270,32 @@ Denies the pick_file command without any pre-configured scope.
 <tr>
 <td>
 
+`luracs-android:allow-pick-multiple-files`
+
+</td>
+<td>
+
+Enables the pick_multiple_files command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-pick-multiple-files`
+
+</td>
+<td>
+
+Denies the pick_multiple_files command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `luracs-android:allow-ping`
 
 </td>
@@ -315,6 +393,32 @@ Enables the scan_ble_devices command without any pre-configured scope.
 <td>
 
 Denies the scan_ble_devices command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:allow-share-files`
+
+</td>
+<td>
+
+Enables the share_files command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`luracs-android:deny-share-files`
+
+</td>
+<td>
+
+Denies the share_files command without any pre-configured scope.
 
 </td>
 </tr>

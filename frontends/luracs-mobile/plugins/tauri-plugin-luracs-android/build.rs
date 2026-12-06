@@ -15,8 +15,12 @@ const COMMANDS: &[&str] = &[
     "get_latest_gps_fix",
     "stop_gps",
     "pick_file",
+    "pick_multiple_files",
     "copy_content_uri_to_path",
     "save_file_with_saf",
+    "export_file_to_saf",
+    "share_files",
+    "drain_pending_events",
 ];
 
 fn main() {
