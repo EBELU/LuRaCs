@@ -44,6 +44,7 @@ impl SpectrumInfoTab {
         let mut toggle_vis: Option<(String, bool)> = None;
         let mut remove_spec: Option<String> = None;
         let mut clear_bkg: Option<String> = None;
+        let mut save_spec: Option<String> = None;
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, Color32)> = None;
 
@@ -94,6 +95,10 @@ impl SpectrumInfoTab {
                                         let vis_label = if show_in_plot { "Hide" } else { "Show" };
                                         if ui.button(vis_label).clicked() {
                                             toggle_vis = Some((name.clone(), !show_in_plot));
+                                            ui.close();
+                                        }
+                                        if ui.button("Save to Library").clicked() {
+                                            save_spec = Some(name.clone());
                                             ui.close();
                                         }
                                         ui.separator();
@@ -172,6 +177,10 @@ impl SpectrumInfoTab {
         if let Some(name) = clear_bkg {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::ClearSpectrumBackground { name });
+        }
+        if let Some(name) = save_spec {
+            self.gui_actions
+                .push_cmd(luracs_core::AppCommand::SaveSpectrumToLibrary { name });
         }
         if let Some(name) = disconnect_dev {
             self.gui_actions

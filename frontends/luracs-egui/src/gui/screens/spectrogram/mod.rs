@@ -634,11 +634,11 @@ impl SpectrogramScreen {
             });
         });
     }
-    const fn is_paused(&self, _spectrogram_manager: &SpectrogramManager) -> bool {
-        // Pause state isn't stored in the manager's registry (which is just
-        // names), so we reflect the local toggle. Replace with a manager
-        // lookup once `Spectrogram::paused` is accessible from App.
-        false
+    fn is_paused(&self, spectrogram_manager: &SpectrogramManager) -> bool {
+        self.selected_spectrogram
+            .as_deref()
+            .and_then(|name| spectrogram_manager.get_spectrogram(name))
+            .is_some_and(|sp| sp.paused)
     }
     fn render_info_pane(
         &self,

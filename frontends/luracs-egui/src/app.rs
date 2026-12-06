@@ -1122,8 +1122,13 @@ impl Gui {
                     spectrum_name,
                     remark,
                 } => {
-                    // Route to IoManager::Exporter::export_spectrogram_to_spectrum
-                    tracing::info!(db_name, spectrum_name, remark, "export accumulated");
+                    self.pending_commands
+                        .push(AppCommand::ExportSpectrogramToSpectrum {
+                            db_name,
+                            spectrum_name,
+                            remark,
+                            row_range: None,
+                        });
                 }
                 SpectrogramCommand::ExportSelection {
                     db_name,
@@ -1131,13 +1136,13 @@ impl Gui {
                     remark,
                     row_range,
                 } => {
-                    tracing::info!(
-                        db_name,
-                        spectrum_name,
-                        remark,
-                        ?row_range,
-                        "export selection"
-                    );
+                    self.pending_commands
+                        .push(AppCommand::ExportSpectrogramToSpectrum {
+                            db_name,
+                            spectrum_name,
+                            remark,
+                            row_range: Some(row_range),
+                        });
                 }
                 SpectrogramCommand::AddRoi { e_region, alias } => {
                     self.pending_commands.push(AppCommand::AddSpectrogramRoi {

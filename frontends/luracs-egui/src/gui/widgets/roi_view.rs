@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 
+use luracs_core::{RoiManager, RoiSettingsPatch};
 use luracs_domain::{Edge, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState};
-use luracs_core::RoiManager;
+use luracs_numerics::{BkgType, FitType};
 
 const GRAB_PX: f32 = 6.0;
 const MIN_ROI_WIDTH: f64 = 1e-3;
@@ -65,7 +66,160 @@ pub fn draw_rois(
         render_roi_tooltip(plot_response, roi, editable);
     }
 
+    if editable {
+        render_roi_edit_modal(ui.ctx(), roi_manager, view, &mut events, commands);
+    }
+
     events
+}
+
+fn render_roi_edit_modal(
+    ctx: &egui::Context,
+    roi_manager: &RoiManager,
+    view: &mut RoiViewState,
+    events: &mut Vec<RoiEvent>,
+    commands: &mut Vec<luracs_core::AppCommand>,
+) {
+    let Some(draft) = view.edit_draft.as_mut() else {
+        return;
+    };
+
+    let mut open = true;
+    let mut apply = false;
+    let mut delete = false;
+    let mut cancel = false;
+
+    let mut movable = roi_manager.get_roi(&draft.tag).is_none_or(|r| r.movable);
+    let mut movable_changed = false;
+
+    egui::Window::new("Edit ROI")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.strong(&draft.tag);
+            ui.separator();
+            egui::Grid::new("roi_edit_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Alias:");
+                    ui.text_edit_singleline(&mut draft.alias);
+                    ui.end_row();
+
+                    ui.label("Lower bound:");
+                    ui.add(
+                        egui::DragValue::new(&mut draft.roi_bound.0)
+                            .speed(0.5)
+                            .range(0.0..=(draft.roi_bound.1 - MIN_ROI_WIDTH).max(0.0)),
+                    );
+                    ui.end_row();
+
+                    ui.label("Upper bound:");
+                    ui.add(
+                        egui::DragValue::new(&mut draft.roi_bound.1)
+                            .speed(0.5)
+                            .range((draft.roi_bound.0 + MIN_ROI_WIDTH)..=f64::MAX),
+                    );
+                    ui.end_row();
+
+                    ui.label("Fit model:");
+                    egui::ComboBox::from_id_salt("roi_edit_fit_type")
+                        .selected_text(format!("{:?}", draft.fit_type))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut draft.fit_type, FitType::Gaussian, "Gaussian");
+                            ui.selectable_value(&mut draft.fit_type, FitType::None, "None");
+                        });
+                    ui.end_row();
+
+                    ui.label("Background:");
+                    egui::ComboBox::from_id_salt("roi_edit_bkg_type")
+                        .selected_text(format!("{:?}", draft.bkg_type))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut draft.bkg_type, BkgType::Linear, "Linear");
+                            ui.selectable_value(
+                                &mut draft.bkg_type,
+                                BkgType::Quadratic,
+                                "Quadratic",
+                            );
+                            ui.selectable_value(&mut draft.bkg_type, BkgType::None, "None");
+                        });
+                    ui.end_row();
+
+                    ui.label("Bkg channels:");
+                    ui.add(egui::DragValue::new(&mut draft.bkg_est_channels).range(1..=64));
+                    ui.end_row();
+                });
+
+            ui.separator();
+            ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
+            ui.checkbox(&mut draft.poisson_weights, "Poisson weights");
+            if ui.checkbox(&mut movable, "Movable").changed() {
+                movable_changed = true;
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                if ui.button("Delete").clicked() {
+                    delete = true;
+                }
+            });
+        });
+
+    if movable_changed && !apply && !delete {
+        commands.push(luracs_core::AppCommand::UpdateRoiSettings {
+            tag: draft.tag.clone(),
+            patch: RoiSettingsPatch {
+                alias: None,
+                fit_type: None,
+                bkg_type: None,
+                bkg_est_channels: None,
+                merge: None,
+                movable: Some(movable),
+                poisson_weights: None,
+            },
+        });
+    }
+
+    if apply {
+        if let Some(draft) = view.edit_draft.take() {
+            let lo = draft.roi_bound.0.min(draft.roi_bound.1 - MIN_ROI_WIDTH);
+            let hi = draft.roi_bound.1.max(lo + MIN_ROI_WIDTH);
+            commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
+                tag: draft.tag.clone(),
+                bounds: (lo, hi),
+                refit: false,
+            });
+            commands.push(luracs_core::AppCommand::UpdateRoiSettings {
+                tag: draft.tag.clone(),
+                patch: RoiSettingsPatch {
+                    alias: Some(draft.alias),
+                    fit_type: Some(draft.fit_type),
+                    bkg_type: Some(draft.bkg_type),
+                    bkg_est_channels: Some(draft.bkg_est_channels.max(1).cast_unsigned() as usize),
+                    merge: Some(draft.merge),
+                    movable: Some(movable),
+                    poisson_weights: Some(draft.poisson_weights),
+                },
+            });
+            events.push(RoiEvent::SettingsUpdated(draft.tag));
+        }
+        view.interaction = RoiInteraction::Idle;
+    } else if delete {
+        if let Some(draft) = view.edit_draft.take() {
+            events.push(RoiEvent::DeleteRequested(draft.tag));
+        }
+        view.interaction = RoiInteraction::Idle;
+    } else if cancel || !open {
+        view.edit_draft = None;
+        view.interaction = RoiInteraction::Idle;
+    }
 }
 
 fn update_active_drag(
@@ -505,7 +659,6 @@ fn apply_drag(
 mod tests {
     use super::*;
     use luracs_domain::Emission;
-    use luracs_numerics::{BkgType, FitType};
 
     fn make_roi(tag: &str, lo: f64, hi: f64, movable: bool, owner: Option<&str>) -> Roi {
         Roi {
