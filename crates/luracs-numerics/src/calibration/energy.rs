@@ -14,10 +14,10 @@
 //! Coefficient order matches `np.polyfit` / `np.polyval`: **highest degree
 //! first**. `coefficients[0] * x^n + … + coefficients[n]`.
 
-use nalgebra::{DMatrix, DVector};
 use ndarray::Array1;
 use thiserror::Error;
 
+use crate::fitting::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{interp, is_monotonic_increasing, polyval};
 
 // ---------------------------------------------------------------------------
@@ -124,7 +124,24 @@ pub fn calibrate_x_axis(
         None => ref_channel_points.to_vec(),
     };
 
-    let coefficients = polyfit(&effective_channels, ref_energy_points, polynomial_degree)?;
+    let coefficients = polyfit_weighted(&effective_channels, ref_energy_points, None, polynomial_degree, false)
+        .map_err(|err| match err {
+            PolyfitError::TooFewPoints {
+                degree,
+                got,
+                needed,
+            } => CalibrationError::TooFewPoints {
+                degree,
+                needed,
+                got,
+            },
+            PolyfitError::SizeMismatch { nx, ny } => CalibrationError::LengthMismatch {
+                channels: nx,
+                energies: ny,
+            },
+            PolyfitError::SvdFailed => CalibrationError::FitFailed,
+        })?
+        .coefficients;
 
     let x_axis: Array1<f64> =
         Array1::from_iter((0..axis_len).map(|i| polyval(&coefficients, i as f64)));
@@ -142,43 +159,6 @@ pub fn calibrate_x_axis(
         reference_channels: effective_channels,
         reference_energies: ref_energy_points.to_vec(),
     })
-}
-
-// ---------------------------------------------------------------------------
-// Polynomial fit / evaluate / interp
-// ---------------------------------------------------------------------------
-
-/// Least-squares polynomial fit; matches `np.polyfit(x, y, degree)`
-/// including the descending-degree coefficient order.
-fn polyfit(x: &[f64], y: &[f64], degree: usize) -> CalibrationnResult<Vec<f64>> {
-    let n = x.len();
-    let needed = degree + 1;
-    if n < needed {
-        return Err(CalibrationError::TooFewPoints {
-            degree,
-            needed,
-            got: n,
-        });
-    }
-
-    // Vandermonde matrix, columns ordered highest degree first so the
-    // solution vector comes out in `np.polyval` order.
-    let mut a = DMatrix::<f64>::zeros(n, needed);
-    for i in 0..n {
-        for j in 0..needed {
-            a[(i, j)] = x[i].powi((degree - j) as i32);
-        }
-    }
-    let b = DVector::from_row_slice(y);
-
-    // SVD-based least squares. `tol` acts like `np.polyfit`'s default
-    // rcond=None (a few orders of magnitude above machine epsilon).
-    let svd = a.svd(true, true);
-    let coeffs = svd
-        .solve(&b, 1e-10)
-        .map_err(|_| CalibrationError::FitFailed)?;
-
-    Ok(coeffs.as_slice().to_vec())
 }
 
 #[cfg(test)]

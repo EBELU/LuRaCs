@@ -1,17 +1,15 @@
 //! Weighted polynomial fit with covariance, matching
-//! `np.polyfit(x, y, deg, w=w, cov="unscaled")`.
+//! `np.polyfit(x, y, deg, w=w, cov="unscaled" | true)`.
 //!
-//! `w` is treated as `1/σ` (NumPy convention). Internally multiplies the
-//! Vandermonde matrix and target by `w`, so the normal-matrix inverse is
-//! the weighted least-squares covariance.
-//!
-//! Coefficient order is highest-degree first (`[a_n, …, a_0]`), matching
-//! `np.polyval` and the rest of this codebase.
+//! Internally fits a pivoted [`luracs_fit::models::Polynomial`] around the
+//! midpoint of `x` for superior numerical conditioning on large channel/energy
+//! axes, then transforms the coefficients and covariance back to descending
+//! `[a_n, …, a_0]` order matching [`crate::helpers::polyval`].
 
+use luracs_fit::models::Polynomial;
+use luracs_fit::{Model, TrustRegionLm, Weights};
 use nalgebra::{DMatrix, DVector};
 use thiserror::Error;
-
-use super::optimizer::pseudo_inverse;
 
 #[derive(Debug, Error)]
 pub enum PolyfitError {
@@ -23,13 +21,32 @@ pub enum PolyfitError {
         got: usize,
         needed: usize,
     },
-    #[error("SVD failed")]
+    #[error("polynomial fit failed")]
     SvdFailed,
 }
 
+#[derive(Debug, Clone)]
 pub struct PolyfitResult {
     pub coefficients: Vec<f64>,
     pub covariance: DMatrix<f64>,
+}
+
+/// Exact binomial matrix mapping ascending pivoted coefficients `[c_0, …, c_d]`
+/// around `x0` to descending un-pivoted coefficients `[a_d, …, a_0]`.
+fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
+    let p = degree + 1;
+    let mut t = DMatrix::<f64>::zeros(p, p);
+    for k in 0..p {
+        let mut binom = 1.0_f64;
+        for j in 0..=k {
+            if j > 0 {
+                binom = binom * ((k - j + 1) as f64) / (j as f64);
+            }
+            let row = degree - j;
+            t[(row, k)] = binom * (-x0).powi((k - j) as i32);
+        }
+    }
+    t
 }
 
 pub fn polyfit_weighted(
@@ -51,43 +68,47 @@ pub fn polyfit_weighted(
             needed: p,
         });
     }
-    if let Some(w) = w
-        && w.len() != n
+    if let Some(wv) = w
+        && wv.len() != n
     {
-        return Err(PolyfitError::SizeMismatch { nx: n, ny: w.len() });
+        return Err(PolyfitError::SizeMismatch {
+            nx: n,
+            ny: wv.len(),
+        });
     }
 
-    // A = vander(x) .* w, b = y .* w
-    let mut a = DMatrix::zeros(n, p);
-    let mut b = DVector::zeros(n);
-    for i in 0..n {
-        let wi = w.map(|wv| wv[i]).unwrap_or(1.0);
-        for k in 0..p {
-            a[(i, k)] = x[i].powi((degree - k) as i32) * wi;
-        }
-        b[i] = y[i] * wi;
-    }
+    let x_min = x.iter().copied().fold(f64::INFINITY, f64::min);
+    let x_max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let x0 = 0.5 * (x_min + x_max);
 
-    let ata = a.transpose() * &a;
-    let atb = a.transpose() * &b;
-    let svd = ata.clone().svd(true, true);
-    let coeffs = svd
-        .solve(&atb, 1e-12)
+    let poly = Polynomial::new("p_", degree).with_pivot(x0);
+    let model = Model::from(poly.clone());
+    let mut params = model.make_params().map_err(|_| PolyfitError::SvdFailed)?;
+    model.guess(x, y, &mut params);
+
+    let weights = w.map_or(Weights::Unweighted, |wv| {
+        Weights::Direct(wv.iter().map(|&wi| wi * wi).collect())
+    });
+
+    let report = model
+        .fit(&params, x, y)
+        .weights(weights)
+        .scale_covar(cov_scaled)
+        .solver(TrustRegionLm::default().with_max_iter(64))
+        .run()
         .map_err(|_| PolyfitError::SvdFailed)?;
 
-    let inv = pseudo_inverse(&ata).ok_or(PolyfitError::SvdFailed)?;
-    let cov = if cov_scaled {
-        let pred = &a * &coeffs;
-        let resid = &b - &pred;
-        let chi2 = resid.dot(&resid) / (n - p) as f64;
-        inv * chi2
-    } else {
-        inv
-    };
+    let c_piv = DVector::from_iterator(
+        p,
+        (0..p).map(|k| report.value(poly.coeff(k)).unwrap_or(0.0)),
+    );
+    let t = unpivot_matrix(degree, x0);
+    let coeffs_desc = &t * &c_piv;
+    let cov_desc = &t * &report.covariance * t.transpose();
 
     Ok(PolyfitResult {
-        coefficients: coeffs.as_slice().to_vec(),
-        covariance: cov,
+        coefficients: coeffs_desc.as_slice().to_vec(),
+        covariance: cov_desc,
     })
 }
 
