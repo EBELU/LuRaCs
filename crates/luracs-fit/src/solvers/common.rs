@@ -301,6 +301,74 @@ pub fn assemble_poisson_fisher(
     Ok(0.5 * deviance)
 }
 
+/// Scale-invariant MINPACK gradient cosine infinity-norm:
+/// $\max_j \frac{|g_j|}{\|J_{\cdot j}\|_2 \, \sqrt{2 \cdot \text{cost}}}$.
+///
+/// Invariant to arbitrary data and parameter rescalings ($10^{-15} \dots 10^{+15}$).
+#[inline]
+pub fn scaled_gradient_cos_norm(grad: &[f64], h_mat: &DMatrix<f64>, cost: f64) -> f64 {
+    if cost <= 1e-300 {
+        return 0.0;
+    }
+    let r_norm = (2.0 * cost).sqrt();
+    let mut max_cos = 0.0_f64;
+    for (j, &gj) in grad.iter().enumerate() {
+        let col_norm = h_mat[(j, j)].max(0.0).sqrt();
+        if col_norm > 1e-300 {
+            let cos_j = gj.abs() / (col_norm * r_norm);
+            max_cos = max_cos.max(cos_j);
+        }
+    }
+    max_cos
+}
+
+/// Component-wise relative parameter step convergence test.
+#[inline]
+pub fn is_step_converged(dphi: &[f64], phi: &[f64], xtol: f64) -> bool {
+    dphi.iter()
+        .zip(phi.iter())
+        .all(|(&dp, &pv)| dp.abs() <= xtol * (pv.abs() + xtol))
+}
+
+/// Robust residual variance scale factor ($s^2$) using the Median Absolute Deviation
+/// ($s = 1.4826 \cdot \text{MAD}$ of weighted residuals) so gross outliers do not
+/// inflate parameter standard errors under non-linear robust losses.
+fn robust_variance_scale(
+    vals: &[f64],
+    y: &[f64],
+    sqrt_weights: Option<&[f64]>,
+    robust_cost: f64,
+    dof: usize,
+) -> f64 {
+    if dof == 0 {
+        return 1.0;
+    }
+    let m = y.len();
+    if m < 4 {
+        return (2.0 * robust_cost) / (dof as f64);
+    }
+    let mut abs_res: Vec<f64> = (0..m)
+        .map(|i| {
+            let swi = sqrt_weights.map_or(1.0, |s| s[i]);
+            (swi * (y[i] - vals[i])).abs()
+        })
+        .collect();
+    abs_res.sort_by(f64::total_cmp);
+    let med = if m % 2 == 1 {
+        abs_res[m / 2]
+    } else {
+        0.5 * (abs_res[m / 2 - 1] + abs_res[m / 2])
+    };
+    let sigma_mad = 1.482_602_218_505_602 * med;
+    // Correct finite-sample degrees of freedom m / dof
+    let s2_mad = (sigma_mad * sigma_mad) * (m as f64) / (dof as f64);
+    if s2_mad > 0.0 {
+        s2_mad
+    } else {
+        (2.0 * robust_cost) / (dof as f64)
+    }
+}
+
 /// Build a complete [`FitReport<X>`] at converged latent vector `phi`,
 /// computing equilibrated SVD covariance (either Gauss-Newton or Fisher Information),
 /// correlation matrix, delta-method derived quantities, and AIC/AICc/BIC/$R^2$.
@@ -323,9 +391,10 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
 
     let mut info_mat = DMatrix::<f64>::zeros(p, p);
     let mut rhs = DVector::<f64>::zeros(p);
+    let mut robust_cost = 0.0_f64;
     let stat_for_info = match problem.objective {
         Objective::LeastSquares => {
-            let _ = assemble_normal_equations(
+            robust_cost = assemble_normal_equations(
                 vals,
                 jac,
                 problem.y,
@@ -370,7 +439,7 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
     let mut d_inv = vec![1.0_f64; p];
     for j in 0..p {
         let s_j = info_mat[(j, j)].max(0.0).sqrt();
-        if s_j > 1e-15 {
+        if s_j > 1e-30 {
             d_inv[j] = 1.0 / s_j;
         }
     }
@@ -408,11 +477,13 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
     };
 
     // For PoissonCash, inverse Fisher information is already properly scaled (unit variance).
-    if problem.objective == Objective::LeastSquares
-        && problem.scale_covar
-        && let Some(rchi2) = reduced_chisq
-    {
-        cov_phi *= rchi2;
+    if problem.objective == Objective::LeastSquares && problem.scale_covar && dof > 0 {
+        let s2 = if problem.loss.is_linear() {
+            reduced_chisq.unwrap_or(1.0)
+        } else {
+            robust_variance_scale(vals, problem.y, problem.sqrt_weights, robust_cost, dof)
+        };
+        cov_phi *= s2;
     }
 
     // Physical parameter covariance: Sigma_theta = M * Sigma_phi * M^T
@@ -525,6 +596,7 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
     Ok(FitReport {
         compiled: compiled.clone(),
         phi,
+        cov_phi,
         params,
         param_names: compiled.mapping.names.clone(),
         uncertainties,

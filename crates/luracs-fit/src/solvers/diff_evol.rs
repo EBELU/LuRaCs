@@ -208,7 +208,22 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for DifferentialEvolution {
                             pop[r1][j] - pop[r2][j],
                             f.mul_add(pop[best_idx][j] - base, base),
                         );
-                        trials[i][j] = mutant.clamp(-28.0, 28.0);
+                        let param_idx = compiled.mapping.free_to_param[j];
+                        trials[i][j] = match compiled.mapping.roles[param_idx] {
+                            ParamRole::Free {
+                                transform: BoundTransform::Box { .. },
+                                ..
+                            } => mutant.clamp(-28.0, 28.0),
+                            ParamRole::Free {
+                                transform: BoundTransform::Lower(_),
+                                ..
+                            } => mutant.max(-35.0),
+                            ParamRole::Free {
+                                transform: BoundTransform::Upper(_),
+                                ..
+                            } => mutant.min(35.0),
+                            _ => mutant,
+                        };
                     } else {
                         trials[i][j] = pop[i][j];
                     }

@@ -15,7 +15,7 @@ use crate::report::FitReport;
 use crate::solvers::{PoissonFisher, TrustRegionLm};
 
 /// Options controlling a 1D profile-likelihood / profile-$\chi^2$ scan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProfileOptions {
     pub weights: Weights,
     pub loss: Loss,
@@ -65,8 +65,28 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
         let loss = options.loss;
         let objective = options.objective;
         let sigma_level = options.sigma_level;
+        if !sigma_level.is_finite() || sigma_level <= 0.0 {
+            return Err(FitError::InvalidConfig(
+                "ProfileOptions::sigma_level must be finite and strictly positive",
+            ));
+        }
+        loss.validate()?;
+
         let name = key.as_param_name();
         let best = self.value(name)?;
+        let param_idx = self
+            .compiled
+            .mapping
+            .index_of(name)
+            .ok_or_else(|| FitError::UnknownParameter(name.to_owned()))?;
+        if !matches!(
+            self.compiled.mapping.roles[param_idx],
+            crate::params::ParamRole::Free { .. }
+        ) {
+            return Err(FitError::InvalidConfig(
+                "profile_confidence_interval requires a free (unfixed, untied) target parameter",
+            ));
+        }
         let p_meta = self
             .params
             .get(name)
@@ -150,6 +170,12 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
                         break;
                     }
                     lo_v = cand;
+                } else {
+                    // Trial point stepped into an infeasible / non-finite region:
+                    // bracket against `lo_v` and bisect back toward feasibility.
+                    hi_v = cand;
+                    bracketed = true;
+                    break;
                 }
                 if hit_limit {
                     return (limit, true);

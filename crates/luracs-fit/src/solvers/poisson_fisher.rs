@@ -13,7 +13,10 @@ use crate::error::{FitError, Result};
 use crate::objective::Objective;
 use crate::report::{FitReport, TerminationReason};
 use crate::solver::{FitProblem, Solver};
-use crate::solvers::common::{assemble_poisson_fisher, build_report, cash_deviance};
+use crate::solvers::common::{
+    assemble_poisson_fisher, build_report, cash_deviance, is_step_converged,
+    scaled_gradient_cos_norm,
+};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Damped Fisher-scoring trust-region solver for [`Objective::PoissonCash`].
@@ -99,14 +102,14 @@ impl PoissonFisher {
             for j in 0..p {
                 let col_norm = f_mat[(j, j)].max(0.0).sqrt();
                 if iter == 0 {
-                    diag_scale[j] = if col_norm > 1e-12 { col_norm } else { 1.0 };
+                    diag_scale[j] = if col_norm > 1e-30 { col_norm } else { 1.0 };
                 } else {
                     diag_scale[j] = diag_scale[j].max(col_norm);
                 }
             }
 
-            let g_inf = score.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-            if g_inf <= self.gtol {
+            let g_cos = scaled_gradient_cos_norm(score.as_slice(), &f_mat, cost);
+            if g_cos <= self.gtol {
                 termination = TerminationReason::GradientTolerance;
                 break;
             }
@@ -138,8 +141,7 @@ impl PoissonFisher {
                     dphi[j] /= diag_scale[j];
                 }
 
-                let phi_norm = phi.iter().map(|v| v * v).sum::<f64>().sqrt();
-                if dphi.norm() <= self.xtol * (phi_norm + self.xtol) {
+                if is_step_converged(dphi.as_slice(), &phi, self.xtol) {
                     termination = TerminationReason::StepTolerance;
                     accepted = true;
                     break;
@@ -167,7 +169,7 @@ impl PoissonFisher {
 
                 let mut pred_red = 0.0_f64;
                 for j in 0..p {
-                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-12);
+                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-60);
                     pred_red = dphi[j].mul_add(lambda.mul_add(d2 * dphi[j], score[j]), pred_red);
                 }
                 pred_red *= 0.5;
@@ -180,7 +182,11 @@ impl PoissonFisher {
                     nu = 2.0;
                     accepted = true;
 
-                    if actual_red <= self.ftol * cost.max(1.0) {
+                    let tol_scale = cost.max(1e-30);
+                    if actual_red <= self.ftol * tol_scale
+                        && pred_red <= self.ftol * tol_scale
+                        && rho <= 2.0
+                    {
                         termination = TerminationReason::CostTolerance;
                     }
                     break;

@@ -1,17 +1,19 @@
-//! Limited-Memory BFGS (`Lbfgs`) quasi-Newton solver with two-loop recursion
-//! and Armijo / curvature-guarded backtracking line search.
+//! Limited-Memory BFGS (`Lbfgs`) quasi-Newton solver with pre-allocated
+//! two-loop history ring buffer and Armijo backtracking line search.
 //!
-//! Operates in $O(m \cdot p)$ time and memory per iteration across **any**
-//! smooth [`Objective`](crate::objective::Objective) (unweighted OLS, WLS,
-//! Triggs robust losses, and Poisson Cash $C$-stat), respecting all parameter
-//! bounds and linear/nonlinear ties via [`ParamMapping`](crate::params::ParamMapping).
-
-use std::collections::VecDeque;
+//! Operates in $O(m \cdot p)$ time and **zero per-iteration heap allocations**
+//! across any smooth [`Objective`](crate::objective::Objective) (unweighted OLS,
+//! WLS, Triggs robust losses, and Poisson Cash $C$-stat), respecting all
+//! parameter bounds and linear/nonlinear ties via [`ParamMapping`](crate::params::ParamMapping).
 
 use crate::error::{FitError, Result};
+use crate::objective::Objective;
 use crate::report::{FitReport, TerminationReason};
 use crate::solver::{FitProblem, Solver};
-use crate::solvers::common::{build_report, eval_scalar_cost, eval_scalar_cost_and_grad};
+use crate::solvers::common::{
+    POISSON_MODEL_FLOOR, build_report, eval_scalar_cost, eval_scalar_cost_and_grad,
+    is_step_converged,
+};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Limited-Memory BFGS quasi-Newton optimizer.
@@ -35,6 +37,163 @@ impl Default for Lbfgs {
             gtol: 1e-8,
         }
     }
+}
+
+/// Pre-allocated circular history buffer avoiding per-iteration `Vec` allocations.
+struct LbfgsHistory {
+    cap: usize,
+    len: usize,
+    head: usize,
+    s: Vec<Vec<f64>>,
+    y: Vec<Vec<f64>>,
+    rho: Vec<f64>,
+    alphas: Vec<f64>,
+}
+
+impl LbfgsHistory {
+    fn new(cap: usize, p: usize) -> Self {
+        Self {
+            cap,
+            len: 0,
+            head: 0,
+            s: vec![vec![0.0; p]; cap],
+            y: vec![vec![0.0; p]; cap],
+            rho: vec![0.0; cap],
+            alphas: vec![0.0; cap],
+        }
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    const fn clear(&mut self) {
+        self.len = 0;
+        self.head = 0;
+    }
+
+    const fn slot_index(&self, logical_idx: usize) -> usize {
+        (self.head + logical_idx) % self.cap
+    }
+
+    fn push(&mut self, s_in: &[f64], y_in: &[f64], rho_val: f64) {
+        if self.cap == 0 {
+            return;
+        }
+        let slot = if self.len < self.cap {
+            let idx = (self.head + self.len) % self.cap;
+            self.len += 1;
+            idx
+        } else {
+            let idx = self.head;
+            self.head = (self.head + 1) % self.cap;
+            idx
+        };
+        self.s[slot].copy_from_slice(s_in);
+        self.y[slot].copy_from_slice(y_in);
+        self.rho[slot] = rho_val;
+    }
+
+    fn two_loop_direction(&mut self, grad: &[f64], diag_h: &[f64], dir_out: &mut [f64]) {
+        dir_out.copy_from_slice(grad);
+        if self.len == 0 {
+            // Diagonal Gauss-Newton / Fisher Jacobi-preconditioned steepest descent on step 0
+            for (d, &h_jj) in dir_out.iter_mut().zip(diag_h.iter()) {
+                let scale = if h_jj > 1e-60 { 1.0 / h_jj } else { 1.0 };
+                *d = -(*d) * scale;
+            }
+            return;
+        }
+
+        for i in (0..self.len).rev() {
+            let slot = self.slot_index(i);
+            let dot: f64 = self.s[slot]
+                .iter()
+                .zip(dir_out.iter())
+                .map(|(&s, &q)| s * q)
+                .sum();
+            let a = self.rho[slot] * dot;
+            self.alphas[i] = a;
+            for (q, &yv) in dir_out.iter_mut().zip(self.y[slot].iter()) {
+                *q = a.mul_add(-yv, *q);
+            }
+        }
+
+        let last = self.slot_index(self.len - 1);
+        let sy: f64 = self.s[last]
+            .iter()
+            .zip(self.y[last].iter())
+            .map(|(&s, &y)| s * y)
+            .sum();
+        let yy: f64 = self.y[last].iter().map(|&y| y * y).sum();
+        let gamma = if yy > 0.0 { sy / yy } else { 1.0 };
+        for r in dir_out.iter_mut() {
+            *r *= gamma;
+        }
+
+        for i in 0..self.len {
+            let slot = self.slot_index(i);
+            let dot: f64 = self.y[slot]
+                .iter()
+                .zip(dir_out.iter())
+                .map(|(&y, &r)| y * r)
+                .sum();
+            let beta = self.rho[slot] * dot;
+            let diff = self.alphas[i] - beta;
+            for (r, &sv) in dir_out.iter_mut().zip(self.s[slot].iter()) {
+                *r = diff.mul_add(sv, *r);
+            }
+        }
+
+        for d in dir_out.iter_mut() {
+            *d = -*d;
+        }
+    }
+}
+
+fn lbfgs_cosine_grad_and_diag(
+    grad: &[f64],
+    vals: &[f64],
+    jac: &[f64],
+    sqrt_weights: Option<&[f64]>,
+    objective: Objective,
+    cost: f64,
+    diag_h_out: &mut [f64],
+) -> f64 {
+    let m = vals.len();
+    let r_norm = if cost > 1e-300 {
+        (2.0 * cost).sqrt()
+    } else {
+        0.0
+    };
+    let mut max_cos = 0.0_f64;
+    for (j, &gj) in grad.iter().enumerate() {
+        let col = &jac[j * m..(j + 1) * m];
+        let col_sq: f64 = match (objective, sqrt_weights) {
+            (Objective::PoissonCash, _) => col
+                .iter()
+                .zip(vals.iter())
+                .map(|(&jci, &fi)| (jci * jci) / fi.max(POISSON_MODEL_FLOOR))
+                .sum(),
+            (Objective::LeastSquares, None) => col.iter().map(|&jci| jci * jci).sum(),
+            (Objective::LeastSquares, Some(sw)) => col
+                .iter()
+                .zip(sw.iter())
+                .map(|(&jci, &swi)| {
+                    let wj = swi * jci;
+                    wj * wj
+                })
+                .sum(),
+        };
+        diag_h_out[j] = col_sq.max(0.0);
+        if cost > 1e-300 {
+            let col_norm = diag_h_out[j].sqrt();
+            if col_norm > 1e-300 {
+                max_cos = max_cos.max(gj.abs() / (col_norm * r_norm));
+            }
+        }
+    }
+    max_cos
 }
 
 impl Lbfgs {
@@ -79,10 +238,10 @@ impl Lbfgs {
         let mut grad = vec![0.0_f64; p];
         let mut grad_next = vec![0.0_f64; p];
         let mut dir = vec![0.0_f64; p];
-
-        let mut s_hist: VecDeque<Vec<f64>> = VecDeque::with_capacity(self.history_size);
-        let mut y_hist: VecDeque<Vec<f64>> = VecDeque::with_capacity(self.history_size);
-        let mut rho_hist: VecDeque<f64> = VecDeque::with_capacity(self.history_size);
+        let mut diag_h = vec![1.0_f64; p];
+        let mut s_buf = vec![0.0_f64; p];
+        let mut y_buf = vec![0.0_f64; p];
+        let mut hist = LbfgsHistory::new(self.history_size, p);
 
         let mut niter = 0_usize;
         let mut nfev = 0_usize;
@@ -101,45 +260,40 @@ impl Lbfgs {
             problem.objective,
             &mut grad,
         )?;
+        let mut g_cos = lbfgs_cosine_grad_and_diag(
+            &grad,
+            vals0,
+            jac0,
+            problem.sqrt_weights,
+            problem.objective,
+            cost,
+            &mut diag_h,
+        );
 
         for iter in 0..self.max_iter {
             niter = iter + 1;
 
-            let g_inf = grad.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-            if g_inf <= self.gtol {
+            if g_cos <= self.gtol {
                 termination = TerminationReason::GradientTolerance;
                 break;
             }
 
-            // Two-loop L-BFGS recursion to compute search direction `dir = -H_k * grad`
-            two_loop_direction(&grad, &s_hist, &y_hist, &rho_hist, &mut dir);
+            hist.two_loop_direction(&grad, &diag_h, &mut dir);
 
-            // Ensure descent direction; reset history to steepest descent if not
             let mut slope: f64 = grad.iter().zip(dir.iter()).map(|(&g, &d)| g * d).sum();
             if !slope.is_finite() || slope >= 0.0 {
-                s_hist.clear();
-                y_hist.clear();
-                rho_hist.clear();
-                for (d, &g) in dir.iter_mut().zip(grad.iter()) {
-                    *d = -g;
-                }
+                hist.clear();
+                hist.two_loop_direction(&grad, &diag_h, &mut dir);
                 slope = grad.iter().zip(dir.iter()).map(|(&g, &d)| g * d).sum();
             }
 
-            // Initial step length (unit step once curvature history exists)
-            let mut alpha = if s_hist.is_empty() {
-                let g_norm = grad.iter().map(|v| v * v).sum::<f64>().sqrt();
-                if g_norm > 1.0 { 1.0 / g_norm } else { 1.0 }
-            } else {
-                1.0
-            };
+            let mut alpha = 1.0_f64;
 
-            // Armijo backtracking line search
             let c1 = 1e-4_f64;
             let mut step_accepted = false;
             let mut cost_next = cost;
 
-            for _ls in 0..40 {
+            for _ls in 0..44 {
                 for j in 0..p {
                     phi_next[j] = alpha.mul_add(dir[j], phi[j]);
                 }
@@ -165,18 +319,14 @@ impl Lbfgs {
             }
 
             if !step_accepted {
-                if !s_hist.is_empty() {
-                    // Reset L-BFGS curvature memory once and retry steepest descent
-                    s_hist.clear();
-                    y_hist.clear();
-                    rho_hist.clear();
+                if !hist.is_empty() {
+                    hist.clear();
                     continue;
                 }
                 termination = TerminationReason::Stagnated;
                 break;
             }
 
-            // Evaluate gradient at accepted point
             let (vals_n, jac_n) = compiled.eval_and_jacobian(scratch, problem.x, &phi_next)?;
             nfev += 1;
             njev += 1;
@@ -189,42 +339,39 @@ impl Lbfgs {
                 problem.objective,
                 &mut grad_next,
             )?;
+            g_cos = lbfgs_cosine_grad_and_diag(
+                &grad_next,
+                vals_n,
+                jac_n,
+                problem.sqrt_weights,
+                problem.objective,
+                cost_next,
+                &mut diag_h,
+            );
 
-            let s_vec: Vec<f64> = phi_next
-                .iter()
-                .zip(phi.iter())
-                .map(|(&a, &b)| a - b)
-                .collect();
-            let y_vec: Vec<f64> = grad_next
-                .iter()
-                .zip(grad.iter())
-                .map(|(&a, &b)| a - b)
-                .collect();
-            let sy: f64 = s_vec.iter().zip(y_vec.iter()).map(|(&a, &b)| a * b).sum();
-            let step_norm = s_vec.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let phi_norm = phi.iter().map(|v| v * v).sum::<f64>().sqrt();
+            for j in 0..p {
+                s_buf[j] = phi_next[j] - phi[j];
+                y_buf[j] = grad_next[j] - grad[j];
+            }
+            let sy: f64 = s_buf.iter().zip(y_buf.iter()).map(|(&a, &b)| a * b).sum();
+            let step_norm = s_buf.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let y_norm = y_buf.iter().map(|v| v * v).sum::<f64>().sqrt();
 
-            if sy > 1e-14 * step_norm * y_vec.iter().map(|v| v * v).sum::<f64>().sqrt() {
-                if s_hist.len() == self.history_size {
-                    s_hist.pop_front();
-                    y_hist.pop_front();
-                    rho_hist.pop_front();
-                }
-                s_hist.push_back(s_vec);
-                y_hist.push_back(y_vec);
-                rho_hist.push_back(1.0 / sy);
+            if sy > 1e-14 * step_norm * y_norm {
+                hist.push(&s_buf, &y_buf, 1.0 / sy);
             }
 
             let actual_red = cost - cost_next;
+            let step_done = is_step_converged(&s_buf, &phi, self.xtol);
             phi.copy_from_slice(&phi_next);
             grad.copy_from_slice(&grad_next);
             cost = cost_next;
 
-            if step_norm <= self.xtol * (phi_norm + self.xtol) {
+            if step_done {
                 termination = TerminationReason::StepTolerance;
                 break;
             }
-            if actual_red.abs() <= self.ftol * cost.max(1.0) {
+            if actual_red.abs() <= self.ftol * cost.max(1e-30) {
                 termination = TerminationReason::CostTolerance;
                 break;
             }
@@ -240,65 +387,6 @@ impl Lbfgs {
             njev,
             termination,
         )
-    }
-}
-
-fn two_loop_direction(
-    grad: &[f64],
-    s_hist: &VecDeque<Vec<f64>>,
-    y_hist: &VecDeque<Vec<f64>>,
-    rho_hist: &VecDeque<f64>,
-    dir_out: &mut [f64],
-) {
-    let k = s_hist.len();
-    dir_out.copy_from_slice(grad);
-    if k == 0 {
-        for d in dir_out.iter_mut() {
-            *d = -*d;
-        }
-        return;
-    }
-
-    let mut alphas = vec![0.0_f64; k];
-    for i in (0..k).rev() {
-        let dot: f64 = s_hist[i]
-            .iter()
-            .zip(dir_out.iter())
-            .map(|(&s, &q)| s * q)
-            .sum();
-        let a = rho_hist[i] * dot;
-        alphas[i] = a;
-        for (q, &y) in dir_out.iter_mut().zip(y_hist[i].iter()) {
-            *q = a.mul_add(-y, *q);
-        }
-    }
-
-    let sy: f64 = s_hist[k - 1]
-        .iter()
-        .zip(y_hist[k - 1].iter())
-        .map(|(&s, &y)| s * y)
-        .sum();
-    let yy: f64 = y_hist[k - 1].iter().map(|&y| y * y).sum();
-    let gamma = if yy > 0.0 { sy / yy } else { 1.0 };
-    for r in dir_out.iter_mut() {
-        *r *= gamma;
-    }
-
-    for i in 0..k {
-        let dot: f64 = y_hist[i]
-            .iter()
-            .zip(dir_out.iter())
-            .map(|(&y, &r)| y * r)
-            .sum();
-        let beta = rho_hist[i] * dot;
-        let diff = alphas[i] - beta;
-        for (r, &s) in dir_out.iter_mut().zip(s_hist[i].iter()) {
-            *r = diff.mul_add(s, *r);
-        }
-    }
-
-    for d in dir_out.iter_mut() {
-        *d = -*d;
     }
 }
 

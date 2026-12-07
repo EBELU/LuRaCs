@@ -17,7 +17,7 @@ use crate::params::{BoundTransform, ParamRole};
 use crate::report::{FitReport, TerminationReason};
 use crate::solver::{FitProblem, Solver};
 use crate::solvers::TrustRegionLm;
-use crate::solvers::common::{build_report, eval_scalar_cost};
+use crate::solvers::common::{build_report, eval_scalar_cost, scaled_gradient_cos_norm};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Golub–Pereyra / Kaufman Variable Projection solver.
@@ -172,24 +172,96 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
                 y_target[i] = swi * (problem.y[i] - f0);
             }
 
-            let svd_lin = phi_mat.clone().svd(true, true);
-            let c_opt = svd_lin
-                .solve(y_target, 1e-12)
-                .map_err(|_| FitError::SingularCovariance)?;
+            let mut active = vec![false; n_lin];
+            let mut c_vals = vec![0.0_f64; n_lin];
+            let mut u_r = DMatrix::<f64>::zeros(m, 0);
 
-            // Map optimal linear parameters back into latent `phi_vec` respecting bounds
-            for (col, slot) in lin_slots.iter().enumerate() {
-                let mut c_val = c_opt[col];
-                match slot.transform {
-                    BoundTransform::Unconstrained => {}
-                    BoundTransform::Lower(lo) => c_val = c_val.max(lo + 1e-7),
-                    BoundTransform::Upper(hi) => c_val = c_val.min(hi - 1e-7),
-                    BoundTransform::Box { min, max } => {
-                        let pad = 1e-6 * (max - min);
-                        c_val = c_val.clamp(min + pad, max - pad);
+            for _as_iter in 0..=n_lin {
+                let free_cols: Vec<usize> = (0..n_lin).filter(|&c| !active[c]).collect();
+                if free_cols.is_empty() {
+                    u_r = DMatrix::zeros(m, 0);
+                    break;
+                }
+                let n_f = free_cols.len();
+                let mut phi_sub = DMatrix::<f64>::zeros(m, n_f);
+                for (sub_c, &orig_c) in free_cols.iter().enumerate() {
+                    phi_sub.column_mut(sub_c).copy_from(&phi_mat.column(orig_c));
+                }
+                let mut y_rem = y_target.clone();
+                for orig_c in 0..n_lin {
+                    if active[orig_c] {
+                        let c_act = c_vals[orig_c];
+                        for i in 0..m {
+                            y_rem[i] = (-c_act).mul_add(phi_mat[(i, orig_c)], y_rem[i]);
+                        }
                     }
                 }
-                phi_vec[slot.free_idx] = slot.transform.to_latent(c_val);
+
+                let svd_sub = phi_sub.svd(true, true);
+                let c_sub = svd_sub
+                    .solve(&y_rem, 1e-12)
+                    .map_err(|_| FitError::SingularCovariance)?;
+
+                let mut newly_clamped = false;
+                for (sub_c, &orig_c) in free_cols.iter().enumerate() {
+                    let c_raw = c_sub[sub_c];
+                    match lin_slots[orig_c].transform {
+                        BoundTransform::Unconstrained => {
+                            c_vals[orig_c] = c_raw;
+                        }
+                        BoundTransform::Lower(lo) => {
+                            let edge = lo + 1e-9;
+                            if c_raw <= edge {
+                                c_vals[orig_c] = edge;
+                                active[orig_c] = true;
+                                newly_clamped = true;
+                            } else {
+                                c_vals[orig_c] = c_raw;
+                            }
+                        }
+                        BoundTransform::Upper(hi) => {
+                            let edge = hi - 1e-9;
+                            if c_raw >= edge {
+                                c_vals[orig_c] = edge;
+                                active[orig_c] = true;
+                                newly_clamped = true;
+                            } else {
+                                c_vals[orig_c] = c_raw;
+                            }
+                        }
+                        BoundTransform::Box { min, max } => {
+                            let pad = 1e-7 * (max - min);
+                            if c_raw <= min + pad {
+                                c_vals[orig_c] = min + pad;
+                                active[orig_c] = true;
+                                newly_clamped = true;
+                            } else if c_raw >= max - pad {
+                                c_vals[orig_c] = max - pad;
+                                active[orig_c] = true;
+                                newly_clamped = true;
+                            } else {
+                                c_vals[orig_c] = c_raw;
+                            }
+                        }
+                    }
+                }
+
+                if !newly_clamped {
+                    // Extract thin U_r (m x r) ONLY over interior free columns so Phi_free^T * r == 0 holds
+                    let s = &svd_sub.singular_values;
+                    let s_max = s.iter().copied().fold(0.0_f64, f64::max);
+                    let tol = s_max * 1e-12;
+                    let rank = s.iter().filter(|&&sv| sv > tol).count();
+                    u_r = svd_sub
+                        .u
+                        .map_or_else(|| DMatrix::zeros(m, 0), |u| u.columns(0, rank).into_owned());
+                    break;
+                }
+            }
+
+            // Map optimal linear parameters back into latent `phi_vec`
+            for (col, slot) in lin_slots.iter().enumerate() {
+                phi_vec[slot.free_idx] = slot.transform.to_latent(c_vals[col]);
             }
 
             // Re-evaluate at updated linear parameters
@@ -201,15 +273,6 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
                 problem.loss,
                 Objective::LeastSquares,
             )?;
-
-            // Extract thin U_r (m x r) for Kaufman projection P_perp = I - U_r U_r^T
-            let s = &svd_lin.singular_values;
-            let s_max = s.iter().copied().fold(0.0_f64, f64::max);
-            let tol = s_max * 1e-12;
-            let rank = s.iter().filter(|&&sv| sv > tol).count();
-            let u_r = svd_lin
-                .u
-                .map_or_else(|| DMatrix::zeros(m, 0), |u| u.columns(0, rank).into_owned());
 
             Ok((u_r, cost))
         };
@@ -249,14 +312,14 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
             for j in 0..n_nl {
                 let col_norm = h_nl[(j, j)].max(0.0).sqrt();
                 if iter == 0 {
-                    diag_scale[j] = if col_norm > 1e-12 { col_norm } else { 1.0 };
+                    diag_scale[j] = if col_norm > 1e-30 { col_norm } else { 1.0 };
                 } else {
                     diag_scale[j] = diag_scale[j].max(col_norm);
                 }
             }
 
-            let g_inf = grad_nl.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-            if g_inf <= self.gtol {
+            let g_cos = scaled_gradient_cos_norm(grad_nl.as_slice(), &h_nl, cost);
+            if g_cos <= self.gtol {
                 termination = TerminationReason::GradientTolerance;
                 break;
             }
@@ -288,12 +351,11 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
                     d_alpha[j] /= diag_scale[j];
                 }
 
-                let alpha_norm = nl_free
+                let nl_step_converged = d_alpha
                     .iter()
-                    .map(|&idx| phi[idx] * phi[idx])
-                    .sum::<f64>()
-                    .sqrt();
-                if d_alpha.norm() <= self.xtol * (alpha_norm + self.xtol) {
+                    .zip(nl_free.iter())
+                    .all(|(&da, &f_idx)| da.abs() <= self.xtol * (phi[f_idx].abs() + self.xtol));
+                if nl_step_converged {
                     termination = TerminationReason::StepTolerance;
                     accepted = true;
                     break;
@@ -316,7 +378,7 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
                 let actual_red = cost - cost_try;
                 let mut pred_red = 0.0_f64;
                 for j in 0..n_nl {
-                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-12);
+                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-60);
                     pred_red =
                         d_alpha[j].mul_add(lambda.mul_add(d2 * d_alpha[j], grad_nl[j]), pred_red);
                 }
@@ -330,7 +392,11 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for VarPro {
                     nu = 2.0;
                     accepted = true;
 
-                    if actual_red <= self.ftol * cost.max(1.0) {
+                    let tol_scale = cost.max(1e-30);
+                    if actual_red <= self.ftol * tol_scale
+                        && pred_red <= self.ftol * tol_scale
+                        && rho <= 2.0
+                    {
                         termination = TerminationReason::CostTolerance;
                     }
                     break;

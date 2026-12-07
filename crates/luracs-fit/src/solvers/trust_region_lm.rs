@@ -14,7 +14,11 @@ use crate::error::{FitError, Result};
 use crate::objective::Objective;
 use crate::report::{FitReport, TerminationReason};
 use crate::solver::{FitProblem, Solver};
-use crate::solvers::common::{assemble_normal_equations, build_report, eval_scalar_cost};
+use crate::solvers::PoissonFisher;
+use crate::solvers::common::{
+    assemble_normal_equations, build_report, eval_scalar_cost, is_step_converged,
+    scaled_gradient_cos_norm,
+};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Trust-Region Levenberg-Marquardt optimizer.
@@ -74,6 +78,18 @@ impl TrustRegionLm {
         scratch: &mut EvalScratch,
         initial_phi: &[f64],
     ) -> Result<FitReport<X>> {
+        if problem.objective == Objective::PoissonCash {
+            return PoissonFisher {
+                max_iter: self.max_iter,
+                ftol: self.ftol,
+                xtol: self.xtol,
+                gtol: self.gtol,
+                initial_lambda: self.initial_lambda,
+                max_lambda: self.max_lambda,
+            }
+            .solve_from_phi(compiled, problem, scratch, initial_phi);
+        }
+
         let m = problem.x.len();
         let p = compiled.n_free();
         if p == 0 {
@@ -122,14 +138,14 @@ impl TrustRegionLm {
             for j in 0..p {
                 let col_norm = h_mat[(j, j)].max(0.0).sqrt();
                 if iter == 0 {
-                    diag_scale[j] = if col_norm > 1e-12 { col_norm } else { 1.0 };
+                    diag_scale[j] = if col_norm > 1e-30 { col_norm } else { 1.0 };
                 } else {
                     diag_scale[j] = diag_scale[j].max(col_norm);
                 }
             }
 
-            let g_inf = grad.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-            if g_inf <= self.gtol {
+            let g_cos = scaled_gradient_cos_norm(grad.as_slice(), &h_mat, cost);
+            if g_cos <= self.gtol {
                 termination = TerminationReason::GradientTolerance;
                 break;
             }
@@ -211,11 +227,7 @@ impl TrustRegionLm {
                     }
                 }
 
-                let step_converged = dphi
-                    .iter()
-                    .zip(phi.iter())
-                    .all(|(&dp, &pv)| dp.abs() <= self.xtol * (pv.abs() + self.xtol));
-                if step_converged {
+                if is_step_converged(dphi.as_slice(), &phi, self.xtol) {
                     termination = TerminationReason::StepTolerance;
                     accepted = true;
                     break;
@@ -245,10 +257,14 @@ impl TrustRegionLm {
                 };
                 let actual_red = cost - cost_try;
 
+                // Evaluate trust-region predicted reduction on the Gauss-Newton velocity
+                // step `v_step` (guaranteed strictly positive whenever grad != 0, per
+                // Transtrum & Sethna 2012).
                 let mut pred_red = 0.0_f64;
                 for j in 0..p {
-                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-12);
-                    pred_red = dphi[j].mul_add(lambda.mul_add(d2 * dphi[j], grad[j]), pred_red);
+                    let d2 = (diag_scale[j] * diag_scale[j]).max(1e-60);
+                    pred_red =
+                        v_step[j].mul_add(lambda.mul_add(d2 * v_step[j], grad[j]), pred_red);
                 }
                 pred_red *= 0.5;
 

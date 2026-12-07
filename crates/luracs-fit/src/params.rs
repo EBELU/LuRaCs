@@ -335,12 +335,42 @@ macro_rules! tie_expr {
 // Parameter & Parameters
 // ===========================================================================
 
+mod serde_lower_bound {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &f64, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let opt = if v.is_finite() { Some(*v) } else { None };
+        opt.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<f64, D::Error> {
+        let opt = Option::<f64>::deserialize(d)?;
+        Ok(opt.unwrap_or(f64::NEG_INFINITY))
+    }
+}
+
+mod serde_upper_bound {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &f64, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let opt = if v.is_finite() { Some(*v) } else { None };
+        opt.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<f64, D::Error> {
+        let opt = Option::<f64>::deserialize(d)?;
+        Ok(opt.unwrap_or(f64::INFINITY))
+    }
+}
+
 /// Single named parameter configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Parameter {
     pub name: String,
     pub value: f64,
+    #[serde(with = "serde_lower_bound")]
     pub min: f64,
+    #[serde(with = "serde_upper_bound")]
     pub max: f64,
     pub vary: bool,
     pub tie: Option<Tie>,

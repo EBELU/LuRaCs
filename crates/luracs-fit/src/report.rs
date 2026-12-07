@@ -51,6 +51,7 @@ where
 {
     pub(crate) compiled: CompiledModel<X>,
     pub(crate) phi: Vec<f64>,
+    pub(crate) cov_phi: DMatrix<f64>,
     pub params: Parameters,
     pub param_names: Vec<String>,
     pub uncertainties: BTreeMap<String, f64>,
@@ -121,6 +122,11 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
         x: &[X],
         sigma_level: f64,
     ) -> Result<(Vec<f64>, Vec<f64>)> {
+        if !sigma_level.is_finite() || sigma_level < 0.0 {
+            return Err(FitError::InvalidConfig(
+                "sigma_level must be finite and non-negative",
+            ));
+        }
         let m = x.len();
         let n_free = self.compiled.n_free();
         let mut scratch = EvalScratch::new(&self.compiled, m);
@@ -130,33 +136,6 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
         let vals = &scratch.reg_vals[..m];
         let jac_phi = &scratch.reg_jacs[..m * n_free];
 
-        // Map physical covariance onto free parameters if needed; here we recover
-        // Sigma_phi from the Jacobian chain rule via the free indices:
-        // Since J_phi = J_theta * M, J_phi * Sigma_phi * J_phi^T == J_theta * Sigma_theta * J_theta^T.
-        // We compute it directly in latent space using the free-parameter block
-        // divided by d_theta/d_phi, or reconstruct from M^+ * Sigma_theta * (M^+)^T.
-        let n_total = self.compiled.n_total_params();
-        let mut m_mat = DMatrix::zeros(n_total, n_free);
-        for c in 0..n_free {
-            for r in 0..n_total {
-                m_mat[(r, c)] = scratch.m_jac[c * n_total + r];
-            }
-        }
-        // Solve M * X = I_free in least-squares sense to get M^+
-        let svd_m = m_mat.svd(true, true);
-        let cov_phi = if let (Some(u), Some(vt)) = (svd_m.u, svd_m.v_t) {
-            let s = svd_m.singular_values;
-            let tol = s.iter().copied().fold(0.0_f64, f64::max) * 1e-12;
-            let s_inv = nalgebra::DVector::from_iterator(
-                s.len(),
-                s.iter().map(|&sv| if sv > tol { 1.0 / sv } else { 0.0 }),
-            );
-            let m_pinv = vt.transpose() * DMatrix::from_diagonal(&s_inv) * u.transpose();
-            &m_pinv * &self.covariance * m_pinv.transpose()
-        } else {
-            DMatrix::zeros(n_free, n_free)
-        };
-
         let mut lower = Vec::with_capacity(m);
         let mut upper = Vec::with_capacity(m);
         for i in 0..m {
@@ -165,7 +144,7 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
                 let ja = jac_phi[a * m + i];
                 let mut sum_b = 0.0;
                 for b in 0..n_free {
-                    sum_b = cov_phi[(a, b)].mul_add(jac_phi[b * m + i], sum_b);
+                    sum_b = self.cov_phi[(a, b)].mul_add(jac_phi[b * m + i], sum_b);
                 }
                 var_i = ja.mul_add(sum_b, var_i);
             }
