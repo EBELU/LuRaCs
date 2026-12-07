@@ -468,12 +468,12 @@ impl BoundTransform {
         match self {
             Self::Unconstrained => theta,
             Self::Lower(a) => {
-                let u = (theta - a).max(1e-7);
-                u - (1.0 / u)
+                let u = (theta - a).max(1e-12);
+                if u > 30.0 { u } else { u.exp_m1().ln() }
             }
             Self::Upper(b) => {
-                let u = (b - theta).max(1e-7);
-                (1.0 / u) - u
+                let u = (b - theta).max(1e-12);
+                if u > 30.0 { -u } else { -(u.exp_m1().ln()) }
             }
             Self::Box { min, max } => {
                 let t = ((theta - min) / (max - min)).clamp(1e-6, 1.0 - 1e-6);
@@ -488,18 +488,30 @@ impl BoundTransform {
         match self {
             Self::Unconstrained => (phi, 1.0, 0.0),
             Self::Lower(a) => {
-                let r = phi.hypot(2.0); // sqrt(phi^2 + 4)
-                let u = 0.5 * (phi + r);
-                let d1 = u / r;
-                let d2 = 2.0 / (r * r * r);
+                let u = if phi > 30.0 {
+                    phi
+                } else if phi < -30.0 {
+                    phi.exp()
+                } else {
+                    phi.exp().ln_1p()
+                };
+                let s = sigmoid(phi);
+                let d1 = s;
+                let d2 = s * (1.0 - s);
                 (a + u, d1, d2)
             }
             Self::Upper(b) => {
                 let m = -phi;
-                let r = m.hypot(2.0);
-                let u = 0.5 * (m + r);
-                let d1 = u / r;
-                let d2 = -2.0 / (r * r * r);
+                let u = if m > 30.0 {
+                    m
+                } else if m < -30.0 {
+                    m.exp()
+                } else {
+                    m.exp().ln_1p()
+                };
+                let s = sigmoid(m);
+                let d1 = s;
+                let d2 = -s * (1.0 - s);
                 (b - u, d1, d2)
             }
             Self::Box { min, max } => {
@@ -517,8 +529,8 @@ impl BoundTransform {
     pub(crate) fn is_at_boundary(self, phi: f64) -> bool {
         match self {
             Self::Unconstrained => false,
-            Self::Lower(_) => phi < -1e4,
-            Self::Upper(_) => phi > 1e4,
+            Self::Lower(_) => phi < -20.0,
+            Self::Upper(_) => phi > 20.0,
             Self::Box { .. } => {
                 let s = sigmoid(phi);
                 s < 1e-5 || s > 1.0 - 1e-5

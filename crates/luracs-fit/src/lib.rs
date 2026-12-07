@@ -51,6 +51,7 @@
 pub mod autodiff;
 pub mod batch;
 pub mod component;
+pub mod confidence;
 pub mod error;
 pub mod expr;
 pub mod models;
@@ -68,6 +69,7 @@ pub use component::{
     AnalyticKernel, Component, DerivedSpec, DualComponent, FdComponent, MapDomain, ParamLinearity,
     ParamSpec,
 };
+pub use confidence::{ProfileInterval, ProfileOptions};
 pub use error::{FitError, Result};
 pub use expr::{BinaryOp, Model};
 pub use objective::{Loss, Objective, Weights};

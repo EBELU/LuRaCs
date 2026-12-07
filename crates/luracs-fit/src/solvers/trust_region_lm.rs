@@ -211,8 +211,11 @@ impl TrustRegionLm {
                     }
                 }
 
-                let phi_norm = phi.iter().map(|v| v * v).sum::<f64>().sqrt();
-                if dphi.norm() <= self.xtol * (phi_norm + self.xtol) {
+                let step_converged = dphi
+                    .iter()
+                    .zip(phi.iter())
+                    .all(|(&dp, &pv)| dp.abs() <= self.xtol * (pv.abs() + self.xtol));
+                if step_converged {
                     termination = TerminationReason::StepTolerance;
                     accepted = true;
                     break;
@@ -258,7 +261,11 @@ impl TrustRegionLm {
                     nu = 2.0;
                     accepted = true;
 
-                    if actual_red <= self.ftol * cost.max(1.0) {
+                    let tol_scale = cost.max(1e-30);
+                    if actual_red <= self.ftol * tol_scale
+                        && pred_red <= self.ftol * tol_scale
+                        && rho <= 2.0
+                    {
                         termination = TerminationReason::CostTolerance;
                     }
                     break;
