@@ -3480,6 +3480,7 @@ dependencies = [
 name = "luracs-fit"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "nalgebra 0.35.0",
  "rayon",
  "serde",

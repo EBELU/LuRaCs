@@ -1,37 +1,24 @@
-//! Pure-Rust high-precision special functions (`erf`, `erfc`, `erfcx`).
+//! Pure-Rust high-precision special functions (`erf`, `erfc`, `erfcx`, `faddeeva_w`).
 //!
-//! Implements W. J. Cody's (1969) piecewise rational Chebyshev approximations
-//! (`Math. Comp.` 23, 631–637), achieving ~15–16 decimal digits (`< 2 ULP`)
-//! across the full IEEE-754 `f64` range with zero external C/FFI dependencies.
+//! - [`erf`] and [`erfc`] delegate directly to [`libm`] (IEEE-754 `< 1 ULP` including
+//!   the full subnormal tail).
+//! - [`erfcx`] implements W. J. Cody's (1969) scaled rational Chebyshev approximations
+//!   (`Math. Comp.` 23, 631–637) for $|x| > 0.46875$ and `exp(x^2) * libm::erfc(x)` near zero.
+//! - [`faddeeva_w`] evaluates the complex Faddeeva function $w(z) = e^{-z^2}\operatorname{erfc}(-iz)$
+//!   to ~15 decimal digits with zero lookup tables.
 
 #![expect(
     clippy::excessive_precision,
-    reason = "Preserve Cody (1969) published rational Chebyshev coefficients verbatim"
+    reason = "Preserve Cody (1969) published scaled rational Chebyshev coefficients verbatim"
 )]
 
 use std::f64::consts::FRAC_2_SQRT_PI;
 
 const THRESH: f64 = 0.46875;
 const SQRT_PI_INV: f64 = 0.564_189_583_547_756_3; // 1 / sqrt(pi)
-const X_INF: f64 = 26.543; // erfc(x) underflows f64 beyond ~26.54
 const X_NEG: f64 = -26.628; // erfcx(x) overflows f64 below ~-26.63
 
-// Rational Chebyshev coefficients for |x| <= 0.46875
-const A: [f64; 5] = [
-    3.161_123_743_870_565_6e00,
-    1.138_641_541_510_501_6e02,
-    3.774_852_376_853_020_2e02,
-    3.209_377_589_138_469_5e03,
-    1.857_777_061_846_031_5e-01,
-];
-const B: [f64; 4] = [
-    2.360_129_095_234_412_1e01,
-    2.440_246_379_344_441_7e02,
-    1.282_616_526_077_372_3e03,
-    2.844_236_833_439_170_6e03,
-];
-
-// Rational Chebyshev coefficients for 0.46875 < |x| <= 4.0
+// Scaled rational Chebyshev coefficients for erfcx(y), 0.46875 < y <= 4.0
 const C: [f64; 9] = [
     5.641_884_969_886_700_9e-01,
     8.883_149_794_388_375_9e00,
@@ -54,7 +41,7 @@ const D: [f64; 8] = [
     1.230_339_354_803_749_4e03,
 ];
 
-// Rational Chebyshev coefficients for |x| > 4.0
+// Scaled rational Chebyshev coefficients for erfcx(y), y > 4.0
 const P: [f64; 6] = [
     3.053_266_349_612_323_4e-01,
     3.603_448_999_498_044_4e-01,
@@ -71,106 +58,16 @@ const Q: [f64; 5] = [
     2.335_204_976_268_691_9e-03,
 ];
 
-/// Cody core evaluation: `jint = 0 => erf(x)`, `1 => erfc(x)`, `2 => erfcx(x)`.
-#[inline]
-fn calerf(arg: f64, jint: u8) -> f64 {
-    if arg.is_nan() {
-        return f64::NAN;
-    }
-    let y = arg.abs();
-
-    if y <= THRESH {
-        let ysq = if y > f64::EPSILON * 0.5 { y * y } else { 0.0 };
-        let mut xnum = A[4] * ysq;
-        let mut xden = ysq;
-        for i in 0..3 {
-            xnum = (xnum + A[i]) * ysq;
-            xden = (xden + B[i]) * ysq;
-        }
-        let mut res = arg * (xnum + A[3]) / (xden + B[3]);
-        if jint != 0 {
-            res = 1.0 - res;
-        }
-        if jint == 2 {
-            res *= (y * y).exp();
-        }
-        return res;
-    }
-
-    let mut res = if y <= 4.0 {
-        let mut xnum = C[8] * y;
-        let mut xden = y;
-        for i in 0..7 {
-            xnum = (xnum + C[i]) * y;
-            xden = (xden + D[i]) * y;
-        }
-        let mut r = (xnum + C[7]) / (xden + D[7]);
-        if jint != 2 {
-            // Split y into exact 1/16ths to avoid catastrophic precision loss in exp(-y^2)
-            let ysq = (y * 16.0).trunc() / 16.0;
-            let del = (y - ysq) * (y + ysq);
-            r *= (-ysq * ysq).exp() * (-del).exp();
-        }
-        r
-    } else {
-        let mut r = 0.0;
-        if y < X_INF || jint == 2 {
-            let ysq = 1.0 / (y * y);
-            let mut xnum = P[5] * ysq;
-            let mut xden = ysq;
-            for i in 0..4 {
-                xnum = (xnum + P[i]) * ysq;
-                xden = (xden + Q[i]) * ysq;
-            }
-            r = ysq * (xnum + P[4]) / (xden + Q[4]);
-            r = (SQRT_PI_INV - r) / y;
-            if jint != 2 {
-                let ysq_s = (y * 16.0).trunc() / 16.0;
-                let del = (y - ysq_s) * (y + ysq_s);
-                r *= (-ysq_s * ysq_s).exp() * (-del).exp();
-            }
-        }
-        r
-    };
-
-    match jint {
-        0 => {
-            res = (0.5 - res) + 0.5;
-            if arg < 0.0 {
-                res = -res;
-            }
-        }
-        1 => {
-            if arg < 0.0 {
-                res = 2.0 - res;
-            }
-        }
-        _ => {
-            if arg < 0.0 {
-                if arg < X_NEG {
-                    return f64::INFINITY;
-                }
-                let ysq = (arg * 16.0).trunc() / 16.0;
-                let del = (arg - ysq) * (arg + ysq);
-                let exp_pos = (ysq * ysq).exp() * del.exp();
-                res = (exp_pos + exp_pos) - res;
-            }
-        }
-    }
-
-    res
-}
-
 /// Gauss error function $\operatorname{erf}(x) = \frac{2}{\sqrt{\pi}} \int_0^x e^{-t^2}\,dt$.
 #[inline]
 pub fn erf(x: f64) -> f64 {
-    calerf(x, 0)
+    libm::erf(x)
 }
 
 /// Complementary error function $\operatorname{erfc}(x) = 1 - \operatorname{erf}(x)$.
 #[inline]
 pub fn erfc(x: f64) -> f64 {
-    calerf(x, 1)
+    libm::erfc(x)
 }
 
 /// Scaled complementary error function $\operatorname{erfcx}(x) = e^{x^2}\operatorname{erfc}(x)$.
@@ -179,7 +76,46 @@ pub fn erfc(x: f64) -> f64 {
 /// $\infty \cdot 0 = \text{NaN}$ overflow in Bortel / EMG peak shapes.
 #[inline]
 pub fn erfcx(x: f64) -> f64 {
-    calerf(x, 2)
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    let y = x.abs();
+    if y <= THRESH {
+        return (x * x).exp() * libm::erfc(x);
+    }
+
+    let res = if y <= 4.0 {
+        let mut xnum = C[8] * y;
+        let mut xden = y;
+        for i in 0..7 {
+            xnum = (xnum + C[i]) * y;
+            xden = (xden + D[i]) * y;
+        }
+        (xnum + C[7]) / (xden + D[7])
+    } else {
+        let ysq = 1.0 / (y * y);
+        let mut xnum = P[5] * ysq;
+        let mut xden = ysq;
+        for i in 0..4 {
+            xnum = (xnum + P[i]) * ysq;
+            xden = (xden + Q[i]) * ysq;
+        }
+        let r = ysq * (xnum + P[4]) / (xden + Q[4]);
+        (SQRT_PI_INV - r) / y
+    };
+
+    if x < 0.0 {
+        if x < X_NEG {
+            return f64::INFINITY;
+        }
+        // Split x into exact 1/16ths to avoid precision loss in exp(x^2)
+        let ysq = (x * 16.0).trunc() / 16.0;
+        let del = (x - ysq) * (x + ysq);
+        let exp_pos = (ysq * ysq).exp() * del.exp();
+        (exp_pos + exp_pos) - res
+    } else {
+        res
+    }
 }
 
 /// Exact derivative $\frac{d}{dx}\operatorname{erf}(x) = \frac{2}{\sqrt{\pi}} e^{-x^2}$.
@@ -366,5 +302,16 @@ mod tests {
         let (r_in, i_in) = faddeeva_w(4.5 - 1e-7, 2.5);
         let (r_out, i_out) = faddeeva_w(4.5 + 1e-7, 2.5);
         assert!((r_out - r_in).abs() < 1e-7 && (i_out - i_in).abs() < 1e-7);
+
+        // Exact libm delegation including IEEE-754 subnormal erfc tail (26.55..27.2) and +-inf
+        assert!(erfc(27.0) > 0.0, "erfc(27.0) should preserve IEEE-754 subnormal tail");
+        assert_eq!(erf(f64::INFINITY), 1.0);
+        assert_eq!(erf(f64::NEG_INFINITY), -1.0);
+        assert_eq!(erfc(f64::INFINITY), 0.0);
+        assert_eq!(erfc(f64::NEG_INFINITY), 2.0);
+        for &xv in &[-27.0_f64, -3.5, -0.25, -0.0, 0.0, 1e-300, 0.25, 1.75, 8.0, 27.0] {
+            assert_eq!(erf(xv).to_bits(), libm::erf(xv).to_bits());
+            assert_eq!(erfc(xv).to_bits(), libm::erfc(xv).to_bits());
+        }
     }
 }
