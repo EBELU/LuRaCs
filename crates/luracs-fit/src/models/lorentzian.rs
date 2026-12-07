@@ -95,6 +95,22 @@ impl Component<f64> for Lorentzian {
         &LORENTZ_DERIVED
     }
 
+    fn guess(&self, x: &[f64], y: &[f64], params: &mut Parameters) {
+        if x.len() < 2 || x.len() != y.len() {
+            return;
+        }
+        let (max_idx, &max_y) = y
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap_or((0, &1.0));
+        let min_y = y.iter().copied().fold(f64::INFINITY, f64::min);
+        let span = (x[x.len() - 1] - x[0]).abs().max(1e-6);
+        drop(params.set(self.amplitude(), (max_y - min_y).max(1e-6)));
+        drop(params.set(self.center(), x[max_idx]));
+        drop(params.set(self.gamma(), (span / 8.0).max(1e-4)));
+    }
+
     fn eval_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
         let (a, mu, inv_g) = (p[0], p[1], 1.0 / p[2]);
         for (&xi, oi) in x.iter().zip(out.iter_mut()) {
@@ -151,6 +167,49 @@ const PVOIGT_SPECS: [ParamSpec; 4] = [
     ParamSpec::new("fraction", 0.5, ParamLinearity::Nonlinear).with_bounds(0.0, 1.0),
 ];
 
+fn eval_pvoigt_fwhm(p: &[f64]) -> f64 {
+    2.0 * p[2]
+}
+
+const fn grad_pvoigt_fwhm(_p: &[f64], g: &mut [f64]) {
+    g[0] = 0.0;
+    g[1] = 0.0;
+    g[2] = 2.0;
+    g[3] = 0.0;
+}
+
+fn pvoigt_shape_factor(eta: f64) -> f64 {
+    let g_fac = (PI / LN_2).sqrt();
+    eta.mul_add(PI, (1.0 - eta) * g_fac)
+}
+
+fn eval_pvoigt_area(p: &[f64]) -> f64 {
+    p[0] * p[2] * pvoigt_shape_factor(p[3])
+}
+
+fn grad_pvoigt_area(p: &[f64], g: &mut [f64]) {
+    let (a, w, eta) = (p[0], p[2], p[3]);
+    let fac = pvoigt_shape_factor(eta);
+    let g_fac = (PI / LN_2).sqrt();
+    g[0] = w * fac;
+    g[1] = 0.0;
+    g[2] = a * fac;
+    g[3] = a * w * (PI - g_fac);
+}
+
+const PVOIGT_DERIVED: [DerivedSpec; 2] = [
+    DerivedSpec {
+        name: "fwhm",
+        eval: eval_pvoigt_fwhm,
+        grad: grad_pvoigt_fwhm,
+    },
+    DerivedSpec {
+        name: "area",
+        eval: eval_pvoigt_area,
+        grad: grad_pvoigt_area,
+    },
+];
+
 #[inline]
 fn eval_pvoigt_scalar<S: Scalar>(x: f64, a: S, mu: S, hwhm: S, eta: S) -> S {
     let z = (S::constant(x) - mu) / hwhm;
@@ -189,6 +248,14 @@ impl PseudoVoigt {
     pub fn fraction(&self) -> ParamId {
         self.param_id("fraction")
     }
+
+    pub fn fwhm(&self) -> DerivedId {
+        self.derived_id("fwhm")
+    }
+
+    pub fn area(&self) -> DerivedId {
+        self.derived_id("area")
+    }
 }
 
 impl Component<f64> for PseudoVoigt {
@@ -202,6 +269,10 @@ impl Component<f64> for PseudoVoigt {
 
     fn param_specs(&self) -> &[ParamSpec] {
         &PVOIGT_SPECS
+    }
+
+    fn derived_specs(&self) -> &[DerivedSpec] {
+        &PVOIGT_DERIVED
     }
 
     fn guess(&self, x: &[f64], y: &[f64], params: &mut Parameters) {
