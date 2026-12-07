@@ -176,7 +176,9 @@ class LuracsAndroidPlugin(private val pluginActivity: Activity) : Plugin(pluginA
         unregisterUsbAttachmentReceiver()
         initialized.set(false)
         intentImportExecutor.shutdown()
-        ioExecutor.shutdown()
+        if (!LuracsAcquisitionService.isForegroundActive) {
+            ioExecutor.shutdown()
+        }
         super.onDestroy(activity)
     }
 

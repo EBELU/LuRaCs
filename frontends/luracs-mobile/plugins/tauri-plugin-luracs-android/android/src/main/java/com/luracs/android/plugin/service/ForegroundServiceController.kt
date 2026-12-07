@@ -36,10 +36,9 @@ internal class ForegroundServiceController(
     }
 
     fun start(invoke: Invoke) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
-            host.requestPermission("notifications", invoke, PermissionCallbackId.NOTIFICATIONS)
-            return
-        }
+        // Launch the foreground service immediately without blocking the 20 Hz Rust runtime
+        // ticker on Android 13+'s POST_NOTIFICATIONS runtime dialog (Android permits
+        // startForegroundService/startForeground without POST_NOTIFICATIONS).
         launchForegroundService(invoke)
     }
 

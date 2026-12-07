@@ -212,8 +212,18 @@ class LuracsAcquisitionService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseWakeLockAndCancelRenewal()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+            // Already stopped.
+        }
+        stopSelf(startId)
+    }
+
     private fun computeServiceType(): Int {
-        var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        var mask = 0
         val hasLocation = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -233,6 +243,11 @@ class LuracsAcquisitionService : Service() {
             if (hasBtConnect || hasUsbHost) {
                 mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             }
+        }
+        // Only fall back to DATA_SYNC when neither CONNECTED_DEVICE nor LOCATION applies,
+        // avoiding Android 15/16's 6-hour dataSync timeout during long hardware acquisitions.
+        if (mask == 0) {
+            mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
         return mask
     }

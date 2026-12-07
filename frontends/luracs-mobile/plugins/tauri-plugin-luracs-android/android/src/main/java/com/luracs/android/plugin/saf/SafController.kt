@@ -511,12 +511,21 @@ internal class SafController(
                     invoke.reject("Share file path must not be blank")
                     return
                 }
-                val file = File(rawPath)
-                if (!file.exists() || !file.isFile) {
+                var shareFile = File(rawPath)
+                if (!shareFile.exists() || !shareFile.isFile) {
                     invoke.reject("File to share does not exist: $rawPath")
                     return
                 }
-                val contentUri = FileProvider.getUriForFile(activity, authority, file)
+                val canonical = shareFile.canonicalPath
+                val cacheRoot = activity.cacheDir.canonicalPath
+                val filesRoot = activity.filesDir.canonicalPath
+                if (!canonical.startsWith(cacheRoot) && !canonical.startsWith(filesRoot)) {
+                    val stagingDir = File(activity.cacheDir, "shared_exports").apply { mkdirs() }
+                    val dest = File(stagingDir, shareFile.name)
+                    shareFile.copyTo(dest, overwrite = true)
+                    shareFile = dest
+                }
+                val contentUri = FileProvider.getUriForFile(activity, authority, shareFile)
                 uris.add(contentUri)
             }
         } catch (e: Exception) {

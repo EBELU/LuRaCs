@@ -46,8 +46,13 @@ internal class UsbController(private val activity: Activity) {
             item.put("device_name", device.deviceName)
             item.put("vendor_id", device.vendorId)
             item.put("product_id", device.productId)
-            if (device.productName != null) {
-                item.put("product_name", device.productName)
+            val prodName = try {
+                device.productName
+            } catch (_: SecurityException) {
+                null
+            }
+            if (prodName != null) {
+                item.put("product_name", prodName)
             } else {
                 item.put("product_name", JSONObject.NULL)
             }
@@ -82,9 +87,27 @@ internal class UsbController(private val activity: Activity) {
 
         val reqId = permissionReqSeq.getAndIncrement()
         val action = "${activity.packageName}.USB_PERMISSION.$reqId"
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        lateinit var timeoutRunnable: Runnable
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != action) return
+                val intentAction = intent?.action ?: return
+                if (intentAction == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                    if (settled.compareAndSet(false, true)) {
+                        timeoutHandler.removeCallbacks(timeoutRunnable)
+                        try {
+                            activity.unregisterReceiver(this)
+                        } catch (_: IllegalArgumentException) {
+                            // Already unregistered
+                        }
+                        invoke.reject("USB device detached while awaiting permission for ${device.deviceName}")
+                    }
+                    return
+                }
+                if (intentAction != action) return
+                if (!settled.compareAndSet(false, true)) return
+                timeoutHandler.removeCallbacks(timeoutRunnable)
                 try {
                     activity.unregisterReceiver(this)
                 } catch (_: IllegalArgumentException) {
@@ -99,13 +122,28 @@ internal class UsbController(private val activity: Activity) {
                 openPermittedDevice(usbManager, device, invoke)
             }
         }
+        timeoutRunnable = Runnable {
+            if (settled.compareAndSet(false, true)) {
+                try {
+                    activity.unregisterReceiver(receiver)
+                } catch (_: IllegalArgumentException) {
+                    // Already unregistered
+                }
+                invoke.reject("USB permission request timed out for ${device.deviceName}")
+            }
+        }
 
+        val filter = IntentFilter().apply {
+            addAction(action)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
         ContextCompat.registerReceiver(
             activity,
             receiver,
-            IntentFilter(action),
+            filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        timeoutHandler.postDelayed(timeoutRunnable, 30_000L)
 
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

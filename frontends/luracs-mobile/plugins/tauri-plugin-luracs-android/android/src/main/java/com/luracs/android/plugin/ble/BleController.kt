@@ -396,12 +396,31 @@ internal class BleController(
             }
         }
 
-        try {
-            device.connectGatt(activity, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        } catch (e: SecurityException) {
-            bleSessions.remove(connId)
+        var gattRef: BluetoothGatt? = null
+        val connectTimeout = Runnable {
             if (settled.compareAndSet(false, true)) {
-                invoke.reject("BLE connectGatt SecurityException: ${e.message}")
+                bleSessions.remove(connId)
+                seenBleDevices.remove(device.address)
+                try {
+                    gattRef?.disconnect()
+                    gattRef?.close()
+                } catch (_: Exception) {
+                    // Best-effort cleanup on timeout
+                }
+                invoke.reject("BLE GATT connection timed out for ${device.address}")
+            }
+        }
+        mainHandler.postDelayed(connectTimeout, 12_000L)
+
+        host.runOnMainThread {
+            try {
+                gattRef = device.connectGatt(activity, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            } catch (e: SecurityException) {
+                mainHandler.removeCallbacks(connectTimeout)
+                bleSessions.remove(connId)
+                if (settled.compareAndSet(false, true)) {
+                    invoke.reject("BLE connectGatt SecurityException: ${e.message}")
+                }
             }
         }
     }
@@ -429,19 +448,21 @@ internal class BleController(
         }
 
         val payload = ByteArray(args.data.size) { i -> args.data[i].toByte() }
-        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            session.gatt.writeCharacteristic(
-                session.writeChar,
-                payload,
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            session.writeChar.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            @Suppress("DEPRECATION")
-            session.writeChar.value = payload
-            @Suppress("DEPRECATION")
-            session.gatt.writeCharacteristic(session.writeChar)
+        val ok = synchronized(session) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                session.gatt.writeCharacteristic(
+                    session.writeChar,
+                    payload,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                session.writeChar.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                session.writeChar.value = payload
+                @Suppress("DEPRECATION")
+                session.gatt.writeCharacteristic(session.writeChar)
+            }
         }
 
         if (ok) {
