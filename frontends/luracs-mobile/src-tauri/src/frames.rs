@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use luracs_core::RoiManager;
 use luracs_core::spectrogram::{SpectrogramState, WrappedSpectrogramData};
 use luracs_domain::Spectrum;
-use luracs_numerics::{BkgType, multi_gaussian, polyval};
+use luracs_numerics::{BkgType, FitType, eval_peak_curve, polyval};
 use ndarray::Array1;
 
 use crate::dto::{FitGroupCurveDto, finite_or};
@@ -220,6 +220,7 @@ pub fn evaluate_fit_group_curves(
     struct FitGroup {
         x_min: f64,
         x_max: f64,
+        fit_type: FitType,
         params: Vec<f64>,
         bkg_coeffs: Option<Vec<f64>>,
         show_linear: bool,
@@ -252,6 +253,7 @@ pub fn evaluate_fit_group_curves(
         let entry = groups.entry(key).or_insert_with(|| FitGroup {
             x_min,
             x_max,
+            fit_type: roi.fit_type,
             params: Vec::new(),
             bkg_coeffs: None,
             show_linear: false,
@@ -290,7 +292,7 @@ pub fn evaluate_fit_group_curves(
         }
 
         let x_arr = Array1::from_vec(x_slice.clone());
-        let gauss = multi_gaussian(x_arr.view(), &group.params);
+        let gauss = eval_peak_curve(x_arr.view(), group.fit_type, &group.params);
         let lin = if group.show_linear {
             group.bkg_coeffs.as_deref().map_or_else(
                 || Array1::zeros(x_arr.len()),

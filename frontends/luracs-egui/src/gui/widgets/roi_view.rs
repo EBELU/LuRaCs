@@ -128,6 +128,11 @@ fn render_roi_edit_modal(
                         .selected_text(format!("{:?}", draft.fit_type))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut draft.fit_type, FitType::Gaussian, "Gaussian");
+                            ui.selectable_value(
+                                &mut draft.fit_type,
+                                FitType::SkewedGaussian,
+                                "Skewed Gaussian",
+                            );
                             ui.selectable_value(&mut draft.fit_type, FitType::None, "None");
                         });
                     ui.end_row();
@@ -142,6 +147,7 @@ fn render_roi_edit_modal(
                                 BkgType::Quadratic,
                                 "Quadratic",
                             );
+                            ui.selectable_value(&mut draft.bkg_type, BkgType::Stepped, "Stepped");
                             ui.selectable_value(&mut draft.bkg_type, BkgType::None, "None");
                         });
                     ui.end_row();

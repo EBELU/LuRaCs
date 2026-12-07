@@ -10,7 +10,9 @@ use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
-use rsplot::{Marker, Plot1D, YAxis, leastsq};
+use luracs_numerics::fit::models::LogPolynomial;
+use luracs_numerics::fit::{Model, TrustRegionLm, Weights};
+use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 
 use luracs_core::{IoManager, SpectrumManager};
@@ -1177,36 +1179,38 @@ impl EfficiencyWindow {
 
         let ydata: Vec<f64> = self.efficiencies.iter().map(|(e, _)| *e).collect();
         // Match Python's `weight_fn = 1 / ((yerr / y) ** 2)` by passing relative
-        // standard deviations `yerr / y` as `sigma` to `leastsq`.
+        // standard deviations `yerr / y` as `Weights::Sigma`.
         let rel_sigma: Vec<f64> = self
             .efficiencies
             .iter()
             .map(|(y, s)| (s / y.max(1e-30)).max(1e-12))
             .collect();
-        let eval_fn = lookup_efficiency(EfficiencySignature::ExpPoly);
-        let model = |xs: &[f64], params: &[f64]| -> Vec<f64> {
-            xs.iter()
-                .map(|&e| eval_fn(e, params).unwrap_or(0.0))
-                .collect()
-        };
-        let sig_opt = if self.weighted_fit {
-            Some(rel_sigma.as_slice())
+        let eff_comp = LogPolynomial::new("eff_", 3);
+        let fit_model = Model::from(eff_comp.clone());
+        let weights = if self.weighted_fit {
+            Weights::Sigma(rel_sigma)
         } else {
-            None
+            Weights::Unweighted
         };
-        match leastsq(
-            model,
-            &self.energies,
-            &ydata,
-            &[1.0, -1.0, 0.0, 0.0],
-            sig_opt,
-            200,
-            1e-8,
-            false,
-        ) {
+        let fit_res = fit_model.make_params().and_then(|mut p| {
+            p.set(eff_comp.coeff(0), 1.0)?;
+            p.set(eff_comp.coeff(1), -1.0)?;
+            p.set(eff_comp.coeff(2), 0.0)?;
+            p.set(eff_comp.coeff(3), 0.0)?;
+            fit_model
+                .fit(&p, &self.energies, &ydata)
+                .weights(weights)
+                .solver(TrustRegionLm::default().with_max_iter(200))
+                .run()
+        });
+        match fit_res {
             Ok(res) => {
-                self.fit_params = res.parameters;
-                self.fit_uncerts = res.uncertainties;
+                self.fit_params = (0..4)
+                    .map(|k| res.value(eff_comp.coeff(k)).unwrap_or(0.0))
+                    .collect();
+                self.fit_uncerts = (0..4)
+                    .map(|k| res.stderr(eff_comp.coeff(k)).unwrap_or(0.0))
+                    .collect();
                 self.status_msg = format!(
                     "Fitted {} points (chi2 = {:.4}).",
                     self.efficiencies.len(),

@@ -894,6 +894,7 @@ fn write_coupled_points(
 fn fit_type_str(t: FitType) -> String {
     match t {
         FitType::Gaussian => "Gaussian".into(),
+        FitType::SkewedGaussian => "SkewedGaussian".into(),
         FitType::None => "None".into(),
     }
 }
@@ -903,6 +904,7 @@ fn bkg_type_str(t: BkgType) -> String {
         BkgType::None => "None".into(),
         BkgType::Linear => "Linear".into(),
         BkgType::Quadratic => "Quadratic".into(),
+        BkgType::Stepped => "Stepped".into(),
     }
 }
 

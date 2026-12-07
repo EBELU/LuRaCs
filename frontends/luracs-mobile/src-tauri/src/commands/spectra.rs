@@ -365,6 +365,9 @@ fn parse_fit_type(raw: Option<&str>) -> Result<Option<FitType>, String> {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") => Ok(None),
         Some("gaussian") | Some("gauss") => Ok(Some(FitType::Gaussian)),
+        Some("skewedgaussian") | Some("skewed") | Some("bortel") => {
+            Ok(Some(FitType::SkewedGaussian))
+        }
         Some("none") => Ok(Some(FitType::None)),
         Some(other) => Err(format!("unknown ROI fitType: {other}")),
     }
@@ -375,6 +378,7 @@ fn parse_bkg_type(raw: Option<&str>) -> Result<Option<BkgType>, String> {
         None | Some("") => Ok(None),
         Some("linear") => Ok(Some(BkgType::Linear)),
         Some("quadratic") | Some("quad") => Ok(Some(BkgType::Quadratic)),
+        Some("stepped") | Some("erfcstep") => Ok(Some(BkgType::Stepped)),
         Some("none") => Ok(Some(BkgType::None)),
         Some(other) => Err(format!("unknown ROI bkgType: {other}")),
     }

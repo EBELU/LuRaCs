@@ -7,7 +7,9 @@ use std::collections::HashSet;
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use rsplot::{Marker, Plot1D, YAxis, leastsq};
+use luracs_numerics::fit::models::PowerLaw;
+use luracs_numerics::fit::{Model, TrustRegionLm};
+use rsplot::{Marker, Plot1D, YAxis};
 
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_domain::CountField;
@@ -250,25 +252,27 @@ impl ResolutionWindow {
             return;
         }
 
+        let pw = PowerLaw::new("res_");
+        let fit_model = Model::from(pw.clone());
+        let fit_res = fit_model.make_params().and_then(|mut p| {
+            p.set(pw.amplitude(), 1.0)?;
+            p.fix(pw.exponent(), -0.5)?;
+            fit_model
+                .fit(&p, &self.energy_points, &self.resolution_points)
+                .solver(TrustRegionLm::default().with_max_iter(200))
+                .run()
+        });
         let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
-        let model = |xs: &[f64], p: &[f64]| -> Vec<f64> {
-            xs.iter().map(|&e| eval_fn(e, p).unwrap_or(0.0)).collect()
-        };
-        match leastsq(
-            model,
-            &self.energy_points,
-            &self.resolution_points,
-            &[1.0],
-            None,
-            200,
-            1e-8,
-            false,
-        ) {
+        match fit_res {
             Ok(res) => {
-                self.params = res.parameters;
-                let predicted = model(&self.energy_points, &self.params);
+                let k = res.value(pw.amplitude()).unwrap_or(0.0);
+                self.params = vec![k];
+                let predicted: Vec<f64> = self
+                    .energy_points
+                    .iter()
+                    .map(|&e| eval_fn(e, &self.params).unwrap_or(0.0))
+                    .collect();
                 let r2 = r_squared(&self.resolution_points, &predicted);
-                let k = self.params.first().copied().unwrap_or(0.0);
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
                 self.status_msg.clear();
                 tracing::info!(k, r2, points = self.energy_points.len(), "Resolution curve fitted");
@@ -496,9 +500,15 @@ mod tests {
         let model = |xs: &[f64], p: &[f64]| -> Vec<f64> {
             xs.iter().map(|&e| eval_fn(e, p).unwrap_or(0.0)).collect()
         };
-        let fit = leastsq(model, &energies, &res_obs, &[1.0], None, 200, 1e-8, false).unwrap();
-        assert!((fit.parameters[0] - k_true).abs() < 1e-6);
-        let pred = model(&energies, &fit.parameters);
+        let pw = PowerLaw::new("res_");
+        let fit_model = Model::from(pw.clone());
+        let mut p = fit_model.make_params().unwrap();
+        p.set(pw.amplitude(), 1.0).unwrap();
+        p.fix(pw.exponent(), -0.5).unwrap();
+        let fit = fit_model.fit(&p, &energies, &res_obs).run().unwrap();
+        let k_fit = fit.value(pw.amplitude()).unwrap();
+        assert!((k_fit - k_true).abs() < 1e-6);
+        let pred = model(&energies, &[k_fit]);
         assert!((r_squared(&res_obs, &pred) - 1.0).abs() < 1e-9);
         assert_eq!(r_squared(&[], &[]), 0.0);
     }

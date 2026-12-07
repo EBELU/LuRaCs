@@ -1,72 +1,79 @@
-//! Multi-Gaussian peak models and their analytical Jacobians.
-//!
-//! Layout matches the Python version exactly: `params` is a flat array of
-//! `[A1, mu1, var1, A2, mu2, var2, …]`, `variance` is σ² (not σ).
+//! Multi-peak evaluation helpers and analytical Jacobians using native
+//! `[amplitude, mu, sigma]` (standard deviation $\sigma$, not $\sigma^2$)
+//! parameterization, backed by `luracs-fit`.
 
+use luracs_fit::Component;
+use luracs_fit::models::Bortel;
 use ndarray::{Array1, Array2, ArrayView1};
+
+use super::fit_result::FitType;
 
 /// Sum of N Gaussians at every point of `x`.
 ///
-/// Matches Python's `multi_gaussian`, including its treatment of a
-/// `params` length that isn't a multiple of 3 — the trailing partial
-/// group is silently ignored. If you'd rather reject that as an error,
-/// call `try_multi_gaussian` (below).
+/// `params` is a flat array of `[A1, mu1, sigma1, A2, mu2, sigma2, …]` where
+/// `sigma` is the standard deviation $\sigma$ (not $\sigma^2$). Trailing partial
+/// groups are ignored; use [`try_multi_gaussian`] to reject them.
 pub fn multi_gaussian(x: ArrayView1<'_, f64>, params: &[f64]) -> Array1<f64> {
     let mut y = Array1::<f64>::zeros(x.len());
 
     for group in params.as_chunks::<3>().0 {
-        let (a, mu, var): (f64, f64, f64) = (*group).into();
-        y += &x.mapv(|xj| {
-            let d = xj - mu;
-            a * (-0.5 * d * d / var).exp()
-        });
+        let [a, mu, sigma] = *group;
+        let inv_s = 1.0 / sigma;
+        for (yi, &xj) in y.iter_mut().zip(x.iter()) {
+            let z = (xj - mu) * inv_s;
+            *yi = a.mul_add((-0.5 * z * z).exp(), *yi);
+        }
     }
 
     y
 }
 
-/// Analytical Jacobian of `multi_gaussian`.
+/// Evaluate one or more peaks of `fit_type` at every point in `x`.
+///
+/// - `FitType::Gaussian`: `params` contains `[A, mu, sigma]` triples.
+/// - `FitType::SkewedGaussian`: `params` contains `[area, mu, sigma, tau]` quadruples.
+/// - `FitType::None`: returns zeros.
+pub fn eval_peak_curve(x: ArrayView1<'_, f64>, fit_type: FitType, params: &[f64]) -> Array1<f64> {
+    match fit_type {
+        FitType::None => Array1::zeros(x.len()),
+        FitType::Gaussian => multi_gaussian(x, params),
+        FitType::SkewedGaussian => {
+            let mut y = vec![0.0_f64; x.len()];
+            let mut buf = vec![0.0_f64; x.len()];
+            let x_slice: Vec<f64> = x.iter().copied().collect();
+            let bortel = Bortel::new("b_");
+            for group in params.as_chunks::<4>().0 {
+                bortel.eval_into(&x_slice, group, &mut buf);
+                for (yi, &bi) in y.iter_mut().zip(buf.iter()) {
+                    *yi += bi;
+                }
+            }
+            Array1::from_vec(y)
+        }
+    }
+}
+
+/// Analytical Jacobian of [`multi_gaussian`] w.r.t. `[A, mu, sigma]`.
 ///
 /// Returns a matrix of shape `(x.len(), params.len())`. Column order within
-/// each Gaussian: `[∂/∂A, ∂/∂μ, ∂/∂var]`.
-///
-/// Column content, for group i:
-/// - `J[:, 3i]     = exp(-(x-μ)² / (2·var))`
-/// - `J[:, 3i + 1] = A · exp(...) · (x-μ) / var`
-/// - `J[:, 3i + 2] = A · exp(...) · (x-μ)² / (var² · 2)`
+/// each Gaussian: `[∂/∂A, ∂/∂μ, ∂/∂σ]`.
 pub fn multi_gaussian_jacobian(x: ArrayView1<'_, f64>, params: &[f64]) -> Array2<f64> {
     let m = x.len();
     let n = params.len();
     let mut jac = Array2::<f64>::zeros((m, n));
 
     for (i, group) in params.as_chunks::<3>().0.iter().enumerate() {
-        let (a, mu, var): (f64, f64, f64) = (*group).into();
+        let [a, mu, sigma] = *group;
+        let inv_s = 1.0 / sigma;
 
-        let exp_vals: Array1<f64> = x.mapv(|xj| {
-            let d = xj - mu;
-            (-0.5 * d * d / var).exp()
-        });
-
-        // ∂/∂A: just exp_term
-        jac.column_mut(3 * i).assign(&exp_vals);
-
-        // ∂/∂μ: A · exp_term · (x-μ) / var
-        jac.column_mut(3 * i + 1)
-            .assign(&Array1::from_iter(x.iter().zip(exp_vals.iter()).map(
-                |(&xj, &e)| {
-                    let d = xj - mu;
-                    a * e * d / var
-                },
-            )));
-
-        // ∂/∂var: A · exp_term · (x-μ)² / (var² · 2)
-        jac.column_mut(3 * i + 2)
-            .assign(&Array1::from_iter(x.iter().zip(exp_vals.iter()).map(
-                |(&xj, &e)| {
-                    let d = xj - mu;
-                    a * e * d * d / (var * var) / 2.0
-                },
-            )));
+        for r in 0..m {
+            let z = (x[r] - mu) * inv_s;
+            let e = (-0.5 * z * z).exp();
+            let ae_inv_s = a * e * inv_s;
+            jac[(r, 3 * i)] = e;
+            jac[(r, 3 * i + 1)] = ae_inv_s * z;
+            jac[(r, 3 * i + 2)] = ae_inv_s * z * z;
+        }
     }
 
     jac
@@ -77,13 +84,12 @@ pub fn multi_gaussian_jacobian(x: ArrayView1<'_, f64>, params: &[f64]) -> Array2
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
-#[error("params length {len} is not a multiple of 3 (each Gaussian needs A, mu, variance)")]
+#[error("params length {len} is not a multiple of 3 (each Gaussian needs A, mu, sigma)")]
 pub struct ParamLenError {
     pub len: usize,
 }
 
-/// Same as `multi_gaussian`, but returns `Err` if `params.len() % 3 != 0`
-/// instead of silently dropping the trailing group.
+/// Same as [`multi_gaussian`], but returns `Err` if `params.len() % 3 != 0`.
 pub fn try_multi_gaussian(
     x: ArrayView1<'_, f64>,
     params: &[f64],
@@ -111,7 +117,7 @@ mod tests {
     #[test]
     fn test_multi_gaussian_and_jacobian() {
         let x = Array1::from_vec(vec![0.0, 1.0, 2.0, 3.0, 4.0]);
-        let params = [10.0, 2.0, 1.0];
+        let params = [10.0, 2.0, 1.5];
 
         let y = try_multi_gaussian(x.view(), &params).unwrap();
         assert!((y[2] - 10.0).abs() < 1e-12);
@@ -122,6 +128,13 @@ mod tests {
         assert!((jac[(2, 0)] - 1.0).abs() < 1e-12);
         assert!(jac[(2, 1)].abs() < 1e-12);
         assert!(jac[(2, 2)].abs() < 1e-12);
+
+        // Verify d/dsigma against central difference at x = 3.0
+        let h = 1e-6;
+        let yp = try_multi_gaussian(x.view(), &[10.0, 2.0, 1.5 + h]).unwrap();
+        let ym = try_multi_gaussian(x.view(), &[10.0, 2.0, 1.5 - h]).unwrap();
+        let fd = (yp[3] - ym[3]) / (2.0 * h);
+        assert!((fd - jac[(3, 2)]).abs() < 1e-7);
 
         assert!(try_multi_gaussian(x.view(), &[1.0, 2.0]).is_err());
         assert!(try_multi_gaussian_jacobian(x.view(), &[1.0]).is_err());

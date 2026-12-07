@@ -2604,6 +2604,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luracs-fit"
+version = "0.1.0"
+dependencies = [
+ "nalgebra 0.35.0",
+ "rayon",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "luracs-io"
 version = "0.1.0"
 dependencies = [
@@ -2661,6 +2671,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "luracs-fit",
  "nalgebra 0.35.0",
  "ndarray 0.17.2",
  "physure",

@@ -54,8 +54,7 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::ThemeDefinition;
 use luracs_domain::RoiEvent;
 use luracs_domain::{EmissionType, RoiViewState};
-use luracs_numerics::BkgType;
-use luracs_numerics::{multi_gaussian, polyval};
+use luracs_numerics::{BkgType, FitType, eval_peak_curve, polyval};
 
 // ===========================================================================
 // Mode
@@ -828,6 +827,7 @@ fn collect_roi_curves(
         struct FitGroup {
             x_min: f64,
             x_max: f64,
+            fit_type: FitType,
             params: Vec<f64>,
             bkg_coeffs: Option<Vec<f64>>,
             show_linear: bool,
@@ -851,6 +851,7 @@ fn collect_roi_curves(
             let entry = groups.entry(key).or_insert_with(|| FitGroup {
                 x_min,
                 x_max,
+                fit_type: roi.fit_type,
                 params: Vec::new(),
                 bkg_coeffs: None,
                 show_linear: false,
@@ -889,7 +890,7 @@ fn collect_roi_curves(
             }
 
             let x_arr = Array1::from_vec(x_slice.clone());
-            let gauss = multi_gaussian(x_arr.view(), &group.params);
+            let gauss = eval_peak_curve(x_arr.view(), group.fit_type, &group.params);
             let lin = if group.show_linear {
                 group
                     .bkg_coeffs

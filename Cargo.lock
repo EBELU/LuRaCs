@@ -3535,6 +3535,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "luracs-fit",
  "nalgebra 0.35.0",
  "ndarray 0.17.2",
  "physure",

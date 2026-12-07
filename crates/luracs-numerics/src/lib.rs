@@ -14,6 +14,8 @@ pub mod fitting;
 pub mod helpers;
 pub mod peak_detection;
 
+pub use luracs_fit as fit;
+
 // Backward-compatible module aliases:
 #[allow(unused_imports)]
 pub use filters::savgol;
