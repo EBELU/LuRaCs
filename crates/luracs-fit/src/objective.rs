@@ -3,6 +3,17 @@
 
 use crate::error::{FitError, Result};
 
+/// Statistical objective minimized by a [`Solver`](crate::solver::Solver).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Objective {
+    /// Weighted or unweighted least squares with optional robust [`Loss`].
+    #[default]
+    LeastSquares,
+    /// Exact Poisson maximum-likelihood Cash deviance ($C$-statistic):
+    /// $C(\theta) = 2\sum_i \left[f_i - y_i - y_i \ln(f_i / y_i)\right]$.
+    PoissonCash,
+}
+
 /// Residual weighting mode for least-squares objectives.
 #[derive(Debug, Clone, Default)]
 pub enum Weights {

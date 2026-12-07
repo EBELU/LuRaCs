@@ -5,7 +5,7 @@
 //! avoiding per-fit heap allocations and lock contention.
 
 use crate::error::{FitError, Result};
-use crate::objective::{Loss, Weights};
+use crate::objective::{Loss, Objective, Weights};
 use crate::report::FitReport;
 use crate::solver::{FitProblem, Solver};
 use crate::tape::{CompiledModel, EvalScratch};
@@ -14,6 +14,7 @@ use crate::tape::{CompiledModel, EvalScratch};
 #[derive(Debug, Clone)]
 pub struct BatchConfig {
     pub loss: Loss,
+    pub objective: Objective,
     pub scale_covar: Option<bool>,
 }
 
@@ -21,6 +22,7 @@ impl Default for BatchConfig {
     fn default() -> Self {
         Self {
             loss: Loss::Linear,
+            objective: Objective::LeastSquares,
             scale_covar: None,
         }
     }
@@ -56,6 +58,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
                 y,
                 sqrt_weights: sw.as_deref(),
                 loss: config.loss,
+                objective: config.objective,
                 scale_covar,
             };
             solver.solve(self, &problem, scratch)

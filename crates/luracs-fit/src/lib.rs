@@ -70,9 +70,11 @@ pub use component::{
 };
 pub use error::{FitError, Result};
 pub use expr::{BinaryOp, Model};
-pub use objective::{Loss, Weights};
+pub use objective::{Loss, Objective, Weights};
 pub use params::{DerivedId, ParamId, ParamKey, ParamMapping, Parameter, Parameters, Tie};
 pub use report::{DerivedValue, FitReport, TerminationReason};
 pub use solver::{FitBuilder, FitProblem, Solver};
-pub use solvers::TrustRegionLm;
+pub use solvers::{
+    DifferentialEvolution, Lbfgs, NelderMead, PoissonFisher, TrustRegionLm, VarPro,
+};
 pub use tape::{CompiledModel, EvalScratch};

@@ -2,10 +2,10 @@
 
 use crate::error::{FitError, Result};
 use crate::expr::Model;
-use crate::objective::{Loss, Weights};
+use crate::objective::{Loss, Objective, Weights};
 use crate::params::Parameters;
 use crate::report::FitReport;
-use crate::solvers::TrustRegionLm;
+use crate::solvers::{PoissonFisher, TrustRegionLm};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Configuration passed into any [`Solver<X>`] implementation.
@@ -15,15 +15,12 @@ pub struct FitProblem<'a, X: Copy + Send + Sync + 'static> {
     pub y: &'a [f64],
     pub sqrt_weights: Option<&'a [f64]>,
     pub loss: Loss,
+    pub objective: Objective,
     pub scale_covar: bool,
 }
 
 /// Pluggable optimization backend operating on a [`CompiledModel<X>`] and
 /// reusable [`EvalScratch`].
-///
-/// Phase 2 solvers (`VarPro`, `PoissonFisher`, `LbfgsB`, `NelderMead`,
-/// `DifferentialEvolution`) implement this trait with zero changes to
-/// `CompiledModel` or `FitBuilder`.
 pub trait Solver<X: Copy + Send + Sync + 'static>: std::fmt::Debug + Send + Sync {
     fn solve(
         &self,
@@ -42,8 +39,9 @@ pub struct FitBuilder<'a, X: Copy + Send + Sync + 'static = f64> {
     y: &'a [f64],
     weights: Weights,
     loss: Loss,
+    objective: Objective,
     scale_covar: Option<bool>,
-    solver: Box<dyn Solver<X>>,
+    solver: Option<Box<dyn Solver<X>>>,
 }
 
 impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
@@ -55,8 +53,9 @@ impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
             y,
             weights: Weights::Unweighted,
             loss: Loss::Linear,
+            objective: Objective::LeastSquares,
             scale_covar: None,
-            solver: Box::new(TrustRegionLm::default()),
+            solver: None,
         }
     }
 
@@ -70,13 +69,18 @@ impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
         self
     }
 
+    pub const fn objective(mut self, objective: Objective) -> Self {
+        self.objective = objective;
+        self
+    }
+
     pub const fn scale_covar(mut self, scale: bool) -> Self {
         self.scale_covar = Some(scale);
         self
     }
 
     pub fn solver(mut self, solver: impl Solver<X> + 'static) -> Self {
-        self.solver = Box::new(solver);
+        self.solver = Some(Box::new(solver));
         self
     }
 
@@ -106,18 +110,23 @@ impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
         }
 
         let sqrt_weights = self.weights.resolve_sqrt_weights(self.y)?;
-        let scale_covar = self
-            .scale_covar
-            .unwrap_or_else(|| self.weights.default_scale_covar());
+        let scale_covar = self.scale_covar.unwrap_or_else(|| {
+            self.objective == Objective::LeastSquares && self.weights.default_scale_covar()
+        });
 
         let problem = FitProblem {
             x: self.x,
             y: self.y,
             sqrt_weights: sqrt_weights.as_deref(),
             loss: self.loss,
+            objective: self.objective,
             scale_covar,
         };
         let mut scratch = EvalScratch::new(&compiled, self.x.len());
-        self.solver.solve(&compiled, &problem, &mut scratch)
+        let solver: Box<dyn Solver<X>> = self.solver.unwrap_or_else(|| match self.objective {
+            Objective::LeastSquares => Box::new(TrustRegionLm::default()),
+            Objective::PoissonCash => Box::new(PoissonFisher::default()),
+        });
+        solver.solve(&compiled, &problem, &mut scratch)
     }
 }
