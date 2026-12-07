@@ -1,10 +1,12 @@
+import { convertFileSrc } from '@tauri-apps/api/core';
 import type { StyleSpecification } from 'maplibre-gl';
-import type {
-  GpsFixDto,
-  MappingBufferDto,
-  MapTrackDto,
-  PmtilesHeaderInfoDto,
-  TrackPointDto,
+import {
+  isTauriRuntime,
+  type GpsFixDto,
+  type MappingBufferDto,
+  type MapTrackDto,
+  type PmtilesHeaderInfoDto,
+  type TrackPointDto,
 } from '$lib/bridge';
 
 export type LutName = 'inferno' | 'viridis' | 'turbo';
@@ -87,7 +89,7 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     id: 'carto-dark',
     label: 'Carto Dark Matter',
     description: 'High-contrast dark raster tiles for LUT tracks',
-    url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+    url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
     attribution: '© OpenStreetMap contributors © CARTO',
     maxZoom: 19,
   },
@@ -507,7 +509,11 @@ export function hasWebGLSupport(): boolean {
 }
 
 export function buildLocalPmtilesUrl(name: string): string {
-  const encoded = encodeURIComponent(name);
+  const trimmed = name.trim();
+  if (isTauriRuntime()) {
+    return `pmtiles://${convertFileSrc(trimmed, 'pmtiles-local')}`;
+  }
+  const encoded = encodeURIComponent(trimmed);
   return `pmtiles://http://pmtiles-local.localhost/${encoded}`;
 }
 

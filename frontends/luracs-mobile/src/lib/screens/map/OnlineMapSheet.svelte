@@ -157,6 +157,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || appStore.confirmModal) return;
     if (open && event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -168,7 +169,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs md:items-center md:p-4"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
     role="presentation"
   >
     <button
@@ -182,7 +183,7 @@
       role="dialog"
       aria-modal="true"
       aria-label="Map Layers & Basemaps"
-      class="relative z-10 flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl md:rounded-2xl"
+      class="relative z-10 flex max-h-[86dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
     >
       <!-- Header -->
       <header

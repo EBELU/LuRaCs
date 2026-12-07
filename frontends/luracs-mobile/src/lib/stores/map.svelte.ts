@@ -11,6 +11,7 @@ import {
   type PmtilesHeaderInfoDto,
   type TrackPointDto,
 } from '$lib/bridge';
+import { devicesStore } from './devices.svelte';
 
 class MapStore {
   gpsConnected = $state(false);
@@ -67,18 +68,25 @@ class MapStore {
     ) {
       return;
     }
+    const rt = devicesStore.activeDetector?.realTime ?? null;
+    // Rust GpsFixDto.timestamp is Unix seconds (~1.7e9); browser mock uses ms (> 1e11).
+    const tsSec = fix.timestamp > 1e11 ? fix.timestamp / 1000 : fix.timestamp;
     const nextPoint: TrackPointDto = {
-      timestamp: fix.timestamp / 1000,
+      timestamp: tsSec,
       latitude: fix.latitude,
       longitude: fix.longitude,
-      countRate: null,
-      doseRate: null,
+      countRate: rt && Number.isFinite(rt.cps) ? rt.cps : null,
+      doseRate: rt && Number.isFinite(rt.dr) ? rt.dr : null,
     };
     this.breadcrumbs = [...this.breadcrumbs.slice(-999), nextPoint];
   }
 
   clearBreadcrumbs(): void {
     this.breadcrumbs = [];
+  }
+
+  clearMappingBuffers(): void {
+    this.mappingBuffers = {};
   }
 
   async startAndroidGps(): Promise<boolean> {

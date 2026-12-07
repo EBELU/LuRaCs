@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type {
   ExportModeDto,
   ExportResultDto,
@@ -40,6 +40,7 @@ export const tauriMapBridge: MapBridge = {
   ): Promise<PmtilesRangeProbeResult> => {
     const encoded = encodeURIComponent(name);
     const candidates = [
+      convertFileSrc(name, 'pmtiles-local'),
       `http://pmtiles-local.localhost/${encoded}`,
       `pmtiles-local://localhost/${encoded}`,
     ];

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import * as maplibregl from 'maplibre-gl';
+  import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import type { GeoJSONSource, MapLayerMouseEvent } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { Protocol } from 'pmtiles';
@@ -71,9 +72,10 @@
   const LUT_ORDER: readonly LutName[] = ['inferno', 'viridis', 'turbo'];
 
   let mapContainerEl = $state<HTMLDivElement | null>(null);
-  let mapInstance: maplibregl.Map | null = null;
+  let mapInstance = $state.raw<maplibregl.Map | null>(null);
   let styleReady = $state(false);
   let webglUnavailable = $state(false);
+  let hasAutoCenteredOnGps = false;
 
   let sheetSnap = $state<SheetSnap>('peek');
   let layersSheetOpen = $state(false);
@@ -99,9 +101,7 @@
         },
   );
 
-  const isDarkTheme = $derived(
-    (appStore.theme?.colorScheme ?? appStore.theme?.variant ?? 'dark') !== 'light',
-  );
+  const isDarkTheme = $derived((appStore.theme?.variant ?? 'dark') !== 'light');
 
   const activePmtilesHeader = $derived(
     basemapSource.kind === 'pmtiles' ? (mapStore.pmtilesHeaders[basemapSource.name] ?? null) : null,
@@ -586,7 +586,8 @@
   }
 
   async function handleClearBuffer(): Promise<void> {
-    if (mapStore.breadcrumbs.length === 0 && mapStore.importedTracks.length === 0) {
+    const bufferCount = Object.keys(mapStore.mappingBuffers).length;
+    if (mapStore.breadcrumbs.length === 0 && mapStore.importedTracks.length === 0 && bufferCount === 0) {
       appStore.pushToast('Track buffer is already empty.', 'info', 'Map');
       return;
     }
@@ -594,14 +595,15 @@
       title: 'Clear Map Buffer',
       message: `Clear ${mapStore.breadcrumbs.length} live breadcrumb points${
         mapStore.importedTracks.length > 0
-          ? ` and ${mapStore.importedTracks.length} imported track(s)`
+          ? `, ${mapStore.importedTracks.length} imported track(s)`
           : ''
-      } from the map view?`,
+      }${bufferCount > 0 ? `, and ${bufferCount} live mapping track(s)` : ''} from the map view?`,
       confirmLabel: 'Clear',
       destructive: true,
     });
     if (!accepted) return;
     mapStore.clearBreadcrumbs();
+    mapStore.clearMappingBuffers();
     mapStore.importedTracks = [];
     selectedPoint = null;
     appStore.pushToast('Map track buffer cleared', 'info', 'Map');
@@ -645,6 +647,7 @@
   }
 
   onMount(() => {
+    maplibregl.setWorkerUrl(maplibreWorkerUrl);
     const protocol = new Protocol();
     maplibregl.addProtocol('pmtiles', protocol.tile);
 
@@ -679,13 +682,31 @@
           attributionControl: false,
         });
 
+        const headerKindInit = activePmtilesHeader?.kind ?? 'pending';
+        lastStyleKey =
+          basemapSource.kind === 'pmtiles'
+            ? `pmtiles:${basemapSource.name}:${headerKindInit}:${isDarkTheme}`
+            : basemapSource.kind === 'online'
+              ? `online:${basemapSource.id}:${basemapSource.url}:${isDarkTheme}`
+              : `none:${isDarkTheme}`;
+
+        if (latestFix && latestFix.latitude !== null && latestFix.longitude !== null) {
+          hasAutoCenteredOnGps = true;
+        }
+
         map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 
-        map.on('style.load', () => {
+        const activateOverlays = () => {
           styleReady = true;
           ensureOverlayLayers(map);
           syncOverlaySources();
-        });
+        };
+
+        map.on('style.load', activateOverlays);
+        map.on('load', activateOverlays);
+        if (map.isStyleLoaded()) {
+          activateOverlays();
+        }
 
         map.on('click', LAYER_TRACK_POINTS, handlePointLayerClick);
         map.on('mouseenter', LAYER_TRACK_POINTS, () => {
@@ -697,10 +718,24 @@
 
         map.on('dragstart', () => {
           followGps = false;
+          hasAutoCenteredOnGps = true;
         });
 
-        map.on('error', () => {
-          // Swallow transient offline tile fetch errors without crashing UI
+        map.on('error', (ev) => {
+          // If a broken offline PMTiles archive fails to load, fall back to Online OSM
+          // so style.load fires and track points / live GPS overlays remain visible.
+          if (basemapSource.kind === 'pmtiles' && !styleReady) {
+            const msg = ev?.error instanceof Error ? ev.error.message : 'Failed to load PMTiles archive';
+            appStore.pushToast(`${msg} — switched to OpenStreetMap`, 'warning', 'Map');
+            basemapSource = {
+              kind: 'online',
+              id: ONLINE_BASEMAP_PRESETS[0].id,
+              label: ONLINE_BASEMAP_PRESETS[0].label,
+              url: ONLINE_BASEMAP_PRESETS[0].url,
+              attribution: ONLINE_BASEMAP_PRESETS[0].attribution,
+              maxZoom: ONLINE_BASEMAP_PRESETS[0].maxZoom,
+            };
+          }
         });
 
         resizeObserver = new ResizeObserver(() => {
@@ -761,16 +796,15 @@
     }
   });
 
-  // Follow GPS when enabled
+  // Follow GPS when enabled, and auto-center once on the first valid GPS fix
   $effect(() => {
-    if (
-      followGps &&
-      mapInstance &&
-      latestFix &&
-      latestFix.latitude !== null &&
-      latestFix.longitude !== null
-    ) {
-      mapInstance.easeTo({
+    const map = mapInstance;
+    if (!map || !latestFix || latestFix.latitude === null || latestFix.longitude === null) {
+      return;
+    }
+    if (followGps || !hasAutoCenteredOnGps) {
+      hasAutoCenteredOnGps = true;
+      map.easeTo({
         center: [latestFix.longitude, latestFix.latitude],
         duration: 450,
       });
@@ -1001,7 +1035,7 @@
 
     <!-- Selected Track Point Callout -->
     {#if selectedPoint}
-      <div class="absolute bottom-24 left-1/2 z-30 -translate-x-1/2 md:bottom-4 md:left-4 md:translate-x-0">
+      <div class="absolute bottom-28 left-1/2 z-30 -translate-x-1/2 md:bottom-28 md:left-3 md:translate-x-0">
         <TrackCallout
           point={selectedPoint}
           accentColor={selectedPointColor}
@@ -1024,7 +1058,7 @@
           <button
             type="button"
             onclick={() => (metric = 'doseRate')}
-            class="min-h-[28px] rounded-md px-2 text-[11px] font-semibold transition-colors {metric ===
+            class="min-h-[28px] whitespace-nowrap rounded-md px-2 text-[11px] font-semibold transition-colors {metric ===
             'doseRate'
               ? 'bg-[var(--accent)] text-slate-950'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
