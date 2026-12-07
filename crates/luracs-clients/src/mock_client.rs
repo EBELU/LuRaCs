@@ -127,8 +127,10 @@ struct MockState {
     stopped: bool,
     /// Accumulated spectrum across all samples.
     spect_buf: Array1<f64>,
-    /// Used for `uptime` (Python's `MockClient.start_ts`).
-    start_ts: Instant,
+    /// Accumulated live time from completed running segments (seconds).
+    accumulated_live_time: f64,
+    /// Start timestamp of the current running segment, if running.
+    segment_start: Option<Instant>,
     /// RNG, seeded once so the mock is deterministic-ish across a session.
     rng: SimpleRng,
 }
@@ -136,12 +138,20 @@ struct MockState {
 impl MockState {
     fn new() -> Self {
         Self {
-            running: false,
+            running: true,
             stopped: false,
             spect_buf: Array1::zeros(1024),
-            start_ts: Instant::now(),
+            accumulated_live_time: 0.0,
+            segment_start: Some(Instant::now()),
             rng: SimpleRng::new(0x1234_5678_9ABC_DEF0),
         }
+    }
+
+    fn live_time(&self) -> f64 {
+        let active = self
+            .segment_start
+            .map_or(0.0, |ts| ts.elapsed().as_secs_f64());
+        self.accumulated_live_time + active
     }
 }
 
@@ -175,8 +185,13 @@ impl MockDevice {
 
     fn snapshot_realtime(&self) -> WrappedRealTimePackage {
         let mut state = self.mock.lock().unwrap();
-        let cps = state.rng.normal(25.0, 5.0);
-        let dr = cps / 250.0 + state.rng.normal(0.0, 0.01);
+        let (cps, dr) = if state.running {
+            let cps = state.rng.normal(25.0, 5.0).max(0.0);
+            let dr = (cps / 250.0 + state.rng.normal(0.0, 0.01)).max(0.0);
+            (cps, dr)
+        } else {
+            (0.0, 0.0)
+        };
         drop(state);
         WrappedRealTimePackage {
             cps,
@@ -198,12 +213,14 @@ impl MockDevice {
 
     fn snapshot_spectrum(&self) -> WrappedSpectrumPackage {
         let mut state = self.mock.lock().unwrap();
-        let sample = sample_sparse_spectrum(&mut state.rng);
-        state.spect_buf += &sample;
-        let uptime = state.start_ts.elapsed().as_secs_f64();
+        if state.running {
+            let sample = sample_sparse_spectrum(&mut state.rng);
+            state.spect_buf += &sample;
+        }
+        let live_time = state.live_time();
         WrappedSpectrumPackage {
             y_axis: state.spect_buf.clone(),
-            live_time: uptime,
+            live_time,
             real_time: None,
             calib_coeff: Some(vec![0.0003705, 2.3694975, 4.2583089]),
             timestamp: now_secs(),
@@ -236,14 +253,34 @@ impl DeviceDriver for MockDevice {
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        self.mock.lock().unwrap().running = true;
+        let mut state = self.mock.lock().unwrap();
+        if !state.running {
+            state.running = true;
+            state.stopped = false;
+            state.segment_start = Some(Instant::now());
+        }
+        drop(state);
         Ok(())
     }
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
         let mut state = self.mock.lock().unwrap();
-        state.running = false;
+        if state.running {
+            if let Some(ts) = state.segment_start.take() {
+                state.accumulated_live_time += ts.elapsed().as_secs_f64();
+            }
+            state.running = false;
+        }
         state.stopped = true;
+        drop(state);
+        Ok(())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        let mut state = self.mock.lock().unwrap();
+        state.spect_buf.fill(0.0);
+        state.accumulated_live_time = 0.0;
+        state.segment_start = state.running.then(Instant::now);
         drop(state);
         Ok(())
     }
@@ -292,5 +329,20 @@ mod tests {
         assert!(spec2.y_axis.sum() >= sum1);
 
         dev.stop_acquisition().await.unwrap();
+
+        // After stopping, spectrum counts and live time must remain frozen and realtime must be 0.
+        let frozen_before = dev.read_spectrum().await.unwrap();
+        let rt_stopped = dev.read_realtime().await.unwrap();
+        assert!((rt_stopped.cps - 0.0).abs() < f64::EPSILON);
+        assert!((rt_stopped.dr - 0.0).abs() < f64::EPSILON);
+        let frozen_after = dev.read_spectrum().await.unwrap();
+        assert_eq!(frozen_before.y_axis, frozen_after.y_axis);
+        assert!((frozen_before.live_time - frozen_after.live_time).abs() < f64::EPSILON);
+
+        // Reset clears accumulated counts and live time.
+        dev.reset_spectrum().await.unwrap();
+        let after_reset = dev.read_spectrum().await.unwrap();
+        assert!((after_reset.y_axis.sum() - 0.0).abs() < f64::EPSILON);
+        assert!((after_reset.live_time - 0.0).abs() < f64::EPSILON);
     }
 }
