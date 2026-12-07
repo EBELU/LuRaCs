@@ -22,9 +22,33 @@ impl TileSource for CustomUrlSource {
     }
 
     fn attribution(&self) -> Attribution {
+        let lower = self.template.to_ascii_lowercase();
+        let (text, url) = if lower.contains("openstreetmap.org") {
+            (
+                "© OpenStreetMap contributors",
+                "https://www.openstreetmap.org/copyright",
+            )
+        } else if lower.contains("opentopomap.org") {
+            (
+                "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)",
+                "https://opentopomap.org/credits",
+            )
+        } else if lower.contains("arcgisonline.com") {
+            (
+                "Tiles © Esri — Esri, Maxar, Earthstar Geographics",
+                "https://www.esri.com",
+            )
+        } else if lower.contains("cartocdn.com") {
+            (
+                "© OpenStreetMap contributors © CARTO",
+                "https://carto.com/attributions",
+            )
+        } else {
+            ("Custom Map", "")
+        };
         Attribution {
-            text: "Custom Map",
-            url: "",
+            text,
+            url,
             logo_light: None,
             logo_dark: None,
         }

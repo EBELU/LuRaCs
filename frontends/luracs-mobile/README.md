@@ -78,3 +78,7 @@ npm install
 ### Running on a Phone
 
 The built APK is self-contained (Rust core, Svelte UI, MapLibre worker, nuclides, themes, and docs are all bundled). On the phone, grant USB-OTG, Bluetooth, and Location permissions as prompted when using hardware detectors or Phone GPS.
+
+## License & Attributions
+
+LuRaCs Mobile is licensed under GPL-3.0 (see [LICENSE](../../LICENSE)). For third-party library licenses (`Tauri v2`, `Svelte 5`, `uPlot`, `MapLibre GL JS`, `PMTiles`, `Lucide`, `marked`, and Rust crates), nuclear decay data credits (LNHB), and map tile attributions (`© OpenStreetMap contributors`), see [Acknowledgements.md](../../resources/docs/documentation/Acknowledgements.md) and [bibliography.md](../../resources/docs/bibliography.md).

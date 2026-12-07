@@ -124,3 +124,8 @@ We thank the people who have worked on and contributed to this project.
   - Christian Bernhardsson, Ph.D. - Project Supervisor
   - Malte Axner - Contributor
   - Sigurður Emil Pálsson, Ph.D. - Software Tester
+
+### Third-Party Libraries & Data Attributions
+- **Open-Source Libraries**: Built with Rust (`egui`/`eframe`, `walkers`, `tokio`, `nalgebra`, `ndarray`, `btleplug`, `nusb`/`rusb`, `rusqlite`) and, on mobile, `Tauri v2`, `Svelte 5`, `Tailwind CSS`, `uPlot`, `MapLibre GL JS`, `PMTiles`, `Lucide`, and `marked`. See [Acknowledgements.md](resources/docs/documentation/Acknowledgements.md) for the full dependency and license list.
+- **Nuclear Decay Data**: Primarily sourced from the *Laboratoire National Henri Becquerel* ([LNHB Nuclear Data Table](http://www.lnhb.fr/home/nuclear-data/nuclear-data-table/)). See [bibliography.md](resources/docs/bibliography.md) for full references.
+- **Map Data**: Online basemap presets include map data from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), [OpenTopoMap](https://opentopomap.org/) (CC-BY-SA), Esri, and CARTO.

@@ -27,6 +27,19 @@ This application is written in Rust and uses the following open-source crates:
 
 It also includes the workspace crates `rsplot` (GPU-accelerated `wgpu` plotting) and `egui_histogram_lut`.
 
+### Mobile Frontend (`luracs-mobile`)
+
+| Library | Purpose | License |
+|---|---|---|
+| Tauri v2 | Cross-platform native/Android app runtime | MIT OR Apache-2.0 |
+| Svelte 5 | Reactive UI framework | MIT |
+| Tailwind CSS | Utility-first styling | MIT |
+| uPlot | High-performance 1D spectrum & time-series plotting | MIT |
+| MapLibre GL JS | Interactive vector & raster mapping | BSD-3-Clause |
+| PMTiles | Offline single-file tile archive protocol | BSD-3-Clause |
+| Lucide (`@lucide/svelte`) | Mobile UI icon set | ISC |
+| marked | Markdown documentation rendering | MIT |
+
 We gratefully acknowledge the maintainers and contributors of these projects.
 
 The following projects inspired or provided protocol/format references used in this project:
@@ -35,8 +48,12 @@ The following projects inspired or provided protocol/format references used in t
 - [radiacode](https://github.com/cdump/radiacode/tree/master)
 - [maplibre](https://github.com/maplibre/maplibre-gl-js)
 
-## Colour Scheme and Icons
-This application uses the [Catppuccin](https://catppuccin.com/) colour scheme and [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0).
+## Nuclear Data, Map Data, Colour Schemes, and Icons
+
+- **Nuclear Decay Data**: Sourced primarily from the *Laboratoire National Henri Becquerel* ([LNHB Nuclear Data Table](http://www.lnhb.fr/home/nuclear-data/nuclear-data-table/)). See [Bibliography](../bibliography.md) for full isotope citations.
+- **Map Tiles**: Online basemap presets use [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), [OpenTopoMap](https://opentopomap.org/) (CC-BY-SA), Esri World Imagery, and CARTO; offline `.pmtiles` archives display their embedded TileJSON attribution.
+- **Colour Schemes & Colormaps**: Uses the [Catppuccin](https://catppuccin.com/) colour scheme, Matplotlib perceptually uniform colormaps (`Viridis`, `Inferno`, `Plasma`, `Magma`, CC0), and Google's `Turbo` colormap (Apache-2.0).
+- **Icons**: Desktop uses [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0); mobile uses [Lucide](https://lucide.dev/) (ISC).
 
 ## Project License
 

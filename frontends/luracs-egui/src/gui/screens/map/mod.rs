@@ -349,8 +349,22 @@ impl MapScreen {
             .latest_gps
             .as_ref()
             .map_or_else(|| "GPS: Disconnected".to_string(), format_gps);
+        let tile_attribution = self.tiles.as_mut().map(|t| t.as_tiles_mut().attribution());
         egui::Panel::bottom("map_gps_bar").show(ui, |ui| {
-            ui.label(gps_text);
+            ui.horizontal(|ui| {
+                ui.label(gps_text);
+                if let Some(attr) = tile_attribution
+                    && !attr.text.is_empty()
+                {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if attr.url.is_empty() {
+                            ui.small(attr.text);
+                        } else {
+                            ui.hyperlink_to(egui::RichText::new(attr.text).small(), attr.url);
+                        }
+                    });
+                }
+            });
         });
 
         egui::Panel::right("map_lut_bar")

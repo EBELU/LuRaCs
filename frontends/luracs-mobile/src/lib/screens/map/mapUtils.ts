@@ -66,7 +66,8 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     label: 'OpenStreetMap',
     description: 'Standard community street map',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap contributors',
+    attribution:
+      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
     maxZoom: 19,
   },
   {
@@ -74,7 +75,8 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     label: 'OpenTopoMap',
     description: 'Topographic contours & elevation shading for field surveys',
     url: 'https://tile.opentopomap.org/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)',
+    attribution:
+      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>, SRTM | © <a href="https://opentopomap.org" target="_blank" rel="noopener noreferrer">OpenTopoMap</a> (CC-BY-SA)',
     maxZoom: 17,
   },
   {
@@ -82,7 +84,8 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     label: 'ESRI World Imagery',
     description: 'High-resolution satellite & aerial imagery',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics',
+    attribution:
+      'Tiles © <a href="https://www.esri.com" target="_blank" rel="noopener noreferrer">Esri</a> — Source: Esri, Maxar, Earthstar Geographics',
     maxZoom: 18,
   },
   {
@@ -90,7 +93,8 @@ export const ONLINE_BASEMAP_PRESETS: readonly OnlineBasemapPreset[] = [
     label: 'Carto Dark Matter',
     description: 'High-contrast dark raster tiles for LUT tracks',
     url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap contributors © CARTO',
+    attribution:
+      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> © <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>',
     maxZoom: 19,
   },
 ];
