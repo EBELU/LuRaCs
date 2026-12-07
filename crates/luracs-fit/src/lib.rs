@@ -82,6 +82,6 @@ pub use params::{DerivedId, ParamId, ParamKey, ParamMapping, Parameter, Paramete
 pub use report::{DerivedValue, FitReport, TerminationReason};
 pub use solver::{FitBuilder, FitProblem, Solver};
 pub use solvers::{
-    DifferentialEvolution, Lbfgs, NelderMead, PoissonFisher, TrustRegionLm, VarPro,
+    DifferentialEvolution, Lbfgs, LbfgsB, NelderMead, PoissonFisher, TrustRegionLm, VarPro,
 };
 pub use tape::{CompiledModel, EvalScratch};

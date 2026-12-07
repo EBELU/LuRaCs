@@ -6,7 +6,7 @@
 
 use luracs_fit::models::{Constant, Exponential, Gaussian, Linear, PseudoVoigt};
 use luracs_fit::{
-    DifferentialEvolution, EvalScratch, FdComponent, FdMode, FitError, Lbfgs, Loss, Model,
+    DifferentialEvolution, EvalScratch, FdComponent, FdMode, FitError, Lbfgs, LbfgsB, Loss, Model,
     Objective, ParamLinearity, ParamSpec, Parameters, ProfileOptions, Tie, TrustRegionLm, VarPro,
     Weights, dual_component, tie_expr,
 };
@@ -401,4 +401,34 @@ fn w6_w8_s1_s3_s7_validation_sum_ridders_prefix_collision_and_serde() {
     let json = serde_json::to_string(&sh_p).unwrap();
     let roundtrip: Parameters = serde_json::from_str(&json).unwrap();
     assert_eq!(roundtrip.len(), sh_p.len());
+
+    // S1: Native projected LbfgsB attains exact IEEE-754 boundary solution (0.0) in finite steps
+    let g1 = Gaussian::new("g1_");
+    let g2 = Gaussian::new("g2_");
+    let two_pk = g1.clone() + g2.clone();
+    let x_b: Vec<f64> = (0..40).map(|i| 80.0 + i as f64).collect();
+    // Data contains ONLY g1, plus negative dip at x = 110 so unconstrained g2_amplitude wants to be < 0!
+    let y_b: Vec<f64> = x_b
+        .iter()
+        .map(|&xi| {
+            100.0 * (-0.5 * ((xi - 95.0) / 2.0).powi(2)).exp()
+                - 15.0 * (-0.5 * ((xi - 110.0) / 2.0).powi(2)).exp()
+        })
+        .collect();
+    let mut p_b = two_pk.make_params().unwrap();
+    p_b.set(g1.amplitude(), 80.0).unwrap();
+    p_b.set(g1.center(), 94.5).unwrap();
+    p_b.set(g1.sigma(), 2.2).unwrap();
+    p_b.set(g2.amplitude(), 20.0).unwrap().min(0.0).unwrap();
+    p_b.fix(g2.center(), 110.0).unwrap();
+    p_b.fix(g2.sigma(), 2.0).unwrap();
+
+    let rep_b = two_pk
+        .fit(&p_b, &x_b, &y_b)
+        .solver(LbfgsB::default())
+        .run()
+        .unwrap();
+    assert!(rep_b.converged());
+    assert_eq!(rep_b.value(g2.amplitude()).unwrap(), 0.0);
+    assert!(rep_b.at_boundary.contains(&g2.amplitude().as_str().to_owned()));
 }

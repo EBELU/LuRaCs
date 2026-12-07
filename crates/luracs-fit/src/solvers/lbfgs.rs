@@ -400,3 +400,312 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for Lbfgs {
         self.solve_from_phi(compiled, problem, scratch, compiled.initial_phi())
     }
 }
+
+// ===========================================================================
+// LbfgsB: Native Projected Box-Constrained L-BFGS-B
+// ===========================================================================
+
+/// Native projected active-set box-constrained quasi-Newton solver (`L-BFGS-B`).
+///
+/// Unlike smooth latent-space [`Lbfgs`], `LbfgsB` optimizes directly in physical
+/// bounded space $\theta \in [l, u]$ using Bertsekas projected Armijo searches
+/// and active-set subspace two-loop curvature updates, attaining exact boundary
+/// solutions (e.g. $\theta_j = 0.0$) in finite steps with KKT projected-gradient
+/// optimality while still supporting all fixed parameters and linear/nonlinear ties.
+#[derive(Debug, Clone)]
+pub struct LbfgsB {
+    pub history_size: usize,
+    pub max_iter: usize,
+    pub ftol: f64,
+    pub xtol: f64,
+    pub gtol: f64,
+}
+
+impl Default for LbfgsB {
+    fn default() -> Self {
+        Self {
+            history_size: 10,
+            max_iter: 400,
+            ftol: 1e-11,
+            xtol: 1e-10,
+            gtol: 1e-8,
+        }
+    }
+}
+
+impl LbfgsB {
+    pub const fn with_history_size(mut self, m: usize) -> Self {
+        self.history_size = m;
+        self
+    }
+
+    pub const fn with_max_iter(mut self, max_iter: usize) -> Self {
+        self.max_iter = max_iter;
+        self
+    }
+
+    pub const fn with_tolerances(mut self, ftol: f64, xtol: f64, gtol: f64) -> Self {
+        self.ftol = ftol;
+        self.xtol = xtol;
+        self.gtol = gtol;
+        self
+    }
+}
+
+impl<X: Copy + Send + Sync + 'static> Solver<X> for LbfgsB {
+    fn solve(
+        &self,
+        compiled: &CompiledModel<X>,
+        problem: &FitProblem<'_, X>,
+        _scratch: &mut EvalScratch,
+    ) -> Result<FitReport<X>> {
+        let m = problem.x.len();
+        let p = compiled.n_free();
+        if p == 0 {
+            return Err(FitError::NoFreeParameters);
+        }
+        if m < p {
+            return Err(FitError::NotEnoughData {
+                data_points: m,
+                free_params: p,
+            });
+        }
+
+        // Build unconstrained ParamMapping over the exact same free parameters & ties,
+        // handling [lo, hi] directly via Euclidean projection in physical coordinates.
+        let orig_params = compiled.source_params();
+        let mut raw_params = orig_params.clone();
+        let mut lo = Vec::with_capacity(p);
+        let mut hi = Vec::with_capacity(p);
+        let mut x = Vec::with_capacity(p);
+        let mut free_names = Vec::with_capacity(p);
+
+        for &param_idx in &compiled.mapping.free_to_param {
+            let name = &compiled.mapping.names[param_idx];
+            let entry = raw_params
+                .get_mut(name.as_str())
+                .map_err(|_| FitError::UnknownParameter(name.clone()))?;
+            lo.push(entry.min);
+            hi.push(entry.max);
+            x.push(entry.value.clamp(entry.min, entry.max));
+            free_names.push(name.clone());
+            entry.min = f64::NEG_INFINITY;
+            entry.max = f64::INFINITY;
+        }
+
+        let raw_compiled = compiled.source_model.compile(&raw_params)?;
+        let mut raw_scratch = EvalScratch::new(&raw_compiled, m);
+
+        let mut x_next = vec![0.0_f64; p];
+        let mut grad = vec![0.0_f64; p];
+        let mut grad_next = vec![0.0_f64; p];
+        let mut masked_grad = vec![0.0_f64; p];
+        let mut dir = vec![0.0_f64; p];
+        let mut diag_h = vec![1.0_f64; p];
+        let mut active = vec![false; p];
+        let mut s_buf = vec![0.0_f64; p];
+        let mut y_buf = vec![0.0_f64; p];
+        let mut hist = LbfgsHistory::new(self.history_size, p);
+
+        let mut niter = 0_usize;
+        let mut nfev = 0_usize;
+        let mut njev = 0_usize;
+        let mut termination = TerminationReason::MaxIterations;
+
+        let (vals0, jac0) = raw_compiled.eval_and_jacobian(&mut raw_scratch, problem.x, &x)?;
+        nfev += 1;
+        njev += 1;
+        let mut cost = eval_scalar_cost_and_grad(
+            vals0,
+            jac0,
+            problem.y,
+            problem.sqrt_weights,
+            problem.loss,
+            problem.objective,
+            &mut grad,
+        )?;
+        let _ = lbfgs_cosine_grad_and_diag(
+            &grad,
+            vals0,
+            jac0,
+            problem.sqrt_weights,
+            problem.objective,
+            cost,
+            &mut diag_h,
+        );
+
+        for iter in 0..self.max_iter {
+            niter = iter + 1;
+
+            // Identify KKT active bound set and check projected gradient cosine norm
+            let r_norm = if cost > 1e-300 { (2.0 * cost).sqrt() } else { 0.0 };
+            let mut max_proj_cos = 0.0_f64;
+            for j in 0..p {
+                let at_lo = lo[j].is_finite() && x[j] <= lo[j] + 1e-15 && grad[j] >= 0.0;
+                let at_hi = hi[j].is_finite() && x[j] >= hi[j] - 1e-15 && grad[j] <= 0.0;
+                active[j] = at_lo || at_hi;
+                masked_grad[j] = if active[j] { 0.0 } else { grad[j] };
+                if !active[j] && cost > 1e-300 {
+                    let col_norm = diag_h[j].sqrt();
+                    if col_norm > 1e-300 {
+                        max_proj_cos = max_proj_cos.max(grad[j].abs() / (col_norm * r_norm));
+                    }
+                }
+            }
+
+            if max_proj_cos <= self.gtol {
+                termination = TerminationReason::GradientTolerance;
+                break;
+            }
+
+            hist.two_loop_direction(&masked_grad, &diag_h, &mut dir);
+            for j in 0..p {
+                if active[j] {
+                    dir[j] = 0.0;
+                }
+            }
+
+            let slope: f64 = masked_grad
+                .iter()
+                .zip(dir.iter())
+                .map(|(&g, &d)| g * d)
+                .sum();
+            if !slope.is_finite() || slope >= 0.0 {
+                hist.clear();
+                for j in 0..p {
+                    if active[j] {
+                        dir[j] = 0.0;
+                    } else {
+                        let scale = if diag_h[j] > 1e-60 { 1.0 / diag_h[j] } else { 1.0 };
+                        dir[j] = -grad[j] * scale;
+                    }
+                }
+            }
+
+            // Bertsekas projected Armijo backtracking line search
+            let mut alpha = 1.0_f64;
+            let c1 = 1e-4_f64;
+            let mut step_accepted = false;
+            let mut cost_next = cost;
+
+            for _ls in 0..48 {
+                let mut lin_decrease = 0.0_f64;
+                for j in 0..p {
+                    x_next[j] = alpha.mul_add(dir[j], x[j]).clamp(lo[j], hi[j]);
+                    lin_decrease = grad[j].mul_add(x_next[j] - x[j], lin_decrease);
+                }
+                nfev += 1;
+                if lin_decrease < 0.0
+                    && let Ok(vals_try) = raw_compiled.eval(&mut raw_scratch, problem.x, &x_next)
+                    && let Ok(c_try) = eval_scalar_cost(
+                        vals_try,
+                        problem.y,
+                        problem.sqrt_weights,
+                        problem.loss,
+                        problem.objective,
+                    )
+                    && c_try <= c1.mul_add(lin_decrease, cost)
+                {
+                    cost_next = c_try;
+                    step_accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+                if alpha < 1e-16 {
+                    break;
+                }
+            }
+
+            if !step_accepted {
+                if !hist.is_empty() {
+                    hist.clear();
+                    continue;
+                }
+                termination = TerminationReason::Stagnated;
+                break;
+            }
+
+            let (vals_n, jac_n) =
+                raw_compiled.eval_and_jacobian(&mut raw_scratch, problem.x, &x_next)?;
+            nfev += 1;
+            njev += 1;
+            let _ = eval_scalar_cost_and_grad(
+                vals_n,
+                jac_n,
+                problem.y,
+                problem.sqrt_weights,
+                problem.loss,
+                problem.objective,
+                &mut grad_next,
+            )?;
+            let _ = lbfgs_cosine_grad_and_diag(
+                &grad_next,
+                vals_n,
+                jac_n,
+                problem.sqrt_weights,
+                problem.objective,
+                cost_next,
+                &mut diag_h,
+            );
+
+            for j in 0..p {
+                s_buf[j] = x_next[j] - x[j];
+                y_buf[j] = if s_buf[j] == 0.0 {
+                    0.0
+                } else {
+                    grad_next[j] - grad[j]
+                };
+            }
+            let sy: f64 = s_buf.iter().zip(y_buf.iter()).map(|(&a, &b)| a * b).sum();
+            let step_norm = s_buf.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let y_norm = y_buf.iter().map(|v| v * v).sum::<f64>().sqrt();
+
+            if sy > 1e-14 * step_norm * y_norm {
+                hist.push(&s_buf, &y_buf, 1.0 / sy);
+            }
+
+            let actual_red = cost - cost_next;
+            let step_done = is_step_converged(&s_buf, &x, self.xtol);
+            x.copy_from_slice(&x_next);
+            grad.copy_from_slice(&grad_next);
+            cost = cost_next;
+
+            if step_done {
+                termination = TerminationReason::StepTolerance;
+                break;
+            }
+            if actual_red.abs() <= self.ftol * cost.max(1e-30) {
+                termination = TerminationReason::CostTolerance;
+                break;
+            }
+        }
+
+        let mut report = build_report(
+            &raw_compiled,
+            problem,
+            &mut raw_scratch,
+            x.clone(),
+            niter,
+            nfev,
+            njev,
+            termination,
+        )?;
+
+        // Restore original min/max bound metadata on report.params and populate exact boundary hits
+        let mut pinned = Vec::new();
+        for (j, name) in free_names.iter().enumerate() {
+            if let Ok(entry) = report.params.get_mut(name.as_str()) {
+                entry.min = lo[j];
+                entry.max = hi[j];
+            }
+            let hit_lo = lo[j].is_finite() && (x[j] - lo[j]).abs() <= 1e-12 * lo[j].abs().max(1.0);
+            let hit_hi = hi[j].is_finite() && (hi[j] - x[j]).abs() <= 1e-12 * hi[j].abs().max(1.0);
+            if hit_lo || hit_hi {
+                pinned.push(name.clone());
+            }
+        }
+        report.at_boundary = pinned;
+
+        Ok(report)
+    }
+}
