@@ -16,7 +16,7 @@
 
   type SheetTab = 'spectra' | 'rois' | 'isotopics';
 
-  let logScale = $state(true);
+  let logScale = $state(false);
   let xAxisMode = $state<'energy' | 'channel'>('energy');
   let addRoiMode = $state(false);
   let cursorMode = $state(false);
@@ -83,7 +83,8 @@
   async function handleSnapRoiAtEnergy(energyKev: number): Promise<void> {
     try {
       const specName = spectraStore.activeSpectrumName;
-      const snapped = await roisStore.snapPeakRoi(energyKev, specName, specName);
+      const ownerSpec = spectraStore.tabbedView ? specName : null;
+      const snapped = await roisStore.snapPeakRoi(energyKev, specName, ownerSpec);
       if (snapped) {
         requestZoom(snapped[0], snapped[1]);
         appStore.pushToast(`Snapped ROI near ${energyKev.toFixed(1)} keV`, 'success', 'ROI');
@@ -98,6 +99,19 @@
       );
     }
   }
+
+  const showPeakFeatures = $derived(peakFeaturesOpen || appStore.activeSheet === 'peakFeatures');
+
+  const cursorEnergyKev = $derived.by<number | null>(() => {
+    if (cursorX === null || !Number.isFinite(cursorX)) return null;
+    if (xAxisMode === 'energy') return cursorX;
+    const frame = spectraStore.activeFrame;
+    if (frame?.calibrated && frame.xKev.length > 0) {
+      const idx = Math.max(0, Math.min(frame.xKev.length - 1, Math.round(cursorX)));
+      return frame.xKev[idx];
+    }
+    return cursorX;
+  });
 
   const sheetTitle = $derived(
     activeSheetTab === 'spectra'
@@ -261,14 +275,19 @@
   <DerivativesModal onclose={() => (derivativesOpen = false)} />
 {/if}
 
-{#if peakFeaturesOpen}
+{#if showPeakFeatures}
   <PeakFeaturesSheet
-    open={peakFeaturesOpen}
-    initialEnergyKev={cursorX ?? roisStore.selectedRoi?.fit?.mu ?? 661.7}
+    open={showPeakFeatures}
+    initialEnergyKev={cursorEnergyKev ?? roisStore.selectedRoi?.fit?.mu ?? 661.7}
     activeMarkers={extraMarkers}
     onPlaceMarker={handlePlaceFeatureMarker}
     onClearMarkers={handleClearFeatureMarkers}
     onSnapRoi={handleSnapRoiAtEnergy}
-    onclose={() => (peakFeaturesOpen = false)}
+    onclose={() => {
+      peakFeaturesOpen = false;
+      if (appStore.activeSheet === 'peakFeatures') {
+        appStore.closeSheet();
+      }
+    }}
   />
 {/if}

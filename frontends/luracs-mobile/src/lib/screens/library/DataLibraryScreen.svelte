@@ -269,7 +269,9 @@
     if (busyPath) return;
     busyPath = item.path;
     try {
-      const target = spectraStore.activeSpectrum?.name ?? 'spectrum';
+      const target = spectraStore.tabbedView
+        ? (spectraStore.activeSpectrum?.name ?? 'spectrum')
+        : 'spectrum';
       await libraryStore.loadItem('roi', item.path, target);
       await spectraStore.refreshSnapshot();
       appStore.setTab('spectrum');
@@ -304,7 +306,7 @@
         {
           kind,
           path: item.path,
-          instrumentKey: isInstrument ? item.name : null,
+          instrumentKey: isInstrument ? item.path : null,
         },
       ]);
       appStore.pushToast(`Deleted "${item.name}"`, 'info', 'Library');
@@ -323,16 +325,16 @@
 <div class="flex h-full min-h-0 flex-col bg-[var(--bg)]">
   <!-- Top Bar: Search + Import Files + Refresh -->
   <div class="shrink-0 space-y-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-3">
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex items-center gap-2">
       <!-- Search input -->
       <div
-        class="flex min-h-[44px] min-w-[180px] flex-1 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 focus-within:border-[var(--accent)]"
+        class="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 focus-within:border-[var(--accent)]"
       >
         <Search class="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
         <input
           type="search"
           bind:value={libraryStore.searchQuery}
-          placeholder="Search library items…"
+          placeholder="Search library…"
           aria-label="Search library"
           class="min-w-0 flex-1 bg-transparent text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
         />
@@ -353,14 +355,15 @@
         type="button"
         disabled={importing}
         onclick={handleImportFiles}
-        class="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+        class="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-slate-950 transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
       >
         {#if importing}
           <Loader2 class="h-4 w-4 animate-spin" />
         {:else}
           <FileUp class="h-4 w-4" />
         {/if}
-        <span>Import Files</span>
+        <span class="sm:hidden">Import</span>
+        <span class="hidden sm:inline">Import Files</span>
       </button>
 
       <!-- Refresh / Re-index -->

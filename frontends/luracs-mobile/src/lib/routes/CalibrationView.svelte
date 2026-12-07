@@ -146,26 +146,20 @@
     !calculating && enabledPoints.length >= minPointsRequired,
   );
 
-  // Library instruments for Step 3
+  // Library instruments for Step 3 (only Unique instruments can store energy calibrations)
   const libraryInstruments = $derived.by(() => {
-    const unique = libraryStore.inventory.uniqueInstruments.map((item) => ({
-      name: item.name,
-      detail: item.instrumentModel || item.instrumentId || 'Unique instrument',
-      kind: 'Unique' as const,
-    }));
-    const generic = libraryStore.inventory.genericInstruments.map((item) => ({
-      name: item.name,
-      detail: item.instrumentModel || 'Generic instrument',
-      kind: 'Generic' as const,
-    }));
     const seen = new Set<string>();
-    const merged: Array<{ name: string; detail: string; kind: 'Unique' | 'Generic' }> = [];
-    for (const entry of [...unique, ...generic]) {
-      if (!entry.name || seen.has(entry.name)) continue;
-      seen.add(entry.name);
-      merged.push(entry);
+    const unique: Array<{ name: string; detail: string; kind: 'Unique' }> = [];
+    for (const item of libraryStore.inventory.uniqueInstruments) {
+      if (!item.name || seen.has(item.name)) continue;
+      seen.add(item.name);
+      unique.push({
+        name: item.name,
+        detail: item.instrumentModel || item.instrumentId || 'Unique instrument',
+        kind: 'Unique',
+      });
     }
-    return merged;
+    return unique;
   });
 
   // Fit goodness-of-fit metrics & diagnostics
@@ -271,18 +265,39 @@
     }
   });
 
+  let lastSelectedSpectrum = '';
   $effect(() => {
-    if (!applySpectrumName && selectedSpectrum) {
+    if (selectedSpectrum && selectedSpectrum !== lastSelectedSpectrum) {
+      lastSelectedSpectrum = selectedSpectrum;
       applySpectrumName = selectedSpectrum;
+      applyInstrumentName = selectedSpectrumMeta?.instrumentName ?? '';
+      fitResult = null;
+      applied = false;
     }
   });
 
+  // Invalidate stale fit result whenever Step 1 points or polynomial degree change
+  const fitInputsSignature = $derived(
+    `${selectedSpectrum}|${degree}|${points.map((p) => `${p.id}:${p.enabled}:${p.measured}:${p.referenceKev}`).join(',')}`,
+  );
+  let lastFitSignature = '';
   $effect(() => {
-    const instr = selectedSpectrumMeta?.instrumentName;
-    if (instr && !applyInstrumentName) {
-      applyInstrumentName = instr;
+    const sig = fitInputsSignature;
+    if (lastFitSignature && sig !== lastFitSignature) {
+      fitResult = null;
+      applied = false;
     }
+    lastFitSignature = sig;
   });
+
+  function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || appStore.confirmModal) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (onClose) onClose();
+      else appStore.closeSheet();
+    }
+  }
 
   // Warm library inventory for Step 3 instrument picker
   $effect(() => {
@@ -677,6 +692,8 @@
   });
 </script>
 
+<svelte:window onkeydown={handleWindowKeyDown} />
+
 <div class="flex h-full min-h-0 flex-col bg-[var(--bg)] text-[var(--text)]">
   <!-- Header -->
   <header
@@ -734,7 +751,7 @@
               1
             {/if}
           </span>
-          <span class="truncate">1. Peaks</span>
+          <span class="truncate">Peaks</span>
         </button>
       </li>
 
@@ -763,7 +780,7 @@
               2
             {/if}
           </span>
-          <span class="truncate">2. Fit &amp; Residuals</span>
+          <span class="truncate">Fit</span>
         </button>
       </li>
 
@@ -792,7 +809,7 @@
               3
             {/if}
           </span>
-          <span class="truncate">3. Apply</span>
+          <span class="truncate">Apply</span>
         </button>
       </li>
     </ol>

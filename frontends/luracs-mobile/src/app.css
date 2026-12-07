@@ -4,11 +4,11 @@
 :root {
   color-scheme: dark;
 
-  /* Safe-area insets (populated on Android/iOS WebView cutouts & gesture bars) */
-  --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
-  --sal: env(safe-area-inset-left, 0px);
-  --sar: env(safe-area-inset-right, 0px);
+  /* Safe-area & IME insets (bridged from Android WindowInsetsCompat + CSS env() fallback) */
+  --sat: max(var(--native-sat, 0px), env(safe-area-inset-top, 0px));
+  --sab: max(var(--native-sab, 0px), env(safe-area-inset-bottom, 0px));
+  --sal: max(var(--native-sal, 0px), env(safe-area-inset-left, 0px));
+  --sar: max(var(--native-sar, 0px), env(safe-area-inset-right, 0px));
 
   /* Semantic theme tokens — fallback matches luracs_dark so initial paint never flashes white.
      Overridden dynamically at runtime by appStore.applyThemeTokens(tokens). */

@@ -38,6 +38,7 @@ export const tauriCoreBridge: CoreBridge = {
     return () => {
       active = false;
       channel.onmessage = () => {};
+      void invoke<void>('unsubscribe_channel', { channelId: channel.id }).catch(() => {});
     };
   },
 
@@ -60,6 +61,7 @@ export const tauriCoreBridge: CoreBridge = {
     return () => {
       active = false;
       channel.onmessage = () => {};
+      void invoke<void>('unsubscribe_channel', { channelId: channel.id }).catch(() => {});
     };
   },
 
@@ -86,6 +88,7 @@ export const tauriCoreBridge: CoreBridge = {
     return () => {
       active = false;
       channel.onmessage = () => {};
+      void invoke<void>('unsubscribe_channel', { channelId: channel.id }).catch(() => {});
     };
   },
 };

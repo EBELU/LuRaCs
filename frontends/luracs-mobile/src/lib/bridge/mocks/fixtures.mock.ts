@@ -150,7 +150,7 @@ export function createDefaultMockSettings(): SettingsDto {
   return {
     theme: { name: 'luracs_dark', variant: 'dark' },
     plotting: {
-      logScale: true,
+      logScale: false,
       lineWidth: 1.5,
       showGrid: true,
       showFitCurves: true,

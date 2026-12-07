@@ -40,8 +40,18 @@
       .replace(/'/g, '&#39;');
   }
 
+  function decodeHtmlEntities(raw: string): string {
+    return raw
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&#x27;/gi, "'");
+  }
+
   function stripHtmlTags(html: string): string {
-    return html.replace(/<[^>]+>/g, '').trim();
+    return decodeHtmlEntities(html.replace(/<[^>]+>/g, '')).trim();
   }
 
   function slugify(text: string): string {
@@ -100,13 +110,27 @@
         link({ href, title, tokens }: Tokens.Link): string {
           const text = this.parser.parseInline(tokens);
           const trimmed = (href ?? '').trim();
-          const safeHref =
-            /^(https?:|mailto:|#)/i.test(trimmed) ? trimmed : '#';
+          let safeHref = '#';
+          if (/^(https?:|mailto:)/i.test(trimmed)) {
+            safeHref = trimmed;
+          } else if (trimmed.startsWith('#')) {
+            const frag = trimmed.slice(1);
+            safeHref = frag.startsWith('doc-') ? `#${frag}` : `#doc-${slugify(frag)}`;
+          }
           const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
           const externalAttrs = /^https?:/i.test(safeHref)
             ? ' target="_blank" rel="noopener noreferrer"'
             : '';
           return `<a href="${escapeHtml(safeHref)}"${titleAttr}${externalAttrs}>${text}</a>`;
+        },
+        image({ href, title, text }: Tokens.Image): string {
+          const trimmed = (href ?? '').trim();
+          // Desktop egui_commonmark virtual resource URIs do not exist in mobile WebView
+          if (!trimmed || trimmed.startsWith('luracs/resources/') || !/^(https?:|data:image\/|\/)/i.test(trimmed)) {
+            return '';
+          }
+          const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+          return `<img src="${escapeHtml(trimmed)}" alt="${escapeHtml(text ?? '')}"${titleAttr} loading="lazy" />`;
         },
       },
     });

@@ -74,6 +74,85 @@ class MeasureStore {
   remark = $state('');
   exporting = $state(false);
 
+  // Persistent preset countdown timer (survives Measure <-> Map tab switches)
+  timerHours = $state(0);
+  timerMinutes = $state(5);
+  timerSeconds = $state(0);
+  timerElapsedSec = $state(0);
+  timerRunning = $state(false);
+  timerStartedAtMs = $state<number | null>(null);
+  timerBaseElapsedSec = $state(0);
+  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private onTimerCompleteCb: (() => void) | null = null;
+
+  readonly targetDurationSec = $derived(
+    this.timerHours * 3600 + this.timerMinutes * 60 + this.timerSeconds,
+  );
+
+  applyTimerPreset(seconds: number): void {
+    const clamped = Math.max(0, Math.floor(seconds));
+    this.timerHours = Math.floor(clamped / 3600);
+    this.timerMinutes = Math.floor((clamped % 3600) / 60);
+    this.timerSeconds = clamped % 60;
+    this.timerElapsedSec = 0;
+    this.timerBaseElapsedSec = 0;
+    if (this.timerRunning) {
+      this.timerStartedAtMs = Date.now();
+    }
+  }
+
+  startTimer(onComplete: () => void): void {
+    if (this.targetDurationSec > 0 && this.timerElapsedSec >= this.targetDurationSec) {
+      this.timerElapsedSec = 0;
+      this.timerBaseElapsedSec = 0;
+    }
+    this.onTimerCompleteCb = onComplete;
+    this.timerStartedAtMs = Date.now();
+    this.timerRunning = true;
+    this.clearTimerInterval();
+    this.timerInterval = setInterval(() => {
+      if (!this.timerRunning || this.timerStartedAtMs === null) {
+        this.clearTimerInterval();
+        return;
+      }
+      const next = this.timerBaseElapsedSec + (Date.now() - this.timerStartedAtMs) / 1000;
+      this.timerElapsedSec = next;
+      if (this.targetDurationSec > 0 && next >= this.targetDurationSec) {
+        this.stopTimer(true);
+        const cb = this.onTimerCompleteCb;
+        this.onTimerCompleteCb = null;
+        cb?.();
+      }
+    }, 250);
+  }
+
+  stopTimer(completed = false): void {
+    this.clearTimerInterval();
+    this.timerRunning = false;
+    this.timerStartedAtMs = null;
+    if (completed) {
+      this.timerElapsedSec = this.targetDurationSec;
+      this.timerBaseElapsedSec = this.targetDurationSec;
+    } else {
+      this.timerBaseElapsedSec = this.timerElapsedSec;
+    }
+  }
+
+  resetTimer(): void {
+    this.clearTimerInterval();
+    this.timerRunning = false;
+    this.timerStartedAtMs = null;
+    this.timerElapsedSec = 0;
+    this.timerBaseElapsedSec = 0;
+  }
+
+  private clearTimerInterval(): void {
+    if (this.timerInterval !== null) {
+      clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
+  }
+
   readonly netCountRate = $derived<number | null>(
     this.foreground.measurementTime > 0 && this.background.measurementTime > 0
       ? this.foreground.meanCountRate - this.background.meanCountRate

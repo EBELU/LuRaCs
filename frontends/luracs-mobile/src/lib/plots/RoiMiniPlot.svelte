@@ -27,7 +27,8 @@
   );
 
   const fitCurves = $derived.by<FitGroupCurveDto[]>(() => {
-    const curves = roisStore.fitCurvesBySpectrum[roi.spectrum] ?? [];
+    const specKey = roi.spectrum || roi.ownerSpectrum || spectraStore.activeSpectrumName || '';
+    const curves = roisStore.fitCurvesBySpectrum[specKey] ?? [];
     return curves.filter((c) => c.xMax >= roi.xLow && c.xMin <= roi.xHigh);
   });
 
@@ -301,7 +302,7 @@
 </script>
 
 <div class="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--plot-bg)]">
-  <div bind:this={plotHostEl} style="height: {height}px;" class="w-full"></div>
+  <div bind:this={plotHostEl} style="height: {height}px; touch-action: pan-y;" class="w-full"></div>
   <div
     class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/60 bg-[var(--surface)]/70 px-3 py-1.5 text-[10px] text-[var(--text-muted)]"
   >

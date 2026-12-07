@@ -60,9 +60,20 @@ class DevicesStore {
   }
 
   updateDeviceState(name: string, state: string): void {
+    const lower = state.toLowerCase();
+    const isTerminal =
+      lower.includes('stop') ||
+      lower.includes('disconnect') ||
+      lower.includes('error') ||
+      lower.includes('failed') ||
+      lower.includes('lost');
     this.detectors = this.detectors.map((d) =>
       d.name === name
-        ? { ...d, state, acquiring: state.toLowerCase().includes('acquir') }
+        ? {
+            ...d,
+            state,
+            acquiring: lower.includes('acquir') ? true : isTerminal ? false : d.acquiring,
+          }
         : d,
     );
   }
@@ -103,6 +114,9 @@ class DevicesStore {
 
   setAcquisitionState(acquiring: boolean): void {
     this.acquiring = acquiring;
+    if (!acquiring) {
+      this.detectors = this.detectors.map((d) => (d.acquiring ? { ...d, acquiring: false } : d));
+    }
   }
 
   setDiscoveredBle(devices: BleDiscoveredDeviceDto[]): void {
@@ -161,10 +175,18 @@ class DevicesStore {
 
   async startAll(): Promise<void> {
     await devicesBridge.startAcquisitionAll();
+    this.acquiring = true;
+    this.detectors = this.detectors.map((d) =>
+      d.state.toLowerCase().includes('connect') || d.state.toLowerCase().includes('acquir')
+        ? { ...d, acquiring: true }
+        : d,
+    );
   }
 
   async stopAll(): Promise<void> {
     await devicesBridge.stopAcquisitionAll();
+    this.acquiring = false;
+    this.detectors = this.detectors.map((d) => (d.acquiring ? { ...d, acquiring: false } : d));
   }
 
   async resetAll(): Promise<void> {
@@ -173,6 +195,13 @@ class DevicesStore {
 
   async sendCommand(name: string, command: DeviceCommandRequestDto): Promise<void> {
     await devicesBridge.sendDeviceCommand(name, command);
+    if (command.action === 'startAcquisition') {
+      this.detectors = this.detectors.map((d) => (d.name === name ? { ...d, acquiring: true } : d));
+      this.acquiring = true;
+    } else if (command.action === 'stopAcquisition') {
+      this.detectors = this.detectors.map((d) => (d.name === name ? { ...d, acquiring: false } : d));
+      this.acquiring = this.detectors.some((d) => d.acquiring);
+    }
   }
 }
 

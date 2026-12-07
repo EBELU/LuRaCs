@@ -58,7 +58,17 @@
 
   function nudge(direction: -1 | 1): void {
     if (disabled) return;
+    if ((direction < 0 && value <= min) || (direction > 0 && value >= max)) {
+      stopHold();
+      return;
+    }
     commitValue(value + direction * step);
+    if (editing) {
+      draft = Number.isFinite(value) ? value.toFixed(inferredPrecision) : '0';
+    }
+    if ((direction < 0 && value <= min) || (direction > 0 && value >= max)) {
+      stopHold();
+    }
   }
 
   function stopHold(): void {
@@ -121,6 +131,8 @@
   const atMin = $derived(value <= min);
   const atMax = $derived(value >= max);
 </script>
+
+<svelte:window onpointerup={stopHold} onpointercancel={stopHold} />
 
 <div class="flex flex-col gap-1">
   {#if label}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isTauriRuntime } from '$lib/bridge';
   import { initMobileApp, appStore } from '$lib/stores';
   import { AppHeader, BottomNav, ConfirmSheet } from '$lib/ui';
   import ConnectionsSheet from '$lib/routes/ConnectionsSheet.svelte';
@@ -32,8 +33,40 @@
         }
       });
 
+    let backUnlisten: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      import('@tauri-apps/api/app')
+        .then(async (mod) => {
+          if (typeof mod.onBackButtonPress === 'function') {
+            const listener = await mod.onBackButtonPress(() => {
+              appStore.handleBackNavigation();
+            });
+            if (cancelled) {
+              await listener.unregister();
+            } else {
+              backUnlisten = () => {
+                void listener.unregister();
+              };
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
+        setTimeout(() => {
+          target.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        }, 160);
+      }
+    };
+    window.addEventListener('focusin', handleFocusIn);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focusin', handleFocusIn);
+      backUnlisten?.();
       teardown?.();
     };
   });

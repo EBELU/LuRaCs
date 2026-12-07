@@ -38,7 +38,7 @@
   }
 
   let {
-    logScale = true,
+    logScale = false,
     xAxisMode = 'energy',
     addRoiMode = false,
     cursorMode = false,
@@ -55,6 +55,7 @@
   let plotHostEl = $state<HTMLDivElement | null>(null);
 
   let uplotInstance: uPlot | null = null;
+  let plotScaleRev = $state(0);
   let plotBbox = $state({ left: 48, top: 12, width: 300, height: 220 });
   let xViewRange = $state<[number, number] | null>(null);
   let isZoomed = $state(false);
@@ -103,12 +104,12 @@
     if (spectraStore.tabbedView) {
       return activeSpec ? [activeSpec] : [];
     }
-    const vis = spectraStore.visibleSpectra;
-    if (vis.length > 0) return vis;
-    return activeSpec ? [activeSpec] : [];
+    return spectraStore.visibleSpectra;
   });
 
-  const primarySpec = $derived(activeSpec ?? displayedSpectra[0] ?? null);
+  const primarySpec = $derived(
+    displayedSpectra.find((s) => s.name === activeSpec?.name) ?? displayedSpectra[0] ?? null,
+  );
   const primaryFrame = $derived<SpectrumBufferEntry | null>(
     primarySpec ? (spectraStore.frames.get(primarySpec.name) ?? null) : null,
   );
@@ -329,16 +330,20 @@
         const xs = getXArray(frame, useEnergyAxis);
         const { fg } = computeScaledY(frame, isCps, isBkgSub, logScale);
 
-        ctx.strokeStyle = spec.colorForeground || palette[idx % palette.length];
+        const baseColor = spec.colorForeground || palette[idx % palette.length];
+        ctx.strokeStyle = baseColor;
         ctx.lineWidth = 1.5 * dpr;
         ctx.beginPath();
         let started = false;
-        let prevY = 0;
+        let firstX = left;
+        let lastX = left;
+        let prevY = top + height;
         for (let i = 0; i < frame.channels; i++) {
           const px = u.valToPos(xs[i], 'x', true);
           const py = u.valToPos(fg[i], 'y', true);
           if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
           if (!started) {
+            firstX = px;
             ctx.moveTo(px, py);
             started = true;
           } else {
@@ -346,9 +351,25 @@
             ctx.lineTo(px, prevY);
             ctx.lineTo(px, py);
           }
+          lastX = px;
           prevY = py;
         }
-        ctx.stroke();
+        if (started) {
+          ctx.stroke();
+          // Render matching translucent area brush under each combined spectrum
+          ctx.save();
+          ctx.lineTo(lastX, top + height);
+          ctx.lineTo(firstX, top + height);
+          ctx.closePath();
+          if (/^#[0-9a-fA-F]{6}$/.test(baseColor)) {
+            ctx.fillStyle = `${baseColor}24`;
+          } else {
+            ctx.fillStyle = baseColor;
+            ctx.globalAlpha = 0.14;
+          }
+          ctx.fill();
+          ctx.restore();
+        }
       });
     }
 
@@ -705,7 +726,7 @@
     const opts: uPlot.Options = {
       width,
       height,
-      padding: [12, 12, 6, 4],
+      padding: [12, 18, 6, 2],
       legend: { show: false },
       cursor: {
         show: false,
@@ -719,6 +740,28 @@
         y: {
           distr: init.isLog ? 3 : 1,
           auto: true,
+          range: (_u, dataMin, dataMax) => {
+            let lo = Number.isFinite(dataMin) ? dataMin : init.isLog ? 0.1 : 0;
+            let hi = Number.isFinite(dataMax) ? dataMax : 10;
+            // Expand Y range to cover additional visible spectra in Combined mode
+            if (!spectraStore.tabbedView && displayedSpectra.length > 1) {
+              for (const spec of displayedSpectra) {
+                if (primarySpec && spec.name === primarySpec.name) continue;
+                const fr = spectraStore.frames.get(spec.name);
+                if (!fr || fr.channels === 0) continue;
+                const b = computeScaledY(fr, spectraStore.isCps, spectraStore.isBkgSub, init.isLog);
+                if (Number.isFinite(b.yMin) && b.yMin < lo) lo = b.yMin;
+                if (Number.isFinite(b.yMax) && b.yMax > hi) hi = b.yMax;
+              }
+            }
+            if (init.isLog) {
+              const safeLo = Math.max(spectraStore.isCps ? 1e-3 : 0.1, lo);
+              const safeHi = Math.max(safeLo * 10, hi * 1.15);
+              return [safeLo, safeHi];
+            }
+            if (hi <= lo) return [Math.min(0, lo), lo + 10];
+            return [Math.min(0, lo), hi * 1.08];
+          },
         },
       },
       axes: [
@@ -735,7 +778,7 @@
           grid: { stroke: gridColor, width: 1 },
           ticks: { stroke: gridColor, width: 1 },
           font: '11px ui-monospace, monospace',
-          size: 46,
+          size: 38,
           values: (_u, vals) =>
             vals.map((v) => {
               if (v == null || !Number.isFinite(v)) return '';
@@ -786,6 +829,8 @@
     if (init.initialXRange) {
       u.setScale('x', { min: init.initialXRange[0], max: init.initialXRange[1] });
     }
+    // Increment outside effect dependency tracking so this $effect does not re-trigger itself
+    plotScaleRev = untrack(() => plotScaleRev) + 1;
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -866,6 +911,9 @@
 
   // Live cursor readout values
   const cursorReadout = $derived.by(() => {
+    void plotScaleRev;
+    void xViewRange;
+    void plotBbox;
     if (!cursorMode || cursorX === null) return null;
     const frame = primaryFrame;
     const nativeX = displayXToNativeX(cursorX);
@@ -894,7 +942,8 @@
 
   // Selected ROI screen positions for staggered 44x44px drag handles
   const selectedRoiOverlay = $derived.by(() => {
-    // Depend on xViewRange & plotBbox so handles reposition on zoom/pan/resize
+    // Depend on plotScaleRev, xViewRange & plotBbox so handles reposition on rebuild/zoom/pan/resize
+    void plotScaleRev;
     void xViewRange;
     void plotBbox;
     const roi = selectedRoi;
@@ -1026,7 +1075,7 @@
           await roisStore.addRoi({
             xLow: x0,
             xHigh: x1,
-            ownerSpectrum: primarySpec?.name ?? null,
+            ownerSpectrum: spectraStore.tabbedView ? (primarySpec?.name ?? null) : null,
             select: true,
             fit: true,
           });
@@ -1063,7 +1112,7 @@
             const snapped = await roisStore.snapPeakRoi(
               nativeX,
               primarySpec?.name ?? null,
-              primarySpec?.name ?? null,
+              spectraStore.tabbedView ? (primarySpec?.name ?? null) : null,
             );
             if (!snapped) {
               appStore.pushToast('No peak detected near tap position', 'info', 'Snap ROI');
@@ -1200,6 +1249,24 @@
       );
     }
   }
+  function handleOverlayPointerCancel(e: PointerEvent): void {
+    const el = e.currentTarget as HTMLElement;
+    if (el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    activePointers.delete(e.pointerId);
+    panStart = null;
+    pinchStart = null;
+    draftRoi = null;
+  }
+
+  function cancelRoiEdgeDrag(e: PointerEvent): void {
+    const el = e.currentTarget as HTMLElement;
+    if (el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    draggingRoiEdge = null;
+  }
 </script>
 
 <div
@@ -1217,7 +1284,7 @@
     onpointerdown={handleOverlayPointerDown}
     onpointermove={handleOverlayPointerMove}
     onpointerup={handleOverlayPointerUp}
-    onpointercancel={handleOverlayPointerUp}
+    onpointercancel={handleOverlayPointerCancel}
     onwheel={handleWheel}
     class="absolute touch-none {addRoiMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}"
   >
@@ -1244,7 +1311,7 @@
           onpointerdown={(e) => startRoiEdgeDrag(ov.roi, 'left', e)}
           onpointermove={moveRoiEdgeDrag}
           onpointerup={endRoiEdgeDrag}
-          onpointercancel={endRoiEdgeDrag}
+          onpointercancel={cancelRoiEdgeDrag}
           class="absolute flex min-h-[44px] min-w-[44px] -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full focus:outline-none"
         >
           <span
@@ -1263,7 +1330,7 @@
           onpointerdown={(e) => startRoiEdgeDrag(ov.roi, 'right', e)}
           onpointermove={moveRoiEdgeDrag}
           onpointerup={endRoiEdgeDrag}
-          onpointercancel={endRoiEdgeDrag}
+          onpointercancel={cancelRoiEdgeDrag}
           class="absolute flex min-h-[44px] min-w-[44px] -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full focus:outline-none"
         >
           <span
@@ -1274,10 +1341,10 @@
         </button>
       {/if}
 
-      <!-- Quick Edit / Delete floating chip -->
+      <!-- Quick Edit / Delete floating chip (offset below cursor HUD when cursorMode is active) -->
       <div
         data-plot-control
-        style="left: {ov.midPx}px; top: 8px;"
+        style="left: {ov.midPx}px; top: {cursorMode ? 52 : 8}px;"
         class="absolute flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 p-1 shadow-lg backdrop-blur-xs"
       >
         <span class="num-mono max-w-[110px] truncate pl-2 text-[11px] font-semibold text-[var(--text)]">
@@ -1376,7 +1443,7 @@
   <!-- Empty state overlay -->
   {#if !primarySpec}
     <div
-      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6 text-center"
+      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pr-5 pl-10 text-center"
     >
       <p class="text-sm font-semibold text-[var(--text)]">No spectrum loaded</p>
       <p class="mt-1 max-w-xs text-xs text-[var(--text-muted)]">

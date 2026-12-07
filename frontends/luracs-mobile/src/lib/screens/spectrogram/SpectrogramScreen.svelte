@@ -232,7 +232,7 @@
     const opts: uPlot.Options = {
       width,
       height: PROJ_HEIGHT,
-      padding: [6, 10, 2, 0],
+      padding: [6, 12, 2, 0],
       legend: { show: false },
       cursor: { show: false, drag: { x: false, y: false, setScale: false } },
       scales: {
@@ -253,7 +253,7 @@
           grid: { stroke: gridColor, width: 1 },
           ticks: { stroke: gridColor, width: 1 },
           font: '9px ui-monospace, SFMono-Regular, Menlo, monospace',
-          size: 46,
+          size: 38,
           values: (_u, vals) => vals.map((v) => formatProjY(v)),
         },
       ],
@@ -497,7 +497,7 @@
     <!-- Synchronized top compact uPlot spectrum projection -->
     <div class="relative shrink-0 border-b border-[var(--border)] bg-[var(--plot-bg)]">
       <div
-        class="pointer-events-none absolute top-1 right-2.5 z-10 flex items-center gap-1.5 rounded bg-[var(--surface)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] backdrop-blur-xs"
+        class="pointer-events-none absolute top-1 right-3.5 z-10 flex items-center gap-1.5 rounded bg-[var(--surface)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] backdrop-blur-xs"
       >
         {#if selectedRowRange}
           <span class="text-[var(--accent)]">

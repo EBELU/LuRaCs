@@ -69,10 +69,11 @@
     try {
       const trimmedName = name.trim();
       if (category === 'spectra') {
+        // Rust Spectrum::apply_calibration expects descending power order [a_n, ..., a_1, a_0]
         const coeffs = overrideCalibration
           ? calDegree === 2
-            ? [calC0, calC1, calC2]
-            : [calC0, calC1]
+            ? [calC2, calC1, calC0]
+            : [calC1, calC0]
           : null;
         await libraryStore.updateSpectrum({
           path: item.path,
@@ -117,7 +118,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="metadata-edit-title"
-  class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-xs md:items-center md:p-4"
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
 >
   <button
     type="button"
@@ -129,7 +130,7 @@
   ></button>
 
   <div
-    class="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl md:rounded-2xl"
+    class="relative z-10 flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
   >
     <!-- Header -->
     <div

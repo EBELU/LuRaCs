@@ -36,14 +36,35 @@
     if (syncedKey !== key) {
       syncedKey = key;
       if (item) {
-        uniqueName = isUnique ? item.instrumentId || item.name : '';
+        uniqueName = isUnique ? item.name : '';
         model = item.instrumentModel || item.name;
-        manufacturer = '';
-        detectorType = 'Scintillator';
-        detectorMaterial = '';
-        detectorShape = '';
+        manufacturer = item.manufacturer ?? '';
+        detectorType = item.detectorType || 'Scintillator';
+        detectorMaterial = item.detectorMaterial ?? '';
+        detectorShape = item.detectorShape ?? '';
         remark = item.remark ?? '';
-        includeCalibration = false;
+        const existingCoeffs = item.calibrationCoefficients;
+        if (isUnique && existingCoeffs && existingCoeffs.length >= 2) {
+          includeCalibration = true;
+          // Rust stores descending [a_n, ..., a_0]; unpack to ascending spinboxes [c0, c1, c2]
+          if (existingCoeffs.length >= 3) {
+            calDegree = 2;
+            calC2 = existingCoeffs[0];
+            calC1 = existingCoeffs[1];
+            calC0 = existingCoeffs[2];
+          } else {
+            calDegree = 1;
+            calC1 = existingCoeffs[0];
+            calC0 = existingCoeffs[1];
+            calC2 = 0;
+          }
+        } else {
+          includeCalibration = false;
+          calDegree = 1;
+          calC0 = 0;
+          calC1 = 3.0;
+          calC2 = 0;
+        }
       } else {
         uniqueName = '';
         model = '';
@@ -53,11 +74,11 @@
         detectorShape = '';
         remark = '';
         includeCalibration = isUnique;
+        calDegree = 1;
+        calC0 = 0;
+        calC1 = 3.0;
+        calC2 = 0;
       }
-      calDegree = 1;
-      calC0 = 0;
-      calC1 = 3.0;
-      calC2 = 0;
     }
   });
 
@@ -74,7 +95,7 @@
     saving = true;
     try {
       const request: SaveLibraryInstrumentRequestDto = {
-        oldKey: item ? item.name : null,
+        oldKey: item ? item.path : null,
         isUnique,
         name: isUnique ? uniqueName.trim() : null,
         model: model.trim(),
@@ -83,11 +104,12 @@
         detectorMaterial: detectorMaterial.trim() || null,
         detectorShape: detectorShape.trim() || null,
         remark: remark.trim() || undefined,
+        // Rust UniqueInstrument::calibration_coefficients uses descending order [a_n, ..., a_0]
         calibrationCoefficients:
           isUnique && includeCalibration
             ? calDegree === 2
-              ? [calC0, calC1, calC2]
-              : [calC0, calC1]
+              ? [calC2, calC1, calC0]
+              : [calC1, calC0]
             : null,
       };
       await libraryStore.saveInstrument(request);
@@ -121,7 +143,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="instrument-edit-title"
-  class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-xs md:items-center md:p-4"
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
 >
   <button
     type="button"
@@ -133,7 +155,7 @@
   ></button>
 
   <div
-    class="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl md:rounded-2xl"
+    class="relative z-10 flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
   >
     <!-- Header -->
     <div

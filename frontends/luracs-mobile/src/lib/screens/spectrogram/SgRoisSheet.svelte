@@ -110,8 +110,8 @@
     const hiKev = Math.max(roi.xLow, roi.xHigh);
     const { xKev, waterfall, nRows, channels } = frame;
 
-    let chStart = 0;
-    let chEnd = channels - 1;
+    let chStart = channels;
+    let chEnd = -1;
     for (let c = 0; c < channels; c++) {
       if (xKev[c] >= loKev) {
         chStart = c;
@@ -123,6 +123,9 @@
         chEnd = c;
         break;
       }
+    }
+    if (chStart > chEnd) {
+      return { cps: 0, totalCounts: 0, series: new Array(Math.min(32, nRows)).fill(0), trendPct: 0 };
     }
 
     const series: number[] = new Array(nRows);

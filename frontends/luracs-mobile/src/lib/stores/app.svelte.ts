@@ -44,7 +44,8 @@ const TOAST_TTL_MS = 3500;
 export function applyThemeTokens(tokens: ThemeTokensDto): void {
   if (typeof document === 'undefined') return;
   const style = document.documentElement.style;
-  style.setProperty('color-scheme', tokens.colorScheme || tokens.variant || 'dark');
+  const scheme = tokens.variant === 'light' ? 'light' : 'dark';
+  style.setProperty('color-scheme', scheme);
   style.setProperty('--bg', tokens.background);
   style.setProperty('--surface', tokens.surface);
   style.setProperty('--surface-raised', tokens.surfaceRaised);
@@ -63,7 +64,7 @@ export function applyThemeTokens(tokens: ThemeTokensDto): void {
     style.setProperty(`--plot-series-${idx}`, color);
   });
   document.documentElement.dataset.theme = tokens.name;
-  document.documentElement.dataset.colorScheme = tokens.colorScheme || tokens.variant || 'dark';
+  document.documentElement.dataset.colorScheme = scheme;
 }
 
 class AppStore {
@@ -83,6 +84,7 @@ class AppStore {
   private nextToastId = 1;
   private toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private confirmResolver: ((accepted: boolean) => void) | null = null;
+  private backHandlers: Array<() => boolean> = [];
 
   readonly visibleTabs = $derived<readonly MobileTab[]>(
     this.siMode ? SI_MODE_TABS : ALL_TABS,
@@ -96,6 +98,11 @@ class AppStore {
     const savedSi = snapshot.settings?.workspace?.siMode;
     if (typeof savedSi === 'boolean') {
       this.setSiMode(savedSi);
+    } else if (typeof localStorage !== 'undefined') {
+      const localSi = localStorage.getItem('luracs.mobile.siMode');
+      if (localSi === 'true') {
+        this.setSiMode(true);
+      }
     }
     this.initialized = true;
   }
@@ -109,9 +116,52 @@ class AppStore {
 
   setSiMode(enabled: boolean): void {
     this.siMode = enabled;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('luracs.mobile.siMode', enabled ? 'true' : 'false');
+      } catch {
+        // Ignore storage quota / private-mode errors
+      }
+    }
     if (enabled && this.activeTab !== 'measure' && this.activeTab !== 'map') {
       this.activeTab = 'measure';
     }
+  }
+
+  pushBackHandler(handler: () => boolean): () => void {
+    this.backHandlers.push(handler);
+    return () => {
+      const idx = this.backHandlers.lastIndexOf(handler);
+      if (idx >= 0) {
+        this.backHandlers.splice(idx, 1);
+      }
+    };
+  }
+
+  /**
+   * Handles Android hardware/gesture Back navigation in LIFO overlay order.
+   * Returns `true` if a modal/sheet/tab transition consumed the back press.
+   */
+  handleBackNavigation(): boolean {
+    if (this.confirmModal) {
+      this.resolveConfirm(false);
+      return true;
+    }
+    for (let i = this.backHandlers.length - 1; i >= 0; i--) {
+      if (this.backHandlers[i]()) {
+        return true;
+      }
+    }
+    if (this.activeSheet !== null) {
+      this.closeSheet();
+      return true;
+    }
+    const homeTab: MobileTab = this.siMode ? 'measure' : 'spectrum';
+    if (this.activeTab !== homeTab) {
+      this.activeTab = homeTab;
+      return true;
+    }
+    return false;
   }
 
   openSheet(sheet: Exclude<MobileSheet, null>): void {

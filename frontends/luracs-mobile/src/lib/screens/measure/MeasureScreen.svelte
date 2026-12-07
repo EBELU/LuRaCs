@@ -35,44 +35,27 @@
   let reportOpen = $state(false);
   let chartLayout = $state<'two-up' | 'stacked'>('two-up');
 
-  // Preset / H:M:S timer state (0:0:0 = infinite)
-  let timerHours = $state(0);
-  let timerMinutes = $state(5);
-  let timerSeconds = $state(0);
-  let timerElapsedSec = $state(0);
-  let timerRunning = $state(false);
-  let timerStartedAtMs = $state<number | null>(null);
-  let timerBaseElapsedSec = $state(0);
-
   const detector = $derived(devicesStore.activeDetector);
   const activeChannel = $derived(
     measureStore.activePhase === 'foreground' ? measureStore.foreground : measureStore.background,
   );
-  const isAcquiring = $derived(
-    activeChannel.runState === 'running' || Boolean(detector?.acquiring) || devicesStore.acquiring,
-  );
+  // Drive Measure Start/Stop strictly from the active FG/BG survey channel so
+  // pressing Stop always pauses the survey & stops hardware and flips back to Start.
+  const isAcquiring = $derived(activeChannel.runState === 'running');
 
-  const targetDurationSec = $derived(timerHours * 3600 + timerMinutes * 60 + timerSeconds);
+  const targetDurationSec = $derived(measureStore.targetDurationSec);
   const isInfinitePreset = $derived(targetDurationSec <= 0);
   const remainingSec = $derived(
-    isInfinitePreset ? null : Math.max(0, targetDurationSec - timerElapsedSec),
+    isInfinitePreset ? null : Math.max(0, targetDurationSec - measureStore.timerElapsedSec),
   );
   const progressPct = $derived(
     isInfinitePreset || targetDurationSec <= 0
       ? 0
-      : Math.min(100, (timerElapsedSec / targetDurationSec) * 100),
+      : Math.min(100, (measureStore.timerElapsedSec / targetDurationSec) * 100),
   );
 
   function applyPreset(seconds: number): void {
-    const clamped = Math.max(0, Math.floor(seconds));
-    timerHours = Math.floor(clamped / 3600);
-    timerMinutes = Math.floor((clamped % 3600) / 60);
-    timerSeconds = clamped % 60;
-    timerElapsedSec = 0;
-    timerBaseElapsedSec = 0;
-    if (timerRunning) {
-      timerStartedAtMs = Date.now();
-    }
+    measureStore.applyTimerPreset(seconds);
   }
 
   function formatHms(totalSeconds: number): string {
@@ -84,14 +67,7 @@
   }
 
   async function stopTimedAcquisition(completed = false): Promise<void> {
-    timerRunning = false;
-    timerStartedAtMs = null;
-    if (completed) {
-      timerElapsedSec = targetDurationSec;
-      timerBaseElapsedSec = targetDurationSec;
-    } else {
-      timerBaseElapsedSec = timerElapsedSec;
-    }
+    measureStore.stopTimer(completed);
     measureStore.pause(measureStore.activePhase);
     try {
       await devicesStore.stopAll();
@@ -121,22 +97,17 @@
       appStore.pushToast('Connect a detector first.', 'warning', 'Measure');
       return;
     }
-    // If previous timed run finished, restart timer from 0
-    if (!isInfinitePreset && timerElapsedSec >= targetDurationSec) {
-      timerElapsedSec = 0;
-      timerBaseElapsedSec = 0;
-    }
     measureStore.start(measureStore.activePhase, detName);
-    await devicesStore.startAll();
-    timerStartedAtMs = Date.now();
-    timerRunning = true;
+    if (!devicesStore.acquiring) {
+      await devicesStore.startAll();
+    }
+    measureStore.startTimer(() => {
+      void stopTimedAcquisition(true);
+    });
   }
 
   async function handleReset(): Promise<void> {
-    timerRunning = false;
-    timerStartedAtMs = null;
-    timerElapsedSec = 0;
-    timerBaseElapsedSec = 0;
+    measureStore.resetTimer();
     measureStore.reset(measureStore.activePhase);
     await devicesStore.resetAll();
   }
@@ -145,29 +116,10 @@
     if (measureStore.activePhase === phase) return;
     if (activeChannel.runState === 'running') {
       measureStore.pause(measureStore.activePhase);
+      measureStore.stopTimer(false);
     }
     measureStore.activePhase = phase;
   }
-
-  // Countdown tick effect (clean interval teardown on unmount)
-  $effect(() => {
-    if (!timerRunning || timerStartedAtMs === null) return;
-    const startMs = timerStartedAtMs;
-    const baseSec = timerBaseElapsedSec;
-
-    const id = setInterval(() => {
-      const next = baseSec + (Date.now() - startMs) / 1000;
-      timerElapsedSec = next;
-      if (targetDurationSec > 0 && next >= targetDurationSec) {
-        clearInterval(id);
-        void stopTimedAcquisition(true);
-      }
-    }, 250);
-
-    return () => {
-      clearInterval(id);
-    };
-  });
 
   // Build rolling time-series for StripCharts:
   // Prefer active measurement channel buffers when recording; otherwise fall back to
@@ -342,7 +294,7 @@
           <h2 class="text-xs font-semibold tracking-wider text-[var(--text)] uppercase">
             Acquisition Timer
           </h2>
-          {#if timerRunning}
+          {#if measureStore.timerRunning}
             <span
               class="inline-flex items-center gap-1 rounded-full bg-[var(--success)]/15 px-2 py-0.5 text-[10px] font-bold text-[var(--success)] uppercase"
             >
@@ -356,7 +308,7 @@
           {#if isInfinitePreset}
             <span class="inline-flex items-center gap-1 font-semibold text-[var(--text)]">
               <InfinityIcon class="h-3.5 w-3.5 text-[var(--accent)]" />
-              {formatHms(timerElapsedSec)} elapsed
+              {formatHms(measureStore.timerElapsedSec)} elapsed
             </span>
           {:else}
             <span class="font-semibold text-[var(--text)]">
@@ -394,8 +346,8 @@
           max={23}
           step={1}
           precision={0}
-          bind:value={timerHours}
-          disabled={timerRunning}
+          bind:value={measureStore.timerHours}
+          disabled={measureStore.timerRunning}
         />
         <NumericStepper
           label="Minutes"
@@ -404,8 +356,8 @@
           max={59}
           step={1}
           precision={0}
-          bind:value={timerMinutes}
-          disabled={timerRunning}
+          bind:value={measureStore.timerMinutes}
+          disabled={measureStore.timerRunning}
         />
         <NumericStepper
           label="Seconds"
@@ -414,8 +366,8 @@
           max={59}
           step={5}
           precision={0}
-          bind:value={timerSeconds}
-          disabled={timerRunning}
+          bind:value={measureStore.timerSeconds}
+          disabled={measureStore.timerRunning}
         />
       </div>
 
@@ -424,7 +376,7 @@
         <div class="space-y-1">
           <div class="h-2 w-full overflow-hidden rounded-full bg-[var(--bg)]">
             <div
-              class="h-full rounded-full transition-[width] duration-200 {timerRunning
+              class="h-full rounded-full transition-[width] duration-200 {measureStore.timerRunning
                 ? 'bg-[var(--accent)]'
                 : progressPct >= 100
                   ? 'bg-[var(--success)]'
@@ -433,7 +385,7 @@
             ></div>
           </div>
           <div class="num-mono flex justify-between text-[10px] text-[var(--text-muted)]">
-            <span>Elapsed {formatHms(timerElapsedSec)}</span>
+            <span>Elapsed {formatHms(measureStore.timerElapsedSec)}</span>
             <span>{progressPct.toFixed(0)}%</span>
           </div>
         </div>

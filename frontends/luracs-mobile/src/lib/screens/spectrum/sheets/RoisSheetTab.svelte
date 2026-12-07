@@ -54,7 +54,8 @@
       const center =
         cursorX ??
         (activeSpec ? (activeSpec.xMin + activeSpec.xMax) / 2 : 661.7);
-      await roisStore.pasteRoiAt(center, copiedWidth, activeSpec?.name ?? null);
+      const ownerSpec = spectraStore.tabbedView ? (activeSpec?.name ?? null) : null;
+      await roisStore.pasteRoiAt(center, copiedWidth, ownerSpec);
       appStore.pushToast(`Pasted ROI at ${center.toFixed(1)}`, 'success', 'ROIs');
     } catch (err) {
       appStore.pushToast(
@@ -97,7 +98,8 @@
     if (!trimmed || busy) return;
     busy = true;
     try {
-      await roisStore.saveToLibrary(trimmed, activeSpec?.name ?? null);
+      const ownerSpec = spectraStore.tabbedView ? (activeSpec?.name ?? null) : null;
+      await roisStore.saveToLibrary(trimmed, ownerSpec);
       saveName = '';
       saveNameOpen = false;
       appStore.pushToast(`Saved ROI set "${trimmed}"`, 'success', 'Library');

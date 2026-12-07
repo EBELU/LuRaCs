@@ -27,9 +27,56 @@
     children,
   }: Props = $props();
 
+  let sheetEl = $state<HTMLElement | null>(null);
   let viewportHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 800);
+  let containerHeight = $state<number | null>(null);
   let dragging = $state(false);
   let dragHeightPx = $state<number | null>(null);
+  let animateSnap = $state(false);
+  let lastSnap: SheetSnap = snap;
+  let snapAnimTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function triggerSnapAnimation(): void {
+    animateSnap = true;
+    if (snapAnimTimer !== null) {
+      clearTimeout(snapAnimTimer);
+    }
+    snapAnimTimer = setTimeout(() => {
+      animateSnap = false;
+      snapAnimTimer = null;
+    }, 220);
+  }
+
+  $effect(() => {
+    const nextSnap = snap;
+    if (nextSnap !== lastSnap) {
+      lastSnap = nextSnap;
+      triggerSnapAnimation();
+    }
+  });
+
+  $effect(() => {
+    const parent = sheetEl?.parentElement;
+    if (!parent || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      if (parent.clientHeight > 0 && parent.clientHeight !== containerHeight) {
+        // Never animate height during container resizes (e.g. soft keyboard open/close),
+        // otherwise the sheet momentarily retains its tall pre-keyboard height and shoots up.
+        animateSnap = false;
+        containerHeight = parent.clientHeight;
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(parent);
+    return () => {
+      ro.disconnect();
+      if (snapAnimTimer !== null) {
+        clearTimeout(snapAnimTimer);
+        snapAnimTimer = null;
+      }
+    };
+  });
 
   let dragStartY = 0;
   let dragStartHeight = 0;
@@ -37,10 +84,14 @@
   let lastTime = 0;
   let velocityPxPerMs = 0;
 
+  const availableHeight = $derived(
+    containerHeight ?? Math.max(240, viewportHeight - 130),
+  );
+
   const snapHeights = $derived({
     peek: peekHeight,
-    half: Math.max(peekHeight + 120, Math.round(viewportHeight * halfRatio)),
-    full: Math.max(peekHeight + 220, Math.round(viewportHeight * fullRatio)),
+    half: Math.min(availableHeight, Math.max(peekHeight + 100, Math.round(availableHeight * halfRatio))),
+    full: Math.min(availableHeight, Math.max(peekHeight + 180, Math.round(availableHeight * fullRatio))),
   });
 
   const currentHeightPx = $derived(dragHeightPx ?? snapHeights[snap]);
@@ -98,6 +149,7 @@
     const finalHeight = dragHeightPx ?? snapHeights[snap];
     dragging = false;
     dragHeightPx = null;
+    triggerSnapAnimation();
 
     // Velocity-aware snap selection
     const order: SheetSnap[] = ['peek', 'half', 'full'];
@@ -129,13 +181,15 @@
 
 <!-- Phone (< 768px): pointer-captured 3-snap bottom sheet -->
 <section
+  bind:this={sheetEl}
   aria-label={title || 'Details sheet'}
   style="height: {currentHeightPx}px;"
-  class="flex shrink-0 flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)] shadow-[0_-8px_24px_rgba(0,0,0,0.35)] md:hidden {dragging
-    ? ''
-    : 'transition-[height] duration-200 ease-out'}"
+  class="flex max-h-full shrink-0 flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)] shadow-[0_-8px_24px_rgba(0,0,0,0.35)] md:hidden {animateSnap &&
+  !dragging
+    ? 'transition-[height] duration-200 ease-out'
+    : ''}"
 >
-  <!-- Drag handle + header -->
+  <!-- Dedicated drag handle strip (touch-none only here so header tabs pan horizontally) -->
   <div
     role="slider"
     tabindex="0"
@@ -150,36 +204,42 @@
     onpointermove={handlePointerMove}
     onpointerup={finishDrag}
     onpointercancel={finishDrag}
-    class="flex shrink-0 cursor-grab touch-none select-none flex-col border-b border-[var(--border)]/70 px-3 pt-2 pb-2 active:cursor-grabbing"
+    class="flex shrink-0 cursor-grab touch-none select-none flex-col items-center pt-2 pb-1.5 active:cursor-grabbing"
   >
-    <div class="mx-auto mb-2 h-1.5 w-10 rounded-full bg-[var(--border)]"></div>
-    <div class="flex items-center justify-between gap-2">
-      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-        {#if title}
-          <h2 class="shrink-0 text-xs font-semibold tracking-wide text-[var(--text)] uppercase">
-            {title}
-          </h2>
-        {/if}
-        {#if headerExtra}
-          {@render headerExtra()}
-        {/if}
-      </div>
+    <div class="h-1.5 w-10 rounded-full bg-[var(--border)]"></div>
+  </div>
 
-      <!-- Quick snap buttons -->
-      <div class="flex shrink-0 items-center gap-0.5">
-        {#each ['peek', 'half', 'full'] as const as level (level)}
-          <button
-            type="button"
-            onclick={() => (snap = level)}
-            class="min-h-[28px] rounded-md px-1.5 text-[10px] font-medium capitalize transition-colors {snap ===
-            level
-              ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
-              : 'text-[var(--text-muted)] hover:bg-[var(--surface-raised)]'}"
-          >
-            {level}
-          </button>
-        {/each}
-      </div>
+  <!-- Header row with title, tabs, and snap controls -->
+  <div class="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border)]/70 px-2.5 pb-2">
+    <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+      {#if title && !headerExtra}
+        <h2 class="truncate text-xs font-semibold tracking-wide text-[var(--text)] uppercase">
+          {title}
+        </h2>
+      {:else if title}
+        <h2 class="hidden shrink-0 text-xs font-semibold tracking-wide text-[var(--text)] uppercase sm:inline">
+          {title}
+        </h2>
+      {/if}
+      {#if headerExtra}
+        {@render headerExtra()}
+      {/if}
+    </div>
+
+    <!-- Quick snap buttons -->
+    <div class="flex shrink-0 items-center gap-0.5">
+      {#each ['peek', 'half', 'full'] as const as level (level)}
+        <button
+          type="button"
+          onclick={() => (snap = level)}
+          class="min-h-[28px] rounded-md px-1.5 text-[10px] font-medium capitalize transition-colors {snap ===
+          level
+            ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
+            : 'text-[var(--text-muted)] hover:bg-[var(--surface-raised)]'}"
+        >
+          {level}
+        </button>
+      {/each}
     </div>
   </div>
 

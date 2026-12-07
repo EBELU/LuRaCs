@@ -173,6 +173,74 @@
     sync.sub(u3);
     plots = [u1, u2, u3];
 
+    // Touch pan + 2-finger pinch zoom across all 3 synced plots (uPlot cursor.drag is mouse-only)
+    const fullMin = xs.length > 0 ? xs[0] : 0;
+    const fullMax = xs.length > 1 ? xs[xs.length - 1] : fullMin + 1;
+    const setSyncedX = (min: number, max: number) => {
+      const span = Math.max((fullMax - fullMin) * 0.01, max - min);
+      const lo = Math.max(fullMin, Math.min(fullMax - span, min));
+      const hi = Math.min(fullMax, lo + span);
+      for (const p of plots) {
+        p.setScale('x', { min: lo, max: hi });
+      }
+    };
+    const cleanupTouch: Array<() => void> = [];
+    for (const [host, u] of [
+      [h1, u1],
+      [h2, u2],
+      [h3, u3],
+    ] as const) {
+      const ptrs = new Map<number, { x: number; y: number }>();
+      let pan: { id: number; startX: number; min: number; max: number } | null = null;
+      let pinch: { dist: number; min: number; max: number } | null = null;
+      const onDown = (e: PointerEvent) => {
+        if (e.pointerType === 'mouse') return;
+        host.setPointerCapture(e.pointerId);
+        ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const curMin = u.scales.x.min ?? fullMin;
+        const curMax = u.scales.x.max ?? fullMax;
+        if (ptrs.size === 2) {
+          pan = null;
+          const [a, b] = Array.from(ptrs.values());
+          pinch = { dist: Math.max(10, Math.hypot(b.x - a.x, b.y - a.y)), min: curMin, max: curMax };
+        } else if (ptrs.size === 1) {
+          pan = { id: e.pointerId, startX: e.clientX, min: curMin, max: curMax };
+        }
+      };
+      const onMove = (e: PointerEvent) => {
+        if (!ptrs.has(e.pointerId)) return;
+        ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (ptrs.size === 2 && pinch) {
+          const [a, b] = Array.from(ptrs.values());
+          const d = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+          const mid = (pinch.min + pinch.max) / 2;
+          const half = ((pinch.max - pinch.min) * (pinch.dist / d)) / 2;
+          setSyncedX(mid - half, mid + half);
+        } else if (pan && pan.id === e.pointerId) {
+          const w = Math.max(1, u.bbox.width / uPlot.pxRatio);
+          const dx = e.clientX - pan.startX;
+          const delta = -(dx / w) * (pan.max - pan.min);
+          setSyncedX(pan.min + delta, pan.max + delta);
+        }
+      };
+      const onUp = (e: PointerEvent) => {
+        if (host.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId);
+        ptrs.delete(e.pointerId);
+        if (ptrs.size < 2) pinch = null;
+        if (pan?.id === e.pointerId) pan = null;
+      };
+      host.addEventListener('pointerdown', onDown);
+      host.addEventListener('pointermove', onMove);
+      host.addEventListener('pointerup', onUp);
+      host.addEventListener('pointercancel', onUp);
+      cleanupTouch.push(() => {
+        host.removeEventListener('pointerdown', onDown);
+        host.removeEventListener('pointermove', onMove);
+        host.removeEventListener('pointerup', onUp);
+        host.removeEventListener('pointercancel', onUp);
+      });
+    }
+
     const ro = new ResizeObserver(() => {
       const pairs: Array<[uPlot, HTMLDivElement]> = [
         [u1, h1],
@@ -192,6 +260,7 @@
     ro.observe(h3);
 
     return () => {
+      for (const fn of cleanupTouch) fn();
       ro.disconnect();
       sync.unsub(u1);
       sync.unsub(u2);
@@ -292,7 +361,7 @@
           <span class="font-semibold text-[var(--plot-series-0)]">1. Spectrum &amp; Detected Peaks</span>
           <span class="text-[10px] text-[var(--text-muted)]">Drag horizontally to zoom all 3 plots</span>
         </div>
-        <div bind:this={host1} class="min-h-0 flex-1"></div>
+        <div bind:this={host1} class="min-h-0 flex-1 touch-none"></div>
       </div>
 
       <!-- Plot 2: Primary Derivative / Filter Response -->
@@ -302,7 +371,7 @@
             2. {diag.primaryLabel || '1st Derivative / Filter Response'}
           </span>
         </div>
-        <div bind:this={host2} class="min-h-0 flex-1"></div>
+        <div bind:this={host2} class="min-h-0 flex-1 touch-none"></div>
       </div>
 
       <!-- Plot 3: Secondary Derivative / SNR Significance -->
@@ -312,7 +381,7 @@
             3. {diag.secondaryLabel || '2nd Derivative / Significance'}
           </span>
         </div>
-        <div bind:this={host3} class="min-h-0 flex-1"></div>
+        <div bind:this={host3} class="min-h-0 flex-1 touch-none"></div>
       </div>
     {/if}
   </div>

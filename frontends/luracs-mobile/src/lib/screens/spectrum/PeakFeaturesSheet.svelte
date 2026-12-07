@@ -92,7 +92,8 @@
     }
     try {
       const specName = spectraStore.activeSpectrumName;
-      await roisStore.snapPeakRoi(kev, specName, specName);
+      const ownerSpec = spectraStore.tabbedView ? specName : null;
+      await roisStore.snapPeakRoi(kev, specName, ownerSpec);
       appStore.pushToast(`Snapped ROI near ${kev.toFixed(1)} keV`, 'success', 'ROI');
     } catch (err) {
       appStore.pushToast(
@@ -109,7 +110,7 @@
   <div
     role="dialog"
     aria-label="Peak Features Calculator"
-    class="fixed right-0 bottom-0 left-0 z-30 flex max-h-[54dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)]/97 shadow-[0_-10px_32px_rgba(0,0,0,0.45)] backdrop-blur-md md:top-16 md:right-4 md:bottom-4 md:left-auto md:max-h-none md:w-[360px] md:rounded-2xl md:border"
+    class="fixed right-0 bottom-0 left-0 z-40 flex max-h-[54dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)]/97 shadow-[0_-10px_32px_rgba(0,0,0,0.45)] backdrop-blur-md md:top-16 md:right-4 md:bottom-4 md:left-auto md:max-h-none md:w-[360px] md:rounded-2xl md:border"
   >
     <!-- Header -->
     <div

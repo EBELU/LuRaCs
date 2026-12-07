@@ -35,6 +35,8 @@
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && appStore.confirmModal) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
       appStore.resolveConfirm(false);
     }
   }
@@ -140,7 +142,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="confirm-sheet-title"
-    class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 backdrop-blur-xs sm:items-center"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
   >
     <button
       type="button"
@@ -150,7 +152,7 @@
     ></button>
 
     <div
-      class="safe-bottom relative z-10 w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl"
+      class="relative z-10 w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl"
     >
       <div class="mb-4 flex items-start gap-3">
         {#if modal.destructive}

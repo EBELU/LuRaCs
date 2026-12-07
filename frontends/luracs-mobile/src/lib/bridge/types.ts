@@ -722,6 +722,11 @@ export interface LibraryItemDto {
   instrumentId: string | null;
   sizeBytes: number;
   modifiedUnixS: number | null;
+  manufacturer?: string | null;
+  detectorType?: string | null;
+  detectorMaterial?: string | null;
+  detectorShape?: string | null;
+  calibrationCoefficients?: number[] | null;
 }
 
 export interface LibraryInventoryDto {

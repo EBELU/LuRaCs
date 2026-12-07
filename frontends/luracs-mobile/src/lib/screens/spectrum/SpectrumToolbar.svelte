@@ -94,7 +94,7 @@
     busyAction = 'save';
     try {
       await spectraStore.saveToLibrary(activeSpec.name);
-      appStore.pushToast(`Saved "${activeSpec.name}" to library`, 'success', 'Library');
+      // Backend emits CoreEventDto::IoStatus toast on save; avoid duplicating it here.
     } catch (err) {
       appStore.pushToast(
         err instanceof Error ? err.message : 'Failed to save spectrum',

@@ -209,7 +209,7 @@
         <select
           aria-label="Waterfall colormap"
           bind:value={colormap}
-          class="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 pr-6 text-xs font-medium text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          class="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 pr-6 text-xs leading-normal font-medium text-[var(--text)] outline-none focus:border-[var(--accent)]"
         >
           {#each COLORMAP_NAMES as name (name)}
             <option value={name}>{name}</option>
@@ -308,7 +308,7 @@
         value={lutMin}
         oninput={handleMinInput}
         aria-label="LUT minimum contrast"
-        class="lut-range pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
+        class="lut-range pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent {lutMin > 0.5 ? 'z-20' : 'z-10'}"
       />
       <input
         type="range"
@@ -318,7 +318,7 @@
         value={lutMax}
         oninput={handleMaxInput}
         aria-label="LUT maximum contrast"
-        class="lut-range pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
+        class="lut-range pointer-events-none absolute inset-0 z-10 h-full w-full appearance-none bg-transparent"
       />
     </div>
 

@@ -57,9 +57,7 @@
     return spectraStore.activeFrame;
   });
 
-  const isRunning = $derived(
-    activeChannel.runState === 'running' || Boolean(detector?.acquiring) || devicesStore.acquiring,
-  );
+  const isRunning = $derived(activeChannel.runState === 'running');
 
   function formatDoseRate(usvPerHour: number | null): { value: string; unit: string } {
     if (usvPerHour === null || !Number.isFinite(usvPerHour)) {

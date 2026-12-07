@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { ArrowRight, CheckCircle2, FileOutput, Play, SlidersHorizontal, X } from '@lucide/svelte';
   import { appStore, devicesStore, spectrogramStore } from '$lib/stores';
   import { NumericStepper } from '$lib/ui';
@@ -17,7 +18,7 @@
   let dbName = $state('');
   let deviceName = $state('');
   let saveInterval = $state(1.0);
-  let channelTruncation = $state(0);
+  let channelTruncation = $state<1 | 2 | 4 | 8>(1);
 
   // Resize Deque state
   let dequeLength = $state(180);
@@ -39,45 +40,55 @@
     return `sg_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
   }
 
-  // Initialize fields whenever dialog opens or mode changes
+  // Initialize fields strictly on dialog open / mode transitions (never on 20 Hz frame ticks)
+  let lastInitMode: SgDialogMode = null;
   $effect(() => {
-    if (!mode) return;
-    exportDoneName = null;
-    busy = false;
-
-    if (mode === 'new' || mode === 'resize') {
-      activeSubTab = mode;
-      if (!dbName) dbName = makeDefaultDbName();
-      if (!deviceName) {
-        deviceName =
-          devicesStore.activeDetector?.name ??
-          devicesStore.detectors[0]?.name ??
-          spectrogramStore.activeSummary?.instrument ??
-          '';
-      }
-      if (spectrogramStore.activeSummary) {
-        saveInterval = spectrogramStore.activeSummary.saveInterval || 1.0;
-        dequeLength = Math.max(32, spectrogramStore.activeSummary.nRows || 180);
-      }
-    } else if (mode === 'export') {
-      const summary = spectrogramStore.activeSummary;
-      const frame = spectrogramStore.activeFrame;
-      const maxRow = Math.max(0, (frame?.nRows ?? summary?.nRows ?? 1) - 1);
-      const baseName = summary?.dbName ?? 'spectrogram';
-
-      if (selectedRowRange) {
-        exportScope = 'selection';
-        exportRowStart = Math.min(maxRow, Math.max(0, selectedRowRange[0]));
-        exportRowEnd = Math.min(maxRow, Math.max(exportRowStart, selectedRowRange[1]));
-        spectrumName = `${baseName}_r${exportRowStart}_${exportRowEnd}`;
-      } else {
-        exportScope = 'accumulated';
-        exportRowStart = 0;
-        exportRowEnd = maxRow;
-        spectrumName = `${baseName}_sum`;
-      }
-      remark = '';
+    const currentMode = mode;
+    if (!currentMode) {
+      lastInitMode = null;
+      return;
     }
+    if (currentMode === lastInitMode) return;
+    lastInitMode = currentMode;
+
+    untrack(() => {
+      exportDoneName = null;
+      busy = false;
+
+      if (currentMode === 'new' || currentMode === 'resize') {
+        activeSubTab = currentMode;
+        if (!dbName) dbName = makeDefaultDbName();
+        if (!deviceName) {
+          deviceName =
+            devicesStore.activeDetector?.name ??
+            devicesStore.detectors[0]?.name ??
+            spectrogramStore.activeSummary?.instrument ??
+            '';
+        }
+        if (spectrogramStore.activeSummary) {
+          saveInterval = spectrogramStore.activeSummary.saveInterval || 1.0;
+          dequeLength = Math.max(32, spectrogramStore.activeSummary.nRows || 180);
+        }
+      } else if (currentMode === 'export') {
+        const summary = spectrogramStore.activeSummary;
+        const frame = spectrogramStore.activeFrame;
+        const maxRow = Math.max(0, (frame?.nRows ?? summary?.nRows ?? 1) - 1);
+        const baseName = summary?.dbName ?? 'spectrogram';
+
+        if (selectedRowRange) {
+          exportScope = 'selection';
+          exportRowStart = Math.min(maxRow, Math.max(0, selectedRowRange[0]));
+          exportRowEnd = Math.min(maxRow, Math.max(exportRowStart, selectedRowRange[1]));
+          spectrumName = `${baseName}_r${exportRowStart}_${exportRowEnd}`;
+        } else {
+          exportScope = 'accumulated';
+          exportRowStart = 0;
+          exportRowEnd = maxRow;
+          spectrumName = `${baseName}_sum`;
+        }
+        remark = '';
+      }
+    });
   });
 
   function handleKeyDown(event: KeyboardEvent): void {
@@ -104,7 +115,7 @@
         dbName: trimmedName,
         device: trimmedDev,
         interval: saveInterval,
-        channelTruncation: channelTruncation > 0 ? Math.round(channelTruncation) : null,
+        channelTruncation,
       });
       appStore.pushToast(`Started spectrogram "${trimmedName}"`, 'success', 'Spectrogram');
       dbName = makeDefaultDbName();
@@ -193,7 +204,7 @@
     role="dialog"
     aria-modal="true"
     aria-label={mode === 'export' ? 'Export to 1D Spectrum' : 'Spectrogram Setup & Resize'}
-    class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
   >
     <button
       type="button"
@@ -203,7 +214,7 @@
     ></button>
 
     <div
-      class="relative z-10 flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl sm:rounded-2xl"
+      class="relative z-10 flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
     >
       <!-- Modal Header -->
       <div
@@ -304,15 +315,29 @@
                 unit="s"
                 label="Row Interval"
               />
-              <NumericStepper
-                bind:value={channelTruncation}
-                min={0}
-                max={4096}
-                step={64}
-                precision={0}
-                unit="ch"
-                label="Channel Limit (0=all)"
-              />
+              <div class="flex flex-col gap-1">
+                <span class="text-xs font-medium text-[var(--text-muted)]">
+                  Channel Binning
+                </span>
+                <div
+                  role="group"
+                  aria-label="Channel binning factor"
+                  class="grid grid-cols-4 gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1"
+                >
+                  {#each [1, 2, 4, 8] as const as factor (factor)}
+                    <button
+                      type="button"
+                      onclick={() => (channelTruncation = factor)}
+                      class="min-h-[38px] rounded-lg text-xs font-semibold transition-colors {channelTruncation ===
+                      factor
+                        ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                    >
+                      {factor === 1 ? '1×' : `1/${factor}`}
+                    </button>
+                  {/each}
+                </div>
+              </div>
             </div>
 
             <div class="flex justify-end gap-2 pt-2">

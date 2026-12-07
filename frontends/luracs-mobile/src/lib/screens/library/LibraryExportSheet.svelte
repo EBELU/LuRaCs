@@ -166,7 +166,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="library-export-title"
-  class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-xs md:items-center md:p-4"
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
 >
   <button
     type="button"
@@ -178,7 +178,7 @@
   ></button>
 
   <div
-    class="relative z-10 flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl md:rounded-2xl"
+    class="relative z-10 flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
   >
     <!-- Header -->
     <div

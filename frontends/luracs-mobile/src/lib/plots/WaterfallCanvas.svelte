@@ -30,8 +30,8 @@
     selectedRowRange = $bindable<[number, number] | null>(null),
   }: Props = $props();
 
-  const PAD_LEFT = 46;
-  const PAD_RIGHT = 10;
+  const PAD_LEFT = 38;
+  const PAD_RIGHT = 12;
   const PAD_TOP = 8;
   const PAD_BOTTOM = 22;
   const HANDLE_HIT_PX = 18;
@@ -643,7 +643,7 @@
   <!-- Empty state -->
   {#if !frame || frame.nRows === 0}
     <div
-      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 px-4 text-center"
+      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 pr-3 pl-10 text-center"
     >
       <p class="text-xs font-medium text-[var(--text-muted)]">No waterfall frames yet</p>
       <p class="text-[11px] text-[var(--text-muted)]/75">

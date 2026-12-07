@@ -28,7 +28,7 @@
 
   const BLE_KINDS = ['Auto', 'RadiaCode', 'RaySID'] as const;
   const USB_KINDS = ['Auto', 'RadiaCode', 'digiBASE', 'digiBASE-RH', 'digiDART'] as const;
-  const NETWORK_KINDS = ['Detective-X', 'IdentiFINDER', 'digiDART'] as const;
+  const NETWORK_KINDS = ['Detective-X', 'IdentiFINDER'] as const;
 
   let activeAddTab = $state<AddTab>('ble');
   let bleKind = $state<(typeof BLE_KINDS)[number]>('Auto');
@@ -964,37 +964,39 @@
                   </button>
                 </div>
 
-                <!-- USB-Serial GPS -->
-                <div class="space-y-2 border-t border-[var(--border)]/70 pt-3">
-                  <p class="text-xs font-semibold text-[var(--text)]">USB-Serial GPS</p>
-                  <div class="grid grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      bind:value={usbGpsPort}
-                      aria-label="USB-Serial GPS port"
-                      placeholder="/dev/ttyUSB0"
-                      class="num-mono col-span-2 min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                    />
-                    <input
-                      type="number"
-                      bind:value={usbGpsBaud}
-                      aria-label="USB-Serial GPS baud rate"
-                      min={1200}
-                      max={115200}
-                      step={1200}
-                      class="num-mono min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                    />
+                <!-- USB-Serial GPS (desktop only; Android sandbox blocks /dev/ttyUSB* paths) -->
+                {#if appStore.platform !== 'android'}
+                  <div class="space-y-2 border-t border-[var(--border)]/70 pt-3">
+                    <p class="text-xs font-semibold text-[var(--text)]">USB-Serial GPS</p>
+                    <div class="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        bind:value={usbGpsPort}
+                        aria-label="USB-Serial GPS port"
+                        placeholder="/dev/ttyUSB0"
+                        class="num-mono col-span-2 min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <input
+                        type="number"
+                        bind:value={usbGpsBaud}
+                        aria-label="USB-Serial GPS baud rate"
+                        min={1200}
+                        max={115200}
+                        step={1200}
+                        class="num-mono min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onclick={handleUsbSerialGps}
+                      disabled={busyKey === 'gps:serial'}
+                      class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-4 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)]/60 disabled:opacity-50"
+                    >
+                      <Usb class="h-4 w-4" />
+                      <span>Connect USB-Serial GPS</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onclick={handleUsbSerialGps}
-                    disabled={busyKey === 'gps:serial'}
-                    class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-4 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)]/60 disabled:opacity-50"
-                  >
-                    <Usb class="h-4 w-4" />
-                    <span>Connect USB-Serial GPS</span>
-                  </button>
-                </div>
+                {/if}
 
                 <!-- Quick Add Mock Detector for testing/demo -->
                 <div class="border-t border-[var(--border)]/70 pt-3">

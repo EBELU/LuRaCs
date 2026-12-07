@@ -154,6 +154,9 @@ function dispatchCoreEvent(event: CoreEventDto, refreshFlags: {
       break;
     case 'settingsChanged':
       void appStore.refreshSettings();
+      if (event.category === 'plotting' && event.field === 'tabbed_spectrum_view') {
+        refreshFlags.spectra = true;
+      }
       break;
     case 'usbAttachmentChanged':
       appStore.setUsbBanner(event.event);

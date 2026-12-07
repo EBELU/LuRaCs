@@ -281,7 +281,7 @@
     'plotting.logScale': {
       label: 'Logarithmic Y-Axis',
       description: 'Use logarithmic count scale on spectrum plots by default.',
-      defaultValue: true,
+      defaultValue: false,
     },
     'plotting.lineWidth': {
       label: 'Trace Line Width',

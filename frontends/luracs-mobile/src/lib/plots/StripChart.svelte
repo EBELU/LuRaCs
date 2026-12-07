@@ -76,7 +76,11 @@
       return d.toTimeString().slice(0, 8);
     }
     const sign = val < 0 ? '-' : '';
-    const abs = Math.abs(Math.round(val));
+    const absRaw = Math.abs(val);
+    if (absRaw < 5 && Math.abs(absRaw - Math.round(absRaw)) > 0.05) {
+      return `${sign}${absRaw.toFixed(1)}s`;
+    }
+    const abs = Math.round(absRaw);
     if (abs >= 3600) {
       const h = Math.floor(abs / 3600);
       const m = Math.floor((abs % 3600) / 60);
@@ -335,7 +339,7 @@
   </div>
 
   <div class="relative bg-[var(--plot-bg)]">
-    <div bind:this={plotHostEl} style="height: {height}px;" class="w-full"></div>
+    <div bind:this={plotHostEl} style="height: {height}px; touch-action: pan-y;" class="w-full"></div>
     {#if stats.count === 0}
       <div
         class="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-[var(--text-muted)]"
