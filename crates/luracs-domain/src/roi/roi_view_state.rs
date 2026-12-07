@@ -1,7 +1,7 @@
 // src/roi_view_state.rs
 
 use crate::{nuclide::Emission, roi::Roi};
-use luracs_numerics::{BkgType, FitType};
+use luracs_numerics::{BkgType, FitType, RoiWeighting};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
@@ -51,7 +51,7 @@ pub struct RoiEditDraft {
     pub bkg_type: BkgType,
     pub bkg_est_channels: i32,
     pub merge: bool,
-    pub poisson_weights: bool,
+    pub weighting: RoiWeighting,
     pub emission: Option<Emission>,
 }
 
@@ -65,7 +65,7 @@ impl RoiEditDraft {
             bkg_type: r.bkg_type,
             bkg_est_channels: r.bkg_est_channels,
             merge: r.merge,
-            poisson_weights: r.poisson_weights,
+            weighting: r.weighting,
             emission: r.emission.clone(),
         }
     }
@@ -77,7 +77,7 @@ impl RoiEditDraft {
         r.bkg_type = self.bkg_type;
         r.bkg_est_channels = self.bkg_est_channels;
         r.merge = self.merge;
-        r.poisson_weights = self.poisson_weights;
+        r.weighting = self.weighting;
         r.emission = self.emission;
     }
 }
@@ -127,7 +127,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: true,
+            weighting: RoiWeighting::PoissonSigma,
             owner_spectrum: None,
         };
 
@@ -139,7 +139,7 @@ mod tests {
         draft.bkg_type = BkgType::Quadratic;
         draft.bkg_est_channels = 5;
         draft.merge = true;
-        draft.poisson_weights = false;
+        draft.weighting = RoiWeighting::PoissonCash;
         draft.apply_to(&mut roi);
 
         assert_eq!(roi.alias, "Cs-137");
@@ -148,6 +148,6 @@ mod tests {
         assert_eq!(roi.bkg_type, BkgType::Quadratic);
         assert_eq!(roi.bkg_est_channels, 5);
         assert!(roi.merge);
-        assert!(!roi.poisson_weights);
+        assert_eq!(roi.weighting, RoiWeighting::PoissonCash);
     }
 }

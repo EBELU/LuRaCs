@@ -489,7 +489,7 @@ class MobileMockEngine {
       liveTime: spec?.meta.liveTime ?? 120,
       merge: true,
       movable: true,
-      poissonWeights: true,
+      weighting: 'PoissonSigma',
       selected: this.selectedRoi === tag,
       groupSize: 1,
       color,
@@ -1330,6 +1330,7 @@ class MobileMockEngine {
     roi.ownerSpectrum = request.ownerSpectrum ?? null;
     if (request.fitType) roi.fitType = request.fitType;
     if (request.bkgType) roi.bkgType = request.bkgType;
+    if (request.weighting) roi.weighting = request.weighting;
     if (request.select !== false) this.selectedRoi = tag;
     this.rois.push(roi);
     this.syncRoisAndFitCurvesToSpectra();
@@ -1381,8 +1382,8 @@ class MobileMockEngine {
     }
     if (patch.merge !== undefined && patch.merge !== null) roi.merge = patch.merge;
     if (patch.movable !== undefined && patch.movable !== null) roi.movable = patch.movable;
-    if (patch.poissonWeights !== undefined && patch.poissonWeights !== null) {
-      roi.poissonWeights = patch.poissonWeights;
+    if (patch.weighting !== undefined && patch.weighting !== null) {
+      roi.weighting = patch.weighting;
     }
     if (patch.clearEmission) {
       roi.emission = null;

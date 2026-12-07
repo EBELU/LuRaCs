@@ -146,6 +146,10 @@ impl XmlParser {
                 .and_then(|n| n.text())
                 .and_then(|t| t.parse::<BkgType>().ok())
                 .unwrap_or(BkgType::None);
+            let weighting = fit_node
+                .attribute("weighting")
+                .and_then(|t| t.parse::<luracs_numerics::RoiWeighting>().ok())
+                .unwrap_or_default();
             meta_from_attr(
                 &mut meta,
                 "chi2_weighted_err",
@@ -174,24 +178,49 @@ impl XmlParser {
                     let g_pair = parse_pair_at(peak, Some(N42), "GrossCounts");
 
                     let fit = match (params, param_errs) {
-                        (Some(p), Some(pe)) => Some(Fit {
-                            region_lower: None,
-                            region_upper: None,
-                            lower: e_low,
-                            upper: e_high,
-                            params: p,
-                            param_errs: pe,
-                            bkg_params,
-                            bkg_est_channels: 3,
-                            g: g_pair.map(|(v, _)| v).unwrap_or(0.0),
-                            b: b_pair.map(|(v, _)| v).unwrap_or(0.0),
-                            n: n_pair.map(|(v, _)| v).unwrap_or(0.0),
-                            peak_area: peak_area_pair.map(|(v, _)| v).unwrap_or(0.0),
-                            g_err: g_pair.map(|(_, e)| e).unwrap_or(0.0),
-                            b_err: b_pair.map(|(_, e)| e).unwrap_or(0.0),
-                            n_err: n_pair.map(|(_, e)| e).unwrap_or(0.0),
-                            peak_area_err: peak_area_pair.map(|(_, e)| e).unwrap_or(0.0),
-                        }),
+                        (Some(p), Some(pe)) => {
+                            luracs_numerics::PeakShape::from_raw_params(
+                                fit_type,
+                                p.as_slice().unwrap_or(&[]),
+                                pe.as_slice().unwrap_or(&[]),
+                            )
+                            .map(|peak_shape| {
+                                let (c0, s0) = match peak_shape {
+                                    luracs_numerics::PeakShape::Gaussian {
+                                        center, sigma, ..
+                                    }
+                                    | luracs_numerics::PeakShape::SkewedGaussian {
+                                        center,
+                                        sigma,
+                                        ..
+                                    } => (center, sigma),
+                                };
+                                let continuum = luracs_numerics::ContinuumShape::from_raw_params(
+                                    bkg_type,
+                                    bkg_params.as_ref().and_then(|a| a.as_slice()),
+                                    c0,
+                                    s0,
+                                );
+                                Fit {
+                                    region_lower: None,
+                                    region_upper: None,
+                                    lower: e_low,
+                                    upper: e_high,
+                                    peak: peak_shape,
+                                    continuum,
+                                    quality: luracs_numerics::FitQuality::default(),
+                                    bkg_est_channels: 3,
+                                    g: g_pair.map(|(v, _)| v).unwrap_or(0.0),
+                                    b: b_pair.map(|(v, _)| v).unwrap_or(0.0),
+                                    n: n_pair.map(|(v, _)| v).unwrap_or(0.0),
+                                    peak_area: peak_area_pair.map(|(v, _)| v).unwrap_or(0.0),
+                                    g_err: g_pair.map(|(_, e)| e).unwrap_or(0.0),
+                                    b_err: b_pair.map(|(_, e)| e).unwrap_or(0.0),
+                                    n_err: n_pair.map(|(_, e)| e).unwrap_or(0.0),
+                                    peak_area_err: peak_area_pair.map(|(_, e)| e).unwrap_or(0.0),
+                                }
+                            })
+                        }
                         _ => None,
                     };
                     let extras = PeakExtras {
@@ -231,7 +260,7 @@ impl XmlParser {
                 meta,
                 merge: true,
                 movable,
-                poisson_weights: false,
+                weighting,
                 owner_spectrum: None,
             });
             peak_data.push(Some(extras));

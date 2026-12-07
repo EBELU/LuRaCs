@@ -7,11 +7,9 @@ use std::collections::HashSet;
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use luracs_numerics::fit::models::PowerLaw;
-use luracs_numerics::fit::{Model, TrustRegionLm};
 use rsplot::{Marker, Plot1D, YAxis};
 
-use luracs_core::{IoManager, SpectrumManager};
+use luracs_core::{IoManager, SpectrumManager, fit_resolution_curve};
 use luracs_domain::CountField;
 use luracs_numerics::ResolutionSignature;
 use luracs_numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
@@ -252,27 +250,17 @@ impl ResolutionWindow {
             return;
         }
 
-        let pw = PowerLaw::new("res_");
-        let fit_model = Model::from(pw.clone());
-        let fit_res = fit_model.make_params().and_then(|mut p| {
-            p.set(pw.amplitude(), 1.0)?;
-            p.fix(pw.exponent(), -0.5)?;
-            fit_model
-                .fit(&p, &self.energy_points, &self.resolution_points)
-                .solver(TrustRegionLm::default().with_max_iter(200))
-                .run()
-        });
-        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
+        let fit_res = fit_resolution_curve(
+            ResolutionSignature::KOverSqrtE,
+            &self.energy_points,
+            &self.resolution_points,
+            None,
+        );
         match fit_res {
             Ok(res) => {
-                let k = res.value(pw.amplitude()).unwrap_or(0.0);
-                self.params = vec![k];
-                let predicted: Vec<f64> = self
-                    .energy_points
-                    .iter()
-                    .map(|&e| eval_fn(e, &self.params).unwrap_or(0.0))
-                    .collect();
-                let r2 = r_squared(&self.resolution_points, &predicted);
+                let k = res.params.first().copied().unwrap_or(0.0);
+                let r2 = res.r_squared;
+                self.params = res.params;
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
                 self.status_msg.clear();
                 tracing::info!(k, r2, points = self.energy_points.len(), "Resolution curve fitted");
@@ -426,25 +414,6 @@ impl ResolutionWindow {
     }
 }
 
-#[must_use]
-pub fn r_squared(observed: &[f64], predicted: &[f64]) -> f64 {
-    if observed.is_empty() || observed.len() != predicted.len() {
-        return 0.0;
-    }
-    let mean = observed.iter().sum::<f64>() / (observed.len() as f64);
-    let ss_tot: f64 = observed.iter().map(|y| (y - mean).powi(2)).sum();
-    let ss_res: f64 = observed
-        .iter()
-        .zip(predicted.iter())
-        .map(|(y, yp)| (y - yp).powi(2))
-        .sum();
-    if ss_tot <= f64::EPSILON {
-        1.0
-    } else {
-        1.0 - (ss_res / ss_tot)
-    }
-}
-
 pub(super) fn count_matching_instruments(
     io_manager: &IoManager,
     target_key: &str,
@@ -496,21 +465,12 @@ mod tests {
         let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
         let k_true = 1.8_f64;
         let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
-        let eval_fn = lookup_resolution(ResolutionSignature::KOverSqrtE);
-        let model = |xs: &[f64], p: &[f64]| -> Vec<f64> {
-            xs.iter().map(|&e| eval_fn(e, p).unwrap_or(0.0)).collect()
-        };
-        let pw = PowerLaw::new("res_");
-        let fit_model = Model::from(pw.clone());
-        let mut p = fit_model.make_params().unwrap();
-        p.set(pw.amplitude(), 1.0).unwrap();
-        p.fix(pw.exponent(), -0.5).unwrap();
-        let fit = fit_model.fit(&p, &energies, &res_obs).run().unwrap();
-        let k_fit = fit.value(pw.amplitude()).unwrap();
+        let fit =
+            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
+                .unwrap();
+        let k_fit = fit.params[0];
         assert!((k_fit - k_true).abs() < 1e-6);
-        let pred = model(&energies, &[k_fit]);
-        assert!((r_squared(&res_obs, &pred) - 1.0).abs() < 1e-9);
-        assert_eq!(r_squared(&[], &[]), 0.0);
+        assert!((fit.r_squared - 1.0).abs() < 1e-9);
     }
 
     #[test]

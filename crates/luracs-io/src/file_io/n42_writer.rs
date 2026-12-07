@@ -488,10 +488,13 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
         &mut peak,
         "Fit",
         XmlValue::scalar(fit_type_str(roi.fit_type)),
-        &[(
-            "chi2_weighted_err",
-            bool_py(meta_bool(&roi.meta, "chi2_weighted_err", true)),
-        )],
+        &[
+            (
+                "chi2_weighted_err",
+                bool_py(meta_bool(&roi.meta, "chi2_weighted_err", true)),
+            ),
+            ("weighting", roi.weighting.as_str()),
+        ],
     );
     append_text(
         &mut peak,
@@ -503,26 +506,17 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
     if let Some(fit) = &roi.fit {
         let mut p = XmlNode::new("Peak");
 
-        // Python writes BackgroundParameters unconditionally, which would
-        // TypeError if bkg_params were None. Guard here.
-        if let Some(bp) = &fit.bkg_params {
+        if let Some(bp) = fit.continuum.to_raw_params() {
             append_text(
                 &mut p,
                 "BackgroundParameters",
-                XmlValue::floats(bp.iter().copied()),
+                XmlValue::floats(bp),
             );
         }
 
-        append_text(
-            &mut p,
-            "FitParameters",
-            XmlValue::floats(fit.params.iter().copied()),
-        );
-        append_text(
-            &mut p,
-            "FitParametersErr",
-            XmlValue::floats(fit.param_errs.iter().copied()),
-        );
+        let (raw_params, raw_errs) = fit.peak.to_raw_params();
+        append_text(&mut p, "FitParameters", XmlValue::floats(raw_params));
+        append_text(&mut p, "FitParametersErr", XmlValue::floats(raw_errs));
 
         append_text(
             &mut p,

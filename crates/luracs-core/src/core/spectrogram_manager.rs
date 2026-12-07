@@ -631,7 +631,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: false,
+            weighting: luracs_numerics::RoiWeighting::Unweighted,
             owner_spectrum: None,
         };
         mgr.load_rois(&[r]);

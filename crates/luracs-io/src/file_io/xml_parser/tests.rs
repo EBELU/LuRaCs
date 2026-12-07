@@ -88,9 +88,21 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         region_upper: Some(16.0),
         lower: 11.0,
         upper: 15.0,
-        params: Array1::from_vec(vec![30.0, 13.0, 1.0]),
-        param_errs: Array1::from_vec(vec![2.0, 0.1, 0.2]),
-        bkg_params: Some(Array1::from_vec(vec![1.0, 0.0])),
+        peak: luracs_numerics::PeakShape::Gaussian {
+            amplitude: 30.0,
+            amplitude_err: 2.0,
+            center: 13.0,
+            center_err: 0.1,
+            sigma: 1.0,
+            sigma_err: 0.2,
+        },
+        continuum: luracs_numerics::ContinuumShape::Stepped {
+            linear_coeffs: [1.0, 0.0],
+            step: 5.0,
+            center: 13.0,
+            sigma: 1.0,
+        },
+        quality: luracs_numerics::FitQuality::default(),
         bkg_est_channels: 2,
         g: 30.0,
         b: 4.0,
@@ -110,7 +122,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         roi_bound: (11.0, 15.0),
         region_bound: (10.0, 16.0),
         fit_type: FitType::Gaussian,
-        bkg_type: BkgType::Linear,
+        bkg_type: BkgType::Stepped,
         bkg_est_channels: 2,
         fit: Some(fit),
         roi_counts: 30.0,
@@ -119,7 +131,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         meta: Map::new(),
         merge: false,
         movable: true,
-        poisson_weights: true,
+        weighting: luracs_numerics::RoiWeighting::PoissonCash,
         owner_spectrum: None,
     });
 
@@ -132,6 +144,14 @@ fn test_n42_write_and_xml_parser_roundtrip() {
     let parser = XmlParser::open(&xml_path, false).unwrap();
     assert_eq!(parser.get_rois().len(), 1);
     assert_eq!(parser.get_roi_data().len(), 1);
+    assert_eq!(
+        parser.get_rois()[0].weighting,
+        luracs_numerics::RoiWeighting::PoissonCash
+    );
+    assert!(matches!(
+        parser.get_rois()[0].fit.as_ref().unwrap().continuum,
+        luracs_numerics::ContinuumShape::Stepped { step, .. } if (step - 5.0).abs() < 1e-6
+    ));
     assert!(parser.get_instrument().is_some());
     assert!(parser.get_instrument_owned().is_some());
     let parsed = parser.get_spectrum().unwrap();

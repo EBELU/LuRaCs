@@ -10,14 +10,16 @@
 //!   and `ContinuumMode::FlankLocked` (opt-in flank-locked continuum).
 
 use luracs_fit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
-use luracs_fit::{Component, FitReport, Model, Parameters, Tie, TrustRegionLm, Weights};
+use luracs_fit::{
+    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie,
+    TrustRegionLm, Weights,
+};
 use nalgebra::{DMatrix, DVector};
-use ndarray::{Array1, ArrayView1};
 use thiserror::Error;
 
-use super::fit_result::{BkgType, ContinuumMode, Fit, FitType};
-use super::gaussian::{eval_peak_curve, multi_gaussian_jacobian};
-use super::optimizer::pseudo_inverse;
+use super::fit_result::{
+    BkgType, ContinuumMode, ContinuumShape, Fit, FitQuality, FitType, PeakShape, RoiWeighting,
+};
 use super::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{polyval, searchsorted_left};
 
@@ -46,10 +48,11 @@ pub enum FitError {
 pub type FitterResult<T> = std::result::Result<T, FitError>;
 
 // ---------------------------------------------------------------------------
-// Options & Outcome
+// Options, Request & Outcome
 // ---------------------------------------------------------------------------
 
-pub struct GaussianFitOutcome {
+#[derive(Debug, Clone)]
+pub struct RoiFitOutcome {
     pub fits: Vec<Fit>,
     pub converged: bool,
 }
@@ -57,61 +60,54 @@ pub struct GaussianFitOutcome {
 #[derive(Debug, Clone, Copy)]
 pub struct PeakFitOptions {
     pub fit_type: FitType,
-    pub use_poisson_weights: bool,
-    pub weigh_cov_chi2: bool,
+    pub weighting: RoiWeighting,
+    pub scale_covar_chi2: bool,
     pub bkg_type: BkgType,
     pub bkg_est_channels: usize,
     pub continuum_mode: ContinuumMode,
 }
 
+impl Default for PeakFitOptions {
+    fn default() -> Self {
+        Self {
+            fit_type: FitType::Gaussian,
+            weighting: RoiWeighting::Unweighted,
+            scale_covar_chi2: true,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            continuum_mode: ContinuumMode::Joint,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RoiFitRequest<'a> {
+    pub x_axis: &'a [f64],
+    pub fg_counts: &'a [f64],
+    pub fg_live_time: f64,
+    pub bg: Option<(&'a [f64], f64)>,
+    pub bounds: &'a [(f64, f64)],
+    pub options: PeakFitOptions,
+}
+
 // ---------------------------------------------------------------------------
-// Entry points
+// Entry point
 // ---------------------------------------------------------------------------
 
 const FIT_MAX_ITERATIONS: usize = 200;
 const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
 
-#[allow(clippy::too_many_arguments)]
-pub fn fit_gaussians(
-    x_axis: &[f64],
-    fg_y_axis: &[f64],
-    fg_live_time: f64,
-    bg_y_axis: Option<&[f64]>,
-    bg_live_time: Option<f64>,
-    bounds: &[(f64, f64)],
-    fit_type: FitType,
-    use_poisson_weights: bool,
-    weigh_cov_chi2: bool,
-    bkg_type: BkgType,
-    bkg_est_channels: usize,
-) -> FitterResult<GaussianFitOutcome> {
-    fit_peaks_with_options(
-        x_axis,
-        fg_y_axis,
-        fg_live_time,
-        bg_y_axis,
-        bg_live_time,
-        bounds,
-        PeakFitOptions {
-            fit_type,
-            use_poisson_weights,
-            weigh_cov_chi2,
-            bkg_type,
-            bkg_est_channels,
-            continuum_mode: ContinuumMode::Joint,
-        },
-    )
-}
+pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
+    let x_axis = req.x_axis;
+    let fg_y_axis = req.fg_counts;
+    let fg_live_time = req.fg_live_time;
+    let (bg_y_axis, bg_live_time) = match req.bg {
+        Some((bg, lt)) => (Some(bg), Some(lt)),
+        None => (None, None),
+    };
+    let bounds = req.bounds;
+    let opts = req.options;
 
-pub fn fit_peaks_with_options(
-    x_axis: &[f64],
-    fg_y_axis: &[f64],
-    fg_live_time: f64,
-    bg_y_axis: Option<&[f64]>,
-    bg_live_time: Option<f64>,
-    bounds: &[(f64, f64)],
-    opts: PeakFitOptions,
-) -> FitterResult<GaussianFitOutcome> {
     if bounds.is_empty() {
         return Err(FitError::EmptyBounds);
     }
@@ -179,17 +175,22 @@ pub fn fit_peaks_with_options(
         && opts.bkg_type != BkgType::None
         && x_region.len() > n_peaks * peak_arity + continuum_dof + 1;
 
-    let weights = if opts.use_poisson_weights {
-        let sigma_vec: Vec<f64> = u_region.iter().map(|&u| u.max(uncert_floor)).collect();
-        Weights::Sigma(sigma_vec)
-    } else {
-        Weights::Unweighted
-    };
-
     let y_fit_target: &[f64] = if use_joint_continuum {
         &y_gross_region
     } else {
         &y_net_region
+    };
+
+    let use_cash = opts.weighting == RoiWeighting::PoissonCash
+        && (use_joint_continuum || opts.bkg_type == BkgType::None)
+        && y_fit_target.iter().all(|&v| v.is_finite() && v >= 0.0);
+
+    let weights = match opts.weighting {
+        RoiWeighting::Unweighted => Weights::Unweighted,
+        RoiWeighting::PoissonSigma | RoiWeighting::PoissonCash => {
+            let sigma_vec: Vec<f64> = u_region.iter().map(|&u| u.max(uncert_floor)).collect();
+            Weights::Sigma(sigma_vec)
+        }
     };
 
     // ---- 5. Build composable luracs-fit model & run primary + fallback ---
@@ -217,18 +218,39 @@ pub fn fit_peaks_with_options(
         false,
     )?;
 
-    let solver = TrustRegionLm::default().with_max_iter(FIT_MAX_ITERATIONS);
-    let primary_report = fit_spec
-        .model
-        .fit(&primary_params, &x_region, y_fit_target)
-        .weights(weights.clone())
-        .scale_covar(opts.weigh_cov_chi2)
-        .solver(solver.clone())
-        .run()
-        .ok()
-        .filter(|rep| {
-            validate_report(&fit_spec, rep, &x_region, region_bounds, &active_bounds).is_ok()
-        });
+    let run_solver = |params: &Parameters| -> luracs_fit::Result<FitReport<f64>> {
+        if use_cash {
+            fit_spec
+                .model
+                .fit(params, &x_region, y_fit_target)
+                .objective(Objective::PoissonCash)
+                .solver(PoissonFisher::default().with_max_iter(FIT_MAX_ITERATIONS))
+                .run()
+                .or_else(|_| {
+                    // Fallback to PoissonSigma WLS if an extreme flank slope drives
+                    // initial continuum bins <= 0 where Cash log-likelihood is undefined.
+                    fit_spec
+                        .model
+                        .fit(params, &x_region, y_fit_target)
+                        .weights(weights.clone())
+                        .scale_covar(opts.scale_covar_chi2)
+                        .solver(TrustRegionLm::default().with_max_iter(FIT_MAX_ITERATIONS))
+                        .run()
+                })
+        } else {
+            fit_spec
+                .model
+                .fit(params, &x_region, y_fit_target)
+                .weights(weights.clone())
+                .scale_covar(opts.scale_covar_chi2)
+                .solver(TrustRegionLm::default().with_max_iter(FIT_MAX_ITERATIONS))
+                .run()
+        }
+    };
+
+    let primary_report = run_solver(&primary_params).ok().filter(|rep| {
+        validate_report(&fit_spec, rep, &x_region, region_bounds, &active_bounds).is_ok()
+    });
 
     let report = match primary_report {
         Some(rep) => rep,
@@ -241,13 +263,7 @@ pub fn fit_peaks_with_options(
                 dx_reg,
                 true,
             )?;
-            let rep = fit_spec
-                .model
-                .fit(&retry_params, &x_region, y_fit_target)
-                .weights(weights)
-                .scale_covar(opts.weigh_cov_chi2)
-                .solver(solver)
-                .run()
+            let rep = run_solver(&retry_params)
                 .map_err(|_| FitError::NonPhysical("luracs-fit solver failed"))?;
             validate_report(&fit_spec, &rep, &x_region, region_bounds, &active_bounds)?;
             rep
@@ -271,6 +287,12 @@ pub fn fit_peaks_with_options(
         bkg_poly_order,
     )?;
 
+    let quality = FitQuality {
+        reduced_chisq: report.reduced_chisq,
+        p_value: report.p_value,
+        dof: report.dof,
+    };
+
     let results = evaluate_fitted_peaks(
         opts.fit_type,
         x_axis,
@@ -289,19 +311,21 @@ pub fn fit_peaks_with_options(
         step_val,
         opts.bkg_est_channels,
         region_bounds,
+        quality,
     );
 
     tracing::debug!(
         peaks = results.len(),
         fit_type = ?opts.fit_type,
         bkg_type = ?opts.bkg_type,
+        weighting = ?opts.weighting,
         joint_continuum = use_joint_continuum,
         reduced_chisq = ?report.reduced_chisq,
         iterations = report.niter,
         "luracs-fit ROI peak fit completed"
     );
 
-    Ok(GaussianFitOutcome {
+    Ok(RoiFitOutcome {
         fits: results,
         converged: true,
     })
@@ -780,30 +804,72 @@ fn extract_peaks_and_cov(
         diag
     });
 
-    // In FlankLocked mode, propagate the flank background covariance into the peak covariance.
+    // In FlankLocked mode, propagate the flank background covariance into the peak covariance
+    // using the exact compiled luracs-fit tape Jacobian (supports both Gaussian and SkewedGaussian).
     if !use_joint_continuum
         && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov)
-        && spec.peaks.iter().all(|p| matches!(p, PeakHandle::Gaussian(_)))
     {
-        cov = propagate_background_covariance(x_region, &flat, &cov, pc, poly_order)?;
+        cov = propagate_background_covariance(spec, report, x_region, &cov, pc, poly_order)?;
     }
 
     Ok((flat, cov))
 }
 
 fn propagate_background_covariance(
+    spec: &ComposedRoiModel,
+    report: &FitReport<f64>,
     x_region: &[f64],
-    fits: &[f64],
     cov: &DMatrix<f64>,
     pc: &DMatrix<f64>,
     poly_order: usize,
 ) -> FitterResult<DMatrix<f64>> {
-    let j_nd = multi_gaussian_jacobian(ArrayView1::from(x_region), fits);
-    let (m, n_p) = j_nd.dim();
-    let j = DMatrix::from_fn(m, n_p, |r, c| j_nd[(r, c)]);
+    // Compile an unconstrained copy of the peak-only model at the converged parameters
+    // to obtain the exact physical-parameter Jacobian J = ∂f/∂θ.
+    let mut phys_params = spec
+        .model
+        .make_params()
+        .map_err(|_| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
+    for handle in &spec.peaks {
+        for name in handle.param_names() {
+            let val = report
+                .value(name.as_str())
+                .map_err(|_| FitError::NonPhysical("missing parameter in background propagation"))?;
+            let entry = phys_params
+                .set(name.as_str(), val)
+                .map_err(|_| FitError::NonPhysical("failed to set parameter in propagation"))?;
+            entry.min = f64::NEG_INFINITY;
+            entry.max = f64::INFINITY;
+            entry.vary = true;
+        }
+    }
+    let compiled = spec
+        .model
+        .compile(&phys_params)
+        .map_err(|_| FitError::NonPhysical("failed to compile model for background propagation"))?;
+    let m = x_region.len();
+    let n_p = compiled.n_free();
+    if n_p != cov.nrows() {
+        return Ok(cov.clone());
+    }
+    let mut scratch = EvalScratch::new(&compiled, m);
+    let (_, jac_flat) = compiled
+        .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
+        .map_err(|_| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
+    let j = DMatrix::from_fn(m, n_p, |r, c| jac_flat[c * m + r]);
     let jtj = j.transpose() * &j;
-    let jtj_inv = pseudo_inverse(&jtj)
-        .ok_or(FitError::NonPhysical("singular jacobian in background propagation"))?;
+    let svd = jtj.svd(true, true);
+    let (Some(u), Some(vt)) = (svd.u, svd.v_t) else {
+        return Err(FitError::NonPhysical(
+            "singular jacobian in background propagation",
+        ));
+    };
+    let s = svd.singular_values;
+    let tol = s.iter().copied().fold(0.0_f64, f64::max) * 1e-10;
+    let s_inv = DVector::from_iterator(
+        s.len(),
+        s.iter().map(|&sv| if sv > tol { 1.0 / sv } else { 0.0 }),
+    );
+    let jtj_inv = vt.transpose() * DMatrix::from_diagonal(&s_inv) * u.transpose();
 
     let mut xr = DMatrix::zeros(m, poly_order + 1);
     for r in 0..m {
@@ -1084,11 +1150,24 @@ fn evaluate_fitted_peaks(
     step_val: Option<f64>,
     bkg_est_channels: usize,
     region_bounds: (f64, f64),
+    quality: FitQuality,
 ) -> Vec<Fit> {
     let (region_min, region_max) = region_bounds;
-    let x_region_view = ArrayView1::from(x_region);
     let n_peaks = peak_flat.len() / peak_arity;
     let mut results = Vec::with_capacity(n_peaks);
+
+    let continuum = match (bkg_coeffs, step_val) {
+        (Some(bc), Some(step)) if bc.len() >= 2 => ContinuumShape::Stepped {
+            linear_coeffs: [bc[0], bc[1]],
+            step,
+            center: peak_flat[1],
+            sigma: peak_flat[2].max(1e-9),
+        },
+        (Some(bc), _) if !bc.is_empty() => ContinuumShape::Polynomial {
+            coeffs: bc.to_vec(),
+        },
+        _ => ContinuumShape::None,
+    };
 
     for (i, &(bl, bu)) in bounds.iter().take(n_peaks).enumerate() {
         let lower = bl.min(bu);
@@ -1101,9 +1180,33 @@ fn evaluate_fitted_peaks(
 
         let base = i * peak_arity;
         let peak_slice = &peak_flat[base..base + peak_arity];
+        let errs: Vec<f64> = (0..peak_arity)
+            .map(|k| param_cov[(base + k, base + k)].max(0.0).sqrt())
+            .collect();
 
-        let g_arr = eval_peak_curve(x_region_view, fit_type, peak_slice);
-        let peak_area: f64 = g_arr.sum();
+        let peak = match fit_type {
+            FitType::SkewedGaussian => PeakShape::SkewedGaussian {
+                area: peak_slice[0],
+                area_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+                tau: peak_slice[3],
+                tau_err: errs[3],
+            },
+            FitType::Gaussian | FitType::None => PeakShape::Gaussian {
+                amplitude: peak_slice[0],
+                amplitude_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+            },
+        };
+
+        let g_arr = peak.eval(x_region);
+        let peak_area: f64 = g_arr.iter().sum();
 
         // Gradient of peak_area = sum(g_arr) w.r.t. peak_slice
         let mut grad = DVector::zeros(peak_arity);
@@ -1140,15 +1243,7 @@ fn evaluate_fitted_peaks(
 
         // G, B, N — raw-data sums over the peak window.
         let g_total: f64 = y_peak.iter().sum();
-        let mut b_total: f64 =
-            bkg_coeffs.map_or(0.0, |bc| x_peak.iter().map(|&xv| polyval(bc, xv)).sum());
-        if let Some(s_step) = step_val {
-            let mu0 = peak_flat[1];
-            let sig0 = peak_flat[2];
-            let mut st_buf = vec![0.0; x_peak.len()];
-            ErfcStep::new("st_").eval_into(x_peak, &[s_step, mu0, sig0], &mut st_buf);
-            b_total += st_buf.iter().sum::<f64>();
-        }
+        let b_total: f64 = continuum.eval(x_peak).iter().sum();
         let n_net = g_total - b_total;
 
         let n_var_stat: f64 = y_axis_uncert[i0..i1].iter().map(|u| u * u).sum();
@@ -1186,20 +1281,14 @@ fn evaluate_fitted_peaks(
         let n_uncert = (n_var_stat + b_var).max(0.0).sqrt();
         let g_err = g_var.max(0.0).sqrt();
 
-        let param_errs = Array1::from_vec(
-            (0..peak_arity)
-                .map(|k| param_cov[(base + k, base + k)].max(0.0).sqrt())
-                .collect(),
-        );
-
         results.push(Fit {
             region_lower: Some(region_min),
             region_upper: Some(region_max),
             lower,
             upper,
-            params: Array1::from_vec(peak_slice.to_vec()),
-            param_errs,
-            bkg_params: bkg_coeffs.map(|c| Array1::from_vec(c.to_vec())),
+            peak,
+            continuum: continuum.clone(),
+            quality,
             bkg_est_channels: bkg_est_channels as i32,
             g: g_total,
             b: b_total,
@@ -1223,8 +1312,26 @@ fn evaluate_fitted_peaks(
 mod tests {
     use super::*;
 
+    fn req<'a>(
+        x_axis: &'a [f64],
+        fg_counts: &'a [f64],
+        fg_live_time: f64,
+        bg: Option<(&'a [f64], f64)>,
+        bounds: &'a [(f64, f64)],
+        options: PeakFitOptions,
+    ) -> RoiFitRequest<'a> {
+        RoiFitRequest {
+            x_axis,
+            fg_counts,
+            fg_live_time,
+            bg,
+            bounds,
+            options,
+        }
+    }
+
     #[test]
-    fn test_fit_gaussians_synthetic_peaks_and_errors() {
+    fn test_fit_roi_peaks_synthetic_peaks_and_errors() {
         let x: Vec<f64> = (0..100).map(|i| i as f64).collect();
         let fg: Vec<f64> = x
             .iter()
@@ -1235,23 +1342,25 @@ mod tests {
             .collect();
         let bg: Vec<f64> = x.iter().map(|&xi| 0.05f64.mul_add(xi, 5.0)).collect();
 
-        let out = fit_gaussians(
+        let out = fit_roi_peaks(&req(
             &x,
             &fg,
             10.0,
             None,
-            None,
             &[(40.0, 60.0)],
-            FitType::Gaussian,
-            false,
-            true,
-            BkgType::Linear,
-            3,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::Unweighted,
+                scale_covar_chi2: true,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 3,
+                ..PeakFitOptions::default()
+            },
+        ))
         .unwrap();
         assert_eq!(out.fits.len(), 1);
         assert!((out.fits[0].mu() - 50.0).abs() < 0.05);
         assert!((out.fits[0].sigma() - 3.0).abs() < 0.05);
+        assert!(out.fits[0].quality.dof > 0);
 
         let pure_fg: Vec<f64> = x
             .iter()
@@ -1261,102 +1370,101 @@ mod tests {
             })
             .collect();
         let zero_bg = vec![0.0; 100];
-        let out_bg = fit_gaussians(
+        let out_bg = fit_roi_peaks(&req(
             &x,
             &pure_fg,
             10.0,
-            Some(&zero_bg),
-            Some(10.0),
+            Some((&zero_bg, 10.0)),
             &[(40.0, 60.0)],
-            FitType::Gaussian,
-            true,
-            false,
-            BkgType::None,
-            0,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::None,
+                bkg_est_channels: 0,
+                ..PeakFitOptions::default()
+            },
+        ))
         .unwrap();
         assert_eq!(out_bg.fits.len(), 1);
         assert!((out_bg.fits[0].mu() - 50.0).abs() < 0.05);
 
-        let out_none = fit_gaussians(
+        let out_none = fit_roi_peaks(&req(
             &x,
             &pure_fg,
             10.0,
             None,
-            None,
             &[(40.0, 60.0)],
-            FitType::Gaussian,
-            false,
-            false,
-            BkgType::None,
-            0,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::Unweighted,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::None,
+                bkg_est_channels: 0,
+                ..PeakFitOptions::default()
+            },
+        ))
         .unwrap();
         assert_eq!(out_none.fits.len(), 1);
 
-        let out_quad = fit_gaussians(
+        let out_quad = fit_roi_peaks(&req(
             &x,
             &fg,
             10.0,
-            Some(&bg),
-            Some(10.0),
+            Some((&bg, 10.0)),
             &[(40.0, 60.0)],
-            FitType::Gaussian,
-            false,
-            false,
-            BkgType::Quadratic,
-            4,
-        );
+            PeakFitOptions {
+                weighting: RoiWeighting::Unweighted,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Quadratic,
+                bkg_est_channels: 4,
+                ..PeakFitOptions::default()
+            },
+        ));
         assert!(out_quad.is_ok());
 
         assert!(matches!(
-            fit_gaussians(
+            fit_roi_peaks(&req(
                 &x,
                 &fg,
                 10.0,
                 None,
-                None,
                 &[],
-                FitType::Gaussian,
-                false,
-                false,
-                BkgType::None,
-                0,
-            ),
+                PeakFitOptions {
+                    bkg_type: BkgType::None,
+                    bkg_est_channels: 0,
+                    ..PeakFitOptions::default()
+                },
+            )),
             Err(FitError::EmptyBounds)
         ));
 
         let zeros = vec![0.0; 100];
         assert!(matches!(
-            fit_gaussians(
+            fit_roi_peaks(&req(
                 &x,
                 &zeros,
                 10.0,
                 None,
-                None,
                 &[(40.0, 60.0), (200.0, 210.0)],
-                FitType::Gaussian,
-                false,
-                false,
-                BkgType::None,
-                0,
-            ),
+                PeakFitOptions {
+                    bkg_type: BkgType::None,
+                    bkg_est_channels: 0,
+                    ..PeakFitOptions::default()
+                },
+            )),
             Err(FitError::InvalidInitialParams)
         ));
 
-        let tiny_res = fit_gaussians(
+        let tiny_res = fit_roi_peaks(&req(
             &x,
             &fg,
             10.0,
             None,
-            None,
             &[(0.0, 3.0)],
-            FitType::Gaussian,
-            false,
-            false,
-            BkgType::Linear,
-            10,
-        );
+            PeakFitOptions {
+                bkg_est_channels: 10,
+                ..PeakFitOptions::default()
+            },
+        ));
         drop(tiny_res);
     }
 
@@ -1371,20 +1479,15 @@ mod tests {
                 800.0f64.mul_add((-0.5 * z * z).exp(), 15.0)
             })
             .collect();
-        let out_ch = fit_gaussians(
-            &x_ch,
-            &fg_ch,
-            100.0,
-            None,
-            None,
-            &[(15.0, 25.0)],
-            FitType::Gaussian,
-            true,
-            false,
-            BkgType::Linear,
-            3,
-        )
-        .expect("narrow HPGe peak should converge");
+        let opts = PeakFitOptions {
+            weighting: RoiWeighting::PoissonSigma,
+            scale_covar_chi2: false,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            ..PeakFitOptions::default()
+        };
+        let out_ch = fit_roi_peaks(&req(&x_ch, &fg_ch, 100.0, None, &[(15.0, 25.0)], opts))
+            .expect("narrow HPGe peak should converge");
         assert!((out_ch.fits[0].mu() - 20.0).abs() < 0.05);
         assert!((out_ch.fits[0].sigma() - sigma_ch).abs() < 0.05);
 
@@ -1392,19 +1495,14 @@ mod tests {
         let x_mev: Vec<f64> = (0..40).map(|i| f64::from(i).mul_add(dx_mev, 0.5)).collect();
         let mu_mev = x_mev[20];
         let sigma_mev = sigma_ch * dx_mev;
-        let out_mev = fit_gaussians(
+        let out_mev = fit_roi_peaks(&req(
             &x_mev,
             &fg_ch,
             100.0,
             None,
-            None,
             &[(x_mev[15], x_mev[25])],
-            FitType::Gaussian,
-            true,
-            false,
-            BkgType::Linear,
-            3,
-        )
+            opts,
+        ))
         .expect("MeV-calibrated narrow HPGe peak should converge");
         assert!((out_mev.fits[0].mu() - mu_mev).abs() < 0.05 * dx_mev);
         assert!((out_mev.fits[0].sigma() - sigma_mev).abs() < 0.05 * sigma_mev);
@@ -1430,19 +1528,20 @@ mod tests {
             })
             .collect();
 
-        let out = fit_gaussians(
+        let out = fit_roi_peaks(&req(
             &x,
             &fg,
             60.0,
             None,
-            None,
             &[(12.0, 48.0)],
-            FitType::Gaussian,
-            true,
-            false,
-            BkgType::Linear,
-            4,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 4,
+                ..PeakFitOptions::default()
+            },
+        ))
         .expect("Poisson-weighted fit with negative y_net wing bins should succeed");
 
         assert!((out.fits[0].mu() - 30.0).abs() < 0.6, "mu={}", out.fits[0].mu());
@@ -1472,19 +1571,20 @@ mod tests {
                 0.50_f64.mul_add((-0.5 * z * z).exp(), 0.02)
             })
             .collect();
-        let out_cps = fit_gaussians(
+        let out_cps = fit_roi_peaks(&req(
             &x,
             &fg_cps,
             1.0,
             None,
-            None,
             &[(15.0, 35.0)],
-            FitType::Gaussian,
-            true,
-            true,
-            BkgType::Linear,
-            3,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: true,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 3,
+                ..PeakFitOptions::default()
+            },
+        ))
         .expect("CPS-scaled Poisson-weighted fit should succeed");
         assert!((out_cps.fits[0].mu() - 25.0).abs() < 0.1);
         assert!((out_cps.fits[0].a() - 0.50).abs() < 0.02);
@@ -1506,25 +1606,26 @@ mod tests {
         let fg: Vec<f64> = (0..n)
             .map(|k| roi_y[k.saturating_sub(pad).min(roi_y.len() - 1)])
             .collect();
-        for pw in [false, true] {
-            let res = fit_gaussians(
+        for weighting in [RoiWeighting::Unweighted, RoiWeighting::PoissonSigma] {
+            let res = fit_roi_peaks(&req(
                 &x,
                 &fg,
                 2638.8,
                 None,
-                None,
                 &[(103.0, 105.5)],
-                FitType::Gaussian,
-                pw,
-                true,
-                BkgType::Linear,
-                3,
-            );
+                PeakFitOptions {
+                    weighting,
+                    scale_covar_chi2: true,
+                    bkg_type: BkgType::Linear,
+                    bkg_est_channels: 3,
+                    ..PeakFitOptions::default()
+                },
+            ));
             if let Ok(out) = res {
                 for f in &out.fits {
                     assert!(
                         f.sigma() >= 0.6 * dx,
-                        "pw={pw}: accepted sub-bin width collapse: sigma = {:.4} ({:.2} ch)",
+                        "weighting={weighting:?}: accepted sub-bin width collapse: sigma = {:.4} ({:.2} ch)",
                         f.sigma(),
                         f.sigma() / dx
                     );
@@ -1554,19 +1655,20 @@ mod tests {
         let r2 = (searchsorted_left(&x, 2.5_f64.mul_add(sigma, mu2)) + 3).min(x.len() - 1);
         let bounds = [(x[l1], x[m + 1]), (x[m], x[r2])];
 
-        let out = fit_gaussians(
+        let out = fit_roi_peaks(&req(
             &x,
             &fg,
             300.0,
             None,
-            None,
             &bounds,
-            FitType::Gaussian,
-            true,
-            false,
-            BkgType::Linear,
-            3,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 3,
+                ..PeakFitOptions::default()
+            },
+        ))
         .expect("unimodal sub-Sparrow 2-ROI blend should converge");
 
         assert!(out.converged);
@@ -1595,19 +1697,20 @@ mod tests {
             })
             .collect();
 
-        let out_noisy = fit_gaussians(
+        let out_noisy = fit_roi_peaks(&req(
             &x,
             &fg_noisy,
             300.0,
             None,
-            None,
             &bounds,
-            FitType::Gaussian,
-            true,
-            true,
-            BkgType::Linear,
-            3,
-        )
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: true,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 3,
+                ..PeakFitOptions::default()
+            },
+        ))
         .expect("noisy sub-Sparrow blend should remain stable");
         assert_eq!(out_noisy.fits.len(), 2);
         for f in &out_noisy.fits {
@@ -1619,7 +1722,7 @@ mod tests {
     }
 
     #[test]
-    fn test_skewed_gaussian_with_stepped_continuum_and_flank_locked_mode() {
+    fn test_skewed_gaussian_stepped_continuum_flank_locked_and_poisson_cash() {
         let x: Vec<f64> = (0..80).map(|i| (i as f64).mul_add(0.8, 630.0)).collect();
         let mut bortel_y = vec![0.0; x.len()];
         let mut step_y = vec![0.0; x.len()];
@@ -1631,44 +1734,79 @@ mod tests {
             .map(|(i, &xi)| bortel_y[i] + step_y[i] + (-0.03f64).mul_add(xi, 40.0))
             .collect();
 
-        let out = fit_gaussians(
+        let out = fit_roi_peaks(&req(
             &x,
             &fg,
             100.0,
             None,
-            None,
             &[(642.0, 680.0)],
-            FitType::SkewedGaussian,
-            false,
-            false,
-            BkgType::Stepped,
-            4,
-        )
+            PeakFitOptions {
+                fit_type: FitType::SkewedGaussian,
+                weighting: RoiWeighting::Unweighted,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Stepped,
+                bkg_est_channels: 4,
+                continuum_mode: ContinuumMode::Joint,
+            },
+        ))
         .expect("SkewedGaussian + Stepped continuum should converge");
         assert_eq!(out.fits.len(), 1);
         let f = &out.fits[0];
         assert!((f.mu() - 661.7).abs() < 0.05, "mu={}", f.mu());
         assert!((f.sigma() - 1.5).abs() < 0.05, "sigma={}", f.sigma());
         assert!((f.tau().unwrap() - 1.0).abs() < 0.05, "tau={:?}", f.tau());
+        assert!(
+            matches!(f.continuum, ContinuumShape::Stepped { step, .. } if (step - 30.0).abs() < 1.0),
+            "expected Stepped continuum with step ~ 30, got {:?}",
+            f.continuum
+        );
 
-        // Also test FlankLocked continuum mode
-        let out_flank = fit_peaks_with_options(
+        // FlankLocked mode works for both Gaussian and SkewedGaussian
+        for fit_type in [FitType::Gaussian, FitType::SkewedGaussian] {
+            let out_flank = fit_roi_peaks(&req(
+                &x,
+                &fg,
+                100.0,
+                None,
+                &[(642.0, 680.0)],
+                PeakFitOptions {
+                    fit_type,
+                    weighting: RoiWeighting::Unweighted,
+                    scale_covar_chi2: false,
+                    bkg_type: BkgType::Linear,
+                    bkg_est_channels: 4,
+                    continuum_mode: ContinuumMode::FlankLocked,
+                },
+            ))
+            .expect("FlankLocked mode should succeed");
+            assert_eq!(out_flank.fits.len(), 1);
+        }
+
+        // Low-count PoissonCash mode recovers exact peak with goodness-of-fit p_value
+        let fg_low: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 661.7) / 1.8;
+                12.0f64.mul_add((-0.5 * z * z).exp(), 1.5)
+            })
+            .collect();
+        let out_cash = fit_roi_peaks(&req(
             &x,
-            &fg,
-            100.0,
+            &fg_low,
+            10.0,
             None,
-            None,
-            &[(642.0, 680.0)],
+            &[(650.0, 674.0)],
             PeakFitOptions {
                 fit_type: FitType::Gaussian,
-                use_poisson_weights: false,
-                weigh_cov_chi2: false,
+                weighting: RoiWeighting::PoissonCash,
+                scale_covar_chi2: false,
                 bkg_type: BkgType::Linear,
                 bkg_est_channels: 4,
-                continuum_mode: ContinuumMode::FlankLocked,
+                continuum_mode: ContinuumMode::Joint,
             },
-        )
-        .expect("FlankLocked mode should succeed");
-        assert_eq!(out_flank.fits.len(), 1);
+        ))
+        .expect("PoissonCash ROI fit should converge");
+        assert!((out_cash.fits[0].mu() - 661.7).abs() < 0.05);
+        assert!(out_cash.fits[0].quality.p_value.is_some());
     }
 }

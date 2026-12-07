@@ -1,9 +1,7 @@
-use std::collections::BTreeMap;
-
 use luracs_core::RoiManager;
 use luracs_core::spectrogram::{SpectrogramState, WrappedSpectrogramData};
 use luracs_domain::Spectrum;
-use luracs_numerics::{BkgType, FitType, eval_peak_curve, polyval};
+use luracs_numerics::polyval;
 use ndarray::Array1;
 
 use crate::dto::{FitGroupCurveDto, finite_or};
@@ -217,113 +215,26 @@ pub fn evaluate_fit_group_curves(
     owned_spectrum: Option<&str>,
     is_cps: bool,
 ) -> Vec<FitGroupCurveDto> {
-    struct FitGroup {
-        x_min: f64,
-        x_max: f64,
-        fit_type: FitType,
-        params: Vec<f64>,
-        bkg_coeffs: Option<Vec<f64>>,
-        show_linear: bool,
-    }
-
-    // Use BTreeMap so fit-group curve ordering is deterministic across snapshots and tests.
-    let mut groups: BTreeMap<(u64, u64), FitGroup> = BTreeMap::new();
-    let mut resolved_rois: Vec<_> = spectrum.rois.values().collect();
-    resolved_rois.sort_by(|a, b| {
-        a.roi_bound
-            .0
-            .total_cmp(&b.roi_bound.0)
-            .then_with(|| a.tag.cmp(&b.tag))
-    });
-
-    for resolved in resolved_rois {
-        let Some(fit) = &resolved.fit else { continue };
-        let Some(roi) = roi_manager.get_roi(&resolved.tag) else {
-            continue;
-        };
-        if roi.owner_spectrum.as_deref() != owned_spectrum {
-            continue;
-        }
-
-        let (x_min, x_max) = match (fit.region_lower, fit.region_upper) {
-            (Some(lo), Some(hi)) => (lo, hi),
-            _ => roi.roi_bound,
-        };
-        let key = (x_min.to_bits(), x_max.to_bits());
-        let entry = groups.entry(key).or_insert_with(|| FitGroup {
-            x_min,
-            x_max,
-            fit_type: roi.fit_type,
-            params: Vec::new(),
-            bkg_coeffs: None,
-            show_linear: false,
-        });
-        if let Some(slice) = fit.params.as_slice() {
-            entry.params.extend_from_slice(slice);
-        }
-        if roi.bkg_type != BkgType::None {
-            entry.show_linear = true;
-            if entry.bkg_coeffs.is_none()
-                && let Some(bp) = &fit.bkg_params
-                && let Some(coeffs) = bp.as_slice()
-            {
-                entry.bkg_coeffs = Some(coeffs.to_vec());
-            }
-        }
-    }
-
-    let lt = spectrum
-        .foreground
-        .as_ref()
-        .map_or(1.0, |f| f.live_time)
-        .max(1e-9);
-    let scale = if is_cps { 1.0 / lt } else { 1.0 };
-
-    let mut out = Vec::new();
-    for group in groups.into_values() {
-        let x_slice: Vec<f64> = spectrum
-            .x_axis
-            .iter()
-            .copied()
-            .filter(|&x| x.is_finite() && x > group.x_min && x < group.x_max)
-            .collect();
-        if x_slice.is_empty() || group.params.is_empty() {
-            continue;
-        }
-
-        let x_arr = Array1::from_vec(x_slice.clone());
-        let gauss = eval_peak_curve(x_arr.view(), group.fit_type, &group.params);
-        let lin = if group.show_linear {
-            group.bkg_coeffs.as_deref().map_or_else(
-                || Array1::zeros(x_arr.len()),
-                |coeffs| x_arr.mapv(|x| polyval(coeffs, x)),
-            )
-        } else {
-            Array1::zeros(x_arr.len())
-        };
-
-        let gaussian_y: Vec<f64> = gauss
-            .iter()
-            .zip(lin.iter())
-            .map(|(g, l)| finite_or((g + l) * scale, 0.0))
-            .collect();
-        let background_y = group.show_linear.then(|| {
-            lin.iter()
-                .map(|l| finite_or(l * scale, 0.0))
-                .collect::<Vec<f64>>()
-        });
-
-        out.push(FitGroupCurveDto {
+    roi_manager
+        .evaluate_roi_group_curves(spectrum, owned_spectrum, is_cps)
+        .into_iter()
+        .map(|group| FitGroupCurveDto {
             spectrum: spectrum.name.clone(),
             x_min: finite_or(group.x_min, 0.0),
             x_max: finite_or(group.x_max, 0.0),
-            x: x_slice,
-            gaussian_y,
-            background_y,
-        });
-    }
-
-    out
+            x: group.x,
+            gaussian_y: group
+                .total_y
+                .into_iter()
+                .map(|v| finite_or(v, 0.0))
+                .collect(),
+            background_y: group.continuum_y.map(|vals| {
+                vals.into_iter()
+                    .map(|v| finite_or(v, 0.0))
+                    .collect::<Vec<f64>>()
+            }),
+        })
+        .collect()
 }
 
 #[cfg(test)]

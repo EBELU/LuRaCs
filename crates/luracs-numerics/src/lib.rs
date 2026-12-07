@@ -20,8 +20,6 @@ pub use luracs_fit as fit;
 #[allow(unused_imports)]
 pub use filters::savgol;
 #[allow(unused_imports)]
-pub use fitting::optimizer;
-#[allow(unused_imports)]
 pub use fitting::polyfit;
 pub use helpers::*;
 

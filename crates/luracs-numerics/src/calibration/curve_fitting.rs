@@ -26,6 +26,7 @@ pub enum CalibrationFitError {
 pub struct CalibrationCurveFit {
     pub params: Vec<f64>,
     pub param_errs: Vec<f64>,
+    pub chisq: f64,
     pub r_squared: f64,
     pub reduced_chisq: Option<f64>,
     pub p_value: Option<f64>,
@@ -98,6 +99,7 @@ pub fn fit_efficiency_curve(
             Ok(CalibrationCurveFit {
                 params: fitted_params,
                 param_errs: fitted_errs,
+                chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,
@@ -129,6 +131,7 @@ pub fn fit_efficiency_curve(
                     rep.stderr(comp.amplitude()).unwrap_or(0.0),
                     rep.stderr(comp.decay()).unwrap_or(0.0),
                 ],
+                chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,
@@ -194,6 +197,7 @@ pub fn fit_resolution_curve(
             Ok(CalibrationCurveFit {
                 params: vec![rep.value(pw.amplitude()).unwrap_or(0.0)],
                 param_errs: vec![rep.stderr(pw.amplitude()).unwrap_or(0.0)],
+                chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,

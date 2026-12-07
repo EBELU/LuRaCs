@@ -470,7 +470,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: false,
+            weighting: luracs_numerics::RoiWeighting::Unweighted,
             owner_spectrum: None,
         };
         let r1 = mk_roi(Some(Fit {
@@ -478,9 +478,16 @@ mod tests {
             region_upper: None,
             lower: 650.0,
             upper: 670.0,
-            params: ndarray::Array1::from_vec(vec![100.0, 661.66, 2.0]),
-            param_errs: ndarray::Array1::zeros(3),
-            bkg_params: None,
+            peak: luracs_numerics::PeakShape::Gaussian {
+                amplitude: 100.0,
+                amplitude_err: 0.0,
+                center: 661.66,
+                center_err: 0.0,
+                sigma: 2.0,
+                sigma_err: 0.0,
+            },
+            continuum: luracs_numerics::ContinuumShape::None,
+            quality: luracs_numerics::FitQuality::default(),
             bkg_est_channels: 2,
             g: 0.0,
             b: 0.0,

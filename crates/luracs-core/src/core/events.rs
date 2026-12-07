@@ -44,7 +44,7 @@ pub struct NewRoi {
     pub bkg_est_channels: usize,
     pub merge: bool,
     pub movable: bool,
-    pub poisson_weights: bool,
+    pub weighting: luracs_numerics::RoiWeighting,
     pub emission: Option<Emission>,
     pub meta: Map<String, Value>,
 }
@@ -61,7 +61,7 @@ impl NewRoi {
             bkg_est_channels: 3,
             merge: true,
             movable: true,
-            poisson_weights: false,
+            weighting: luracs_numerics::RoiWeighting::Unweighted,
             emission: None,
             meta: Map::new(),
         }

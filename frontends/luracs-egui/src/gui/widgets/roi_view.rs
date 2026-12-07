@@ -155,11 +155,37 @@ fn render_roi_edit_modal(
                     ui.label("Bkg channels:");
                     ui.add(egui::DragValue::new(&mut draft.bkg_est_channels).range(1..=64));
                     ui.end_row();
+
+                    ui.label("Weighting:");
+                    let weight_label = match draft.weighting {
+                        luracs_core::RoiWeighting::Unweighted => "Unweighted",
+                        luracs_core::RoiWeighting::PoissonSigma => "Poisson (σ)",
+                        luracs_core::RoiWeighting::PoissonCash => "Poisson (Cash)",
+                    };
+                    egui::ComboBox::from_id_salt("roi_edit_weighting")
+                        .selected_text(weight_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut draft.weighting,
+                                luracs_core::RoiWeighting::Unweighted,
+                                "Unweighted",
+                            );
+                            ui.selectable_value(
+                                &mut draft.weighting,
+                                luracs_core::RoiWeighting::PoissonSigma,
+                                "Poisson (σ)",
+                            );
+                            ui.selectable_value(
+                                &mut draft.weighting,
+                                luracs_core::RoiWeighting::PoissonCash,
+                                "Poisson (Cash)",
+                            );
+                        });
+                    ui.end_row();
                 });
 
             ui.separator();
             ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
-            ui.checkbox(&mut draft.poisson_weights, "Poisson weights");
             if ui.checkbox(&mut movable, "Movable").changed() {
                 movable_changed = true;
             }
@@ -188,7 +214,7 @@ fn render_roi_edit_modal(
                 bkg_est_channels: None,
                 merge: None,
                 movable: Some(movable),
-                poisson_weights: None,
+                weighting: None,
             },
         });
     }
@@ -211,7 +237,7 @@ fn render_roi_edit_modal(
                     bkg_est_channels: Some(draft.bkg_est_channels.max(1).cast_unsigned() as usize),
                     merge: Some(draft.merge),
                     movable: Some(movable),
-                    poisson_weights: Some(draft.poisson_weights),
+                    weighting: Some(draft.weighting),
                 },
             });
             events.push(RoiEvent::SettingsUpdated(draft.tag));
@@ -683,7 +709,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable,
-            poisson_weights: false,
+            weighting: luracs_core::RoiWeighting::Unweighted,
             owner_spectrum: owner.map(str::to_string),
         }
     }

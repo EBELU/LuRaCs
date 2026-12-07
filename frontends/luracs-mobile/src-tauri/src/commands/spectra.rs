@@ -384,6 +384,16 @@ fn parse_bkg_type(raw: Option<&str>) -> Result<Option<BkgType>, String> {
     }
 }
 
+fn parse_weighting(raw: Option<&str>) -> Result<Option<luracs_core::RoiWeighting>, String> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(s) => s
+            .parse::<luracs_core::RoiWeighting>()
+            .map(Some)
+            .map_err(|_| format!("unknown ROI weighting: {s}")),
+    }
+}
+
 #[tauri::command]
 pub fn add_roi(state: State<'_, MobileState>, request: AddRoiRequestDto) -> Result<(), String> {
     if !request.x_low.is_finite() || !request.x_high.is_finite() || request.x_high <= request.x_low
@@ -409,8 +419,8 @@ pub fn add_roi(state: State<'_, MobileState>, request: AddRoiRequestDto) -> Resu
     if let Some(mv) = request.movable {
         nr.movable = mv;
     }
-    if let Some(pw) = request.poisson_weights {
-        nr.poisson_weights = pw;
+    if let Some(wt) = parse_weighting(request.weighting.as_deref())? {
+        nr.weighting = wt;
     }
 
     let cmd = if request.select {
@@ -546,6 +556,7 @@ pub fn update_roi_settings(
 ) -> Result<(), String> {
     let fit_type = parse_fit_type(patch.fit_type.as_deref())?;
     let bkg_type = parse_bkg_type(patch.bkg_type.as_deref())?;
+    let weighting = parse_weighting(patch.weighting.as_deref())?;
 
     let mut cmds = vec![AppCommand::UpdateRoiSettings {
         tag: tag.clone(),
@@ -556,7 +567,7 @@ pub fn update_roi_settings(
             bkg_est_channels: patch.bkg_est_channels,
             merge: patch.merge,
             movable: patch.movable,
-            poisson_weights: patch.poisson_weights,
+            weighting,
         },
     }];
 

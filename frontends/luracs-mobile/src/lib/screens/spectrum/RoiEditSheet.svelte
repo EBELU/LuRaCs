@@ -15,12 +15,12 @@
   let alias = $state('');
   let xLow = $state(0);
   let xHigh = $state(100);
-  let fitType = $state<'Gaussian' | 'None'>('Gaussian');
-  let bkgType = $state<'Linear' | 'Quadratic' | 'None'>('Linear');
+  let fitType = $state<'Gaussian' | 'SkewedGaussian' | 'None'>('Gaussian');
+  let bkgType = $state<'Linear' | 'Quadratic' | 'Stepped' | 'None'>('Linear');
   let bkgEstChannels = $state(3);
   let merge = $state(true);
   let movable = $state(true);
-  let poissonWeights = $state(false);
+  let weighting = $state<'Unweighted' | 'PoissonSigma' | 'PoissonCash'>('Unweighted');
   let clearEmission = $state(false);
   let saving = $state(false);
 
@@ -32,13 +32,32 @@
       alias = roi.alias;
       xLow = roi.xLow;
       xHigh = roi.xHigh;
-      fitType = roi.fitType.toLowerCase() === 'none' ? 'None' : 'Gaussian';
+      const ft = roi.fitType.toLowerCase();
+      fitType =
+        ft === 'none'
+          ? 'None'
+          : ft === 'skewedgaussian' || ft === 'bortel'
+            ? 'SkewedGaussian'
+            : 'Gaussian';
       const b = roi.bkgType.toLowerCase();
-      bkgType = b === 'quadratic' || b === 'quad' ? 'Quadratic' : b === 'none' ? 'None' : 'Linear';
+      bkgType =
+        b === 'quadratic' || b === 'quad'
+          ? 'Quadratic'
+          : b === 'stepped' || b === 'erfcstep'
+            ? 'Stepped'
+            : b === 'none'
+              ? 'None'
+              : 'Linear';
       bkgEstChannels = roi.bkgEstChannels;
       merge = roi.merge;
       movable = roi.movable;
-      poissonWeights = roi.poissonWeights;
+      const w = (roi.weighting ?? '').toLowerCase();
+      weighting =
+        w === 'poissoncash' || w === 'cash'
+          ? 'PoissonCash'
+          : w === 'poissonsigma' || w === 'poisson'
+            ? 'PoissonSigma'
+            : 'Unweighted';
       clearEmission = false;
     }
   });
@@ -65,7 +84,7 @@
         bkgEstChannels: Math.max(1, Math.round(bkgEstChannels)),
         merge,
         movable,
-        poissonWeights,
+        weighting,
         clearEmission,
       };
 
@@ -196,17 +215,21 @@
       <!-- Peak Fit Model -->
       <div class="space-y-1.5">
         <span class="text-xs font-medium text-[var(--text-muted)]">Peak Fit Model</span>
-        <div class="grid grid-cols-2 gap-2">
-          {#each ['Gaussian', 'None'] as const as model (model)}
+        <div class="grid grid-cols-3 gap-2">
+          {#each [
+            { value: 'Gaussian', label: 'Gaussian' },
+            { value: 'SkewedGaussian', label: 'Skewed' },
+            { value: 'None', label: 'None' },
+          ] as const as model (model.value)}
             <button
               type="button"
-              onclick={() => (fitType = model)}
+              onclick={() => (fitType = model.value)}
               class="min-h-[42px] rounded-xl border text-xs font-semibold transition-colors {fitType ===
-              model
+              model.value
                 ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]'
                 : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'}"
             >
-              {model}
+              {model.label}
             </button>
           {/each}
         </div>
@@ -215,8 +238,8 @@
       <!-- Background Model -->
       <div class="space-y-1.5">
         <span class="text-xs font-medium text-[var(--text-muted)]">Background Model</span>
-        <div class="grid grid-cols-3 gap-2">
-          {#each ['Linear', 'Quadratic', 'None'] as const as bkg (bkg)}
+        <div class="grid grid-cols-2 gap-2">
+          {#each ['Linear', 'Quadratic', 'Stepped', 'None'] as const as bkg (bkg)}
             <button
               type="button"
               onclick={() => (bkgType = bkg)}
@@ -226,6 +249,29 @@
                 : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'}"
             >
               {bkg}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Statistical Weighting -->
+      <div class="space-y-1.5">
+        <span class="text-xs font-medium text-[var(--text-muted)]">Weighting</span>
+        <div class="grid grid-cols-3 gap-2">
+          {#each [
+            { value: 'Unweighted', label: 'Unweighted' },
+            { value: 'PoissonSigma', label: 'Poisson (σ)' },
+            { value: 'PoissonCash', label: 'Poisson (Cash)' },
+          ] as const as w (w.value)}
+            <button
+              type="button"
+              onclick={() => (weighting = w.value)}
+              class="min-h-[42px] rounded-xl border text-xs font-semibold transition-colors {weighting ===
+              w.value
+                ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]'
+                : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'}"
+            >
+              {w.label}
             </button>
           {/each}
         </div>
@@ -248,14 +294,6 @@
         <label class="flex min-h-[34px] items-center justify-between text-[var(--text)]">
           <span>Merge Overlapping ROIs (Multiplet Fit)</span>
           <input type="checkbox" bind:checked={merge} class="h-4 w-4 accent-[var(--accent)]" />
-        </label>
-        <label class="flex min-h-[34px] items-center justify-between text-[var(--text)]">
-          <span>Poisson Variance Weighting</span>
-          <input
-            type="checkbox"
-            bind:checked={poissonWeights}
-            class="h-4 w-4 accent-[var(--accent)]"
-          />
         </label>
         <label class="flex min-h-[34px] items-center justify-between text-[var(--text)]">
           <span>Allow Dragging Bounds on Plot</span>

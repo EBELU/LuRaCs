@@ -492,9 +492,16 @@ mod tests {
             region_upper: Some(3.0),
             lower: 0.5,
             upper: 2.5,
-            params: Array1::from_vec(vec![10.0, 1.5, 1.0]),
-            param_errs: Array1::from_vec(vec![1.0, 0.1, 0.2]),
-            bkg_params: None,
+            peak: luracs_numerics::PeakShape::Gaussian {
+                amplitude: 10.0,
+                amplitude_err: 1.0,
+                center: 1.5,
+                center_err: 0.1,
+                sigma: 1.0,
+                sigma_err: 0.2,
+            },
+            continuum: luracs_numerics::ContinuumShape::None,
+            quality: luracs_numerics::FitQuality::default(),
             bkg_est_channels: 1,
             g: 6.0,
             b: 1.0,
@@ -521,7 +528,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: true,
+            weighting: luracs_numerics::RoiWeighting::PoissonSigma,
             owner_spectrum: None,
         };
         spec.set_roi(roi);

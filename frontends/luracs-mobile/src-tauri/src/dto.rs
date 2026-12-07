@@ -197,7 +197,7 @@ pub struct RoiDto {
     pub live_time: f64,
     pub merge: bool,
     pub movable: bool,
-    pub poisson_weights: bool,
+    pub weighting: String,
     pub selected: bool,
     pub group_size: usize,
     pub color: String,
@@ -620,7 +620,7 @@ pub struct AddRoiRequestDto {
     pub bkg_est_channels: Option<usize>,
     pub merge: Option<bool>,
     pub movable: Option<bool>,
-    pub poisson_weights: Option<bool>,
+    pub weighting: Option<String>,
     #[serde(default = "default_true")]
     pub select: bool,
     #[serde(default = "default_true")]
@@ -640,7 +640,7 @@ pub struct RoiSettingsPatchDto {
     pub bkg_est_channels: Option<usize>,
     pub merge: Option<bool>,
     pub movable: Option<bool>,
-    pub poisson_weights: Option<bool>,
+    pub weighting: Option<String>,
     pub emission_nuclide: Option<String>,
     pub emission_energy_kev: Option<f64>,
     #[serde(default)]

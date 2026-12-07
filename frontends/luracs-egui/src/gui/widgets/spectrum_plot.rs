@@ -40,7 +40,6 @@ use std::collections::HashMap;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use ndarray::Array1;
 use nucleide_nuclei::NuclideId;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
@@ -54,7 +53,6 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::ThemeDefinition;
 use luracs_domain::RoiEvent;
 use luracs_domain::{EmissionType, RoiViewState};
-use luracs_numerics::{BkgType, FitType, eval_peak_curve, polyval};
 
 // ===========================================================================
 // Mode
@@ -821,114 +819,28 @@ fn collect_roi_curves(
             continue;
         }
 
-        // Group fitted ROIs sharing the same fit region `(region_lower, region_upper)`
-        // so merged multi-ROI fits plot the composite sum `G1 + G2 + ... + bkg`
-        // instead of dropping every peak after the first.
-        struct FitGroup {
-            x_min: f64,
-            x_max: f64,
-            fit_type: FitType,
-            params: Vec<f64>,
-            bkg_coeffs: Option<Vec<f64>>,
-            show_linear: bool,
-        }
-        let mut groups: std::collections::HashMap<(u64, u64), FitGroup> =
-            std::collections::HashMap::new();
-        for resolved in spectrum.rois.values() {
-            let Some(fit) = &resolved.fit else { continue };
-            let Some(roi) = roi_manager.get_roi(&resolved.tag) else {
-                continue;
-            };
-            if roi.owner_spectrum != state.owned_spectrum {
-                continue;
-            }
-
-            let (x_min, x_max) = match (fit.region_lower, fit.region_upper) {
-                (Some(lo), Some(hi)) => (lo, hi),
-                _ => roi.roi_bound,
-            };
-            let key = (x_min.to_bits(), x_max.to_bits());
-            let entry = groups.entry(key).or_insert_with(|| FitGroup {
-                x_min,
-                x_max,
-                fit_type: roi.fit_type,
-                params: Vec::new(),
-                bkg_coeffs: None,
-                show_linear: false,
-            });
-            if let Some(slice) = fit.params.as_slice() {
-                entry.params.extend_from_slice(slice);
-            }
-            if roi.bkg_type != BkgType::None {
-                entry.show_linear = true;
-                if entry.bkg_coeffs.is_none()
-                    && let Some(bp) = &fit.bkg_params
-                    && let Some(coeffs) = bp.as_slice()
-                {
-                    entry.bkg_coeffs = Some(coeffs.to_vec());
-                }
-            }
-        }
-
-        let lt = spectrum
-            .foreground
-            .as_ref()
-            .map(|f| f.live_time)
-            .unwrap_or(1.0)
-            .max(1e-9);
-        let scale = if state.cps { 1.0 / lt } else { 1.0 };
-
-        for group in groups.into_values() {
-            let x_slice: Vec<f64> = spectrum
-                .x_axis
-                .iter()
-                .copied()
-                .filter(|&x| x > group.x_min && x < group.x_max)
-                .collect();
-            if x_slice.is_empty() {
-                continue;
-            }
-
-            let x_arr = Array1::from_vec(x_slice.clone());
-            let gauss = eval_peak_curve(x_arr.view(), group.fit_type, &group.params);
-            let lin = if group.show_linear {
-                group
-                    .bkg_coeffs
-                    .as_deref()
-                    .map(|coeffs| x_arr.mapv(|x| polyval(coeffs, x)))
-                    .unwrap_or_else(|| Array1::zeros(x_arr.len()))
-            } else {
-                Array1::zeros(x_arr.len())
-            };
-
-            let gauss_y: Vec<f64> = gauss
-                .iter()
-                .zip(lin.iter())
-                .map(|(g, l)| (g + l) * scale)
-                .collect();
-            let lin_y: Vec<f64> = lin.iter().map(|l| l * scale).collect();
-
+        for group in roi_manager.evaluate_roi_group_curves(
+            spectrum,
+            state.owned_spectrum.as_deref(),
+            state.cps,
+        ) {
             out.push(RoiCurveGroup {
                 gaussian: CurveData {
-                    x: x_slice.clone(),
-                    y: gauss_y,
+                    x: group.x.clone(),
+                    y: group.total_y,
                     stroke: Some(theme_def.colors.text.to_egui()),
                     fill: None,
                     width: 2.0,
                     legend: None,
                 },
-                linear: if group.show_linear {
-                    Some(CurveData {
-                        x: x_slice,
-                        y: lin_y,
-                        stroke: Some(theme_def.colors.text.to_egui()),
-                        fill: None,
-                        width: 1.0,
-                        legend: None,
-                    })
-                } else {
-                    None
-                },
+                linear: group.continuum_y.map(|lin_y| CurveData {
+                    x: group.x,
+                    y: lin_y,
+                    stroke: Some(theme_def.colors.text.to_egui()),
+                    fill: None,
+                    width: 1.0,
+                    legend: None,
+                }),
             });
         }
     }
@@ -1563,6 +1475,7 @@ mod tests {
 
     #[test]
     fn test_kittest_spectrum_plot_toolbar_and_helpers() {
+        use ndarray::Array1;
         let dir = std::env::temp_dir().join("luracs_spectrum_plot_test");
         drop(std::fs::create_dir_all(&dir));
         let mut settings = make_test_settings(&dir);

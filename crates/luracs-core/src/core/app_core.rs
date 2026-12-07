@@ -284,7 +284,7 @@ mod tests {
             bkg_est_channels: Some(4),
             merge: Some(true),
             movable: Some(false),
-            poisson_weights: Some(true),
+            weighting: Some(luracs_numerics::RoiWeighting::PoissonSigma),
         };
         let cloned_patch = base_patch.clone();
         assert_eq!(format!("{base_patch:?}"), format!("{cloned_patch:?}"));
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(r0.bkg_type, BkgType::Quadratic);
         assert_eq!(r0.bkg_est_channels, 4);
         assert!(!r0.movable);
-        assert!(r0.poisson_weights);
+        assert_eq!(r0.weighting, luracs_numerics::RoiWeighting::PoissonSigma);
         assert_eq!(
             core.spectrum_manager()
                 .get_spectrum("s1")
@@ -352,7 +352,7 @@ mod tests {
         let r1 = core.roi_manager().get_roi("ROI_1").unwrap();
         assert_eq!(r1.bkg_type, BkgType::Quadratic);
         assert_eq!(r1.bkg_est_channels, 4);
-        assert!(r1.poisson_weights);
+        assert_eq!(r1.weighting, luracs_numerics::RoiWeighting::PoissonSigma);
 
         assert!(events.iter().any(|ev| matches!(
             ev,

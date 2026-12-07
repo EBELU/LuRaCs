@@ -1510,7 +1510,7 @@ pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
         live_time: finite_or(roi.live_time, 0.0),
         merge: roi.merge,
         movable: roi.movable,
-        poisson_weights: roi.poisson_weights,
+        weighting: roi.weighting.as_str().to_owned(),
         selected,
         group_size,
         color,

@@ -2,7 +2,7 @@
 use std::str::FromStr;
 
 use crate::nuclide::Emission;
-use luracs_numerics::{BkgType, Fit, FitType};
+use luracs_numerics::{BkgType, Fit, FitType, RoiWeighting};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,7 +22,8 @@ pub struct Roi {
     pub meta: serde_json::Map<String, serde_json::Value>,
     pub merge: bool,
     pub movable: bool,
-    pub poisson_weights: bool,
+    #[serde(default)]
+    pub weighting: RoiWeighting,
     pub owner_spectrum: Option<String>,
 }
 
@@ -53,6 +54,8 @@ pub enum CountField {
     Upper,
     RegionLower,
     RegionUpper,
+    ReducedChisq,
+    PValue,
 }
 
 impl CountField {
@@ -91,6 +94,8 @@ impl std::str::FromStr for CountField {
             "upper" => Upper,
             "region_lower" => RegionLower,
             "region_upper" => RegionUpper,
+            "reduced_chisq" => ReducedChisq,
+            "p_value" => PValue,
             other => return Err(format!("invalid ROI field: {other}")),
         })
     }
@@ -131,6 +136,8 @@ impl Roi {
             CountField::Upper => fit?.upper,
             CountField::RegionLower => fit?.region_lower?,
             CountField::RegionUpper => fit?.region_upper?,
+            CountField::ReducedChisq => fit?.quality.reduced_chisq?,
+            CountField::PValue => fit?.quality.p_value?,
         };
 
         Some(if cps && field.is_count() {
@@ -144,7 +151,7 @@ impl Roi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::Array1;
+    use luracs_numerics::{ContinuumShape, FitQuality, PeakShape};
 
     #[test]
     fn test_count_field_from_str_and_get_count_data() {
@@ -170,6 +177,8 @@ mod tests {
             ("upper", CountField::Upper, false),
             ("region_lower", CountField::RegionLower, false),
             ("region_upper", CountField::RegionUpper, false),
+            ("reduced_chisq", CountField::ReducedChisq, false),
+            ("p_value", CountField::PValue, false),
         ];
 
         for (s, expected, is_cnt) in all_fields {
@@ -184,9 +193,20 @@ mod tests {
             region_upper: Some(720.0),
             lower: 640.0,
             upper: 680.0,
-            params: Array1::from_vec(vec![50.0, 661.7, 4.0]),
-            param_errs: Array1::from_vec(vec![2.0, 0.1, 0.2]),
-            bkg_params: None,
+            peak: PeakShape::Gaussian {
+                amplitude: 50.0,
+                amplitude_err: 2.0,
+                center: 661.7,
+                center_err: 0.1,
+                sigma: 4.0,
+                sigma_err: 0.2,
+            },
+            continuum: ContinuumShape::None,
+            quality: FitQuality {
+                reduced_chisq: Some(1.1),
+                p_value: Some(0.35),
+                dof: 16,
+            },
             bkg_est_channels: 3,
             g: 200.0,
             b: 40.0,
@@ -214,7 +234,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: true,
+            weighting: RoiWeighting::PoissonSigma,
             owner_spectrum: None,
         };
 

@@ -259,7 +259,7 @@ export interface RoiDto {
   liveTime: number;
   merge: boolean;
   movable: boolean;
-  poissonWeights: boolean;
+  weighting: string;
   selected: boolean;
   groupSize: number;
   color: string;
@@ -550,7 +550,7 @@ export interface AddRoiRequestDto {
   bkgEstChannels?: number | null;
   merge?: boolean | null;
   movable?: boolean | null;
-  poissonWeights?: boolean | null;
+  weighting?: string | null;
   select?: boolean;
   fit?: boolean;
 }
@@ -562,7 +562,7 @@ export interface RoiSettingsPatchDto {
   bkgEstChannels?: number | null;
   merge?: boolean | null;
   movable?: boolean | null;
-  poissonWeights?: boolean | null;
+  weighting?: string | null;
   emissionNuclide?: string | null;
   emissionEnergyKev?: number | null;
   clearEmission?: boolean;

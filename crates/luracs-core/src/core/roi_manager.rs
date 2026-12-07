@@ -24,9 +24,25 @@ use serde_json::{Map, Value};
 
 use crate::core::events::{AppCommand, AppEvent, NewRoi, RoiManagerEvent, SpectrumManagerEvent};
 use luracs_domain::{Emission, Roi, Spectrum, SpectrumData};
-use luracs_numerics::{BkgType, Fit, FitType, fit_gaussians};
+use luracs_numerics::{
+    BkgType, ContinuumMode, ContinuumShape, Fit, FitType, PeakFitOptions, PeakShape,
+    RoiFitRequest, RoiWeighting, fit_roi_peaks,
+};
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
+
+/// Evaluated fitted curves for one merged ROI group on a spectrum, ready for
+/// desktop or mobile plot rendering.
+#[derive(Debug, Clone)]
+pub struct EvaluatedRoiGroupCurve {
+    pub x_min: f64,
+    pub x_max: f64,
+    pub x: Vec<f64>,
+    /// Total fitted model (`sum(peaks) + continuum`), scaled by `1 / live_time` when `is_cps`.
+    pub total_y: Vec<f64>,
+    /// Fitted continuum curve (`Linear`, `Quadratic`, or `Stepped`), `None` when `BkgType::None`.
+    pub continuum_y: Option<Vec<f64>>,
+}
 
 // ---------------------------------------------------------------------------
 // Settings patch
@@ -40,7 +56,7 @@ pub struct RoiSettingsPatch {
     pub bkg_est_channels: Option<usize>,
     pub merge: Option<bool>,
     pub movable: Option<bool>,
-    pub poisson_weights: Option<bool>,
+    pub weighting: Option<RoiWeighting>,
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +317,7 @@ impl RoiManager {
             emission: spec.emission,
             meta: spec.meta,
             merge: spec.merge,
-            poisson_weights: spec.poisson_weights,
+            weighting: spec.weighting,
             owner_spectrum: spec.owner_spectrum,
             movable: spec.movable,
         };
@@ -429,8 +445,8 @@ impl RoiManager {
         if let Some(v) = patch.movable {
             source.movable = v;
         }
-        if let Some(v) = patch.poisson_weights {
-            source.poisson_weights = v;
+        if let Some(v) = patch.weighting {
+            source.weighting = v;
         }
 
         // Find the group (may be the singleton).
@@ -442,16 +458,16 @@ impl RoiManager {
             .unwrap_or_else(|| HashSet::from([tag.to_string()]));
 
         // Propagate the shared fields to the rest of the group.
-        // (`fit_type`, `bkg_type`, `poisson_weights`, `bkg_est_channels`.)
+        // (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`.)
         let snapshot = self.roi_registry.get(tag).map(|r| {
             (
                 r.fit_type,
                 r.bkg_type,
-                r.poisson_weights,
+                r.weighting,
                 r.bkg_est_channels,
             )
         });
-        if let Some((ft, bt, pw, bkg)) = snapshot {
+        if let Some((ft, bt, wt, bkg)) = snapshot {
             for t in &group {
                 if t == tag {
                     continue;
@@ -459,7 +475,7 @@ impl RoiManager {
                 if let Some(r) = self.roi_registry.get_mut(t) {
                     r.fit_type = ft;
                     r.bkg_type = bt;
-                    r.poisson_weights = pw;
+                    r.weighting = wt;
                     r.bkg_est_channels = bkg;
                 }
             }
@@ -798,7 +814,7 @@ impl RoiManager {
             return;
         }
 
-        // y_axis for counts (this is independent of fit_gaussians).
+        // y_axis for counts (this is independent of fit_roi_peaks).
         let Some((fg_y_axis, y_axis)) = self.extract_eval_axes(spectrum, fg_live_time) else {
             return;
         };
@@ -812,7 +828,13 @@ impl RoiManager {
         let total = get_roi_counts(&y_axis, &x_axis, group_min, group_max);
 
         // Fit only if there is enough signal and the user asked for one.
-        let fit_list: Vec<Option<Fit>> = if total > 32.0 && fit_type != FitType::None {
+        // PoissonCash handles sparse trace peaks down to 8 total counts.
+        let min_counts = if first.weighting == RoiWeighting::PoissonCash {
+            8.0
+        } else {
+            32.0
+        };
+        let fit_list: Vec<Option<Fit>> = if total > min_counts && fit_type != FitType::None {
             self.fit_roi_group(
                 spectrum,
                 &x_axis,
@@ -848,6 +870,110 @@ impl RoiManager {
 
         self.commit_results(spectrum, results);
     }
+
+    /// Evaluate total fitted curves and continuum curves for every fitted ROI group
+    /// on `spectrum` matching `owned_spectrum`, ready for desktop or mobile plotting.
+    ///
+    /// Supports `Gaussian`, `SkewedGaussian` (`Bortel`), `Linear`, `Quadratic`, and
+    /// `Stepped` (`Linear + ErfcStep`) continua identically across all frontends.
+    pub fn evaluate_roi_group_curves(
+        &self,
+        spectrum: &Spectrum,
+        owned_spectrum: Option<&str>,
+        is_cps: bool,
+    ) -> Vec<EvaluatedRoiGroupCurve> {
+        struct GroupAcc {
+            x_min: f64,
+            x_max: f64,
+            peaks: Vec<PeakShape>,
+            continuum: ContinuumShape,
+        }
+
+        let mut groups: HashMap<(u64, u64), GroupAcc> = HashMap::new();
+        let mut resolved_rois: Vec<_> = spectrum.rois.values().collect();
+        resolved_rois.sort_by(|a, b| {
+            a.roi_bound
+                .0
+                .total_cmp(&b.roi_bound.0)
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
+        for resolved in resolved_rois {
+            let Some(fit) = &resolved.fit else { continue };
+            let Some(roi) = self.get_roi(&resolved.tag) else {
+                continue;
+            };
+            if roi.owner_spectrum.as_deref() != owned_spectrum {
+                continue;
+            }
+            let (x_min, x_max) = match (fit.region_lower, fit.region_upper) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => roi.roi_bound,
+            };
+            let key = (x_min.to_bits(), x_max.to_bits());
+            let entry = groups.entry(key).or_insert_with(|| GroupAcc {
+                x_min,
+                x_max,
+                peaks: Vec::new(),
+                continuum: ContinuumShape::None,
+            });
+            entry.peaks.push(fit.peak);
+            if roi.bkg_type != BkgType::None
+                && entry.continuum.is_none()
+                && !fit.continuum.is_none()
+            {
+                entry.continuum = fit.continuum.clone();
+            }
+        }
+
+        let lt = spectrum
+            .foreground
+            .as_ref()
+            .map_or(1.0, |f| f.live_time)
+            .max(1e-9);
+        let scale = if is_cps { 1.0 / lt } else { 1.0 };
+
+        let mut out = Vec::with_capacity(groups.len());
+        for group in groups.into_values() {
+            let x_slice: Vec<f64> = spectrum
+                .x_axis
+                .iter()
+                .copied()
+                .filter(|&x| x.is_finite() && x > group.x_min && x < group.x_max)
+                .collect();
+            if x_slice.is_empty() || group.peaks.is_empty() {
+                continue;
+            }
+            let mut peaks_y = vec![0.0_f64; x_slice.len()];
+            for peak in &group.peaks {
+                peak.eval_add_into(&x_slice, &mut peaks_y);
+            }
+            let mut cont_y = vec![0.0_f64; x_slice.len()];
+            group.continuum.eval_into(&x_slice, &mut cont_y);
+
+            let total_y: Vec<f64> = peaks_y
+                .iter()
+                .zip(cont_y.iter())
+                .map(|(&p, &c)| (p + c) * scale)
+                .collect();
+            let continuum_y = (!group.continuum.is_none()).then(|| {
+                cont_y
+                    .iter()
+                    .map(|&c| c * scale)
+                    .collect::<Vec<f64>>()
+            });
+
+            out.push(EvaluatedRoiGroupCurve {
+                x_min: group.x_min,
+                x_max: group.x_max,
+                x: x_slice,
+                total_y,
+                continuum_y,
+            });
+        }
+        out.sort_by(|a, b| a.x_min.total_cmp(&b.x_min));
+        out
+    }
+
     fn extract_eval_axes(
         &self,
         spectrum: &Spectrum,
@@ -901,20 +1027,25 @@ impl RoiManager {
         };
 
         let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
+        let bg = bg_y_axis.as_deref().zip(bg_live);
+        let options = PeakFitOptions {
+            fit_type: first.fit_type,
+            weighting: first.weighting,
+            scale_covar_chi2: optimizer_use_chi2_weight,
+            bkg_type: first.bkg_type,
+            bkg_est_channels,
+            continuum_mode: ContinuumMode::Joint,
+        };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
-            match fit_gaussians(
+            let req = RoiFitRequest {
                 x_axis,
-                &fg_y_axis,
-                fg_live,
-                bg_y_axis.as_deref(),
-                bg_live,
-                fit_bounds,
-                first.fit_type,
-                first.poisson_weights,
-                optimizer_use_chi2_weight,
-                first.bkg_type,
-                bkg_est_channels,
-            ) {
+                fg_counts: &fg_y_axis,
+                fg_live_time: fg_live,
+                bg,
+                bounds: fit_bounds,
+                options,
+            };
+            match fit_roi_peaks(&req) {
                 Ok(outcome) if outcome.converged && outcome.fits.len() == fit_bounds.len() => {
                     Some(outcome.fits)
                 }
@@ -1003,15 +1134,15 @@ fn build_result_roi(
     fit: Option<Fit>,
     roi_counts: f64,
     meta_extra: &Map<String, Value>,
-    include_poisson_weights_in_meta: bool,
+    include_weighting_in_meta: bool,
 ) -> Roi {
     let mut meta = Map::new();
     meta.insert("merge".into(), Value::Bool(source.merge));
     meta.insert("movable".into(), Value::Bool(source.movable));
-    if include_poisson_weights_in_meta {
+    if include_weighting_in_meta {
         meta.insert(
-            "poisson_weights".into(),
-            Value::Bool(source.poisson_weights),
+            "weighting".into(),
+            Value::String(source.weighting.as_str().to_owned()),
         );
     }
     for (k, v) in meta_extra {
@@ -1033,7 +1164,7 @@ fn build_result_roi(
         emission: source.emission.clone(),
         meta,
         merge: source.merge,
-        poisson_weights: source.poisson_weights,
+        weighting: source.weighting,
         owner_spectrum: source.owner_spectrum.clone(),
         movable: source.movable,
     }
@@ -1184,7 +1315,7 @@ mod tests {
                 bkg_est_channels: Some(2),
                 merge: Some(false),
                 movable: Some(false),
-                poisson_weights: Some(true),
+                weighting: Some(RoiWeighting::PoissonSigma),
             },
             false,
         );
@@ -1250,7 +1381,7 @@ mod tests {
             meta: Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: false,
+            weighting: RoiWeighting::Unweighted,
             owner_spectrum: None,
         };
         mgr.load_rois(&[r]);

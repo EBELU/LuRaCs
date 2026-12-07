@@ -10,12 +10,10 @@ use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
-use luracs_numerics::fit::models::LogPolynomial;
-use luracs_numerics::fit::{Model, TrustRegionLm, Weights};
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 
-use luracs_core::{IoManager, SpectrumManager};
+use luracs_core::{IoManager, SpectrumManager, fit_efficiency_curve};
 use luracs_domain::CountField;
 use luracs_numerics::EfficiencySignature;
 use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
@@ -1178,39 +1176,17 @@ impl EfficiencyWindow {
         }
 
         let ydata: Vec<f64> = self.efficiencies.iter().map(|(e, _)| *e).collect();
-        // Match Python's `weight_fn = 1 / ((yerr / y) ** 2)` by passing relative
-        // standard deviations `yerr / y` as `Weights::Sigma`.
-        let rel_sigma: Vec<f64> = self
-            .efficiencies
-            .iter()
-            .map(|(y, s)| (s / y.max(1e-30)).max(1e-12))
-            .collect();
-        let eff_comp = LogPolynomial::new("eff_", 3);
-        let fit_model = Model::from(eff_comp.clone());
-        let weights = if self.weighted_fit {
-            Weights::Sigma(rel_sigma)
-        } else {
-            Weights::Unweighted
-        };
-        let fit_res = fit_model.make_params().and_then(|mut p| {
-            p.set(eff_comp.coeff(0), 1.0)?;
-            p.set(eff_comp.coeff(1), -1.0)?;
-            p.set(eff_comp.coeff(2), 0.0)?;
-            p.set(eff_comp.coeff(3), 0.0)?;
-            fit_model
-                .fit(&p, &self.energies, &ydata)
-                .weights(weights)
-                .solver(TrustRegionLm::default().with_max_iter(200))
-                .run()
-        });
+        let sigmas: Vec<f64> = self.efficiencies.iter().map(|(_, s)| *s).collect();
+        let fit_res = fit_efficiency_curve(
+            EfficiencySignature::ExpPoly,
+            &self.energies,
+            &ydata,
+            self.weighted_fit.then_some(sigmas.as_slice()),
+        );
         match fit_res {
             Ok(res) => {
-                self.fit_params = (0..4)
-                    .map(|k| res.value(eff_comp.coeff(k)).unwrap_or(0.0))
-                    .collect();
-                self.fit_uncerts = (0..4)
-                    .map(|k| res.stderr(eff_comp.coeff(k)).unwrap_or(0.0))
-                    .collect();
+                self.fit_params = res.params;
+                self.fit_uncerts = res.param_errs;
                 self.status_msg = format!(
                     "Fitted {} points (chi2 = {:.4}).",
                     self.efficiencies.len(),
@@ -1842,9 +1818,16 @@ mod tests {
             region_upper: None,
             lower: energy_kev - 10.0,
             upper: energy_kev + 10.0,
-            params: Array1::from_vec(vec![100.0, energy_kev, 4.0]),
-            param_errs: Array1::from_vec(vec![5.0, 0.1, 0.2]),
-            bkg_params: None,
+            peak: luracs_core::PeakShape::Gaussian {
+                amplitude: 100.0,
+                amplitude_err: 5.0,
+                center: energy_kev,
+                center_err: 0.1,
+                sigma: 4.0,
+                sigma_err: 0.2,
+            },
+            continuum: luracs_core::ContinuumShape::None,
+            quality: luracs_core::FitQuality::default(),
             bkg_est_channels: 3,
             g: counts,
             b: 0.0,
@@ -1871,7 +1854,7 @@ mod tests {
             meta: serde_json::Map::new(),
             merge: false,
             movable: true,
-            poisson_weights: true,
+            weighting: luracs_core::RoiWeighting::PoissonSigma,
             owner_spectrum: None,
         }
     }
