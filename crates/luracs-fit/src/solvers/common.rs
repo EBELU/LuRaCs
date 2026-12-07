@@ -592,11 +592,19 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
     };
 
     let at_boundary = compiled.mapping.boundary_pinned_names(&phi);
+    let p_value = crate::report::compute_gof_p_value(
+        primary_stat,
+        dof,
+        problem.scale_covar,
+        problem.objective,
+    );
 
     Ok(FitReport {
         compiled: compiled.clone(),
         phi,
         cov_phi,
+        scale_covar: problem.scale_covar,
+        objective: problem.objective,
         params,
         param_names: compiled.mapping.names.clone(),
         uncertainties,
@@ -608,6 +616,7 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
         chisq: primary_stat,
         reduced_chisq,
         dof,
+        p_value,
         r_squared,
         adj_r_squared,
         aic,
