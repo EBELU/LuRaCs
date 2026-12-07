@@ -57,9 +57,16 @@ pub enum FitError {
     #[error("singular normal matrix; covariance could not be estimated")]
     SingularCovariance,
 
-    /// Solver terminated without satisfying convergence tolerances.
-    #[error("solver did not converge within {max_iter} iterations")]
-    MaxIterationsExceeded { max_iter: usize },
+    /// Solver does not support the requested statistical objective.
+    #[error("solver `{solver}` does not support objective `{objective}`")]
+    IncompatibleObjective {
+        solver: &'static str,
+        objective: &'static str,
+    },
+
+    /// Invalid solver, weight, loss, or profile-interval configuration.
+    #[error("invalid fit configuration: {0}")]
+    InvalidConfig(&'static str),
 }
 
 /// Convenience alias used throughout `luracs-fit`.

@@ -11,7 +11,7 @@ use crate::solver::{FitProblem, Solver};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Configuration for batch-fitting many `y` slices sharing a common `x` grid.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BatchConfig {
     pub loss: Loss,
     pub objective: Objective,
@@ -49,6 +49,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
             if y.iter().any(|v| !v.is_finite()) {
                 return Err(FitError::NonFiniteInput("y"));
             }
+            config.loss.validate()?;
             let sw = weights.resolve_sqrt_weights(y)?;
             let scale_covar = config
                 .scale_covar

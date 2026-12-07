@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 use std::sync::Arc;
 
-use crate::component::Component;
+use crate::autodiff::Jet2;
+use crate::component::{Component, ParamSpec};
 use crate::error::Result;
 use crate::params::{Parameter, Parameters};
 use crate::solver::FitBuilder;
@@ -219,6 +220,55 @@ impl<X: Copy + Send + Sync + 'static, R: Into<Self>> Div<R> for Model<X> {
                 rhs: rhs.into().root,
             }),
         }
+    }
+}
+
+struct ZeroLeaf<X>(std::marker::PhantomData<fn(X)>);
+
+impl<X> std::fmt::Debug for ZeroLeaf<X> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ZeroLeaf")
+    }
+}
+
+impl<X: Copy + Send + Sync + 'static> Component<X> for ZeroLeaf<X> {
+    fn prefix(&self) -> &str {
+        ""
+    }
+    fn kind_name(&self) -> &'static str {
+        "Zero"
+    }
+    fn param_specs(&self) -> &[ParamSpec] {
+        &[]
+    }
+    fn eval_into(&self, _x: &[X], _local_params: &[f64], out: &mut [f64]) {
+        out.fill(0.0);
+    }
+    fn eval_and_jacobian_into(
+        &self,
+        _x: &[X],
+        _local_params: &[f64],
+        out: &mut [f64],
+        _jac_col_major: &mut [f64],
+    ) -> bool {
+        out.fill(0.0);
+        true
+    }
+    fn eval_jet2_into(&self, _x: &[X], _local_jets: &[Jet2], out: &mut [Jet2]) -> bool {
+        out.fill(Jet2::constant(0.0));
+        true
+    }
+}
+
+impl<X: Copy + Send + Sync + 'static> std::iter::Sum for Model<X> {
+    fn sum<I: Iterator<Item = Self>>(mut iter: I) -> Self {
+        let Some(mut acc) = iter.next() else {
+            return Self::leaf(ZeroLeaf(std::marker::PhantomData));
+        };
+        for item in iter {
+            acc += item;
+        }
+        acc
     }
 }
 

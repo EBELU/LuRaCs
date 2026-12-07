@@ -1,10 +1,12 @@
 //! Weighting schemes (including a dedicated unweighted OLS fast path) and
 //! robust M-estimator loss functions.
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{FitError, Result};
 
 /// Statistical objective minimized by a [`Solver`](crate::solver::Solver).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Objective {
     /// Weighted or unweighted least squares with optional robust [`Loss`].
     #[default]
@@ -15,16 +17,16 @@ pub enum Objective {
 }
 
 /// Residual weighting mode for least-squares objectives.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub enum Weights {
     /// Ordinary (unweighted) least squares: $w_i = 1$.
     /// Uses a dedicated fast path that skips weight multiplications and defaults
     /// `scale_covar = true` ($s^2 = \text{RSS}/\text{dof}$).
     #[default]
     Unweighted,
-    /// Per-point standard deviations $\sigma_i$ ($w_i = 1 / \sigma_i^2$).
+    /// Per-point standard deviations $\sigma_i > 0$ ($w_i = 1 / \sigma_i^2$).
     Sigma(Vec<f64>),
-    /// Direct non-negative weights $w_i$ ($\sqrt{w_i}$ applied to residuals).
+    /// Direct non-negative weights $w_i \ge 0$ ($\sqrt{w_i}$ applied to residuals; use `0.0` to mask points).
     Direct(Vec<f64>),
     /// Neyman Poisson weights: $w_i = 1 / \max(y_i, \text{floor})$.
     PoissonNeyman { floor: f64 },
@@ -46,10 +48,15 @@ impl Weights {
                 }
                 let mut out = Vec::with_capacity(y.len());
                 for &s in sigmas {
-                    if !s.is_finite() || s < 0.0 {
+                    if !s.is_finite() {
                         return Err(FitError::NonFiniteInput("sigma"));
                     }
-                    out.push(if s == 0.0 { 1.0 } else { 1.0 / s });
+                    if s <= 0.0 {
+                        return Err(FitError::InvalidConfig(
+                            "Weights::Sigma requires strictly positive sigmas (use Weights::Direct with 0.0 to mask points)",
+                        ));
+                    }
+                    out.push(1.0 / s);
                 }
                 Ok(Some(out))
             }
@@ -63,16 +70,26 @@ impl Weights {
                 }
                 let mut out = Vec::with_capacity(y.len());
                 for &w in ws {
-                    if !w.is_finite() || w < 0.0 {
+                    if !w.is_finite() {
                         return Err(FitError::NonFiniteInput("weights"));
+                    }
+                    if w < 0.0 {
+                        return Err(FitError::InvalidConfig(
+                            "Weights::Direct requires non-negative weights",
+                        ));
                     }
                     out.push(w.sqrt());
                 }
                 Ok(Some(out))
             }
             Self::PoissonNeyman { floor } => {
-                if !floor.is_finite() || *floor <= 0.0 {
+                if !floor.is_finite() {
                     return Err(FitError::NonFiniteInput("poisson floor"));
+                }
+                if *floor <= 0.0 {
+                    return Err(FitError::InvalidConfig(
+                        "Weights::PoissonNeyman floor must be strictly positive",
+                    ));
                 }
                 Ok(Some(
                     y.iter().map(|&yi| 1.0 / yi.max(*floor).sqrt()).collect(),
@@ -89,7 +106,7 @@ impl Weights {
 }
 
 /// Robust M-estimator loss function applied to squared weighted residuals $s = r_i^2$.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub enum Loss {
     /// Standard quadratic loss $\rho(s) = s$.
     #[default]
@@ -105,6 +122,23 @@ pub enum Loss {
 }
 
 impl Loss {
+    /// Validate that any scale parameter `c` is finite and strictly positive.
+    pub fn validate(self) -> Result<()> {
+        let scale = match self {
+            Self::Linear => return Ok(()),
+            Self::SoftL1(c) | Self::Huber(c) | Self::Cauchy(c) | Self::Arctan(c) => c,
+        };
+        if !scale.is_finite() {
+            return Err(FitError::NonFiniteInput("loss scale"));
+        }
+        if scale <= 0.0 {
+            return Err(FitError::InvalidConfig(
+                "robust Loss scale parameter must be strictly positive",
+            ));
+        }
+        Ok(())
+    }
+
     /// Evaluate `(rho(s), rho'(s))` for squared residual `s = r * r`.
     #[inline]
     pub fn eval_rho_and_deriv(self, s: f64) -> (f64, f64) {

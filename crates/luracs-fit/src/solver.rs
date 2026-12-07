@@ -96,6 +96,7 @@ impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
         if self.y.iter().any(|v| !v.is_finite()) {
             return Err(FitError::NonFiniteInput("y"));
         }
+        self.loss.validate()?;
 
         let compiled = self.model.compile(self.params)?;
         let n_free = compiled.n_free();

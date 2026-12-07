@@ -439,7 +439,7 @@ pub fn build_report<X: Copy + Send + Sync + 'static>(
         }
     }
 
-    let mut params = compiled.source_model.make_params().unwrap_or_default();
+    let mut params = compiled.source_params.clone();
     let mut uncertainties = BTreeMap::new();
     for (idx, name) in compiled.mapping.names.iter().enumerate() {
         let val = scratch.theta[idx];

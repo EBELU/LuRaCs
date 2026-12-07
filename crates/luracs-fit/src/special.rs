@@ -189,9 +189,127 @@ pub fn erf_deriv(x: f64) -> f64 {
 }
 
 /// Exact derivative $\frac{d}{dx}\operatorname{erfcx}(x) = 2x\,\operatorname{erfcx}(x) - \frac{2}{\sqrt{\pi}}$.
+///
+/// Uses a 5-term asymptotic expansion for $x > 20$ to avoid catastrophic
+/// subtraction cancellation as $2x\,\operatorname{erfcx}(x) \to 2/\sqrt{\pi}$.
 #[inline]
 pub fn erfcx_deriv(x: f64) -> f64 {
-    (2.0 * x).mul_add(erfcx(x), -FRAC_2_SQRT_PI)
+    if x > 20.0 {
+        let u = 1.0 / (x * x);
+        // erfcx'(x) = -1/(sqrt(pi)*x^2) * (1 - 3/2 u + 15/4 u^2 - 105/8 u^3 + 945/16 u^4)
+        let poly = (945.0 / 16.0_f64)
+            .mul_add(u, -(105.0 / 8.0))
+            .mul_add(u, 15.0 / 4.0)
+            .mul_add(u, -1.5)
+            .mul_add(u, 1.0);
+        -SQRT_PI_INV * u * poly
+    } else {
+        (2.0 * x).mul_add(erfcx(x), -FRAC_2_SQRT_PI)
+    }
+}
+
+/// Exact second derivative $\frac{d^2}{dx^2}\operatorname{erfcx}(x)$.
+///
+/// Uses a 5-term asymptotic expansion for $x > 20$ to preserve full `f64`
+/// relative accuracy arbitrarily far into the tail ($x \to +\infty$).
+#[inline]
+pub fn erfcx_deriv2(x: f64) -> f64 {
+    if x > 20.0 {
+        let u = 1.0 / (x * x);
+        // erfcx''(x) = 2/(sqrt(pi)*x^3) * (1 - 3 u + 45/4 u^2 - 105/2 u^3 + 4725/16 u^4)
+        let poly = (4725.0 / 16.0_f64)
+            .mul_add(u, -52.5)
+            .mul_add(u, 11.25)
+            .mul_add(u, -3.0)
+            .mul_add(u, 1.0);
+        FRAC_2_SQRT_PI * (u / x) * poly
+    } else {
+        let g0 = erfcx(x);
+        let g1 = (2.0 * x).mul_add(g0, -FRAC_2_SQRT_PI);
+        (2.0 * x).mul_add(g1, 2.0 * g0)
+    }
+}
+
+/// Complex Faddeeva function $w(z) = e^{-z^2}\operatorname{erfc}(-i z) = V(x, y) + i L(x, y)$
+/// for $z = x + i y$.
+///
+/// Uses the half-shifted Poisson–Cauchy contour representation ($h = 0.5$,
+/// truncation error $O(e^{-4\pi^2}) \approx 7 \times 10^{-18}$) for $|x| + y < 7$
+/// and a 24-level Laplace continued fraction for $|x| + y \ge 7$, achieving
+/// $\sim 15$ decimal digits across the entire complex plane with zero lookup tables.
+///
+/// Powers exact Voigt line shapes ($V(x, y) = \operatorname{Re}[w(z)]$) and their
+/// analytical derivatives via $w'(z) = \frac{2i}{\sqrt{\pi}} - 2z\,w(z)$.
+pub fn faddeeva_w(x: f64, y: f64) -> (f64, f64) {
+    if x.is_nan() || y.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    if y < 0.0 {
+        let (re, im) = faddeeva_w(-x, -y);
+        // w(z) = 2 exp(-z^2) - w(-z); for z = x + i y: -z^2 = (y^2 - x^2) - i(2xy)
+        let e = y.mul_add(y, -x * x).exp();
+        let (s, c) = (-2.0 * x * y).sin_cos();
+        return ((2.0 * e).mul_add(c, -re), (2.0 * e).mul_add(s, -im));
+    }
+
+    let ax = x.abs();
+    if ax + y >= 7.0 {
+        // 24-term Laplace continued fraction: w(z) = (i / sqrt(pi)) / (z - (1/2) / (z - ...))
+        let (mut dr, mut di) = (ax, y);
+        for k in (1..=24).rev() {
+            let half_k = 0.5 * f64::from(k);
+            let norm2 = dr.mul_add(dr, di * di);
+            dr = ax - half_k * dr / norm2;
+            di = y + half_k * di / norm2;
+        }
+        let norm2 = dr.mul_add(dr, di * di);
+        let mut re = SQRT_PI_INV * di / norm2;
+        let mut im = SQRT_PI_INV * dr / norm2;
+        // At y == 0, Re[w(x)] = exp(-x^2) exactly (continued fraction real part is 0)
+        if y == 0.0 {
+            re = (-ax * ax).exp();
+        }
+        if x < 0.0 {
+            im = -im;
+        }
+        return (re, im);
+    }
+
+    // Half-shifted Poisson-Cauchy sum with grid spacing h = 0.5:
+    // w(z) = (i*h/pi) * sum_n exp(-t_n^2) / (x - t_n + i*y) + 2*exp(-z^2) / (1 + exp(2*pi*y/h))
+    // where t_n = x + (n + 0.5)*h, so x - t_n = -(n + 0.5)*h.
+    const H: f64 = 0.5;
+    const H_OVER_PI: f64 = H / std::f64::consts::PI;
+    const TWO_PI_OVER_H: f64 = 2.0 * std::f64::consts::PI / H;
+
+    let n_min = ((-6.8 - x) / H).floor() as i32 - 1;
+    let n_max = ((6.8 - x) / H).ceil() as i32 + 1;
+
+    let mut sum_re = 0.0_f64;
+    let mut sum_im = 0.0_f64;
+    for n in n_min..=n_max {
+        let u = (f64::from(n) + 0.5) * H; // t_n - x
+        let t = x + u;
+        let w_gauss = (-t * t).exp();
+        // i / (-u + i*y) = (y - i*u) / (u^2 + y^2)
+        let denom = u.mul_add(u, y * y);
+        let factor = w_gauss / denom;
+        sum_re = factor.mul_add(y, sum_re);
+        sum_im = factor.mul_add(-u, sum_im);
+    }
+    sum_re *= H_OVER_PI;
+    sum_im *= H_OVER_PI;
+
+    // Pole residue term: 2 * exp((y^2 - x^2) - i*2*x*y) / (1 + exp(2*pi*y/h))
+    // Multiply numerator and denominator by exp(-2*pi*y/h) so exponent y^2 - 2*pi*y/h <= 0 for y <= 4*pi.
+    let alpha = TWO_PI_OVER_H * y;
+    let res_mag = 2.0 * (y.mul_add(y, -x * x) - alpha).exp() / (1.0 + (-alpha).exp());
+    let (sin_2xy, cos_2xy) = (-2.0 * x * y).sin_cos();
+
+    (
+        res_mag.mul_add(cos_2xy, sum_re),
+        res_mag.mul_add(sin_2xy, sum_im),
+    )
 }
 
 #[cfg(test)]
@@ -221,5 +339,32 @@ mod tests {
         let x_neg = -1.5_f64;
         let expected_neg = (x_neg * x_neg).exp() * erfc(x_neg);
         assert!((erfcx(x_neg) - expected_neg).abs() / expected_neg < 1e-14);
+
+        // Large-x erfcx_deriv & erfcx_deriv2 asymptotic accuracy (no cancellation at x = 1e5!)
+        let x_tail = 1.0e5_f64;
+        let d1_ref = -1.0 / (std::f64::consts::PI.sqrt() * x_tail * x_tail);
+        let d2_ref = 2.0 / (std::f64::consts::PI.sqrt() * x_tail * x_tail * x_tail);
+        assert!((erfcx_deriv(x_tail) - d1_ref).abs() / d1_ref.abs() < 1e-9);
+        assert!((erfcx_deriv2(x_tail) - d2_ref).abs() / d2_ref.abs() < 1e-9);
+
+        // Continuity across x = 20.0 switchover
+        let d1_lo = erfcx_deriv(19.999_999);
+        let d1_hi = erfcx_deriv(20.000_001);
+        assert!((d1_hi - d1_lo).abs() / d1_lo.abs() < 1e-6);
+
+        // Faddeeva w(z) checks: w(i*y) = erfcx(y) + 0i, w(x + 0i) = exp(-x^2) + i*(2/sqrt(pi))*Dawson(x)
+        for &yv in &[0.0_f64, 0.25, 1.5, 4.0, 9.5] {
+            let (wr, wi) = faddeeva_w(0.0, yv);
+            assert!((wr - erfcx(yv)).abs() < 1e-13, "y={yv}: wr={wr} vs {}", erfcx(yv));
+            assert!(wi.abs() < 1e-14);
+        }
+        // Dawson(1.0) = 0.5380795069127684 -> Im[w(1.0)] = (2/sqrt(pi))*D(1) = 0.6071577058413937
+        let (wr1, wi1) = faddeeva_w(1.0, 0.0);
+        assert!((wr1 - (-1.0_f64).exp()).abs() < 1e-14);
+        assert!((wi1 - 0.607_157_705_841_393_7).abs() < 1e-13, "wi1={wi1}");
+        // Continuity across |x| + y = 7.0 boundary
+        let (r_in, i_in) = faddeeva_w(4.5 - 1e-7, 2.5);
+        let (r_out, i_out) = faddeeva_w(4.5 + 1e-7, 2.5);
+        assert!((r_out - r_in).abs() < 1e-7 && (i_out - i_in).abs() < 1e-7);
     }
 }

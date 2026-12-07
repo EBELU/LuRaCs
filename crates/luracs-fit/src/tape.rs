@@ -12,7 +12,7 @@ use crate::autodiff::{Dual, Jet2};
 use crate::component::{Component, ParamLinearity};
 use crate::error::{FitError, Result};
 use crate::expr::{BinaryOp, ExprNode, Model};
-use crate::params::{ParamMapping, Parameters};
+use crate::params::{CompiledTie, ParamMapping, ParamRole, Parameters};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CompiledLeaf<X: Copy + Send + Sync + 'static> {
@@ -47,6 +47,7 @@ where
     X: Copy + Send + Sync + 'static,
 {
     pub(crate) source_model: Model<X>,
+    pub(crate) source_params: Parameters,
     pub(crate) mapping: ParamMapping,
     pub(crate) leaves: Vec<CompiledLeaf<X>>,
     pub(crate) ops: Vec<TapeOp>,
@@ -93,6 +94,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
 
         Ok(Self {
             source_model: model.clone(),
+            source_params: params.clone(),
             mapping,
             leaves,
             ops,
@@ -122,16 +124,41 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         self.is_additive
     }
 
-    /// True if all leaves referencing `param_idx` declare it as [`ParamLinearity::Linear`]
-    /// and the overall expression is purely additive.
+    /// True if all leaves referencing `param_idx` (directly or transitively via
+    /// linear ties) declare it as [`ParamLinearity::Linear`], no nonlinear tie
+    /// depends on `param_idx`, and the overall expression is purely additive.
     pub fn is_linear_param(&self, param_idx: usize) -> bool {
         if !self.is_additive {
             return false;
         }
+        let n_total = self.mapping.n_total();
+        if param_idx >= n_total {
+            return false;
+        }
+        // Trace forward reachability from `param_idx` through parameter ties.
+        let mut reachable = vec![false; n_total];
+        reachable[param_idx] = true;
+        for &idx in &self.mapping.eval_order {
+            if let ParamRole::Tied(tie) = &self.mapping.roles[idx] {
+                match tie {
+                    CompiledTie::Linear { terms, .. } => {
+                        if terms.iter().any(|&(ti, c)| c != 0.0 && reachable[ti]) {
+                            reachable[idx] = true;
+                        }
+                    }
+                    CompiledTie::Nonlinear { inputs, .. } => {
+                        if inputs.iter().any(|&ti| reachable[ti]) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
         let mut seen = false;
         for leaf in &self.leaves {
             for (&pi, &lin) in leaf.param_indices.iter().zip(leaf.param_linearity.iter()) {
-                if pi == param_idx {
+                if reachable[pi] {
                     seen = true;
                     if lin != ParamLinearity::Linear {
                         return false;
@@ -140,6 +167,22 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
             }
         }
         seen
+    }
+
+    #[inline]
+    pub const fn source_params(&self) -> &Parameters {
+        &self.source_params
+    }
+
+    const fn validate_phi(&self, phi: &[f64]) -> Result<()> {
+        if phi.len() != self.n_free() {
+            return Err(FitError::LengthMismatch {
+                field: "phi",
+                expected: self.n_free(),
+                got: phi.len(),
+            });
+        }
+        Ok(())
     }
 
     #[inline]
@@ -156,6 +199,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         x: &[X],
         phi: &[f64],
     ) -> Result<&'s [f64]> {
+        self.validate_phi(phi)?;
         let m = x.len();
         scratch.ensure_len(self, m);
         self.mapping
@@ -230,6 +274,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         x: &[X],
         phi: &[f64],
     ) -> Result<(&'s [f64], &'s [f64])> {
+        self.validate_phi(phi)?;
         let m = x.len();
         let n_free = self.n_free();
         let n_total = self.n_total_params();
@@ -411,6 +456,14 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         phi: &[f64],
         velocity: &[f64],
     ) -> Result<Option<&'s [f64]>> {
+        self.validate_phi(phi)?;
+        if velocity.len() != self.n_free() {
+            return Err(FitError::LengthMismatch {
+                field: "velocity",
+                expected: self.n_free(),
+                got: velocity.len(),
+            });
+        }
         let m = x.len();
         scratch.ensure_len(self, m);
 
@@ -489,12 +542,17 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
     }
 
     /// Evaluate every leaf component individually at `x` for latent vector `phi`.
+    ///
+    /// Keys use each component's `prefix()` (or `{kind_name}_{idx}` when empty);
+    /// if two components share the same non-empty prefix, colliding keys are
+    /// disambiguated as `{prefix}{kind_name}_{idx}`.
     pub fn eval_components(
         &self,
         scratch: &mut EvalScratch,
         x: &[X],
         phi: &[f64],
     ) -> Result<BTreeMap<String, Vec<f64>>> {
+        self.validate_phi(phi)?;
         let m = x.len();
         scratch.ensure_len(self, m);
         self.mapping
@@ -509,10 +567,15 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
             let mut buf = vec![0.0_f64; m];
             leaf.component
                 .eval_into(x, &scratch.local_params[..k], &mut buf);
-            let key = if leaf.component.prefix().is_empty() {
+            let base_key = if leaf.component.prefix().is_empty() {
                 format!("{}_{idx}", leaf.component.kind_name())
             } else {
                 leaf.component.prefix().to_owned()
+            };
+            let key = if out.contains_key(&base_key) {
+                format!("{base_key}{}_{idx}", leaf.component.kind_name())
+            } else {
+                base_key
             };
             out.insert(key, buf);
         }
@@ -660,15 +723,37 @@ impl EvalScratch {
         }
     }
 
-    /// Resize buffers only if `n_points` exceeds the current capacity (no-op on reuse).
+    /// Resize buffers if any dimension of `compiled` or `n_points` exceeds current capacity
+    /// (zero-overhead no-op when reusing across matching or smaller dimensions).
     fn ensure_len<X: Copy + Send + Sync + 'static>(
         &mut self,
         compiled: &CompiledModel<X>,
         n_points: usize,
     ) {
-        if n_points <= self.n_points {
+        let n_total = compiled.n_total_params();
+        let n_free = compiled.n_free();
+        let n_regs = compiled.n_regs;
+        let max_k = compiled.max_leaf_params;
+        let max_tie = compiled.mapping.max_tie_arity.max(1);
+
+        if n_points <= self.n_points
+            && self.theta.len() >= n_total
+            && self.m_jac.len() >= n_total * n_free
+            && self.param_jets.len() >= n_total
+            && self.local_params.len() >= max_k
+            && self.local_jets.len() >= max_k
+            && self.local_jac.len() >= max_k * n_points
+            && self.tie_f64.len() >= max_tie
+            && self.tie_dual.len() >= max_tie
+            && self.tie_jet.len() >= max_tie
+            && self.reg_vals.len() >= n_regs * n_points
+            && self.reg_jacs.len() >= n_regs * n_free * n_points
+            && self.reg_jets.len() >= n_regs * n_points
+            && self.fd_plus.len() >= n_points
+            && self.fd_minus.len() >= n_points
+        {
             return;
         }
-        *self = Self::new(compiled, n_points);
+        *self = Self::new(compiled, n_points.max(self.n_points));
     }
 }

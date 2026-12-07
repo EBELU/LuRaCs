@@ -7,7 +7,6 @@
 //!   directional second derivatives $f_{vv}$ for Geodesic Acceleration in
 //!   Levenberg-Marquardt without finite-difference cancellation.
 
-use std::f64::consts::FRAC_2_SQRT_PI;
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use crate::special;
@@ -149,7 +148,7 @@ impl Dual {
     fn chain(self, g0: f64, g1: f64) -> Self {
         Self {
             re: g0,
-            eps: g1 * self.eps,
+            eps: if self.eps == 0.0 { 0.0 } else { g1 * self.eps },
         }
     }
 }
@@ -328,11 +327,14 @@ impl Jet2 {
 
     #[inline]
     fn chain(self, g0: f64, g1: f64, g2: f64) -> Self {
-        Self {
-            val: g0,
-            d1: g1 * self.d1,
-            d2: g2.mul_add(self.d1 * self.d1, g1 * self.d2),
-        }
+        let d1 = if self.d1 == 0.0 { 0.0 } else { g1 * self.d1 };
+        let term2 = if self.d2 == 0.0 { 0.0 } else { g1 * self.d2 };
+        let d2 = if self.d1 == 0.0 {
+            term2
+        } else {
+            g2.mul_add(self.d1 * self.d1, term2)
+        };
+        Self { val: g0, d1, d2 }
     }
 }
 
@@ -499,8 +501,8 @@ impl Scalar for Jet2 {
     #[inline]
     fn erfcx(self) -> Self {
         let g0 = special::erfcx(self.val);
-        let g1 = (2.0 * self.val).mul_add(g0, -FRAC_2_SQRT_PI);
-        let g2 = (2.0 * self.val).mul_add(g1, 2.0 * g0);
+        let g1 = special::erfcx_deriv(self.val);
+        let g2 = special::erfcx_deriv2(self.val);
         self.chain(g0, g1, g2)
     }
 }
@@ -530,5 +532,14 @@ mod tests {
         assert!((j.val - f(x0)).abs() < 1e-14);
         assert!((j.d1 - d.eps).abs() < 1e-14);
         assert!((j.d2 - fd2).abs() / fd2.abs() < 1e-8);
+
+        // Zero-derivative constant at singular point (0.0 * inf must be 0.0, not NaN!)
+        let d_zero = (Dual::variable(3.0) * Dual::constant(0.0)).sqrt();
+        assert_eq!(d_zero.re, 0.0);
+        assert_eq!(d_zero.eps, 0.0);
+        let j_zero = (Jet2::new(3.0, 1.0, 0.0) * Jet2::constant(0.0)).sqrt();
+        assert_eq!(j_zero.val, 0.0);
+        assert_eq!(j_zero.d1, 0.0);
+        assert_eq!(j_zero.d2, 0.0);
     }
 }

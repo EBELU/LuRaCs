@@ -1,5 +1,6 @@
 //! Core [`Component`] trait, `DualComponent` autodiff adapter, `FdComponent`
-//! finite-difference adapter, and `MapDomain` coordinate projection adapter.
+//! finite-difference adapter (Forward, Central, and Ridders Richardson extrapolation),
+//! and `MapDomain` coordinate projection adapter.
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -101,7 +102,7 @@ where
     ///
     /// `jac_col_major` has length `param_specs().len() * x.len()`, laid out with
     /// column `j` at `jac_col_major[j * x.len() .. (j + 1) * x.len()]`.
-    /// Returns `true` if filled, or `false` to fall back to finite differences.
+    /// Returns `true` if filled, or `false` to fall back to central finite differences.
     fn eval_and_jacobian_into(
         &self,
         _x: &[X],
@@ -120,12 +121,12 @@ where
 
     /// Full prefixed [`ParamId`] for a local parameter name.
     fn param_id(&self, local: &str) -> ParamId {
-        ParamId::new(format!("{}{}", self.prefix(), local))
+        ParamId::new(format!("{}{local}", self.prefix()))
     }
 
     /// Full prefixed [`DerivedId`] for a local derived quantity name.
     fn derived_id(&self, local: &str) -> DerivedId {
-        DerivedId::new(format!("{}{}", self.prefix(), local))
+        DerivedId::new(format!("{}{local}", self.prefix()))
     }
 }
 
@@ -248,7 +249,6 @@ where
     ) -> bool {
         let m = x.len();
         let k = local_params.len();
-        // Stack buffer for common <= 16-param kernels; falls back to Vec for huge kernels.
         let mut stack_buf = [Dual::constant(0.0); 16];
         let mut heap_buf: Vec<Dual>;
         let dual_params: &mut [Dual] = if k <= stack_buf.len() {
@@ -302,18 +302,21 @@ macro_rules! dual_component {
         struct InlineAnalyticKernel;
         impl $crate::component::AnalyticKernel<$xty> for InlineAnalyticKernel {
             fn eval_f64(&self, $x: $xty, $p: &[f64]) -> f64 {
+                #[allow(dead_code)]
                 type S = f64;
                 #[allow(unused_imports)]
                 use $crate::autodiff::Scalar as _;
                 $body
             }
             fn eval_dual(&self, $x: $xty, $p: &[$crate::autodiff::Dual]) -> $crate::autodiff::Dual {
+                #[allow(dead_code)]
                 type S = $crate::autodiff::Dual;
                 #[allow(unused_imports)]
                 use $crate::autodiff::Scalar as _;
                 $body
             }
             fn eval_jet2(&self, $x: $xty, $p: &[$crate::autodiff::Jet2]) -> $crate::autodiff::Jet2 {
+                #[allow(dead_code)]
                 type S = $crate::autodiff::Jet2;
                 #[allow(unused_imports)]
                 use $crate::autodiff::Scalar as _;
@@ -330,15 +333,25 @@ macro_rules! dual_component {
 }
 
 // ===========================================================================
-// FdComponent: black-box f64 closure adapter with finite differences
+// FdComponent: black-box f64 closure adapter with Forward, Central, or Ridders FD
 // ===========================================================================
+
+/// Finite-difference differentiation scheme for [`FdComponent`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FdMode {
+    /// One-sided forward difference ($O(h)$, 1 extra evaluation per parameter).
+    Forward,
+    /// Symmetric central difference ($O(h^2)$, 2 extra evaluations per parameter; zero-alloc via tape scratch).
+    #[default]
+    Central,
+    /// Ridders Richardson-extrapolated Neville table (up to $O(h^6)$ accuracy on noisy/stiff black-box functions).
+    Ridders,
+}
 
 type BoxedEvalFn<X> = Arc<dyn Fn(&[X], &[f64], &mut [f64]) + Send + Sync>;
 
-/// Black-box [`Component`] wrapping any `f64` evaluation closure.
-///
-/// Jacobians are computed automatically via central finite differences by the
-/// tape evaluator.
+/// Black-box [`Component`] wrapping any `f64` evaluation closure with configurable
+/// [`FdMode`] (`Forward`, `Central`, or `Ridders`).
 #[derive(Clone)]
 pub struct FdComponent<X = f64>
 where
@@ -348,6 +361,8 @@ where
     kind: &'static str,
     specs: Vec<ParamSpec>,
     eval_fn: BoxedEvalFn<X>,
+    fd_mode: FdMode,
+    step_scale: Option<f64>,
 }
 
 impl<X: Copy + Send + Sync + 'static> std::fmt::Debug for FdComponent<X> {
@@ -356,6 +371,7 @@ impl<X: Copy + Send + Sync + 'static> std::fmt::Debug for FdComponent<X> {
             .field("prefix", &self.prefix)
             .field("kind", &self.kind)
             .field("n_params", &self.specs.len())
+            .field("fd_mode", &self.fd_mode)
             .finish()
     }
 }
@@ -372,7 +388,19 @@ impl<X: Copy + Send + Sync + 'static> FdComponent<X> {
             kind,
             specs,
             eval_fn: Arc::new(eval_fn),
+            fd_mode: FdMode::Central,
+            step_scale: None,
         }
+    }
+
+    pub const fn with_fd_mode(mut self, mode: FdMode) -> Self {
+        self.fd_mode = mode;
+        self
+    }
+
+    pub const fn with_step(mut self, relative_step: f64) -> Self {
+        self.step_scale = Some(relative_step);
+        self
     }
 
     pub fn param(&self, local: &str) -> ParamId {
@@ -396,6 +424,130 @@ impl<X: Copy + Send + Sync + 'static> Component<X> for FdComponent<X> {
     fn eval_into(&self, x: &[X], local_params: &[f64], out: &mut [f64]) {
         (self.eval_fn)(x, local_params, out);
     }
+
+    fn eval_and_jacobian_into(
+        &self,
+        x: &[X],
+        local_params: &[f64],
+        out: &mut [f64],
+        jac_col_major: &mut [f64],
+    ) -> bool {
+        // Default Central FD without custom step delegates to the tape's zero-alloc scratchbuffers.
+        if self.fd_mode == FdMode::Central && self.step_scale.is_none() {
+            return false;
+        }
+        let m = x.len();
+        let k = local_params.len();
+        (self.eval_fn)(x, local_params, out);
+        if k == 0 || m == 0 {
+            return true;
+        }
+
+        let mut work = local_params.to_vec();
+        match self.fd_mode {
+            FdMode::Forward => {
+                let eps = self.step_scale.unwrap_or_else(|| f64::EPSILON.sqrt());
+                let mut fp = vec![0.0; m];
+                for j in 0..k {
+                    let p0 = work[j];
+                    let h = eps * p0.abs().max(1.0);
+                    work[j] = p0 + h;
+                    (self.eval_fn)(x, &work, &mut fp);
+                    work[j] = p0;
+                    let inv_h = 1.0 / h;
+                    let col = &mut jac_col_major[j * m..(j + 1) * m];
+                    for ((jc, &fpi), &f0i) in col.iter_mut().zip(fp.iter()).zip(out.iter()) {
+                        *jc = (fpi - f0i) * inv_h;
+                    }
+                }
+            }
+            FdMode::Central => {
+                let eps = self.step_scale.unwrap_or_else(|| f64::EPSILON.cbrt());
+                let mut fp = vec![0.0; m];
+                let mut fm = vec![0.0; m];
+                for j in 0..k {
+                    let p0 = work[j];
+                    let h = eps * p0.abs().max(1.0);
+                    work[j] = p0 + h;
+                    (self.eval_fn)(x, &work, &mut fp);
+                    work[j] = p0 - h;
+                    (self.eval_fn)(x, &work, &mut fm);
+                    work[j] = p0;
+                    let inv_2h = 0.5 / h;
+                    let col = &mut jac_col_major[j * m..(j + 1) * m];
+                    for ((jc, &fpi), &fmi) in col.iter_mut().zip(fp.iter()).zip(fm.iter()) {
+                        *jc = (fpi - fmi) * inv_2h;
+                    }
+                }
+            }
+            FdMode::Ridders => {
+                // 4-stage Ridders Neville-table extrapolation with contraction factor CON = 1.4
+                const NTAB: usize = 4;
+                const CON: f64 = 1.4;
+                const CON2: f64 = CON * CON;
+                const SAFE: f64 = 2.0;
+
+                let base_eps = self.step_scale.unwrap_or(1e-2);
+                let mut fp = vec![0.0; m];
+                let mut fm = vec![0.0; m];
+                let mut tabs = vec![[[0.0_f64; NTAB]; NTAB]; m];
+                let mut best_err = vec![f64::INFINITY; m];
+
+                for j in 0..k {
+                    let p0 = work[j];
+                    let mut hh = base_eps * p0.abs().max(1.0);
+                    let col = &mut jac_col_major[j * m..(j + 1) * m];
+                    best_err.fill(f64::INFINITY);
+
+                    for stage in 0..NTAB {
+                        work[j] = p0 + hh;
+                        (self.eval_fn)(x, &work, &mut fp);
+                        work[j] = p0 - hh;
+                        (self.eval_fn)(x, &work, &mut fm);
+                        work[j] = p0;
+
+                        let inv_2h = 0.5 / hh;
+                        for i in 0..m {
+                            tabs[i][0][stage] = (fp[i] - fm[i]) * inv_2h;
+                            if stage == 0 {
+                                col[i] = tabs[i][0][0];
+                            }
+                        }
+
+                        let mut fac = CON2;
+                        for r in 1..=stage {
+                            let inv_fac = 1.0 / (fac - 1.0);
+                            for i in 0..m {
+                                let val = fac.mul_add(tabs[i][r - 1][stage], -tabs[i][r - 1][stage - 1])
+                                    * inv_fac;
+                                tabs[i][r][stage] = val;
+                                let err_t = (val - tabs[i][r - 1][stage])
+                                    .abs()
+                                    .max((val - tabs[i][r - 1][stage - 1]).abs());
+                                if err_t <= best_err[i] {
+                                    best_err[i] = err_t;
+                                    col[i] = val;
+                                }
+                            }
+                            fac *= CON2;
+                        }
+
+                        // Stop contracting early if diagonal step degraded accuracy across all points
+                        if stage > 0
+                            && (0..m).all(|i| {
+                                (tabs[i][stage][stage] - tabs[i][stage - 1][stage - 1]).abs()
+                                    >= SAFE * best_err[i]
+                            })
+                        {
+                            break;
+                        }
+                        hh /= CON;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 // ===========================================================================
@@ -406,7 +558,8 @@ impl<X: Copy + Send + Sync + 'static> Component<X> for FdComponent<X> {
 /// `proj: Fn(X) -> U` (e.g. lifting a 1D `Gaussian` onto axis 0 of `X = [f64; 2]`).
 ///
 /// Uses fixed stack chunks (`64` elements) so evaluation and Jacobian passes
-/// perform **zero heap allocations**.
+/// perform **zero heap allocations** for components with up to 16 parameters
+/// (gracefully allocating a temporary chunk buffer if $k > 16$).
 #[derive(Clone)]
 pub struct MapDomain<X, U, C, F>
 where
@@ -479,6 +632,11 @@ where
         self.inner.derived_specs()
     }
 
+    fn guess(&self, x: &[X], y: &[f64], params: &mut Parameters) {
+        let u_vec: Vec<U> = x.iter().map(|&xi| (self.proj)(xi)).collect();
+        self.inner.guess(&u_vec, y, params);
+    }
+
     fn eval_into(&self, x: &[X], local_params: &[f64], out: &mut [f64]) {
         let mut u_buf = [U::default(); MAP_CHUNK];
         for (xc, oc) in x.chunks(MAP_CHUNK).zip(out.chunks_mut(MAP_CHUNK)) {
@@ -499,11 +657,15 @@ where
     ) -> bool {
         let m = x.len();
         let k = local_params.len();
-        if k > 16 {
-            return false;
-        }
         let mut u_buf = [U::default(); MAP_CHUNK];
-        let mut j_buf = [0.0_f64; MAP_CHUNK * 16];
+        let mut stack_j = [0.0_f64; MAP_CHUNK * 16];
+        let mut heap_j: Vec<f64>;
+        let j_buf: &mut [f64] = if k <= 16 {
+            &mut stack_j[..MAP_CHUNK * k]
+        } else {
+            heap_j = vec![0.0_f64; MAP_CHUNK * k];
+            &mut heap_j
+        };
         let mut offset = 0_usize;
 
         for (xc, oc) in x.chunks(MAP_CHUNK).zip(out.chunks_mut(MAP_CHUNK)) {

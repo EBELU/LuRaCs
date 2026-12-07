@@ -164,6 +164,74 @@ pub enum Tie {
     Expr(NonlinearTie),
 }
 
+#[derive(Serialize, Deserialize)]
+enum SerializableTie {
+    Alias(String),
+    Scale { target: String, factor: f64 },
+    Affine {
+        target: String,
+        scale: f64,
+        offset: f64,
+    },
+    LinearComb {
+        terms: Vec<(String, f64)>,
+        offset: f64,
+    },
+}
+
+impl Serialize for Tie {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let repr = match self {
+            Self::Alias(t) => SerializableTie::Alias(t.clone()),
+            Self::Scale { target, factor } => SerializableTie::Scale {
+                target: target.clone(),
+                factor: *factor,
+            },
+            Self::Affine {
+                target,
+                scale,
+                offset,
+            } => SerializableTie::Affine {
+                target: target.clone(),
+                scale: *scale,
+                offset: *offset,
+            },
+            Self::LinearComb { terms, offset } => SerializableTie::LinearComb {
+                terms: terms.clone(),
+                offset: *offset,
+            },
+            Self::Expr(_) => {
+                return Err(serde::ser::Error::custom(
+                    "Tie::Expr nonlinear closures cannot be serialized",
+                ));
+            }
+        };
+        repr.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Tie {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let repr = SerializableTie::deserialize(deserializer)?;
+        Ok(match repr {
+            SerializableTie::Alias(t) => Self::Alias(t),
+            SerializableTie::Scale { target, factor } => Self::Scale { target, factor },
+            SerializableTie::Affine {
+                target,
+                scale,
+                offset,
+            } => Self::Affine {
+                target,
+                scale,
+                offset,
+            },
+            SerializableTie::LinearComb { terms, offset } => Self::LinearComb { terms, offset },
+        })
+    }
+}
+
 impl Tie {
     pub fn alias(target: impl ParamKey) -> Self {
         Self::Alias(target.as_param_name().to_owned())
@@ -268,7 +336,7 @@ macro_rules! tie_expr {
 // ===========================================================================
 
 /// Single named parameter configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Parameter {
     pub name: String,
     pub value: f64,
@@ -330,7 +398,7 @@ impl Parameter {
 }
 
 /// Ordered collection of named [`Parameter`] entries.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Parameters {
     entries: BTreeMap<String, Parameter>,
 }
@@ -419,11 +487,10 @@ impl Parameters {
 
 #[inline]
 fn sigmoid(z: f64) -> f64 {
-    let c = z.clamp(-30.0, 30.0);
-    if c >= 0.0 {
-        1.0 / (1.0 + (-c).exp())
+    if z >= 0.0 {
+        1.0 / (1.0 + (-z).exp())
     } else {
-        let e = c.exp();
+        let e = z.exp();
         e / (1.0 + e)
     }
 }
@@ -706,9 +773,23 @@ impl ParamMapping {
                 };
                 roles.push(ParamRole::Tied(compiled));
             } else if !p.vary || (p.min.is_finite() && p.max.is_finite() && p.min == p.max) {
+                if p.value < p.min || p.value > p.max {
+                    return Err(FitError::InvalidBounds {
+                        name: name.clone(),
+                        min: p.min,
+                        max: p.max,
+                    });
+                }
                 roles.push(ParamRole::Fixed(p.value));
             } else {
                 let transform = BoundTransform::from_bounds(name, p.min, p.max)?;
+                if p.value < p.min || p.value > p.max {
+                    return Err(FitError::InvalidBounds {
+                        name: name.clone(),
+                        min: p.min,
+                        max: p.max,
+                    });
+                }
                 let free_idx = free_to_param.len();
                 free_to_param.push(idx);
                 initial_phi.push(transform.to_latent(p.value));

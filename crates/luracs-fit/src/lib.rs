@@ -1,7 +1,9 @@
 //! # `luracs-fit`
 //!
-//! Composable, zero-allocation nonlinear model-fitting and optimization library
-//! in pure Rust (`lmfit`-inspired).
+//! Composable nonlinear model-fitting and optimization library in pure Rust
+//! (`lmfit`-inspired), featuring a zero-allocation compiled bytecode tape
+//! evaluator, built-in forward-mode autodiff (`Dual` & `Jet2`), and six
+//! pluggable optimization backends.
 //!
 //! ## Example
 //! ```
@@ -45,7 +47,10 @@
 //! assert!((report.value(p2.sigma()).unwrap() - 2.2).abs() < 1e-6);
 //! ```
 
-#![allow(clippy::cargo_common_metadata)]
+#![expect(
+    clippy::cargo_common_metadata,
+    reason = "Clippy checks all workspace member manifests; sibling internal crates omit crates.io metadata"
+)]
 #![allow(clippy::multiple_crate_versions)]
 
 pub mod autodiff;
@@ -66,8 +71,8 @@ pub mod tape;
 pub use autodiff::{Dual, Jet2, Scalar};
 pub use batch::BatchConfig;
 pub use component::{
-    AnalyticKernel, Component, DerivedSpec, DualComponent, FdComponent, MapDomain, ParamLinearity,
-    ParamSpec,
+    AnalyticKernel, Component, DerivedSpec, DualComponent, FdComponent, FdMode, MapDomain,
+    ParamLinearity, ParamSpec,
 };
 pub use confidence::{ProfileInterval, ProfileOptions};
 pub use error::{FitError, Result};

@@ -2,8 +2,11 @@
 name = "luracs-fit"
 version = "0.1.0"
 edition = "2024"
-description = "Composable, zero-allocation nonlinear model fitting and optimization library in pure Rust"
+description = "Composable nonlinear model fitting and optimization library with a zero-allocation tape evaluator in pure Rust"
 license = "GPL-3.0-only"
+repository = "https://github.com/luracs/LuRaCs"
+keywords = ["curve-fitting", "optimization", "levenberg-marquardt", "spectroscopy", "autodiff"]
+categories = ["mathematics", "science", "algorithms"]
 
 [features]
 default = ["parallel"]
