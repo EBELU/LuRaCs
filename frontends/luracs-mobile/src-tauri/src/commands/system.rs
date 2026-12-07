@@ -174,8 +174,8 @@ pub fn apply_energy_calibration(
         });
     }
     if matches!(target.as_str(), "instrument" | "both") {
-        let instr_name = match request.instrument_name.filter(|s| !s.trim().is_empty()) {
-            Some(n) => n,
+        let requested_name = match request.instrument_name.filter(|s| !s.trim().is_empty()) {
+            Some(n) => n.trim().to_string(),
             None => state.with_core(|core| {
                 core.spectrum_manager()
                     .get_spectrum(&request.spectrum_name)
@@ -188,12 +188,41 @@ pub fn apply_energy_calibration(
                     })
             })??,
         };
+        let (resolved_key, updated_unique) = state.with_core(|core| {
+            let lib = &core.io_manager().unique_instrument_library;
+            let key = if lib.contains(&requested_name) {
+                requested_name.clone()
+            } else {
+                lib.get_key_by_name(&requested_name)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!("unique instrument '{requested_name}' not found in library")
+                    })?
+            };
+            let existing = lib.get(&key).ok_or_else(|| {
+                format!("unique instrument '{requested_name}' not found in library")
+            })?;
+            let luracs_core::Instrument::Unique(mut u) = existing.clone() else {
+                return Err(format!(
+                    "instrument '{requested_name}' is generic and cannot store energy calibration"
+                ));
+            };
+            u.calibration_poly_order = Some(degree);
+            u.calibration_coefficients = Some(coeffs.clone());
+            u.calibration_channel_points = Some(sanitize_f64_vec(&request.reference_channels));
+            u.calibration_energy_points = Some(sanitize_f64_vec(&request.reference_energies));
+            Ok::<_, String>((key, u))
+        })??;
         cmds.push(AppCommand::SetInstrumentCalibration {
-            instrument_name: instr_name,
+            instrument_name: resolved_key.clone(),
             degree,
             coefficients: coeffs,
             ref_channels: sanitize_f64_vec(&request.reference_channels),
             ref_energies: sanitize_f64_vec(&request.reference_energies),
+        });
+        cmds.push(AppCommand::SaveLibraryInstrument {
+            old_key: Some(resolved_key),
+            instrument: Box::new(luracs_core::Instrument::Unique(updated_unique)),
         });
     }
     if cmds.is_empty() {

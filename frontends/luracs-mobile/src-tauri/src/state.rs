@@ -349,6 +349,24 @@ impl MobileState {
         Ok(())
     }
 
+    /// Removes any subscribed Tauri `Channel` matching `channel_id` so Rust drops
+    /// the sender and stops encoding/queueing frames for unmounted views.
+    pub fn unsubscribe_channel(&self, channel_id: u32) -> Result<(), String> {
+        let mut subs = self
+            .inner
+            .subscribers
+            .lock()
+            .map_err(|_| "failed to lock subscribers".to_string())?;
+        subs.core_events.retain(|ch| ch.id() != channel_id);
+        subs.spectrum_frames
+            .retain(|sub| sub.channel.id() != channel_id);
+        subs.spectrogram_frames
+            .retain(|sub| sub.channel.id() != channel_id);
+        subs.legacy_spectrum_frames
+            .retain(|ch| ch.id() != channel_id);
+        Ok(())
+    }
+
     /// Starts the persistent 50 ms (20 Hz) Tokio background runtime task.
     pub fn start_background_ticker(&self, app: AppHandle) -> Result<(), String> {
         let state = self.clone();
@@ -374,7 +392,16 @@ impl MobileState {
                     }
                 };
 
-                apply_fgs_action(&app, fgs_action).await;
+                if !matches!(fgs_action, FgsAction::None)
+                    && tokio::time::timeout(
+                        Duration::from_secs(2),
+                        apply_fgs_action(&app, fgs_action),
+                    )
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("Timed out waiting for Android ForegroundService transition");
+                }
             }
         });
 
@@ -1632,7 +1659,27 @@ fn build_spectra_snapshot_inner(
     let mut global_rois: Vec<RoiDto> = roi_mgr
         .registry()
         .values()
-        .map(|r| map_roi_dto(r, roi_mgr))
+        .map(|r| {
+            // Prefer the evaluated ROI (with Gaussian fit, centroid, FWHM, counts) from its
+            // owner spectrum or first loaded spectrum that has evaluated this tag.
+            let evaluated = r
+                .owner_spectrum
+                .as_deref()
+                .and_then(|owner| {
+                    spectra
+                        .iter()
+                        .find(|s| s.name == owner)
+                        .and_then(|s| s.rois.iter().find(|sr| sr.tag == r.tag))
+                })
+                .or_else(|| {
+                    spectra
+                        .iter()
+                        .find_map(|s| s.rois.iter().find(|sr| sr.tag == r.tag))
+                });
+            evaluated
+                .cloned()
+                .unwrap_or_else(|| map_roi_dto(r, roi_mgr))
+        })
         .collect();
     global_rois.sort_by(|a, b| a.x_low.total_cmp(&b.x_low).then_with(|| a.tag.cmp(&b.tag)));
 

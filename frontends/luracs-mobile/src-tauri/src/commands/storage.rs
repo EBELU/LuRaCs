@@ -190,6 +190,11 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     instrument_id: hdr.instrument_id.clone(),
                     size_bytes,
                     modified_unix_s,
+                    manufacturer: None,
+                    detector_type: None,
+                    detector_material: None,
+                    detector_shape: None,
+                    calibration_coefficients: None,
                 }
             } else if let Some(db) = item.and_then(luracs_core::IndexedFile::as_db) {
                 let hdr = db.get_header().ok();
@@ -203,6 +208,11 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     instrument_id: None,
                     size_bytes,
                     modified_unix_s,
+                    manufacturer: None,
+                    detector_type: None,
+                    detector_material: None,
+                    detector_shape: None,
+                    calibration_coefficients: None,
                 }
             } else {
                 LibraryItemDto {
@@ -215,23 +225,72 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     instrument_id: None,
                     size_bytes,
                     modified_unix_s,
+                    manufacturer: None,
+                    detector_type: None,
+                    detector_material: None,
+                    detector_shape: None,
+                    calibration_coefficients: None,
                 }
             }
         })
         .collect()
 }
 
+fn enrich_instrument_items(
+    items: &mut [LibraryItemDto],
+    lib: &luracs_core::InstrumentLibrary,
+) {
+    for item in items.iter_mut() {
+        let instr = lib
+            .get(&item.path)
+            .or_else(|| lib.get_instrument_by_name(&item.name));
+        let Some(instr) = instr else { continue };
+        match instr {
+            Instrument::Unique(u) => {
+                item.name = u.name.clone();
+                item.instrument_model = Some(u.model.clone());
+                item.instrument_id = Some(u.name.clone());
+                item.manufacturer = Some(u.manufacturer.clone());
+                item.detector_type = Some(u.detector_type.clone());
+                item.detector_material = u.detector_material.clone();
+                item.detector_shape = u.detector_shape.clone();
+                item.remark = Some(u.remark.clone());
+                item.calibration_coefficients = u
+                    .calibration_coefficients
+                    .as_ref()
+                    .map(|c| crate::dto::sanitize_f64_vec(c));
+            }
+            Instrument::Generic(g) => {
+                item.name = g.model.clone();
+                item.instrument_model = Some(g.model.clone());
+                item.manufacturer = Some(g.manufacturer.clone());
+                item.detector_type = Some(g.detector_type.clone());
+                item.detector_material = g.detector_material.clone();
+                item.detector_shape = g.detector_shape.clone();
+                item.remark = Some(g.remark.clone());
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn list_library_items(state: State<'_, MobileState>) -> Result<LibraryInventoryDto, String> {
     state.execute_commands_now([AppCommand::RunFileIndex])?;
     state.with_core(|core| {
-        let fi = &core.io_manager().file_index;
+        let io = core.io_manager();
+        let fi = &io.file_index;
+        let mut unique_instruments =
+            collect_indexer_items(&fi.unique_instrument, "uniqueInstrument");
+        enrich_instrument_items(&mut unique_instruments, &io.unique_instrument_library);
+        let mut generic_instruments =
+            collect_indexer_items(&fi.generic_instrument, "genericInstrument");
+        enrich_instrument_items(&mut generic_instruments, &io.generic_instrument_library);
         LibraryInventoryDto {
             spectra: collect_indexer_items(&fi.spectrum, "spectrum"),
             spectrograms: collect_indexer_items(&fi.spectrogram, "spectrogram"),
             rois: collect_indexer_items(&fi.roi, "roi"),
-            unique_instruments: collect_indexer_items(&fi.unique_instrument, "uniqueInstrument"),
-            generic_instruments: collect_indexer_items(&fi.generic_instrument, "genericInstrument"),
+            unique_instruments,
+            generic_instruments,
         }
     })
 }
@@ -458,8 +517,27 @@ pub fn save_library_instrument(
         Instrument::Generic(generic)
     };
 
+    let resolved_old_key = match request.old_key {
+        Some(ref raw_key) if !raw_key.trim().is_empty() => {
+            let trimmed = raw_key.trim().to_string();
+            state.with_core(|core| {
+                let lib = if request.is_unique {
+                    &core.io_manager().unique_instrument_library
+                } else {
+                    &core.io_manager().generic_instrument_library
+                };
+                if lib.contains(&trimmed) {
+                    Some(trimmed)
+                } else {
+                    lib.get_key_by_name(&trimmed).cloned().or(Some(trimmed))
+                }
+            })?
+        }
+        _ => None,
+    };
+
     state.execute_commands_now([AppCommand::SaveLibraryInstrument {
-        old_key: request.old_key,
+        old_key: resolved_old_key,
         instrument: Box::new(instrument),
     }])
 }
@@ -472,10 +550,32 @@ pub fn delete_library_items(
     let mut cmds = Vec::with_capacity(items.len());
     for item in items {
         let kind = parse_index_kind(&item.kind)?;
+        let resolved_instrument_key = match kind {
+            IndexKind::UniqueInstrument | IndexKind::GenericInstrument => {
+                let candidate = item.instrument_key.as_deref().unwrap_or(&item.path);
+                state.with_core(|core| {
+                    let lib = if kind == IndexKind::UniqueInstrument {
+                        &core.io_manager().unique_instrument_library
+                    } else {
+                        &core.io_manager().generic_instrument_library
+                    };
+                    if lib.contains(&item.path) {
+                        Some(item.path.clone())
+                    } else if lib.contains(candidate) {
+                        Some(candidate.to_string())
+                    } else {
+                        lib.get_key_by_name(candidate)
+                            .cloned()
+                            .or_else(|| Some(item.path.clone()))
+                    }
+                })?
+            }
+            _ => item.instrument_key,
+        };
         cmds.push(AppCommand::DeleteLibraryFile {
             kind,
             path: PathBuf::from(item.path),
-            instrument_key: item.instrument_key,
+            instrument_key: resolved_instrument_key,
         });
     }
     if !cmds.is_empty() {
@@ -491,13 +591,19 @@ pub async fn import_files_via_saf(
     mime_types: Option<Vec<String>>,
 ) -> Result<Vec<ImportedSafFile>, String> {
     let mimes = mime_types.unwrap_or_else(|| vec!["*/*".to_string()]);
-    let files = tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         app.luracs_android()
             .pick_multiple_files(mimes)
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("SAF file picker task failed: {e}"))??;
+    .map_err(|e| format!("SAF file picker task failed: {e}"))?;
+
+    let files = match picked {
+        Ok(f) => f,
+        Err(e) if crate::commands::is_saf_cancelled_error(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
 
     if !files.is_empty() {
         let paths: Vec<PathBuf> = files.iter().map(|f| PathBuf::from(&f.local_path)).collect();
@@ -511,7 +617,7 @@ pub async fn import_library_zip_via_saf(
     app: AppHandle,
     state: State<'_, MobileState>,
 ) -> Result<Option<ImportedSafFile>, String> {
-    let files = tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         app.luracs_android()
             .pick_multiple_files(vec![
                 "application/zip".to_string(),
@@ -521,7 +627,13 @@ pub async fn import_library_zip_via_saf(
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("SAF library zip picker failed: {e}"))??;
+    .map_err(|e| format!("SAF library zip picker failed: {e}"))?;
+
+    let files = match picked {
+        Ok(f) => f,
+        Err(e) if crate::commands::is_saf_cancelled_error(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
 
     let Some(first) = files.into_iter().next() else {
         return Ok(None);
@@ -1040,13 +1152,19 @@ fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
 
 #[tauri::command]
 pub async fn import_track_via_saf(app: AppHandle) -> Result<Option<MapTrackDto>, String> {
-    let files = tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         app.luracs_android()
             .pick_multiple_files(vec!["*/*".to_string()])
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("SAF track pick task failed: {e}"))??;
+    .map_err(|e| format!("SAF track pick task failed: {e}"))?;
+
+    let files = match picked {
+        Ok(f) => f,
+        Err(e) if crate::commands::is_saf_cancelled_error(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
 
     let Some(first) = files.into_iter().next() else {
         return Ok(None);

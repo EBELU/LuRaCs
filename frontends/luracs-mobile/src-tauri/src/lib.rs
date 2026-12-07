@@ -48,7 +48,8 @@ pub fn run() {
             luracs_core::settings::set_app_data_root(app_data_dir.clone());
 
             let pmtiles_dir = app_data_dir.join("pmtiles");
-            pmtiles::ensure_sample_pmtiles(&pmtiles_dir);
+            std::fs::create_dir_all(&pmtiles_dir)?;
+            pmtiles::remove_legacy_sample_pmtiles(&pmtiles_dir);
 
             #[cfg(target_os = "android")]
             android::register_bridges(app.handle());
@@ -87,6 +88,7 @@ pub fn run() {
             // Tier 1: Framed Little-Endian Binary Channels
             commands::stream::subscribe_spectrum_frames,
             commands::stream::subscribe_spectrogram_frames,
+            commands::stream::unsubscribe_channel,
             // Tier 2: Bootstrap & Coalesced JSON Events
             commands::stream::get_bootstrap_snapshot,
             commands::stream::subscribe_core_events,

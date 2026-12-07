@@ -100,9 +100,18 @@ pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDt
         let center_zoom = f64::from(header[118]);
         let center_lon = f64::from(i32_at(119)) * 1e-7;
         let center_lat = f64::from(i32_at(123)) * 1e-7;
+        let valid_bounds = (-180.0..=180.0).contains(&min_lon)
+            && (-180.0..=180.0).contains(&max_lon)
+            && (-90.0..=90.0).contains(&min_lat)
+            && (-90.0..=90.0).contains(&max_lat)
+            && min_lon <= max_lon
+            && min_lat <= max_lat;
+        let valid_center = (-180.0..=180.0).contains(&center_lon)
+            && (-90.0..=90.0).contains(&center_lat)
+            && (0.0..=24.0).contains(&center_zoom);
         (
-            Some([min_lon, min_lat, max_lon, max_lat]),
-            Some([center_lon, center_lat, center_zoom]),
+            valid_bounds.then_some([min_lon, min_lat, max_lon, max_lat]),
+            valid_center.then_some([center_lon, center_lat, center_zoom]),
         )
     } else {
         (None, None)
@@ -124,8 +133,28 @@ pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDt
     })
 }
 
+/// Removes the legacy synthetic `sample.pmtiles` test stub from earlier builds
+/// if present on disk, while leaving any real user-imported `sample.pmtiles` untouched.
+pub fn remove_legacy_sample_pmtiles(pmtiles_dir: &Path) {
+    let sample = pmtiles_dir.join("sample.pmtiles");
+    let Ok(mut file) = std::fs::File::open(&sample) else {
+        return;
+    };
+    const LEGACY_STUB_MAGIC: &[u8] = b"PMTiles\x03luracs-file-backed-range-ok";
+    let mut prefix = [0u8; 35];
+    if file.read_exact(&mut prefix).is_ok() && &prefix[..LEGACY_STUB_MAGIC.len()] == LEGACY_STUB_MAGIC
+    {
+        if let Err(e) = std::fs::remove_file(&sample) {
+            tracing::warn!(path = %sample.display(), error = %e, "Failed to remove legacy sample.pmtiles stub");
+        } else {
+            tracing::info!(path = %sample.display(), "Removed legacy synthetic sample.pmtiles stub");
+        }
+    }
+}
+
 /// Ensures a small file-backed `sample.pmtiles` exists in `pmtiles_dir` for
-/// offline Range-request verification even before importing a real archive.
+/// offline Range-request unit tests.
+#[cfg(test)]
 pub fn ensure_sample_pmtiles(pmtiles_dir: &Path) {
     if let Err(e) = std::fs::create_dir_all(pmtiles_dir) {
         tracing::warn!(dir = %pmtiles_dir.display(), error = %e, "Failed to create pmtiles dir");
@@ -200,6 +229,27 @@ pub fn parse_byte_range(range_header: &str, total_len: u64) -> Option<(u64, u64)
     Some((start, end))
 }
 
+fn percent_decode_segment(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            let val = u8::from_str_radix(hex, 16).ok()?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 pub fn resolve_pmtiles_path(pmtiles_dir: &Path, uri: &Uri) -> Option<PathBuf> {
     let raw_path = uri.path().trim_start_matches('/');
     let rel = if !raw_path.is_empty() {
@@ -216,17 +266,19 @@ pub fn resolve_pmtiles_path(pmtiles_dir: &Path, uri: &Uri) -> Option<PathBuf> {
 
     let mut out = pmtiles_dir.to_path_buf();
     let mut pushed = false;
-    for part in rel.split('/') {
+    for raw_part in rel.split('/') {
+        let part = percent_decode_segment(raw_part)?;
         if part.is_empty()
             || part == "."
             || part == ".."
+            || part.contains('/')
             || part.contains('\\')
             || part.contains(':')
             || part.contains('\0')
         {
             return None;
         }
-        out.push(part);
+        out.push(&part);
         pushed = true;
     }
     pushed.then_some(out)
@@ -257,7 +309,10 @@ pub fn handle_request(pmtiles_dir: &Path, request: Request<Vec<u8>>) -> Response
             .status(StatusCode::NO_CONTENT)
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
-            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+            .header(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                "Range, If-Match, Cache-Control, Pragma",
+            )
             .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSE_HEADERS)
             .body(Vec::new())
             .expect("valid HTTP response");
@@ -325,6 +380,7 @@ pub fn handle_request(pmtiles_dir: &Path, request: Request<Vec<u8>>) -> Response
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
                     .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
                     .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSE_HEADERS)
                     .body(Vec::new())
                     .expect("valid HTTP response");
             }

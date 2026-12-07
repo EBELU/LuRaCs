@@ -838,6 +838,16 @@ pub struct LibraryItemDto {
     pub instrument_id: Option<String>,
     pub size_bytes: u64,
     pub modified_unix_s: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manufacturer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detector_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detector_material: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detector_shape: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration_coefficients: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

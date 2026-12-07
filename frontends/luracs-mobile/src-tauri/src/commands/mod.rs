@@ -14,10 +14,17 @@ use tauri_plugin_luracs_android::LuracsAndroidExt;
 use crate::dto::{ExportModeDto, ExportResultDto};
 
 pub fn staging_export_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
-    let dir = app_data_dir.join("exports");
+    // Stage under `<app_data_dir>/cache/exports` so paths reside inside Android's
+    // `Context.cacheDir` (`<cache-path>` in `luracs_file_paths.xml`) for `FileProvider`.
+    let dir = app_data_dir.join("cache").join("exports");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("failed to create staging export dir {}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+pub fn is_saf_cancelled_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("cancel")
 }
 
 pub fn sanitize_export_filename(raw: &str, fallback_stem: &str, ext: &str) -> String {

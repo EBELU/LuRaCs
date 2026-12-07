@@ -76,3 +76,10 @@ pub fn subscribe_core_events(
 ) -> Result<(), String> {
     state.add_core_event_subscriber(channel)
 }
+
+/// Explicitly removes a Tauri `Channel` subscriber by its numeric `channel_id`
+/// so Rust drops the sender and frees JS callback registrations immediately on unmount.
+#[tauri::command]
+pub fn unsubscribe_channel(state: State<'_, MobileState>, channel_id: u32) -> Result<(), String> {
+    state.unsubscribe_channel(channel_id)
+}

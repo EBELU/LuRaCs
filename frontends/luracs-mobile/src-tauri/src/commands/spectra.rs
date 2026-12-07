@@ -119,13 +119,19 @@ pub async fn set_spectrum_background_via_saf(
     state: State<'_, MobileState>,
     target_spectrum: String,
 ) -> Result<(), String> {
-    let files = tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         app.luracs_android()
             .pick_multiple_files(vec!["*/*".to_string()])
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("SAF background pick task failed: {e}"))??;
+    .map_err(|e| format!("SAF background pick task failed: {e}"))?;
+
+    let files = match picked {
+        Ok(f) => f,
+        Err(e) if crate::commands::is_saf_cancelled_error(&e) => return Ok(()),
+        Err(e) => return Err(e),
+    };
 
     let Some(first) = files.into_iter().next() else {
         return Ok(());
