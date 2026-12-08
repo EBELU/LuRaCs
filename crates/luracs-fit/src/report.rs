@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use nalgebra::DMatrix;
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
@@ -13,7 +14,8 @@ use crate::params::{ParamKey, Parameters};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Reason the optimizer stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum TerminationReason {
     /// Relative cost change fell below `ftol`.
     CostTolerance,
@@ -39,14 +41,16 @@ impl TerminationReason {
 
 /// Value and delta-method $1\sigma$ standard error of a derived component quantity
 /// (e.g. `p1_fwhm`, `p1_area`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DerivedValue {
     pub value: f64,
     pub stderr: f64,
 }
 
 /// Outcome of a nested-model $F$-test comparing a full model against a restricted model.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FTestResult {
     pub f_stat: f64,
     pub p_value: f64,

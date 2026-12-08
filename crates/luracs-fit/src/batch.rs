@@ -11,7 +11,8 @@ use crate::solver::{FitProblem, Solver};
 use crate::tape::{CompiledModel, EvalScratch};
 
 /// Configuration for batch-fitting many `y` slices sharing a common `x` grid.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BatchConfig {
     pub loss: Loss,
     pub objective: Objective,

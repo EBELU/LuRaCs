@@ -8,12 +8,12 @@
 #![allow(clippy::cargo_common_metadata, clippy::multiple_crate_versions)]
 #![allow(clippy::suboptimal_flops)]
 
-use luracs_fit::models::{
+use rslmfit::models::{
     BiExponential, Bortel, Chebyshev, Constant, ErfcStep, Exponential, Gaussian, Linear,
     LogPolynomial, LogisticStep, Lorentzian, Polynomial, PowerLaw, PseudoVoigt, Quadratic,
     ResolutionCurve, SplitGaussian, Voigt,
 };
-use luracs_fit::{Component, EvalScratch, Jet2, Model, Objective, ProfileOptions, Tie};
+use rslmfit::{Component, EvalScratch, Jet2, Model, Objective, ProfileOptions, Tie};
 
 fn assert_component_jacobian<C: Component<f64>>(comp: C, x: &[f64], params: &[f64]) {
     let m = x.len();

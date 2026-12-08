@@ -7,8 +7,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use luracs_fit::models::{Gaussian, Linear};
-use luracs_fit::{EvalScratch, Tie};
+use rslmfit::models::{Gaussian, Linear};
+use rslmfit::{EvalScratch, Tie};
 
 struct CountingAlloc;
 

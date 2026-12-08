@@ -1,4 +1,4 @@
-//! # `luracs-fit`
+//! # `rslmfit`
 //!
 //! Composable nonlinear model-fitting and optimization library in pure Rust
 //! (`lmfit`-inspired), featuring a zero-allocation compiled bytecode tape
@@ -7,8 +7,8 @@
 //!
 //! ## Example
 //! ```
-//! use luracs_fit::models::{Gaussian, Linear};
-//! use luracs_fit::{Loss, Tie, TrustRegionLm, Weights};
+//! use rslmfit::models::{Gaussian, Linear};
+//! use rslmfit::{Loss, Tie, TrustRegionLm, Weights};
 //!
 //! let p1 = Gaussian::new("p1_");
 //! let p2 = Gaussian::new("p2_");

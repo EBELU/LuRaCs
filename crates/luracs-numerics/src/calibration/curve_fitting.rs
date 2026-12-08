@@ -1,8 +1,8 @@
 //! Detector efficiency and energy-resolution calibration curve fitting
-//! powered by [`luracs_fit`].
+//! powered by [`rslmfit`].
 
-use luracs_fit::models::{Exponential, LogPolynomial, PowerLaw};
-use luracs_fit::{Model, TrustRegionLm, Weights};
+use rslmfit::models::{Exponential, LogPolynomial, PowerLaw};
+use rslmfit::{Model, TrustRegionLm, Weights};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -18,7 +18,7 @@ pub enum CalibrationFitError {
     #[error("calibration inputs must be finite and positive where required")]
     InvalidData,
     #[error("curve fit failed: {0}")]
-    Solver(#[from] luracs_fit::FitError),
+    Solver(#[from] rslmfit::FitError),
 }
 
 /// Converged detector calibration curve parameters and goodness-of-fit diagnostics.

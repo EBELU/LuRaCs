@@ -5,8 +5,8 @@
 #![allow(clippy::cargo_common_metadata, clippy::multiple_crate_versions)]
 #![allow(clippy::suboptimal_flops)]
 
-use luracs_fit::models::{Constant, Exponential, Gaussian, Linear, Quadratic};
-use luracs_fit::{Model, Objective, ProfileOptions, Weights};
+use rslmfit::models::{Constant, Exponential, Gaussian, Linear, Quadratic};
+use rslmfit::{Model, Objective, ProfileOptions, Weights};
 
 #[test]
 fn report_p_values_and_small_sample_student_t_vs_normal_intervals() {

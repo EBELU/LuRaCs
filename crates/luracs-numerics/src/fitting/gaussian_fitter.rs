@@ -1,4 +1,4 @@
-//! Composable ROI peak fitting powered by `luracs-fit`.
+//! Composable ROI peak fitting powered by `rslmfit`.
 //!
 //! Supports:
 //! - `FitType::Gaussian` (`[amplitude, mu, sigma]` — native $\sigma$, not $\sigma^2$)
@@ -9,8 +9,8 @@
 //!   optimize `Peaks + Continuum` jointly for exact peak–background covariance)
 //!   and `ContinuumMode::FlankLocked` (opt-in flank-locked continuum).
 
-use luracs_fit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
-use luracs_fit::{
+use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
+use rslmfit::{
     Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie,
     TrustRegionLm, Weights,
 };
@@ -198,7 +198,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    // ---- 5. Build composable luracs-fit model & run primary + fallback ---
+    // ---- 5. Build composable rslmfit model & run primary + fallback ---
     let region_bounds = (region_min, region_max);
     let fit_spec = ComposedRoiModel::build(
         opts.fit_type,
@@ -230,7 +230,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         DEFAULT_FIT_TOLERANCE
     };
 
-    let run_solver = |params: &Parameters| -> luracs_fit::Result<FitReport<f64>> {
+    let run_solver = |params: &Parameters| -> rslmfit::Result<FitReport<f64>> {
         if use_cash {
             fit_spec
                 .model
@@ -288,7 +288,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 true,
             )?;
             let rep = run_solver(&retry_params)
-                .map_err(|_| FitError::NonPhysical("luracs-fit solver failed"))?;
+                .map_err(|_| FitError::NonPhysical("rslmfit solver failed"))?;
             validate_report(&fit_spec, &rep, &x_region, region_bounds, &active_bounds)?;
             rep
         }
@@ -346,7 +346,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         joint_continuum = use_joint_continuum,
         reduced_chisq = ?report.reduced_chisq,
         iterations = report.niter,
-        "luracs-fit ROI peak fit completed"
+        "rslmfit ROI peak fit completed"
     );
 
     Ok(RoiFitOutcome {
@@ -829,7 +829,7 @@ fn extract_peaks_and_cov(
     });
 
     // In FlankLocked mode, propagate the flank background covariance into the peak covariance
-    // using the exact compiled luracs-fit tape Jacobian (supports both Gaussian and SkewedGaussian).
+    // using the exact compiled rslmfit tape Jacobian (supports both Gaussian and SkewedGaussian).
     if !use_joint_continuum
         && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov)
     {

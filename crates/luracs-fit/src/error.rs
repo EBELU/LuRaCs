@@ -1,4 +1,4 @@
-//! Typed error definitions for `luracs-fit`.
+//! Typed error definitions for `rslmfit`.
 
 use thiserror::Error;
 
@@ -69,5 +69,5 @@ pub enum FitError {
     InvalidConfig(&'static str),
 }
 
-/// Convenience alias used throughout `luracs-fit`.
+/// Convenience alias used throughout `rslmfit`.
 pub type Result<T> = std::result::Result<T, FitError>;

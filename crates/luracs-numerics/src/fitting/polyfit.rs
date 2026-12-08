@@ -1,13 +1,13 @@
 //! Weighted polynomial fit with covariance, matching
 //! `np.polyfit(x, y, deg, w=w, cov="unscaled" | true)`.
 //!
-//! Internally fits a pivoted [`luracs_fit::models::Polynomial`] around the
+//! Internally fits a pivoted [`rslmfit::models::Polynomial`] around the
 //! midpoint of `x` for superior numerical conditioning on large channel/energy
 //! axes, then transforms the coefficients and covariance back to descending
 //! `[a_n, …, a_0]` order matching [`crate::helpers::polyval`].
 
-use luracs_fit::models::Polynomial;
-use luracs_fit::{Model, TrustRegionLm, Weights};
+use rslmfit::models::Polynomial;
+use rslmfit::{Model, TrustRegionLm, Weights};
 use nalgebra::{DMatrix, DVector};
 use thiserror::Error;
 

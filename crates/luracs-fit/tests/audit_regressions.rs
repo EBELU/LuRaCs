@@ -1,11 +1,11 @@
 //! Dedicated regression test suite covering every Blocker, Warning, and Suggestion
-//! from the `luracs-fit` crate audit (`B1`–`B6`, `W1`–`W9`, `S1`, `S3`, `S7`).
+//! from the `rslmfit` crate audit (`B1`–`B6`, `W1`–`W9`, `S1`, `S3`, `S7`).
 
 #![allow(clippy::cargo_common_metadata, clippy::multiple_crate_versions)]
 #![allow(clippy::suboptimal_flops)]
 
-use luracs_fit::models::{Constant, Exponential, Gaussian, Linear, PseudoVoigt};
-use luracs_fit::{
+use rslmfit::models::{Constant, Exponential, Gaussian, Linear, PseudoVoigt};
+use rslmfit::{
     DifferentialEvolution, EvalScratch, FdComponent, FdMode, FitError, Lbfgs, LbfgsB, Loss, Model,
     Objective, ParamLinearity, ParamSpec, Parameters, ProfileOptions, Tie, TrustRegionLm, VarPro,
     Weights, dual_component, tie_expr,
@@ -398,9 +398,12 @@ fn w6_w8_s1_s3_s7_validation_sum_ridders_prefix_collision_and_serde() {
     assert_eq!(comps.len(), 2);
 
     // S7: Parameters + linear Tie serde roundtrip
-    let json = serde_json::to_string(&sh_p).unwrap();
-    let roundtrip: Parameters = serde_json::from_str(&json).unwrap();
-    assert_eq!(roundtrip.len(), sh_p.len());
+    #[cfg(feature = "serde")]
+    {
+        let json = serde_json::to_string(&sh_p).unwrap();
+        let roundtrip: Parameters = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip.len(), sh_p.len());
+    }
 
     // S1: Native projected LbfgsB attains exact IEEE-754 boundary solution (0.0) in finite steps
     let g1 = Gaussian::new("g1_");

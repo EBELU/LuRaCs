@@ -1,27 +1,65 @@
 [package]
-name = "luracs-fit"
+name = "rslmfit"
 version = "0.1.0"
 edition = "2024"
 description = "Composable nonlinear model fitting and optimization library with a zero-allocation tape evaluator in pure Rust"
 license = "GPL-3.0-only"
-repository = "https://github.com/luracs/LuRaCs"
+readme = "README.md"
+repository = "https://github.com/elongatedsquid/rslmfit"
+documentation = "https://docs.rs/rslmfit"
 keywords = ["curve-fitting", "optimization", "levenberg-marquardt", "spectroscopy", "autodiff"]
 categories = ["mathematics", "science", "algorithms"]
 
 [features]
-default = ["parallel"]
+default = ["parallel", "serde"]
 parallel = ["dep:rayon"]
+serde = ["dep:serde", "nalgebra/serde-serialize"]
 
 [dependencies]
 libm = "0.2.16"
-nalgebra = { version = "0.35.0", features = ["serde", "serde-serialize"] }
+nalgebra = "0.35.0"
 rayon = { version = "1.12.0", optional = true }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
 statrs = { version = "0.19.1", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
 serde_json = "1.0.154"
 
-[lints]
-workspace = true
+[lints.clippy]
+cargo = "warn"
+complexity = "deny"
+correctness = "deny"
+nursery = "deny"
+perf = "deny"
+style = "deny"
+suspicious = "deny"
+use_debug = { level = "allow", priority = 1 }
+undocumented_unsafe_blocks = { level = "allow", priority = 1 }
+single_call_fn = { level = "allow", priority = 1 }
+cognitive_complexity = { level = "allow", priority = 1 }
+fn_to_numeric_cast_any = { level = "allow", priority = 1 }
+multiple_unsafe_ops_per_block = { level = "allow", priority = 1 }
+
+[lints.rust]
+closure_returning_async_block = "warn"
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+if_let_rescope = "warn"
+impl_trait_redundant_captures = "warn"
+let_underscore_drop = "warn"
+macro_use_extern_crate = "warn"
+meta_variable_misuse = "deny"
+missing_debug_implementations = "deny"
+missing_unsafe_on_extern = "deny"
+redundant_imports = "deny"
+redundant_lifetimes = "deny"
+single_use_lifetimes = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unit_bindings = "warn"
+unnameable_types = "deny"
+unsafe_attr_outside_unsafe = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+variant_size_differences = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }

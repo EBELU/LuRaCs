@@ -1,4 +1,4 @@
-//! Pass 1 verification suite for `luracs-fit`:
+//! Pass 1 verification suite for `rslmfit`:
 //! - Operator algebra (`+`, `-`, `*`, `/`, unary `-`) & Jacobian verification
 //! - Nonlinear `Dual` ties (`tie_expr!`) & `MapDomain` (`Model<[f64; 2]>`)
 //! - NIST StRD certified unweighted OLS benchmarks (`Misra1a`, `Chwirut2`, `Gauss1`)
@@ -9,8 +9,8 @@
 #![allow(clippy::cargo_common_metadata, clippy::multiple_crate_versions)]
 #![allow(clippy::suboptimal_flops)]
 
-use luracs_fit::models::{Gaussian, Linear};
-use luracs_fit::{
+use rslmfit::models::{Gaussian, Linear};
+use rslmfit::{
     BatchConfig, EvalScratch, FdComponent, Loss, MapDomain, Model, ParamLinearity, ParamSpec,
     Parameter, Tie, TrustRegionLm, Weights, dual_component, tie_expr,
 };

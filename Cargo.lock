@@ -3477,19 +3477,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "luracs-fit"
-version = "0.1.0"
-dependencies = [
- "libm",
- "nalgebra 0.35.0",
- "rayon",
- "serde",
- "serde_json",
- "statrs",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "luracs-headless"
 version = "0.1.0"
 dependencies = [
@@ -3538,11 +3525,11 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
- "luracs-fit",
  "nalgebra 0.35.0",
  "ndarray 0.17.2",
  "physure",
  "rayon",
+ "rslmfit",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5539,6 +5526,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rslmfit"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "nalgebra 0.35.0",
+ "rayon",
+ "serde",
+ "serde_json",
+ "statrs",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

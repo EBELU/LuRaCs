@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use crate::autodiff::{Dual, Jet2};
@@ -49,7 +50,8 @@ impl ParamKey for &String {
 }
 
 /// Typed handle to a model parameter (e.g. returned by `p1.sigma()`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ParamId(String);
 
 impl ParamId {
@@ -85,7 +87,8 @@ impl std::fmt::Display for ParamId {
 }
 
 /// Typed handle to a derived component quantity (e.g. `p1.fwhm()`, `p1.area()`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DerivedId(String);
 
 impl DerivedId {
@@ -164,6 +167,7 @@ pub enum Tie {
     Expr(NonlinearTie),
 }
 
+#[cfg(feature = "serde")]
 #[derive(Serialize, Deserialize)]
 enum SerializableTie {
     Alias(String),
@@ -179,6 +183,7 @@ enum SerializableTie {
     },
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for Tie {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let repr = match self {
@@ -210,6 +215,7 @@ impl Serialize for Tie {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for Tie {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -335,6 +341,7 @@ macro_rules! tie_expr {
 // Parameter & Parameters
 // ===========================================================================
 
+#[cfg(feature = "serde")]
 mod serde_lower_bound {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -349,6 +356,7 @@ mod serde_lower_bound {
     }
 }
 
+#[cfg(feature = "serde")]
 mod serde_upper_bound {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -364,13 +372,14 @@ mod serde_upper_bound {
 }
 
 /// Single named parameter configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Parameter {
     pub name: String,
     pub value: f64,
-    #[serde(with = "serde_lower_bound")]
+    #[cfg_attr(feature = "serde", serde(with = "serde_lower_bound"))]
     pub min: f64,
-    #[serde(with = "serde_upper_bound")]
+    #[cfg_attr(feature = "serde", serde(with = "serde_upper_bound"))]
     pub max: f64,
     pub vary: bool,
     pub tie: Option<Tie>,
@@ -428,7 +437,8 @@ impl Parameter {
 }
 
 /// Ordered collection of named [`Parameter`] entries.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Parameters {
     entries: BTreeMap<String, Parameter>,
 }

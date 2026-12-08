@@ -1,8 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-use luracs_fit::Component;
-use luracs_fit::models::{Bortel, ErfcStep, Gaussian};
+use rslmfit::Component;
+use rslmfit::models::{Bortel, ErfcStep, Gaussian};
 use serde::{Deserialize, Serialize};
 
 use crate::helpers::polyval;
@@ -335,7 +335,7 @@ impl ContinuumShape {
     }
 }
 
-/// Goodness-of-fit diagnostics propagated from [`luracs_fit::FitReport`].
+/// Goodness-of-fit diagnostics propagated from [`rslmfit::FitReport`].
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct FitQuality {
     pub reduced_chisq: Option<f64>,

@@ -8,8 +8,8 @@
 #![allow(clippy::cargo_common_metadata, clippy::multiple_crate_versions)]
 #![allow(clippy::suboptimal_flops)]
 
-use luracs_fit::models::{Gaussian, Linear};
-use luracs_fit::{
+use rslmfit::models::{Gaussian, Linear};
+use rslmfit::{
     DifferentialEvolution, Lbfgs, Loss, NelderMead, Objective, PoissonFisher, Tie, VarPro, Weights,
 };
 

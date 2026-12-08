@@ -6,6 +6,7 @@
 //! while re-optimizing all remaining free parameters, capturing true nonlinear
 //! asymmetry and parameter banana-correlations.
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal};
 
@@ -16,7 +17,8 @@ use crate::report::FitReport;
 use crate::solvers::{PoissonFisher, TrustRegionLm};
 
 /// Options controlling 1D and 2D profile-likelihood / profile-$\chi^2$ scans.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileOptions {
     pub weights: Weights,
     pub loss: Loss,
@@ -83,7 +85,8 @@ impl ProfileOptions {
 }
 
 /// Result of a 1D profile-likelihood / profile-$\chi^2$ confidence interval scan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileInterval {
     pub param: String,
     pub best: f64,
@@ -98,7 +101,8 @@ pub struct ProfileInterval {
 
 /// Closed-form 2D joint confidence ellipse boundary in `(param_x, param_y)` space,
 /// scaled by the exact 2-parameter $\chi^2(2)$ or $2 F(2, \text{dof})$ critical quantile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ConfidenceContour2D {
     pub param_x: String,
     pub param_y: String,
@@ -113,7 +117,8 @@ pub struct ConfidenceContour2D {
 ///
 /// Pairs $\Delta S(\theta_x, \theta_y)$ with the exact 2-parameter
 /// $\chi^2(2)$ or $2 s^2 F(2, \text{dof})$ contour threshold.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileContourGrid2D {
     pub param_x: String,
     pub param_y: String,

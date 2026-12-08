@@ -1,12 +1,14 @@
 //! Weighting schemes (including a dedicated unweighted OLS fast path) and
 //! robust M-estimator loss functions.
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use crate::error::{FitError, Result};
 
 /// Statistical objective minimized by a [`Solver`](crate::solver::Solver).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Objective {
     /// Weighted or unweighted least squares with optional robust [`Loss`].
     #[default]
@@ -17,7 +19,8 @@ pub enum Objective {
 }
 
 /// Residual weighting mode for least-squares objectives.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Weights {
     /// Ordinary (unweighted) least squares: $w_i = 1$.
     /// Uses a dedicated fast path that skips weight multiplications and defaults
@@ -106,7 +109,8 @@ impl Weights {
 }
 
 /// Robust M-estimator loss function applied to squared weighted residuals $s = r_i^2$.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Loss {
     /// Standard quadratic loss $\rho(s) = s$.
     #[default]
