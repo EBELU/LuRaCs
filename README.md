@@ -74,6 +74,7 @@ The software authors and integration contributors accept no responsibility for e
 
 ## Workspace Layout
 - `crates/luracs-domain` — Domain types (spectra, ROIs, nuclides, instruments, settings)
+- `crates/rslmfit` — Standalone composable nonlinear model-fitting and optimization library
 - `crates/luracs-numerics` — Peak search, Gaussian/polynomial fitting, calibration, and ML-EM deconvolution
 - `crates/luracs-io` — File parsers/writers (`.n42`, `.spe`, `.xml`, `.csv`, `.xlsx`, `.geojson`, SQLite spectrograms)
 - `crates/luracs-clients` — Detector drivers, BLE/USB/TCP links, GPS, and mock devices
