@@ -15,9 +15,13 @@ use crate::tape::{CompiledModel, EvalScratch};
 /// Binary algebraic operation between two sub-models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
+    /// Pointwise addition `lhs + rhs`.
     Add,
+    /// Pointwise subtraction `lhs - rhs`.
     Sub,
+    /// Pointwise multiplication `lhs * rhs`.
     Mul,
+    /// Pointwise division `lhs / rhs`.
     Div,
 }
 
@@ -27,11 +31,17 @@ pub enum ExprNode<X = f64>
 where
     X: Copy + Send + Sync + 'static,
 {
+    /// Leaf component node.
     Leaf(Arc<dyn Component<X>>),
+    /// Pointwise negation `-inner`.
     Neg(Arc<Self>),
+    /// Binary algebraic combination of two sub-expressions.
     Binary {
+        /// Binary operator applied pointwise.
         op: BinaryOp,
+        /// Left-hand operand expression.
         lhs: Arc<Self>,
+        /// Right-hand operand expression.
         rhs: Arc<Self>,
     },
 }

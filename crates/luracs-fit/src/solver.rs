@@ -11,17 +11,25 @@ use crate::tape::{CompiledModel, EvalScratch};
 /// Configuration passed into any [`Solver<X>`] implementation.
 #[derive(Debug, Clone)]
 pub struct FitProblem<'a, X: Copy + Send + Sync + 'static> {
+    /// Domain coordinates slice.
     pub x: &'a [X],
+    /// Observed response values (same length as `x`).
     pub y: &'a [f64],
+    /// Optional precomputed square-root weights $\sqrt{w_i}$ (`None` for the unweighted OLS fast path).
     pub sqrt_weights: Option<&'a [f64]>,
+    /// Robust M-estimator loss function applied to least-squares residuals.
     pub loss: Loss,
+    /// Statistical objective to minimize ([`Objective::LeastSquares`] or [`Objective::PoissonCash`]).
     pub objective: Objective,
+    /// Whether to scale the covariance matrix by $s^2 = \text{RSS}/\text{dof}$.
     pub scale_covar: bool,
 }
 
 /// Pluggable optimization backend operating on a [`CompiledModel<X>`] and
 /// reusable [`EvalScratch`].
 pub trait Solver<X: Copy + Send + Sync + 'static>: std::fmt::Debug + Send + Sync {
+    /// Minimize the configured [`FitProblem`] over `compiled` using pre-allocated `scratch`
+    /// and return a [`FitReport<X>`].
     fn solve(
         &self,
         compiled: &CompiledModel<X>,
@@ -45,6 +53,7 @@ pub struct FitBuilder<'a, X: Copy + Send + Sync + 'static = f64> {
 }
 
 impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
+    /// Create a new [`FitBuilder`] for `model`, initial `params`, and data `(x, y)`.
     pub fn new(model: Model<X>, params: &'a Parameters, x: &'a [X], y: &'a [f64]) -> Self {
         Self {
             model,
@@ -59,26 +68,32 @@ impl<'a, X: Copy + Send + Sync + 'static> FitBuilder<'a, X> {
         }
     }
 
+    /// Set the residual weighting scheme (default: [`Weights::Unweighted`]).
     pub fn weights(mut self, weights: Weights) -> Self {
         self.weights = weights;
         self
     }
 
+    /// Set the robust M-estimator loss function (default: [`Loss::Linear`]).
     pub const fn loss(mut self, loss: Loss) -> Self {
         self.loss = loss;
         self
     }
 
+    /// Set the statistical objective (default: [`Objective::LeastSquares`]).
     pub const fn objective(mut self, objective: Objective) -> Self {
         self.objective = objective;
         self
     }
 
+    /// Explicitly enable or disable covariance scaling by $s^2 = \text{RSS}/\text{dof}$.
     pub const fn scale_covar(mut self, scale: bool) -> Self {
         self.scale_covar = Some(scale);
         self
     }
 
+    /// Select the [`Solver`] backend (defaults to [`TrustRegionLm`] for least squares
+    /// and [`PoissonFisher`] for [`Objective::PoissonCash`]).
     pub fn solver(mut self, solver: impl Solver<X> + 'static) -> Self {
         self.solver = Some(Box::new(solver));
         self

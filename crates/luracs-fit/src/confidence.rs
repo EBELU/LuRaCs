@@ -17,12 +17,39 @@ use crate::report::FitReport;
 use crate::solvers::{PoissonFisher, TrustRegionLm};
 
 /// Options controlling 1D and 2D profile-likelihood / profile-$\chi^2$ scans.
+///
+/// # Example
+/// ```
+/// use rslmfit::models::Linear;
+/// use rslmfit::{Model, ProfileOptions, Weights};
+///
+/// let line = Linear::new("l_");
+/// let model = Model::leaf(line.clone());
+/// let params = model.make_params().unwrap();
+/// let x = [0.0, 1.0, 2.0, 3.0, 4.0];
+/// let y = [1.1, 2.9, 5.1, 6.9, 9.0];
+///
+/// let report = model.fit(&params, &x, &y).run().unwrap();
+/// let ci = report
+///     .profile_confidence_interval(
+///         line.slope(),
+///         &x,
+///         &y,
+///         &ProfileOptions::default().with_weights(Weights::Unweighted).with_confidence(0.95),
+///     )
+///     .unwrap();
+/// assert!(ci.lower < ci.best && ci.best < ci.upper);
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileOptions {
+    /// Residual weighting scheme used when re-optimizing nuisance parameters.
     pub weights: Weights,
+    /// Robust M-estimator loss function used for least-squares profile scans.
     pub loss: Loss,
+    /// Statistical objective ([`Objective::LeastSquares`] or [`Objective::PoissonCash`]).
     pub objective: Objective,
+    /// Gaussian-equivalent significance level in standard deviations (e.g. `1.0` for 68.3%, `2.0` for 95.4%).
     pub sigma_level: f64,
     /// Optional explicit coverage probability in `(0, 1)` (e.g. `0.95` for 95%).
     /// When `Some(p)`, overrides `sigma_level`.
@@ -46,24 +73,28 @@ impl Default for ProfileOptions {
 }
 
 impl ProfileOptions {
+    /// Set the residual weighting scheme for profile re-optimization.
     #[must_use]
     pub fn with_weights(mut self, weights: Weights) -> Self {
         self.weights = weights;
         self
     }
 
+    /// Set the robust M-estimator [`Loss`] for least-squares profile scans.
     #[must_use]
     pub const fn with_loss(mut self, loss: Loss) -> Self {
         self.loss = loss;
         self
     }
 
+    /// Set the statistical [`Objective`] (`LeastSquares` or `PoissonCash`).
     #[must_use]
     pub const fn with_objective(mut self, objective: Objective) -> Self {
         self.objective = objective;
         self
     }
 
+    /// Set the significance level in Gaussian $\sigma$ units (clears any explicit `confidence`).
     #[must_use]
     pub const fn with_sigma_level(mut self, sigma_level: f64) -> Self {
         self.sigma_level = sigma_level;
@@ -71,12 +102,14 @@ impl ProfileOptions {
         self
     }
 
+    /// Set an explicit coverage probability in `(0, 1)` (overrides `sigma_level`).
     #[must_use]
     pub const fn with_confidence(mut self, confidence: f64) -> Self {
         self.confidence = Some(confidence);
         self
     }
 
+    /// Set the number of jointly estimated parameters $k \ge 1$ for simultaneous confidence regions.
     #[must_use]
     pub const fn with_joint_params(mut self, joint_params: usize) -> Self {
         self.joint_params = joint_params;
@@ -88,14 +121,23 @@ impl ProfileOptions {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileInterval {
+    /// Name of the profiled parameter.
     pub param: String,
+    /// Best-fit parameter value from the converged [`FitReport`].
     pub best: f64,
+    /// Lower confidence bound (may equal the parameter's lower box bound).
     pub lower: f64,
+    /// Upper confidence bound (may equal the parameter's upper box bound).
     pub upper: f64,
+    /// Effective Gaussian $\sigma$ level corresponding to `confidence`.
     pub sigma_level: f64,
+    /// Coverage probability in `(0, 1)` corresponding to the interval.
     pub confidence: f64,
+    /// Critical statistic increase $\Delta S_{\text{crit}}$ defining the interval endpoints.
     pub critical_delta: f64,
+    /// `true` if the lower scan hit the parameter's lower box bound before reaching `critical_delta`.
     pub lower_at_bound: bool,
+    /// `true` if the upper scan hit the parameter's upper box bound before reaching `critical_delta`.
     pub upper_at_bound: bool,
 }
 
@@ -104,12 +146,19 @@ pub struct ProfileInterval {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ConfidenceContour2D {
+    /// Name of the parameter on the horizontal axis.
     pub param_x: String,
+    /// Name of the parameter on the vertical axis.
     pub param_y: String,
+    /// Best-fit value of `param_x` (ellipse center $x$).
     pub center_x: f64,
+    /// Best-fit value of `param_y` (ellipse center $y$).
     pub center_y: f64,
+    /// Coverage probability in `(0, 1)`.
     pub confidence: f64,
+    /// Squared Mahalanobis radius ($\chi^2_{2, p}$ or $2 F_{2, \text{dof}, p}$) scaling the ellipse.
     pub critical_sq: f64,
+    /// Ordered `(x, y)` boundary vertices tracing the closed confidence ellipse.
     pub points: Vec<(f64, f64)>,
 }
 
@@ -120,13 +169,19 @@ pub struct ConfidenceContour2D {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProfileContourGrid2D {
+    /// Name of the parameter scanned along columns (`grid_x`).
     pub param_x: String,
+    /// Name of the parameter scanned along rows (`grid_y`).
     pub param_y: String,
+    /// Horizontal grid coordinates for `param_x`.
     pub grid_x: Vec<f64>,
+    /// Vertical grid coordinates for `param_y`.
     pub grid_y: Vec<f64>,
     /// Row-major (`grid_y.len()` rows of `grid_x.len()` columns) profile $\Delta S(x_j, y_i) \ge 0$.
     pub delta_stat: Vec<Vec<f64>>,
+    /// Critical $\Delta S$ contour threshold for the requested `confidence`.
     pub critical_delta: f64,
+    /// Coverage probability in `(0, 1)`.
     pub confidence: f64,
 }
 

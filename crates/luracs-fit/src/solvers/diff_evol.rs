@@ -19,6 +19,7 @@ use crate::tape::{CompiledModel, EvalScratch};
 pub struct DifferentialEvolution {
     /// Population size multiplier per free parameter (minimum population `16`).
     pub pop_factor: usize,
+    /// Maximum number of evolutionary generations (default `200`).
     pub max_generations: usize,
     /// Mutation weight $F \in (0, 2]$ (default `0.7`).
     pub mutation_factor: f64,
@@ -51,21 +52,25 @@ impl Default for DifferentialEvolution {
 }
 
 impl DifferentialEvolution {
+    /// Set the maximum number of evolutionary generations.
     pub const fn with_max_generations(mut self, gens: usize) -> Self {
         self.max_generations = gens;
         self
     }
 
+    /// Set the deterministic SplitMix64 PRNG seed.
     pub const fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
     }
 
+    /// Enable or disable automatic local polishing after global search.
     pub const fn with_polish(mut self, polish: bool) -> Self {
         self.polish = polish;
         self
     }
 
+    /// Set the search half-width in latent space for unconstrained parameters.
     pub const fn with_unconstrained_radius(mut self, radius: f64) -> Self {
         self.unconstrained_radius = radius;
         self

@@ -14,21 +14,29 @@ use crate::params::{DerivedId, ParamId, Parameters};
 /// out linear parameters analytically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParamLinearity {
+    /// Model output is linear (affine) in this parameter.
     Linear,
+    /// Model output depends nonlinearly on this parameter.
     Nonlinear,
 }
 
 /// Static specification of one local parameter belonging to a [`Component`].
 #[derive(Debug, Clone, Copy)]
 pub struct ParamSpec {
+    /// Unprefixed local parameter name (e.g. `"amplitude"`, `"center"`).
     pub name: &'static str,
+    /// Default initial value assigned by [`Model::make_params`](crate::expr::Model::make_params).
     pub default: f64,
+    /// Default lower bound (`f64::NEG_INFINITY` if unbounded below).
     pub min: f64,
+    /// Default upper bound (`f64::INFINITY` if unbounded above).
     pub max: f64,
+    /// Whether the component output is linear or nonlinear in this parameter.
     pub linearity: ParamLinearity,
 }
 
 impl ParamSpec {
+    /// Create an unbounded parameter specification with `name`, `default` value, and `linearity`.
     pub const fn new(name: &'static str, default: f64, linearity: ParamLinearity) -> Self {
         Self {
             name,
@@ -39,12 +47,14 @@ impl ParamSpec {
         }
     }
 
+    /// Set both lower and upper default bounds `[min, max]`.
     pub const fn with_bounds(mut self, min: f64, max: f64) -> Self {
         self.min = min;
         self.max = max;
         self
     }
 
+    /// Set the default lower bound `min` (leaving `max` unchanged).
     pub const fn with_min(mut self, min: f64) -> Self {
         self.min = min;
         self
@@ -57,8 +67,11 @@ impl ParamSpec {
 /// for delta-method uncertainty propagation $\sigma_g = \sqrt{\nabla g^T \Sigma \nabla g}$.
 #[derive(Clone, Copy)]
 pub struct DerivedSpec {
+    /// Unprefixed local derived quantity name (e.g. `"fwhm"`, `"area"`).
     pub name: &'static str,
+    /// Function evaluating the derived quantity from the component's local parameter slice.
     pub eval: fn(&[f64]) -> f64,
+    /// Function writing the analytical gradient $\nabla g$ with respect to local parameters into `out`.
     pub grad: fn(&[f64], &mut [f64]),
 }
 
@@ -136,15 +149,18 @@ where
 
 /// Analytic scalar kernel evaluated over `f64`, [`Dual`], and [`Jet2`].
 ///
-/// Implement this trait once (or use [`dual_component!`]) to automatically obtain
+/// Implement this trait once (or use [`crate::dual_component!`]) to automatically obtain
 /// fast `f64` evaluation, exact machine-precision Jacobians, and exact `Jet2`
 /// directional second derivatives.
 pub trait AnalyticKernel<X = f64>: std::fmt::Debug + Send + Sync + 'static
 where
     X: Copy + Send + Sync + 'static,
 {
+    /// Evaluate the kernel value at domain point `x` with primal `f64` parameters.
     fn eval_f64(&self, x: X, params: &[f64]) -> f64;
+    /// Evaluate the kernel value and directional derivative at `x` with [`Dual`] parameters.
     fn eval_dual(&self, x: X, params: &[Dual]) -> Dual;
+    /// Evaluate the kernel value, first, and second directional derivatives at `x` with [`Jet2`] parameters.
     fn eval_jet2(&self, x: X, params: &[Jet2]) -> Jet2;
 }
 
@@ -197,6 +213,8 @@ where
     X: Copy + Send + Sync + 'static,
     K: AnalyticKernel<X>,
 {
+    /// Create a new [`DualComponent`] with the given parameter `prefix`, `kind` label,
+    /// local parameter `specs`, and [`AnalyticKernel`] `kernel`.
     pub fn new(
         prefix: impl Into<String>,
         kind: &'static str,
@@ -212,6 +230,7 @@ where
         }
     }
 
+    /// Return the prefixed [`ParamId`] for a `local` parameter name.
     pub fn param(&self, local: &str) -> ParamId {
         ParamId::new(format!("{}{local}", self.prefix))
     }
@@ -295,6 +314,29 @@ where
 
 /// Helper macro to define an inline [`DualComponent`] over any domain `X`
 /// using a single generic formula over [`Scalar`](crate::autodiff::Scalar).
+///
+/// # Example
+/// ```
+/// use rslmfit::{Model, ParamLinearity, ParamSpec, dual_component};
+///
+/// let exp_decay = dual_component!(
+///     "d_",
+///     "Decay",
+///     [
+///         ParamSpec::new("amp", 1.0, ParamLinearity::Linear),
+///         ParamSpec::new("rate", 0.5, ParamLinearity::Nonlinear).with_min(0.0),
+///     ],
+///     |x: f64, p| p[0] * (-p[1] * S::constant(x)).exp()
+/// );
+/// let model = Model::leaf(exp_decay.clone());
+/// let params = model.make_params().unwrap();
+/// let x: [f64; 5] = [0.0, 1.0, 2.0, 3.0, 4.0];
+/// let y: Vec<f64> = x.iter().map(|&xi| 5.0 * (-0.3 * xi).exp()).collect();
+///
+/// let report = model.fit(&params, &x, &y).run().unwrap();
+/// assert!((report.value(exp_decay.param("amp")).unwrap() - 5.0).abs() < 1e-6);
+/// assert!((report.value(exp_decay.param("rate")).unwrap() - 0.3).abs() < 1e-6);
+/// ```
 #[macro_export]
 macro_rules! dual_component {
     ($prefix:expr, $kind:expr, [$($spec:expr),* $(,)?], |$x:ident : $xty:ty, $p:ident| $body:expr) => {{
@@ -377,6 +419,9 @@ impl<X: Copy + Send + Sync + 'static> std::fmt::Debug for FdComponent<X> {
 }
 
 impl<X: Copy + Send + Sync + 'static> FdComponent<X> {
+    /// Create a new [`FdComponent`] wrapping a closure `eval_fn(x, local_params, out)`.
+    ///
+    /// Defaults to [`FdMode::Central`] finite-difference Jacobians.
     pub fn new(
         prefix: impl Into<String>,
         kind: &'static str,
@@ -393,16 +438,19 @@ impl<X: Copy + Send + Sync + 'static> FdComponent<X> {
         }
     }
 
+    /// Select the finite-difference scheme ([`FdMode::Forward`], [`FdMode::Central`], or [`FdMode::Ridders`]).
     pub const fn with_fd_mode(mut self, mode: FdMode) -> Self {
         self.fd_mode = mode;
         self
     }
 
+    /// Override the relative perturbation step size used for finite-difference differentiation.
     pub const fn with_step(mut self, relative_step: f64) -> Self {
         self.step_scale = Some(relative_step);
         self
     }
 
+    /// Return the prefixed [`ParamId`] for a `local` parameter name.
     pub fn param(&self, local: &str) -> ParamId {
         ParamId::new(format!("{}{local}", self.prefix))
     }
@@ -594,6 +642,7 @@ where
     C: Component<U>,
     F: Fn(X) -> U + Send + Sync + 'static,
 {
+    /// Wrap `inner` (`Component<U>`) by projecting each domain point `x: X` through `proj(x) -> U`.
     pub const fn new(inner: C, proj: F) -> Self {
         Self {
             inner,
@@ -602,6 +651,7 @@ where
         }
     }
 
+    /// Borrow the wrapped inner component.
     pub const fn inner(&self) -> &C {
         &self.inner
     }

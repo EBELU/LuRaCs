@@ -2,7 +2,7 @@
 //! two-loop history ring buffer and Armijo backtracking line search.
 //!
 //! Operates in $O(m \cdot p)$ time and **zero per-iteration heap allocations**
-//! across any smooth [`Objective`](crate::objective::Objective) (unweighted OLS,
+//! across any smooth [`Objective`] (unweighted OLS,
 //! WLS, Triggs robust losses, and Poisson Cash $C$-stat), respecting all
 //! parameter bounds and linear/nonlinear ties via [`ParamMapping`](crate::params::ParamMapping).
 
@@ -21,9 +21,13 @@ use crate::tape::{CompiledModel, EvalScratch};
 pub struct Lbfgs {
     /// Number of `(s_k, y_k)` curvature history pairs retained (default `10`).
     pub history_size: usize,
+    /// Maximum number of quasi-Newton iterations (default `400`).
     pub max_iter: usize,
+    /// Relative objective change stopping tolerance (default `1e-11`).
     pub ftol: f64,
+    /// Relative parameter step stopping tolerance (default `1e-10`).
     pub xtol: f64,
+    /// Scaled gradient stopping tolerance (default `1e-8`).
     pub gtol: f64,
 }
 
@@ -197,16 +201,19 @@ fn lbfgs_cosine_grad_and_diag(
 }
 
 impl Lbfgs {
+    /// Set the number of `(s_k, y_k)` curvature history pairs retained.
     pub const fn with_history_size(mut self, m: usize) -> Self {
         self.history_size = m;
         self
     }
 
+    /// Set the maximum number of quasi-Newton iterations.
     pub const fn with_max_iter(mut self, max_iter: usize) -> Self {
         self.max_iter = max_iter;
         self
     }
 
+    /// Set the relative objective (`ftol`), step (`xtol`), and gradient (`gtol`) tolerances.
     pub const fn with_tolerances(mut self, ftol: f64, xtol: f64, gtol: f64) -> Self {
         self.ftol = ftol;
         self.xtol = xtol;
@@ -414,10 +421,15 @@ impl<X: Copy + Send + Sync + 'static> Solver<X> for Lbfgs {
 /// optimality while still supporting all fixed parameters and linear/nonlinear ties.
 #[derive(Debug, Clone)]
 pub struct LbfgsB {
+    /// Number of `(s_k, y_k)` curvature history pairs retained (default `10`).
     pub history_size: usize,
+    /// Maximum number of projected quasi-Newton iterations (default `400`).
     pub max_iter: usize,
+    /// Relative objective change stopping tolerance (default `1e-11`).
     pub ftol: f64,
+    /// Relative parameter step stopping tolerance (default `1e-10`).
     pub xtol: f64,
+    /// Projected-gradient KKT stopping tolerance (default `1e-8`).
     pub gtol: f64,
 }
 
@@ -434,16 +446,19 @@ impl Default for LbfgsB {
 }
 
 impl LbfgsB {
+    /// Set the number of `(s_k, y_k)` curvature history pairs retained.
     pub const fn with_history_size(mut self, m: usize) -> Self {
         self.history_size = m;
         self
     }
 
+    /// Set the maximum number of projected quasi-Newton iterations.
     pub const fn with_max_iter(mut self, max_iter: usize) -> Self {
         self.max_iter = max_iter;
         self
     }
 
+    /// Set the relative objective (`ftol`), step (`xtol`), and projected-gradient (`gtol`) tolerances.
     pub const fn with_tolerances(mut self, ftol: f64, xtol: f64, gtol: f64) -> Self {
         self.ftol = ftol;
         self.xtol = xtol;

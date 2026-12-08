@@ -104,21 +104,25 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         })
     }
 
+    /// Number of free (optimized) latent parameters `phi`.
     #[inline]
     pub const fn n_free(&self) -> usize {
         self.mapping.n_free()
     }
 
+    /// Total number of model parameters (free, fixed, and tied).
     #[inline]
     pub const fn n_total_params(&self) -> usize {
         self.mapping.n_total()
     }
 
+    /// Initial unconstrained latent parameter vector `phi` derived from the source [`Parameters`].
     #[inline]
     pub fn initial_phi(&self) -> &[f64] {
         self.mapping.initial_phi()
     }
 
+    /// Return `true` if the top-level model expression is purely additive/subtractive over leaves.
     #[inline]
     pub const fn is_additive(&self) -> bool {
         self.is_additive
@@ -169,6 +173,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         seen
     }
 
+    /// Source [`Parameters`] snapshot used when compiling this tape.
     #[inline]
     pub const fn source_params(&self) -> &Parameters {
         &self.source_params
@@ -185,6 +190,7 @@ impl<X: Copy + Send + Sync + 'static> CompiledModel<X> {
         Ok(())
     }
 
+    /// Compiled [`ParamMapping`] translating between latent `phi` and physical `theta`.
     #[inline]
     pub const fn mapping(&self) -> &ParamMapping {
         &self.mapping

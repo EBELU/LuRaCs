@@ -2,8 +2,33 @@
 //!
 //! Composable nonlinear model-fitting and optimization library in pure Rust
 //! (`lmfit`-inspired), featuring a zero-allocation compiled bytecode tape
-//! evaluator, built-in forward-mode autodiff (`Dual` & `Jet2`), and six
-//! pluggable optimization backends.
+//! evaluator, built-in forward-mode autodiff (`Dual` & `Jet2`), exact Poisson
+//! Cash maximum-likelihood fitting, and seven pluggable optimization backends.
+//!
+//! ## Architecture
+//!
+//! 1. **Compose**: Build a [`Model`] from built-in [`models`] or custom
+//!    [`Component`] / [`DualComponent`] / [`FdComponent`] leaves using standard
+//!    Rust operators (`+`, `-`, `*`, `/`, `+=`, `Iterator::sum`).
+//! 2. **Parameterize**: Configure initial values, box bounds, fixed parameters,
+//!    and linear or differentiable nonlinear [`Tie`] constraints in [`Parameters`].
+//! 3. **Compile**: [`Model::compile`] flattens the expression DAG and tie graph
+//!    into a `Send + Sync` [`CompiledModel`] bytecode tape paired with a reusable
+//!    [`EvalScratch`] slab for zero-allocation hot-loop evaluation.
+//! 4. **Optimize**: Solve via any [`Solver`] backend — [`TrustRegionLm`] (with
+//!    geodesic acceleration), [`VarPro`], [`PoissonFisher`], [`Lbfgs`],
+//!    [`LbfgsB`], [`NelderMead`], or [`DifferentialEvolution`].
+//! 5. **Infer**: Inspect the returned [`FitReport`] for parameter values,
+//!    covariance/correlation matrices, delta-method [`DerivedValue`]s, goodness-of-fit
+//!    statistics, nested-model $F$-tests, prediction bands, and asymmetric 1D/2D
+//!    profile-likelihood confidence regions ([`ProfileOptions`]).
+//!
+//! ## Cargo Features
+//!
+//! | Feature | Default | Description |
+//! |---|---|---|
+//! | `parallel` | Yes | Parallelizes [`CompiledModel::fit_batch`] and [`DifferentialEvolution`] via `rayon` |
+//! | `serde` | Yes | Enables `serde::Serialize` / `serde::Deserialize` on parameters, ties, objectives, and report/confidence structs |
 //!
 //! ## Example
 //! ```

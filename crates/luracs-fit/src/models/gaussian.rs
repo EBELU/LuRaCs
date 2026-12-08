@@ -57,28 +57,34 @@ pub struct Gaussian {
 }
 
 impl Gaussian {
+    /// Create a new [`Gaussian`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the peak amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the Gaussian standard deviation $\sigma > 0$.
     pub fn sigma(&self) -> ParamId {
         self.param_id("sigma")
     }
 
+    /// Derived quantity handle for the full width at half maximum $\text{FWHM} = 2\sqrt{2\ln 2}\,\sigma$.
     pub fn fwhm(&self) -> DerivedId {
         self.derived_id("fwhm")
     }
 
+    /// Derived quantity handle for the integrated peak area $A\sigma\sqrt{2\pi}$.
     pub fn area(&self) -> DerivedId {
         self.derived_id("area")
     }
@@ -248,32 +254,39 @@ pub struct SplitGaussian {
 }
 
 impl SplitGaussian {
+    /// Create a new [`SplitGaussian`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the peak amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the left-wing ($x < \mu$) standard deviation $\sigma_L > 0$.
     pub fn sigma_left(&self) -> ParamId {
         self.param_id("sigma_left")
     }
 
+    /// Parameter handle for the right-wing ($x \ge \mu$) standard deviation $\sigma_R > 0$.
     pub fn sigma_right(&self) -> ParamId {
         self.param_id("sigma_right")
     }
 
+    /// Derived quantity handle for the full width at half maximum $\sqrt{2\ln 2}\,(\sigma_L + \sigma_R)$.
     pub fn fwhm(&self) -> DerivedId {
         self.derived_id("fwhm")
     }
 
+    /// Derived quantity handle for the integrated peak area $A\sqrt{\pi/2}\,(\sigma_L + \sigma_R)$.
     pub fn area(&self) -> DerivedId {
         self.derived_id("area")
     }

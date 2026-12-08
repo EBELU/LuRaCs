@@ -29,16 +29,19 @@ pub struct Exponential {
 }
 
 impl Exponential {
+    /// Create a new [`Exponential`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the decay constant $k$ in $A \exp(-k x)$.
     pub fn decay(&self) -> ParamId {
         self.param_id("decay")
     }
@@ -134,24 +137,29 @@ pub struct BiExponential {
 }
 
 impl BiExponential {
+    /// Create a new [`BiExponential`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the first component amplitude $A_1$ (linear parameter).
     pub fn amplitude_1(&self) -> ParamId {
         self.param_id("amplitude_1")
     }
 
+    /// Parameter handle for the first component decay constant $k_1 \ge 0$.
     pub fn decay_1(&self) -> ParamId {
         self.param_id("decay_1")
     }
 
+    /// Parameter handle for the second component amplitude $A_2$ (linear parameter).
     pub fn amplitude_2(&self) -> ParamId {
         self.param_id("amplitude_2")
     }
 
+    /// Parameter handle for the second component decay constant $k_2 \ge 0$.
     pub fn decay_2(&self) -> ParamId {
         self.param_id("decay_2")
     }
@@ -244,16 +252,19 @@ pub struct PowerLaw {
 }
 
 impl PowerLaw {
+    /// Create a new [`PowerLaw`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the leading amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the power exponent $\alpha$ in $A x^{\alpha}$.
     pub fn exponent(&self) -> ParamId {
         self.param_id("exponent")
     }
@@ -389,6 +400,7 @@ pub struct LogPolynomial {
 }
 
 impl LogPolynomial {
+    /// Create a new [`LogPolynomial`] component of the given `degree` (default pivot $x_0 = 1.0$).
     pub fn new(prefix: impl Into<String>, degree: usize) -> Self {
         let specs = (0..=degree)
             .map(|k| ParamSpec::new(coeff_name(k), 0.0, ParamLinearity::Nonlinear))
@@ -406,14 +418,20 @@ impl LogPolynomial {
         self
     }
 
+    /// Return the log-polynomial degree $d$.
     pub const fn degree(&self) -> usize {
         self.specs.len() - 1
     }
 
+    /// Fallibly return the parameter handle for coefficient $c_k$, or `None` if `k > degree`.
     pub fn try_coeff(&self, k: usize) -> Option<ParamId> {
         (k < self.specs.len()).then(|| self.param_id(self.specs[k].name))
     }
 
+    /// Handle for log-polynomial coefficient $c_k$ (`0 <= k <= degree`).
+    ///
+    /// # Panics
+    /// Panics if `k > self.degree()`. Use [`LogPolynomial::try_coeff`] for fallible access.
     pub fn coeff(&self, k: usize) -> ParamId {
         self.try_coeff(k).unwrap_or_else(|| {
             panic!(
@@ -549,20 +567,24 @@ pub struct ResolutionCurve {
 }
 
 impl ResolutionCurve {
+    /// Create a new [`ResolutionCurve`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the constant electronic-noise term $a \ge 0$.
     pub fn a(&self) -> ParamId {
         self.param_id("a")
     }
 
+    /// Parameter handle for the linear Fano-statistics term $b \ge 0$.
     pub fn b(&self) -> ParamId {
         self.param_id("b")
     }
 
+    /// Parameter handle for the quadratic charge-collection term $c \ge 0$.
     pub fn c(&self) -> ParamId {
         self.param_id("c")
     }

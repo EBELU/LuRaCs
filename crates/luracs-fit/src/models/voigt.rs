@@ -54,28 +54,34 @@ pub struct Voigt {
 }
 
 impl Voigt {
+    /// Create a new [`Voigt`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the integrated peak area $A$ (linear parameter).
     pub fn area(&self) -> ParamId {
         self.param_id("area")
     }
 
+    /// Parameter handle for the peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the Gaussian standard deviation $\sigma > 0$.
     pub fn sigma(&self) -> ParamId {
         self.param_id("sigma")
     }
 
+    /// Parameter handle for the Lorentzian half-width at half-maximum $\gamma > 0$.
     pub fn gamma(&self) -> ParamId {
         self.param_id("gamma")
     }
 
+    /// Derived quantity handle for the Olivero-Longbothum Voigt FWHM approximation.
     pub fn fwhm(&self) -> DerivedId {
         self.derived_id("fwhm")
     }

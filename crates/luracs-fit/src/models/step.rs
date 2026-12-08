@@ -43,20 +43,24 @@ pub struct ErfcStep {
 }
 
 impl ErfcStep {
+    /// Create a new [`ErfcStep`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the step height $S$ (linear parameter).
     pub fn step(&self) -> ParamId {
         self.param_id("step")
     }
 
+    /// Parameter handle for the step midpoint $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the Gaussian transition width $\sigma > 0$.
     pub fn sigma(&self) -> ParamId {
         self.param_id("sigma")
     }
@@ -158,20 +162,24 @@ pub struct LogisticStep {
 }
 
 impl LogisticStep {
+    /// Create a new [`LogisticStep`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the step height $S$ (linear parameter).
     pub fn step(&self) -> ParamId {
         self.param_id("step")
     }
 
+    /// Parameter handle for the step midpoint $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the logistic transition scale $w > 0$.
     pub fn width(&self) -> ParamId {
         self.param_id("width")
     }

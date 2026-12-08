@@ -30,6 +30,8 @@ pub enum TerminationReason {
 }
 
 impl TerminationReason {
+    /// Return `true` if the optimizer met a convergence tolerance (`CostTolerance`,
+    /// `StepTolerance`, or `GradientTolerance`).
     #[inline]
     pub const fn is_converged(self) -> bool {
         matches!(
@@ -44,7 +46,9 @@ impl TerminationReason {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DerivedValue {
+    /// Best-fit value of the derived quantity.
     pub value: f64,
+    /// Delta-method $1\sigma$ standard error $\sqrt{\nabla g^T \Sigma \nabla g}$.
     pub stderr: f64,
 }
 
@@ -52,9 +56,13 @@ pub struct DerivedValue {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FTestResult {
+    /// $F$-statistic comparing the reduction in sum of squares per extra parameter.
     pub f_stat: f64,
+    /// Upper-tail $p$-value $P(F_{\text{df\_num}, \text{df\_den}} \ge f_{\text{stat}})$.
     pub p_value: f64,
+    /// Numerator degrees of freedom (extra free parameters in the full model).
     pub df_num: usize,
+    /// Denominator degrees of freedom (residual degrees of freedom of the full model).
     pub df_den: usize,
 }
 
@@ -69,43 +77,67 @@ where
     pub(crate) cov_phi: DMatrix<f64>,
     pub(crate) scale_covar: bool,
     pub(crate) objective: Objective,
+    /// Fitted [`Parameters`] containing final values, bounds, and tie definitions.
     pub params: Parameters,
+    /// Ordered parameter names corresponding to rows/columns of `covariance` and `correlation`.
     pub param_names: Vec<String>,
+    /// Marginal $1\sigma$ parameter standard errors keyed by parameter name.
     pub uncertainties: BTreeMap<String, f64>,
+    /// Derived component quantities (e.g. `fwhm`, `area`) with delta-method standard errors.
     pub derived: BTreeMap<String, DerivedValue>,
+    /// Physical parameter covariance matrix $\Sigma_\theta$ (ordered by `param_names`).
     pub covariance: DMatrix<f64>,
+    /// Physical parameter correlation matrix (ordered by `param_names`).
     pub correlation: DMatrix<f64>,
+    /// Condition number $\kappa$ of the scaled normal matrix (higher indicates collinearity).
     pub condition_number: f64,
+    /// Unweighted residual sum of squares $\sum_i (y_i - f_i)^2$.
     pub rss: f64,
+    /// Weighted $\chi^2 = \sum_i w_i (y_i - f_i)^2$ (or Poisson Cash deviance $C$).
     pub chisq: f64,
+    /// Reduced $\chi^2_\nu = \chi^2 / \text{dof}$, or `None` when `dof == 0`.
     pub reduced_chisq: Option<f64>,
+    /// Residual degrees of freedom $\max(0, N - p_{\text{free}})$.
     pub dof: usize,
     /// Upper-tail goodness-of-fit survival probability $P(\chi^2_{\text{dof}} \ge \chi^2_{\text{obs}})$
     /// when `dof > 0` and observation variances are known (`scale_covar == false` or `Objective::PoissonCash`).
     /// `None` for unweighted / variance-scaled OLS where residual variance is estimated from the data.
     pub p_value: Option<f64>,
+    /// Coefficient of determination $R^2 = 1 - \text{RSS}/\text{TSS}$.
     pub r_squared: f64,
+    /// Adjusted $R^2_{\text{adj}}$, or `None` when `dof == 0`.
     pub adj_r_squared: Option<f64>,
+    /// Akaike Information Criterion ($\text{AIC}$).
     pub aic: f64,
+    /// Small-sample corrected Akaike Information Criterion ($\text{AICc}$), or `None` if $N \le p + 1$.
     pub aicc: Option<f64>,
+    /// Bayesian Information Criterion ($\text{BIC}$).
     pub bic: f64,
+    /// Number of outer solver iterations performed.
     pub niter: usize,
+    /// Total number of objective/model evaluations performed.
     pub nfev: usize,
+    /// Total number of Jacobian evaluations performed.
     pub njev: usize,
+    /// Reason the optimizer terminated.
     pub termination: TerminationReason,
+    /// Names of free parameters that converged on (or numerically adjacent to) a box bound.
     pub at_boundary: Vec<String>,
 }
 
 impl<X: Copy + Send + Sync + 'static> FitReport<X> {
+    /// Return `true` if the solver terminated by meeting a convergence tolerance.
     #[inline]
     pub const fn converged(&self) -> bool {
         self.termination.is_converged()
     }
 
+    /// Look up the best-fit value of parameter `key`.
     pub fn value(&self, key: impl ParamKey) -> Result<f64> {
         self.params.value(key)
     }
 
+    /// Look up the marginal $1\sigma$ standard error of parameter `key`.
     pub fn stderr(&self, key: impl ParamKey) -> Result<f64> {
         let name = key.as_param_name();
         self.uncertainties
@@ -114,6 +146,7 @@ impl<X: Copy + Send + Sync + 'static> FitReport<X> {
             .ok_or_else(|| FitError::UnknownParameter(name.to_owned()))
     }
 
+    /// Look up a fitted derived quantity (value + delta-method standard error) by `key`.
     pub fn derived(&self, key: impl ParamKey) -> Result<DerivedValue> {
         let name = key.as_param_name();
         self.derived

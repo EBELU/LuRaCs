@@ -51,12 +51,14 @@ pub struct Constant {
 }
 
 impl Constant {
+    /// Create a new [`Constant`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the constant offset $c_0$ (linear parameter).
     pub fn c0(&self) -> ParamId {
         self.param_id("c0")
     }
@@ -125,6 +127,7 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// Create a new [`Linear`] component with the given parameter `prefix` (pivot $x_0 = 0$).
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
@@ -132,19 +135,23 @@ impl Linear {
         }
     }
 
+    /// Set the reference pivot $x_0$ so the model evaluates $\text{slope}\cdot(x - x_0) + \text{intercept}$.
     pub const fn with_pivot(mut self, pivot: f64) -> Self {
         self.pivot = pivot;
         self
     }
 
+    /// Return the configured reference pivot $x_0$.
     pub const fn pivot(&self) -> f64 {
         self.pivot
     }
 
+    /// Parameter handle for the linear slope (linear parameter).
     pub fn slope(&self) -> ParamId {
         self.param_id("slope")
     }
 
+    /// Parameter handle for the value at $x = x_0$ (linear parameter).
     pub fn intercept(&self) -> ParamId {
         self.param_id("intercept")
     }
@@ -241,6 +248,7 @@ pub struct Quadratic {
 }
 
 impl Quadratic {
+    /// Create a new [`Quadratic`] component with the given parameter `prefix` (pivot $x_0 = 0$).
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
@@ -248,19 +256,23 @@ impl Quadratic {
         }
     }
 
+    /// Set the reference pivot $x_0$ so $u = x - x_0$ stays centered near $0$.
     pub const fn with_pivot(mut self, pivot: f64) -> Self {
         self.pivot = pivot;
         self
     }
 
+    /// Parameter handle for the constant term $c_0$ (linear parameter).
     pub fn c0(&self) -> ParamId {
         self.param_id("c0")
     }
 
+    /// Parameter handle for the linear term $c_1$ (linear parameter).
     pub fn c1(&self) -> ParamId {
         self.param_id("c1")
     }
 
+    /// Parameter handle for the quadratic term $c_2$ (linear parameter).
     pub fn c2(&self) -> ParamId {
         self.param_id("c2")
     }
@@ -346,6 +358,7 @@ pub struct Polynomial {
 }
 
 impl Polynomial {
+    /// Create a new [`Polynomial`] component of the given `degree` (pivot $x_0 = 0$).
     pub fn new(prefix: impl Into<String>, degree: usize) -> Self {
         let specs = (0..=degree)
             .map(|k| ParamSpec::new(coeff_name(k), 0.0, ParamLinearity::Linear))
@@ -357,15 +370,18 @@ impl Polynomial {
         }
     }
 
+    /// Set the reference pivot $x_0$ so $u = x - x_0$ stays centered near $0$.
     pub const fn with_pivot(mut self, pivot: f64) -> Self {
         self.pivot = pivot;
         self
     }
 
+    /// Return the polynomial degree $d$.
     pub const fn degree(&self) -> usize {
         self.specs.len() - 1
     }
 
+    /// Fallibly return the parameter handle for coefficient $c_k$, or `None` if `k > degree`.
     pub fn try_coeff(&self, k: usize) -> Option<ParamId> {
         (k < self.specs.len()).then(|| self.param_id(self.specs[k].name))
     }
@@ -479,6 +495,7 @@ pub struct Chebyshev {
 }
 
 impl Chebyshev {
+    /// Create a new [`Chebyshev`] series component of the given `degree` on default window `[-1, 1]`.
     pub fn new(prefix: impl Into<String>, degree: usize) -> Self {
         let specs = (0..=degree)
             .map(|k| ParamSpec::new(coeff_name(k), 0.0, ParamLinearity::Linear))
@@ -498,14 +515,20 @@ impl Chebyshev {
         self
     }
 
+    /// Return the Chebyshev series degree $d$.
     pub const fn degree(&self) -> usize {
         self.specs.len() - 1
     }
 
+    /// Fallibly return the parameter handle for Chebyshev coefficient $c_k$, or `None` if `k > degree`.
     pub fn try_coeff(&self, k: usize) -> Option<ParamId> {
         (k < self.specs.len()).then(|| self.param_id(self.specs[k].name))
     }
 
+    /// Handle for Chebyshev coefficient $c_k$ (`0 <= k <= degree`).
+    ///
+    /// # Panics
+    /// Panics if `k > self.degree()`. Use [`Chebyshev::try_coeff`] for fallible access.
     pub fn coeff(&self, k: usize) -> ParamId {
         self.try_coeff(k).unwrap_or_else(|| {
             panic!(

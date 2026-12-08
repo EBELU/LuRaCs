@@ -17,8 +17,11 @@ pub enum FitError {
     /// Parameter bounds were inverted (`min > max`) or non-finite where invalid.
     #[error("invalid bounds for parameter `{name}`: min={min}, max={max}")]
     InvalidBounds {
+        /// Name of the parameter with invalid bounds.
         name: String,
+        /// Supplied lower bound.
         min: f64,
+        /// Supplied upper bound.
         max: f64,
     },
 
@@ -29,15 +32,20 @@ pub enum FitError {
     /// Input arrays (`x`, `y`, `weights`/`sigma`) did not have matching lengths.
     #[error("input length mismatch: expected {expected}, got {got} ({field})")]
     LengthMismatch {
+        /// Name of the mismatched input slice (`"y"`, `"sigma"`, `"weights"`, `"phi"`, etc.).
         field: &'static str,
+        /// Expected number of elements.
         expected: usize,
+        /// Actual number of elements supplied.
         got: usize,
     },
 
     /// Fewer data points than free parameters (underdetermined system).
     #[error("not enough data points: got {data_points}, need at least {free_params}")]
     NotEnoughData {
+        /// Number of supplied data points.
         data_points: usize,
+        /// Number of free parameters in the compiled model.
         free_params: usize,
     },
 
@@ -60,7 +68,9 @@ pub enum FitError {
     /// Solver does not support the requested statistical objective.
     #[error("solver `{solver}` does not support objective `{objective}`")]
     IncompatibleObjective {
+        /// Name of the solver backend.
         solver: &'static str,
+        /// Name of the requested statistical objective.
         objective: &'static str,
     },
 

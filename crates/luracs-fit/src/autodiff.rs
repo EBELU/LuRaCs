@@ -40,18 +40,30 @@ pub trait Scalar:
     /// Extract the primal `f64` value.
     fn value(self) -> f64;
 
+    /// Exponential function $e^x$.
     fn exp(self) -> Self;
+    /// Natural logarithm $\ln(x)$.
     fn ln(self) -> Self;
+    /// Square root $\sqrt{x}$.
     fn sqrt(self) -> Self;
+    /// Sine $\sin(x)$.
     fn sin(self) -> Self;
+    /// Cosine $\cos(x)$.
     fn cos(self) -> Self;
+    /// Absolute value $|x|$.
     fn abs(self) -> Self;
+    /// Integer power $x^n$.
     fn powi(self, n: i32) -> Self;
+    /// Real power $x^p$.
     fn powf(self, p: f64) -> Self;
+    /// Gauss error function $\operatorname{erf}(x)$.
     fn erf(self) -> Self;
+    /// Complementary error function $\operatorname{erfc}(x) = 1 - \operatorname{erf}(x)$.
     fn erfc(self) -> Self;
+    /// Scaled complementary error function $\operatorname{erfcx}(x) = e^{x^2}\operatorname{erfc}(x)$.
     fn erfcx(self) -> Self;
 
+    /// Fused multiply-add `self * a + b`.
     #[inline]
     fn mul_add(self, a: Self, b: Self) -> Self {
         self * a + b
@@ -124,21 +136,26 @@ impl Scalar for f64 {
 /// First-order forward-mode dual number $a + b\varepsilon$ ($\varepsilon^2 = 0$).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dual {
+    /// Primal (real) value $a$.
     pub re: f64,
+    /// First-order directional derivative (dual part) $b$.
     pub eps: f64,
 }
 
 impl Dual {
+    /// Construct a dual number $a + b\varepsilon$.
     #[inline]
     pub const fn new(re: f64, eps: f64) -> Self {
         Self { re, eps }
     }
 
+    /// Construct a constant dual number with zero derivative ($a + 0\varepsilon$).
     #[inline]
     pub const fn constant(re: f64) -> Self {
         Self { re, eps: 0.0 }
     }
 
+    /// Construct an independent variable with unit derivative ($a + 1\varepsilon$).
     #[inline]
     pub const fn variable(re: f64) -> Self {
         Self { re, eps: 1.0 }
@@ -305,17 +322,22 @@ impl Scalar for Dual {
 /// Second-order truncated Taylor jet $u(t) = \text{val} + d_1 t + \tfrac{1}{2} d_2 t^2 + O(t^3)$.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Jet2 {
+    /// Primal value $u(0)$.
     pub val: f64,
+    /// First directional derivative $u'(0)$.
     pub d1: f64,
+    /// Second directional derivative $u''(0)$.
     pub d2: f64,
 }
 
 impl Jet2 {
+    /// Construct a second-order Taylor jet from `(val, d1, d2)`.
     #[inline]
     pub const fn new(val: f64, d1: f64, d2: f64) -> Self {
         Self { val, d1, d2 }
     }
 
+    /// Construct a constant jet with zero first and second derivatives.
     #[inline]
     pub const fn constant(val: f64) -> Self {
         Self {

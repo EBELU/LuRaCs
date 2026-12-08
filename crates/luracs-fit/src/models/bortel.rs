@@ -81,32 +81,39 @@ pub struct Bortel {
 }
 
 impl Bortel {
+    /// Create a new [`Bortel`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the peak area $A$ (linear parameter).
     pub fn area(&self) -> ParamId {
         self.param_id("area")
     }
 
+    /// Parameter handle for the Gaussian peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the Gaussian width $\sigma > 0$.
     pub fn sigma(&self) -> ParamId {
         self.param_id("sigma")
     }
 
+    /// Parameter handle for the low-energy exponential tail decay constant $\tau > 0$.
     pub fn tau(&self) -> ParamId {
         self.param_id("tau")
     }
 
+    /// Derived quantity handle for the distribution centroid $\mu - \tau$.
     pub fn centroid(&self) -> DerivedId {
         self.derived_id("centroid")
     }
 
+    /// Derived quantity handle for the total standard deviation $\sqrt{\sigma^2 + \tau^2}$.
     pub fn sigma_total(&self) -> DerivedId {
         self.derived_id("sigma_total")
     }

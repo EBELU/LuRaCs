@@ -22,11 +22,17 @@ use crate::tape::{CompiledModel, EvalScratch};
 /// Damped Fisher-scoring trust-region solver for [`Objective::PoissonCash`].
 #[derive(Debug, Clone)]
 pub struct PoissonFisher {
+    /// Maximum number of outer Fisher-scoring iterations (default `300`).
     pub max_iter: usize,
+    /// Relative deviance change stopping tolerance (default `1e-10`).
     pub ftol: f64,
+    /// Relative parameter step stopping tolerance (default `1e-10`).
     pub xtol: f64,
+    /// Scaled gradient cosine-norm stopping tolerance (default `1e-10`).
     pub gtol: f64,
+    /// Initial Levenberg-Marquardt damping factor $\lambda_0$ (default `1e-3`).
     pub initial_lambda: f64,
+    /// Maximum allowed damping factor before reporting [`TerminationReason::Stagnated`] (default `1e16`).
     pub max_lambda: f64,
 }
 
@@ -44,11 +50,13 @@ impl Default for PoissonFisher {
 }
 
 impl PoissonFisher {
+    /// Set the maximum number of outer iterations.
     pub const fn with_max_iter(mut self, max_iter: usize) -> Self {
         self.max_iter = max_iter;
         self
     }
 
+    /// Set the relative deviance (`ftol`), step (`xtol`), and gradient (`gtol`) stopping tolerances.
     pub const fn with_tolerances(mut self, ftol: f64, xtol: f64, gtol: f64) -> Self {
         self.ftol = ftol;
         self.xtol = xtol;

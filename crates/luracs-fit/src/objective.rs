@@ -32,7 +32,10 @@ pub enum Weights {
     /// Direct non-negative weights $w_i \ge 0$ ($\sqrt{w_i}$ applied to residuals; use `0.0` to mask points).
     Direct(Vec<f64>),
     /// Neyman Poisson weights: $w_i = 1 / \max(y_i, \text{floor})$.
-    PoissonNeyman { floor: f64 },
+    PoissonNeyman {
+        /// Strictly positive variance floor preventing division by zero at low counts.
+        floor: f64,
+    },
 }
 
 impl Weights {
@@ -175,6 +178,7 @@ impl Loss {
         }
     }
 
+    /// Return `true` if this loss is standard quadratic least squares ([`Loss::Linear`]).
     #[inline]
     pub const fn is_linear(self) -> bool {
         matches!(self, Self::Linear)

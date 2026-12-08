@@ -18,6 +18,7 @@ use crate::error::{FitError, Result};
 /// and string keys (`&str`, `String`), allowing ergonomic type-safe access
 /// alongside dynamic runtime loops and serialization.
 pub trait ParamKey {
+    /// Return the canonical parameter name string (including any component prefix).
     fn as_param_name(&self) -> &str;
 }
 
@@ -55,11 +56,13 @@ impl ParamKey for &String {
 pub struct ParamId(String);
 
 impl ParamId {
+    /// Wrap a full prefixed parameter name into a typed [`ParamId`].
     #[inline]
     pub fn new(name: impl Into<String>) -> Self {
         Self(name.into())
     }
 
+    /// Borrow the underlying parameter name string.
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -92,11 +95,13 @@ impl std::fmt::Display for ParamId {
 pub struct DerivedId(String);
 
 impl DerivedId {
+    /// Wrap a full prefixed derived-quantity name into a typed [`DerivedId`].
     #[inline]
     pub fn new(name: impl Into<String>) -> Self {
         Self(name.into())
     }
 
+    /// Borrow the underlying derived-quantity name string.
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -129,19 +134,24 @@ impl std::fmt::Display for DerivedId {
 
 /// Generic scalar kernel for nonlinear parameter ties.
 ///
-/// Implementing this trait (or using the [`tie_expr!`] macro) automatically
+/// Implementing this trait (or using the [`crate::tie_expr!`] macro) automatically
 /// provides `f64`, [`Dual`] (exact first-order chain rule), and [`Jet2`]
 /// (exact directional second derivatives for geodesic acceleration).
 pub trait ScalarTieKernel: std::fmt::Debug + Send + Sync + 'static {
+    /// Evaluate the tie expression from primal `f64` input parameter values.
     fn eval_f64(&self, inputs: &[f64]) -> f64;
+    /// Evaluate the tie expression and directional derivative from [`Dual`] input values.
     fn eval_dual(&self, inputs: &[Dual]) -> Dual;
+    /// Evaluate the tie expression and 1st/2nd directional derivatives from [`Jet2`] input values.
     fn eval_jet2(&self, inputs: &[Jet2]) -> Jet2;
 }
 
 /// Wrapper for a nonlinear parameter tie expression with named input dependencies.
 #[derive(Debug, Clone)]
 pub struct NonlinearTie {
+    /// Names of the input parameters passed to `kernel` in positional order.
     pub inputs: Vec<String>,
+    /// Differentiable scalar kernel evaluating the tied parameter value.
     pub kernel: Arc<dyn ScalarTieKernel>,
 }
 
@@ -151,16 +161,26 @@ pub enum Tie {
     /// Direct equality: `param = target`.
     Alias(String),
     /// Proportional scaling: `param = factor * target` (e.g. fixed branching ratio).
-    Scale { target: String, factor: f64 },
+    Scale {
+        /// Target parameter name.
+        target: String,
+        /// Multiplicative scale factor.
+        factor: f64,
+    },
     /// Affine relation: `param = scale * target + offset` (e.g. escape peak `mu - 511.0`).
     Affine {
+        /// Target parameter name.
         target: String,
+        /// Multiplicative slope.
         scale: f64,
+        /// Additive offset.
         offset: f64,
     },
     /// General linear combination: `param = sum(coeff_i * target_i) + offset`.
     LinearComb {
+        /// List of `(target_name, coefficient)` terms summed together.
         terms: Vec<(String, f64)>,
+        /// Constant additive offset.
         offset: f64,
     },
     /// Arbitrary nonlinear differentiable tie evaluated over `f64`, `Dual`, and `Jet2`.
@@ -239,10 +259,12 @@ impl<'de> Deserialize<'de> for Tie {
 }
 
 impl Tie {
+    /// Construct an equality tie `param = target`.
     pub fn alias(target: impl ParamKey) -> Self {
         Self::Alias(target.as_param_name().to_owned())
     }
 
+    /// Construct a proportional tie `param = factor * target`.
     pub fn scale(target: impl ParamKey, factor: f64) -> Self {
         Self::Scale {
             target: target.as_param_name().to_owned(),
@@ -250,6 +272,7 @@ impl Tie {
         }
     }
 
+    /// Construct an affine tie `param = scale * target + offset`.
     pub fn affine(target: impl ParamKey, scale: f64, offset: f64) -> Self {
         Self::Affine {
             target: target.as_param_name().to_owned(),
@@ -258,6 +281,7 @@ impl Tie {
         }
     }
 
+    /// Construct a general linear combination tie `param = sum(c_i * target_i) + offset`.
     pub fn linear_comb<K: ParamKey>(
         terms: impl IntoIterator<Item = (K, f64)>,
         offset: f64,
@@ -271,6 +295,7 @@ impl Tie {
         }
     }
 
+    /// Construct an arbitrary differentiable nonlinear tie backed by a [`ScalarTieKernel`].
     pub fn expr<K: ParamKey>(
         inputs: impl IntoIterator<Item = K>,
         kernel: impl ScalarTieKernel,
@@ -300,9 +325,17 @@ impl Tie {
 /// generic over [`Scalar`](crate::autodiff::Scalar).
 ///
 /// # Example
-/// ```ignore
-/// let tie = tie_expr!([p1.center(), res_k], |v| v[1] * v[0].sqrt());
-/// params.tie(p1.sigma(), tie)?;
+/// ```
+/// use rslmfit::models::Gaussian;
+/// use rslmfit::{Model, Parameter, tie_expr};
+///
+/// let p1 = Gaussian::new("p1_");
+/// let model = Model::leaf(p1.clone());
+/// let mut params = model.make_params().unwrap();
+/// params.insert(Parameter::new("res_k", 0.1)).unwrap();
+/// params.set(p1.center(), 661.7).unwrap();
+/// let tie = tie_expr!([p1.center(), "res_k"], |v| v[1] * v[0].sqrt());
+/// params.tie(p1.sigma(), tie).unwrap();
 /// ```
 #[macro_export]
 macro_rules! tie_expr {
@@ -375,17 +408,24 @@ mod serde_upper_bound {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Parameter {
+    /// Full parameter name (including any component prefix).
     pub name: String,
+    /// Current (or initial) physical parameter value.
     pub value: f64,
+    /// Lower box bound (`f64::NEG_INFINITY` if unbounded below).
     #[cfg_attr(feature = "serde", serde(with = "serde_lower_bound"))]
     pub min: f64,
+    /// Upper box bound (`f64::INFINITY` if unbounded above).
     #[cfg_attr(feature = "serde", serde(with = "serde_upper_bound"))]
     pub max: f64,
+    /// Whether this parameter is free to vary during optimization (`false` if fixed or tied).
     pub vary: bool,
+    /// Optional algebraic [`Tie`] constraining this parameter to other parameters.
     pub tie: Option<Tie>,
 }
 
 impl Parameter {
+    /// Create an unbounded, varying parameter with the given `name` and initial `value`.
     pub fn new(name: impl Into<String>, value: f64) -> Self {
         Self {
             name: name.into(),
@@ -417,19 +457,23 @@ impl Parameter {
         Ok(self)
     }
 
+    /// Set the lower bound `min` (leaving `max` unchanged), clamping `value` if needed.
     pub fn min(&mut self, min: f64) -> Result<&mut Self> {
         self.bounds(min, self.max)
     }
 
+    /// Set the upper bound `max` (leaving `min` unchanged), clamping `value` if needed.
     pub fn max(&mut self, max: f64) -> Result<&mut Self> {
         self.bounds(self.min, max)
     }
 
+    /// Set whether this parameter varies (`true`) or is held fixed (`false`).
     pub const fn vary(&mut self, vary: bool) -> &mut Self {
         self.vary = vary;
         self
     }
 
+    /// Mark this parameter as fixed (`vary = false`).
     pub const fn fixed(&mut self) -> &mut Self {
         self.vary = false;
         self
@@ -444,12 +488,14 @@ pub struct Parameters {
 }
 
 impl Parameters {
+    /// Create an empty parameter registry.
     pub const fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
         }
     }
 
+    /// Insert a new [`Parameter`], returning [`FitError::DuplicateParameter`] if the name already exists.
     pub fn insert(&mut self, param: Parameter) -> Result<()> {
         if self.entries.contains_key(&param.name) {
             return Err(FitError::DuplicateParameter(param.name));
@@ -458,22 +504,27 @@ impl Parameters {
         Ok(())
     }
 
+    /// Insert or overwrite a [`Parameter`] by name.
     pub fn upsert(&mut self, param: Parameter) {
         self.entries.insert(param.name.clone(), param);
     }
 
+    /// Return the total number of registered parameters.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Return `true` if no parameters are registered.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Look up a [`Parameter`] immutably by typed [`ParamId`] or string key.
     pub fn get(&self, key: impl ParamKey) -> Option<&Parameter> {
         self.entries.get(key.as_param_name())
     }
 
+    /// Look up a [`Parameter`] mutably, returning [`FitError::UnknownParameter`] if absent.
     pub fn get_mut(&mut self, key: impl ParamKey) -> Result<&mut Parameter> {
         let name = key.as_param_name();
         self.entries
@@ -481,6 +532,7 @@ impl Parameters {
             .ok_or_else(|| FitError::UnknownParameter(name.to_owned()))
     }
 
+    /// Read the current value of parameter `key`.
     pub fn value(&self, key: impl ParamKey) -> Result<f64> {
         let name = key.as_param_name();
         self.entries
@@ -489,6 +541,7 @@ impl Parameters {
             .ok_or_else(|| FitError::UnknownParameter(name.to_owned()))
     }
 
+    /// Set the value of parameter `key` and return a mutable handle for fluent chaining (e.g. `.bounds(...)`).
     pub fn set(&mut self, key: impl ParamKey, value: f64) -> Result<&mut Parameter> {
         if !value.is_finite() {
             return Err(FitError::NonFiniteInput("parameter value"));
@@ -498,6 +551,7 @@ impl Parameters {
         Ok(p)
     }
 
+    /// Fix parameter `key` at `value` (`vary = false`, clearing any tie).
     pub fn fix(&mut self, key: impl ParamKey, value: f64) -> Result<&mut Parameter> {
         let p = self.set(key, value)?;
         p.vary = false;
@@ -505,6 +559,7 @@ impl Parameters {
         Ok(p)
     }
 
+    /// Constrain parameter `key` via an algebraic [`Tie`] (`vary = false`).
     pub fn tie(&mut self, key: impl ParamKey, tie: Tie) -> Result<&mut Parameter> {
         let p = self.get_mut(key)?;
         p.tie = Some(tie);
@@ -512,10 +567,12 @@ impl Parameters {
         Ok(p)
     }
 
+    /// Iterate over all `(name, &Parameter)` pairs in deterministic lexicographical order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Parameter)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
     }
 
+    /// Return all registered parameter names in deterministic lexicographical order.
     pub fn names(&self) -> Vec<String> {
         self.entries.keys().cloned().collect()
     }
@@ -860,21 +917,25 @@ impl ParamMapping {
         })
     }
 
+    /// Total number of physical parameters (free, fixed, and tied).
     #[inline]
     pub const fn n_total(&self) -> usize {
         self.names.len()
     }
 
+    /// Number of free latent parameters in `phi`.
     #[inline]
     pub const fn n_free(&self) -> usize {
         self.free_to_param.len()
     }
 
+    /// Initial unconstrained latent vector `phi0` mapped from the source parameter values.
     #[inline]
     pub fn initial_phi(&self) -> &[f64] {
         &self.initial_phi
     }
 
+    /// Look up the compiled physical parameter index for `name`.
     #[inline]
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.name_to_idx.get(name).copied()

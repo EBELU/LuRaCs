@@ -14,8 +14,11 @@ use crate::tape::{CompiledModel, EvalScratch};
 /// Derivative-free Nelder–Mead simplex optimizer.
 #[derive(Debug, Clone)]
 pub struct NelderMead {
+    /// Maximum number of simplex iterations (default `2000`).
     pub max_iter: usize,
+    /// Function-value spread stopping tolerance across simplex vertices (default `1e-10`).
     pub ftol: f64,
+    /// Simplex vertex diameter stopping tolerance in latent space (default `1e-8`).
     pub xtol: f64,
     /// Relative initial simplex perturbation along each latent coordinate.
     pub initial_step: f64,
@@ -33,11 +36,13 @@ impl Default for NelderMead {
 }
 
 impl NelderMead {
+    /// Set the maximum number of simplex iterations.
     pub const fn with_max_iter(mut self, max_iter: usize) -> Self {
         self.max_iter = max_iter;
         self
     }
 
+    /// Set the simplex function-spread (`ftol`) and vertex-diameter (`xtol`) tolerances.
     pub const fn with_tolerances(mut self, ftol: f64, xtol: f64) -> Self {
         self.ftol = ftol;
         self.xtol = xtol;

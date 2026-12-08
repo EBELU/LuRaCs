@@ -51,28 +51,34 @@ pub struct Lorentzian {
 }
 
 impl Lorentzian {
+    /// Create a new [`Lorentzian`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the peak amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the half-width at half-maximum $\gamma > 0$.
     pub fn gamma(&self) -> ParamId {
         self.param_id("gamma")
     }
 
+    /// Derived quantity handle for the full width at half maximum $\text{FWHM} = 2\gamma$.
     pub fn fwhm(&self) -> DerivedId {
         self.derived_id("fwhm")
     }
 
+    /// Derived quantity handle for the integrated peak area $\pi A \gamma$.
     pub fn area(&self) -> DerivedId {
         self.derived_id("area")
     }
@@ -227,32 +233,39 @@ pub struct PseudoVoigt {
 }
 
 impl PseudoVoigt {
+    /// Create a new [`PseudoVoigt`] component with the given parameter `prefix`.
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
         }
     }
 
+    /// Parameter handle for the peak amplitude $A$ (linear parameter).
     pub fn amplitude(&self) -> ParamId {
         self.param_id("amplitude")
     }
 
+    /// Parameter handle for the peak center $\mu$.
     pub fn center(&self) -> ParamId {
         self.param_id("center")
     }
 
+    /// Parameter handle for the shared half-width at half-maximum $\gamma > 0$.
     pub fn hwhm(&self) -> ParamId {
         self.param_id("hwhm")
     }
 
+    /// Parameter handle for the Lorentzian mixing fraction $\eta \in [0, 1]$ (`0` = pure Gaussian, `1` = pure Lorentzian).
     pub fn fraction(&self) -> ParamId {
         self.param_id("fraction")
     }
 
+    /// Derived quantity handle for the full width at half maximum $\text{FWHM} = 2\gamma$.
     pub fn fwhm(&self) -> DerivedId {
         self.derived_id("fwhm")
     }
 
+    /// Derived quantity handle for the integrated peak area.
     pub fn area(&self) -> DerivedId {
         self.derived_id("area")
     }
