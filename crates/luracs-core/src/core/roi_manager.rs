@@ -71,6 +71,8 @@ pub struct RoiManager {
 
     spectrum_is_cps: bool,
     spectrum_is_bkg_sub: bool,
+    optimizer_max_iter: usize,
+    optimizer_tolerance: f64,
 
     roi_groupings: Vec<HashSet<String>>,
     selected_roi: Option<String>,
@@ -86,15 +88,22 @@ impl Default for RoiManager {
 
 impl RoiManager {
     pub fn new() -> Self {
+        let opt = crate::settings::Optimizer::default();
         Self {
             roi_registry: HashMap::new(),
             roi_counter: 0,
             spectrum_is_cps: false,
             spectrum_is_bkg_sub: false,
+            optimizer_max_iter: opt.max_iter,
+            optimizer_tolerance: opt.tolerance,
             roi_groupings: Vec::new(),
             selected_roi: None,
             events: VecDeque::new(),
         }
+    }
+    pub const fn set_optimizer_settings(&mut self, max_iter: usize, tolerance: f64) {
+        self.optimizer_max_iter = max_iter;
+        self.optimizer_tolerance = tolerance;
     }
     pub fn set_cps(&mut self, on: bool) {
         self.spectrum_is_cps = on;
@@ -202,6 +211,11 @@ impl RoiManager {
             }
             AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
                 self.update_roi(spectra, Some(name), None, use_chi2);
+            }
+            AppEvent::Settings(crate::settings::SettingsEvent::SettingChanged(changed))
+                if changed.category == crate::settings::Category::Optimizer =>
+            {
+                self.refit_roi(spectra, None, None, use_chi2);
             }
             _ => {}
         }
@@ -1035,6 +1049,8 @@ impl RoiManager {
             bkg_type: first.bkg_type,
             bkg_est_channels,
             continuum_mode: ContinuumMode::Joint,
+            max_iter: self.optimizer_max_iter,
+            tolerance: self.optimizer_tolerance,
         };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
             let req = RoiFitRequest {

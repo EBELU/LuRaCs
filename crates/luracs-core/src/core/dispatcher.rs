@@ -98,10 +98,16 @@ impl EventDispatcher {
         settings: &SharedSettings,
         commands: impl IntoIterator<Item = AppCommand>,
     ) -> Vec<AppEvent> {
-        let (use_chi2, load_calibration) = {
+        let (use_chi2, max_iter, tolerance, load_calibration) = {
             let s = settings.read_settings();
-            (s.optimizer.use_chi2_weight, s.importing.load_calibration)
+            (
+                s.optimizer.use_chi2_weight,
+                s.optimizer.max_iter,
+                s.optimizer.tolerance,
+                s.importing.load_calibration,
+            )
         };
+        roi_mgr.set_optimizer_settings(max_iter, tolerance);
 
         // 1. Execute imperative commands on their target managers.
         self.command_inbox.extend(commands);

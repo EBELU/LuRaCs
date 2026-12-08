@@ -65,6 +65,8 @@ pub struct PeakFitOptions {
     pub bkg_type: BkgType,
     pub bkg_est_channels: usize,
     pub continuum_mode: ContinuumMode,
+    pub max_iter: usize,
+    pub tolerance: f64,
 }
 
 impl Default for PeakFitOptions {
@@ -76,6 +78,8 @@ impl Default for PeakFitOptions {
             bkg_type: BkgType::Linear,
             bkg_est_channels: 3,
             continuum_mode: ContinuumMode::Joint,
+            max_iter: FIT_MAX_ITERATIONS,
+            tolerance: DEFAULT_FIT_TOLERANCE,
         }
     }
 }
@@ -95,6 +99,7 @@ pub struct RoiFitRequest<'a> {
 // ---------------------------------------------------------------------------
 
 const FIT_MAX_ITERATIONS: usize = 200;
+const DEFAULT_FIT_TOLERANCE: f64 = 1e-10;
 const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
 
 pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
@@ -218,13 +223,24 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         false,
     )?;
 
+    let max_iter = opts.max_iter.max(1);
+    let tol = if opts.tolerance.is_finite() && opts.tolerance > 0.0 {
+        opts.tolerance
+    } else {
+        DEFAULT_FIT_TOLERANCE
+    };
+
     let run_solver = |params: &Parameters| -> luracs_fit::Result<FitReport<f64>> {
         if use_cash {
             fit_spec
                 .model
                 .fit(params, &x_region, y_fit_target)
                 .objective(Objective::PoissonCash)
-                .solver(PoissonFisher::default().with_max_iter(FIT_MAX_ITERATIONS))
+                .solver(
+                    PoissonFisher::default()
+                        .with_max_iter(max_iter)
+                        .with_tolerances(tol, tol, tol),
+                )
                 .run()
                 .or_else(|_| {
                     // Fallback to PoissonSigma WLS if an extreme flank slope drives
@@ -234,7 +250,11 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                         .fit(params, &x_region, y_fit_target)
                         .weights(weights.clone())
                         .scale_covar(opts.scale_covar_chi2)
-                        .solver(TrustRegionLm::default().with_max_iter(FIT_MAX_ITERATIONS))
+                        .solver(
+                            TrustRegionLm::default()
+                                .with_max_iter(max_iter)
+                                .with_tolerances(tol, tol, tol),
+                        )
                         .run()
                 })
         } else {
@@ -243,7 +263,11 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 .fit(params, &x_region, y_fit_target)
                 .weights(weights.clone())
                 .scale_covar(opts.scale_covar_chi2)
-                .solver(TrustRegionLm::default().with_max_iter(FIT_MAX_ITERATIONS))
+                .solver(
+                    TrustRegionLm::default()
+                        .with_max_iter(max_iter)
+                        .with_tolerances(tol, tol, tol),
+                )
                 .run()
         }
     };
@@ -1747,6 +1771,7 @@ mod tests {
                 bkg_type: BkgType::Stepped,
                 bkg_est_channels: 4,
                 continuum_mode: ContinuumMode::Joint,
+                ..PeakFitOptions::default()
             },
         ))
         .expect("SkewedGaussian + Stepped continuum should converge");
@@ -1776,6 +1801,7 @@ mod tests {
                     bkg_type: BkgType::Linear,
                     bkg_est_channels: 4,
                     continuum_mode: ContinuumMode::FlankLocked,
+                    ..PeakFitOptions::default()
                 },
             ))
             .expect("FlankLocked mode should succeed");
@@ -1803,6 +1829,7 @@ mod tests {
                 bkg_type: BkgType::Linear,
                 bkg_est_channels: 4,
                 continuum_mode: ContinuumMode::Joint,
+                ..PeakFitOptions::default()
             },
         ))
         .expect("PoissonCash ROI fit should converge");
