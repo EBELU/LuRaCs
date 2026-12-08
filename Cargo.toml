@@ -22,7 +22,6 @@ members = [
     "crates/luracs-clients",
     "crates/luracs-core",
     "crates/luracs-domain",
-    "crates/rslmfit",
     "crates/luracs-io",
     "crates/luracs-numerics",
     "frontends/luracs-egui",
