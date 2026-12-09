@@ -948,13 +948,11 @@ impl RoiManager {
 
         let mut out = Vec::with_capacity(groups.len());
         for group in groups.into_values() {
-            let x_slice: Vec<f64> = spectrum
-                .x_axis
-                .iter()
-                .copied()
-                .filter(|&x| x.is_finite() && x > group.x_min && x < group.x_max)
-                .collect();
-            if x_slice.is_empty() || group.peaks.is_empty() {
+            if group.peaks.is_empty() {
+                continue;
+            }
+            let x_slice = build_roi_curve_grid(group.x_min, group.x_max, &group.peaks);
+            if x_slice.is_empty() {
                 continue;
             }
             let mut peaks_y = vec![0.0_f64; x_slice.len()];
@@ -1136,6 +1134,52 @@ fn get_roi_counts(y_axis: &[f64], x_axis: &[f64], lower: f64, upper: f64) -> f64
         .filter(|(x, _)| **x > lower && **x < upper)
         .map(|(_, y)| *y)
         .sum()
+}
+
+const MIN_ROI_CURVE_SEGMENTS: usize = 128;
+const MAX_ROI_CURVE_SEGMENTS: usize = 512;
+const ROI_CURVE_SAMPLES_PER_SIGMA: f64 = 8.0;
+
+/// Build a uniform, bin-independent sampling grid across `[x_min, x_max]` for
+/// smooth ROI fit-curve rendering.
+///
+/// The segment count adapts to the narrowest peak width in `peaks` (targeting
+/// at least ~8 samples per $\sigma$) and is clamped to
+/// `[MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS]`.
+fn build_roi_curve_grid(x_min: f64, x_max: f64, peaks: &[PeakShape]) -> Vec<f64> {
+    if !x_min.is_finite() || !x_max.is_finite() || x_max <= x_min {
+        return Vec::new();
+    }
+    let span = x_max - x_min;
+    let min_sigma = peaks
+        .iter()
+        .map(|peak| match *peak {
+            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
+        })
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(f64::INFINITY, f64::min);
+
+    let n_segments = if min_sigma.is_finite() {
+        let desired = ((span / min_sigma) * ROI_CURVE_SAMPLES_PER_SIGMA).ceil();
+        if desired.is_finite() {
+            (desired as usize).clamp(MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS)
+        } else {
+            MAX_ROI_CURVE_SEGMENTS
+        }
+    } else {
+        MIN_ROI_CURVE_SEGMENTS
+    };
+
+    let inv_n = 1.0 / (n_segments as f64);
+    (0..=n_segments)
+        .map(|i| {
+            if i == n_segments {
+                x_max
+            } else {
+                span.mul_add(i as f64 * inv_n, x_min)
+            }
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1677,5 +1721,72 @@ mod tests {
             })
             .collect();
         assert_eq!(created_tags, vec!["ROI_0", "ROI_1", "ROI_2", "ROI_3"]);
+    }
+
+    #[test]
+    fn evaluate_roi_group_curves_decouples_sampling_from_bin_size() {
+        // Coarse 12-bin spectrum where the ROI spans only ~6 bins.
+        let x_axis: Array1<f64> = (0..12).map(|i| 50.0 + f64::from(i) * 10.0).collect();
+        let y_axis: Array1<f64> = x_axis
+            .iter()
+            .map(|&x| 20.0 + 400.0 * (-0.5 * ((x - 100.0) / 8.0).powi(2)).exp())
+            .collect();
+        let mut s = Spectrum::new(12, "coarse");
+        s.x_axis = x_axis;
+        s.set_foreground(
+            SpectrumData {
+                y_axis,
+                channels: 12,
+                total_counts: 1_000,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+
+        let mut mgr = RoiManager::new();
+        let mut roi = NewRoi::new(70.0, 130.0);
+        roi.fit_type = FitType::Gaussian;
+        roi.bkg_type = BkgType::Linear;
+        let mut spectra = HashMap::from([("coarse".to_string(), s)]);
+        mgr.handle_command(&AppCommand::AddAndFitRoi(Box::new(roi)), &mut spectra, true);
+
+        let curves = mgr.evaluate_roi_group_curves(&spectra["coarse"], None, false);
+        assert_eq!(curves.len(), 1);
+        let c = &curves[0];
+        // Decoupled from the ~6 spectrum bins inside [70, 130]
+        assert!(
+            c.x.len() >= MIN_ROI_CURVE_SEGMENTS + 1,
+            "expected smooth oversampled curve (>= {} pts), got {}",
+            MIN_ROI_CURVE_SEGMENTS + 1,
+            c.x.len()
+        );
+        assert_eq!(c.x.len(), c.total_y.len());
+        assert_eq!(c.x.first().copied(), Some(c.x_min));
+        assert_eq!(c.x.last().copied(), Some(c.x_max));
+        assert!(c.total_y.iter().all(|v| v.is_finite()));
+        let cont = c.continuum_y.as_ref().expect("linear continuum expected");
+        assert_eq!(cont.len(), c.x.len());
+
+        // Narrow peak inside a wide ROI gets adaptively more segments (capped at MAX)
+        let narrow_grid = build_roi_curve_grid(
+            0.0,
+            200.0,
+            &[PeakShape::Gaussian {
+                amplitude: 100.0,
+                amplitude_err: 1.0,
+                center: 100.0,
+                center_err: 0.1,
+                sigma: 2.0,
+                sigma_err: 0.1,
+            }],
+        );
+        assert_eq!(narrow_grid.len(), MAX_ROI_CURVE_SEGMENTS + 1);
     }
 }
