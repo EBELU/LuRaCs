@@ -399,9 +399,7 @@ impl BleLink {
     /// Connect immediately to the configured BLE peripheral.
     pub async fn connect(&self) -> Result<(), LinkError> {
         let new_inner = self.connect_internal().await?;
-        let mut guard = self.inner.lock().await;
-        *guard = Some(new_inner);
-        drop(guard);
+        *self.inner.lock().await = Some(new_inner);
         Ok(())
     }
 
@@ -426,11 +424,12 @@ impl DeviceLink for BleLink {
     }
 
     fn status(&self) -> LinkStatus {
-        let guard = self.inner.try_lock();
-        guard.map_or(LinkStatus::Connecting, |g| {
-            g.as_ref()
-                .map_or(LinkStatus::Disconnected, |i| i.status.clone())
-        })
+        self.inner
+            .try_lock()
+            .map_or(LinkStatus::Connecting, |g| {
+                g.as_ref()
+                    .map_or(LinkStatus::Disconnected, |i| i.status.clone())
+            })
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {
@@ -482,23 +481,18 @@ impl DeviceLink for BleLink {
                 )));
             };
 
-            {
-                let mut guard = self.inner.lock().await;
-                if let Some(inner) = guard.as_mut() {
-                    inner.status = LinkStatus::Reconnecting {
-                        attempt,
-                        next_retry: delay,
-                    };
-                }
+            if let Some(inner) = self.inner.lock().await.as_mut() {
+                inner.status = LinkStatus::Reconnecting {
+                    attempt,
+                    next_retry: delay,
+                };
             }
 
             tokio::time::sleep(delay).await;
 
             match self.connect_internal().await {
                 Ok(new_inner) => {
-                    let mut guard = self.inner.lock().await;
-                    *guard = Some(new_inner);
-                    drop(guard);
+                    *self.inner.lock().await = Some(new_inner);
                     return Ok(());
                 }
                 Err(e) if e.is_recoverable() => {
@@ -506,11 +500,9 @@ impl DeviceLink for BleLink {
                     continue;
                 }
                 Err(fatal) => {
-                    let mut guard = self.inner.lock().await;
-                    if let Some(inner) = guard.as_mut() {
+                    if let Some(inner) = self.inner.lock().await.as_mut() {
                         inner.status = LinkStatus::Failed(fatal.to_string());
                     }
-                    drop(guard);
                     return Err(fatal);
                 }
             }
@@ -518,9 +510,7 @@ impl DeviceLink for BleLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        let mut guard = self.inner.lock().await;
-        let inner = guard.take();
-        drop(guard);
+        let inner = self.inner.lock().await.take();
 
         if let Some(inner) = inner {
             inner.peripheral.disconnect().await;

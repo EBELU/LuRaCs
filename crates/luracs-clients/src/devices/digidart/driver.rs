@@ -112,10 +112,12 @@ impl DeviceDriver for DigiDartDriver {
         drop(_io);
 
         let total_counts: f64 = counts.iter().sum();
-        let cps = {
-            let mut est = self.cps_estimator.lock().unwrap();
-            est.update(total_counts, live_time).unwrap_or(0.0)
-        };
+        let cps = self
+            .cps_estimator
+            .lock()
+            .unwrap()
+            .update(total_counts, live_time)
+            .unwrap_or(0.0);
 
         Ok(WrappedRealTimePackage {
             cps,
@@ -227,9 +229,7 @@ impl DeviceDriver for DigiDartDriver {
         }
         drop(_io);
 
-        let mut est = self.cps_estimator.lock().unwrap();
-        est.reset();
-        drop(est);
+        self.cps_estimator.lock().unwrap().reset();
 
         Ok(())
     }
@@ -263,9 +263,7 @@ impl DeviceDriver for DigiDartDriver {
         .await?;
         drop(_io);
 
-        let mut est = self.cps_estimator.lock().unwrap();
-        est.reset();
-        drop(est);
+        self.cps_estimator.lock().unwrap().reset();
 
         Ok(())
     }

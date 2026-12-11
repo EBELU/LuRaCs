@@ -54,26 +54,19 @@ impl DigiBaseDriver {
 
     async fn sync_read_status(&self) -> Result<StatusRegister, DeviceError> {
         let reg = protocol::read_status_register(&*self.link, DEFAULT_TIMEOUT).await?;
-        let mut guard = self.status_reg.lock().unwrap();
-        *guard = reg.clone();
-        drop(guard);
+        *self.status_reg.lock().unwrap() = reg.clone();
         Ok(reg)
     }
 
     async fn sync_write_status(&self, reg: &StatusRegister) -> Result<(), DeviceError> {
         protocol::write_status_register(&*self.link, reg, DEFAULT_TIMEOUT).await?;
-        let mut guard = self.status_reg.lock().unwrap();
-        *guard = reg.clone();
-        drop(guard);
+        *self.status_reg.lock().unwrap() = reg.clone();
         Ok(())
     }
 
     /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
     async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let mut reg = {
-            let guard = self.status_reg.lock().unwrap();
-            guard.clone()
-        };
+        let mut reg = self.status_reg.lock().unwrap().clone();
         reg.set_bit(610, false);
         self.sync_write_status(&reg).await?;
         reg.set_bit(610, true);
@@ -83,10 +76,7 @@ impl DigiBaseDriver {
     }
 
     async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
-        let mut reg = {
-            let guard = self.status_reg.lock().unwrap();
-            guard.clone()
-        };
+        let mut reg = self.status_reg.lock().unwrap().clone();
         reg.set_bit(608, true);
         self.sync_write_status(&reg).await?;
         reg.set_bit(608, false);
@@ -134,10 +124,12 @@ impl DeviceDriver for DigiBaseDriver {
         let total_counts: f64 = counts.iter().sum();
         let livetime = reg.livetime_secs();
 
-        let cps = {
-            let mut est = self.cps_estimator.lock().unwrap();
-            est.update(total_counts, livetime).unwrap_or(0.0)
-        };
+        let cps = self
+            .cps_estimator
+            .lock()
+            .unwrap()
+            .update(total_counts, livetime)
+            .unwrap_or(0.0);
 
         Ok(WrappedRealTimePackage {
             cps,
@@ -185,17 +177,12 @@ impl DeviceDriver for DigiBaseDriver {
         self.clear_counters_locked().await?;
         protocol::clear_spectrum(&*self.link, DEFAULT_TIMEOUT).await?;
 
-        let mut reg = {
-            let guard = self.status_reg.lock().unwrap();
-            guard.clone()
-        };
+        let mut reg = self.status_reg.lock().unwrap().clone();
         reg.set_acq_running(true);
         self.sync_write_status(&reg).await?;
         drop(_io);
 
-        let mut est = self.cps_estimator.lock().unwrap();
-        est.reset();
-        drop(est);
+        self.cps_estimator.lock().unwrap().reset();
 
         Ok(())
     }
@@ -220,9 +207,7 @@ impl DeviceDriver for DigiBaseDriver {
         protocol::clear_spectrum(&*self.link, DEFAULT_TIMEOUT).await?;
         drop(_io);
 
-        let mut est = self.cps_estimator.lock().unwrap();
-        est.reset();
-        drop(est);
+        self.cps_estimator.lock().unwrap().reset();
 
         Ok(())
     }

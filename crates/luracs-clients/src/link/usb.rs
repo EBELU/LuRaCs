@@ -325,8 +325,7 @@ impl DeviceLink for UsbLink {
     }
 
     fn status(&self) -> LinkStatus {
-        let guard = self.inner.lock().unwrap();
-        if guard.is_some() {
+        if self.inner.lock().unwrap().is_some() {
             LinkStatus::Connected
         } else {
             LinkStatus::Disconnected
@@ -369,9 +368,7 @@ impl DeviceLink for UsbLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        let mut guard = self.inner.lock().unwrap();
-        *guard = None;
-        drop(guard);
+        *self.inner.lock().unwrap() = None;
         Ok(())
     }
 }

@@ -59,40 +59,34 @@ impl MockLink {
 
     /// Enqueue bytes to be returned by future `recv()` calls.
     pub fn push_incoming(&self, data: impl Into<Vec<u8>>) {
-        let mut st = self.state.lock().unwrap();
-        st.incoming_queue.push_back(data.into());
+        self.state.lock().unwrap().incoming_queue.push_back(data.into());
     }
 
     /// Retrieve all packets sent through this link so far.
     #[must_use]
     pub fn sent_packets(&self) -> Vec<Vec<u8>> {
-        let st = self.state.lock().unwrap();
-        st.sent_packets.clone()
+        self.state.lock().unwrap().sent_packets.clone()
     }
 
     /// Set an error to be returned by the next `send` call.
     pub fn set_fail_next_send(&self, err: Option<LinkError>) {
-        let mut st = self.state.lock().unwrap();
-        st.fail_next_send = err;
+        self.state.lock().unwrap().fail_next_send = err;
     }
 
     /// Set an error to be returned by the next `recv` call.
     pub fn set_fail_next_recv(&self, err: Option<LinkError>) {
-        let mut st = self.state.lock().unwrap();
-        st.fail_next_recv = err;
+        self.state.lock().unwrap().fail_next_recv = err;
     }
 
     /// Set an error to be returned by the next `reconnect` call.
     pub fn set_fail_next_reconnect(&self, err: Option<LinkError>) {
-        let mut st = self.state.lock().unwrap();
-        st.fail_next_reconnect = err;
+        self.state.lock().unwrap().fail_next_reconnect = err;
     }
 
     /// How many times `reconnect()` has been successfully or unsuccessfully invoked.
     #[must_use]
     pub fn reconnect_count(&self) -> u32 {
-        let st = self.state.lock().unwrap();
-        st.reconnect_count
+        self.state.lock().unwrap().reconnect_count
     }
 }
 
@@ -103,8 +97,7 @@ impl DeviceLink for MockLink {
     }
 
     fn status(&self) -> LinkStatus {
-        let st = self.state.lock().unwrap();
-        st.status.clone()
+        self.state.lock().unwrap().status.clone()
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {
@@ -162,9 +155,7 @@ impl DeviceLink for MockLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        let mut st = self.state.lock().unwrap();
-        st.status = LinkStatus::Disconnected;
-        drop(st);
+        self.state.lock().unwrap().status = LinkStatus::Disconnected;
         Ok(())
     }
 }

@@ -86,14 +86,10 @@ impl DeviceLink for HttpLink {
     }
 
     async fn reconnect(&self) -> Result<(), LinkError> {
-        self.client
-            .get(&self.base_url)
-            .send()
-            .await
-            .map_err(|e| {
-                self.connected.store(false, Ordering::Relaxed);
-                LinkError::Disconnected(format!("HTTP probe to {} failed: {e}", self.base_url))
-            })?;
+        self.client.get(&self.base_url).send().await.map_err(|e| {
+            self.connected.store(false, Ordering::Relaxed);
+            LinkError::Disconnected(format!("HTTP probe to {} failed: {e}", self.base_url))
+        })?;
         self.connected.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -159,9 +155,7 @@ impl DetectiveXDriver {
         // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
         coeffs.reverse();
 
-        let mut guard = self.calib_coeff.lock().unwrap();
-        *guard = Some(coeffs.clone());
-        drop(guard);
+        *self.calib_coeff.lock().unwrap() = Some(coeffs.clone());
 
         Ok(coeffs)
     }
@@ -262,9 +256,7 @@ impl DeviceDriver for DetectiveXDriver {
                 }
             };
 
-            let mut guard = self.latest_gps.lock().unwrap();
-            *guard = Some(gps);
-            drop(guard);
+            *self.latest_gps.lock().unwrap() = Some(gps);
         }
 
         let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
@@ -300,8 +292,7 @@ impl DeviceDriver for DetectiveXDriver {
         if !self.use_gps {
             return None;
         }
-        let guard = self.latest_gps.lock().unwrap();
-        guard.clone()
+        self.latest_gps.lock().unwrap().clone()
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {

@@ -164,11 +164,10 @@ impl IdentifinderDriver {
     }
     /// Stop the background SSE/SignalR stream task.
     pub fn stop_stream(&self) {
-        let mut guard = self.stream_task.lock().unwrap();
-        if let Some(handle) = guard.take() {
+        let handle = self.stream_task.lock().unwrap().take();
+        if let Some(handle) = handle {
             handle.abort();
         }
-        drop(guard);
     }
     fn current_timestamp() -> f64 {
         SystemTime::now()
@@ -216,28 +215,20 @@ fn apply_payload(
     let dr = protocol::parse_leading_number(misc.and_then(|m| m.dose_rate.as_ref()));
     let cps = protocol::parse_leading_number(misc.and_then(|m| m.gamma_rate.as_ref()));
 
-    {
-        let mut guard = rt_cache.lock().unwrap();
-        *guard = WrappedRealTimePackage {
-            cps,
-            dr,
-            timestamp: now,
-            ..Default::default()
-        };
-        drop(guard);
-    }
+    *rt_cache.lock().unwrap() = WrappedRealTimePackage {
+        cps,
+        dr,
+        timestamp: now,
+        ..Default::default()
+    };
 
-    {
-        let mut guard = spec_cache.lock().unwrap();
-        *guard = Some(WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(counts.clone()),
-            live_time,
-            real_time: Some(real_time),
-            calib_coeff: None,
-            timestamp: now,
-        });
-        drop(guard);
-    }
+    *spec_cache.lock().unwrap() = Some(WrappedSpectrumPackage {
+        y_axis: Array1::from_vec(counts.clone()),
+        live_time,
+        real_time: Some(real_time),
+        calib_coeff: None,
+        timestamp: now,
+    });
 }
 
 #[async_trait]
@@ -253,24 +244,26 @@ impl DeviceDriver for IdentifinderDriver {
     }
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        let guard = self.latest_realtime.lock().unwrap();
-        Ok(guard.clone())
+        Ok(self.latest_realtime.lock().unwrap().clone())
     }
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let guard = self.latest_status.lock().unwrap();
-        Ok(guard.clone())
+        Ok(self.latest_status.lock().unwrap().clone())
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        let guard = self.latest_spectrum.lock().unwrap();
-        Ok(guard.clone().unwrap_or_else(|| WrappedSpectrumPackage {
-            y_axis: Array1::zeros(DEFAULT_CHANNELS),
-            live_time: 0.0,
-            real_time: Some(0.0),
-            calib_coeff: None,
-            timestamp: Self::current_timestamp(),
-        }))
+        Ok(self
+            .latest_spectrum
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| WrappedSpectrumPackage {
+                y_axis: Array1::zeros(DEFAULT_CHANNELS),
+                live_time: 0.0,
+                real_time: Some(0.0),
+                calib_coeff: None,
+                timestamp: Self::current_timestamp(),
+            }))
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {

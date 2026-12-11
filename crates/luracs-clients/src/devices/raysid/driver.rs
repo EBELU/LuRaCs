@@ -71,9 +71,7 @@ impl RaysidDriver {
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
         let cmd = protocol::build_reset_packet(range);
         self.send_command(&cmd).await?;
-        let mut acc = self.spectrum_acc.lock().unwrap();
-        acc.reset();
-        drop(acc);
+        self.spectrum_acc.lock().unwrap().reset();
         Ok(())
     }
     /// Notify the device of the active UI tab (affects streaming priority on RaySID).
@@ -190,17 +188,14 @@ pub fn process_rx_buffer(
         match pkt_type {
             0x01 => {
                 if let Some(meta) = protocol::decode_meta_packet(&packet) {
-                    let mut acc = spec_acc.lock().unwrap();
-                    acc.update_meta(&meta);
-                    drop(acc);
+                    spec_acc.lock().unwrap().update_meta(&meta);
                 }
             }
             0x02 => {
                 if let Some(st) = protocol::decode_status_packet(&packet)
                     && st.uart_errors == 0
                 {
-                    let mut guard = status_cache.lock().unwrap();
-                    *guard = WrappedStatusPackage {
+                    *status_cache.lock().unwrap() = WrappedStatusPackage {
                         battery: Some(st.battery.min(100)),
                         temperature: st.temperature,
                         charging: st.charging,
@@ -208,7 +203,6 @@ pub fn process_rx_buffer(
                         timestamp: now,
                         ..Default::default()
                     };
-                    drop(guard);
                 }
             }
             0x17 => {
@@ -217,23 +211,19 @@ pub fn process_rx_buffer(
                     && cps.cps > 0.0
                     && cps.dose_rate > 0.0
                 {
-                    let mut guard = rt_cache.lock().unwrap();
-                    *guard = WrappedRealTimePackage {
+                    *rt_cache.lock().unwrap() = WrappedRealTimePackage {
                         cps: cps.cps,
                         dr: cps.dose_rate,
                         timestamp: now,
                         ..Default::default()
                     };
-                    drop(guard);
                 }
             }
             0x30..=0x32 => {
                 if protocol::verify_spectrum_checksum(&packet)
                     && let Some(chunk) = protocol::decode_spectrum_packet(&packet)
                 {
-                    let mut acc = spec_acc.lock().unwrap();
-                    acc.insert(&chunk);
-                    drop(acc);
+                    spec_acc.lock().unwrap().insert(&chunk);
                 }
             }
             0x03 | 0x06 => {
@@ -261,13 +251,11 @@ impl DeviceDriver for RaysidDriver {
     }
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        let guard = self.latest_realtime.lock().unwrap();
-        Ok(guard.clone())
+        Ok(self.latest_realtime.lock().unwrap().clone())
     }
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let guard = self.latest_status.lock().unwrap();
-        Ok(guard.clone())
+        Ok(self.latest_status.lock().unwrap().clone())
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {

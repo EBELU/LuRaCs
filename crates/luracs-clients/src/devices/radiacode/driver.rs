@@ -124,28 +124,20 @@ impl DeviceDriver for RadiacodeDriver {
         let (opt_rt, opt_status) = protocol::decode_data_buf(&data, now);
 
         if let Some(status) = opt_status {
-            let mut guard = self.latest_status.lock().unwrap();
-            *guard = status;
-            drop(guard);
+            *self.latest_status.lock().unwrap() = status;
         }
 
         opt_rt.map_or_else(
-            || {
-                let guard = self.latest_realtime.lock().unwrap();
-                Ok(guard.clone())
-            },
+            || Ok(self.latest_realtime.lock().unwrap().clone()),
             |rt| {
-                let mut guard = self.latest_realtime.lock().unwrap();
-                *guard = rt.clone();
-                drop(guard);
+                *self.latest_realtime.lock().unwrap() = rt.clone();
                 Ok(rt)
             },
         )
     }
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let guard = self.latest_status.lock().unwrap();
-        Ok(guard.clone())
+        Ok(self.latest_status.lock().unwrap().clone())
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
@@ -170,10 +162,7 @@ impl DeviceDriver for RadiacodeDriver {
         // Update polynomial calibration coefficients in [a2, a1, a0] order
         // (descending order used by SpectrumManager polynomial evaluation)
         let calib = [f64::from(a2), f64::from(a1), f64::from(a0)];
-        {
-            let mut guard = self.calib_coeff.lock().unwrap();
-            *guard = calib;
-        }
+        *self.calib_coeff.lock().unwrap() = calib;
 
         let now = Self::current_timestamp();
         let pkg = WrappedSpectrumPackage {
@@ -184,10 +173,7 @@ impl DeviceDriver for RadiacodeDriver {
             timestamp: now,
         };
 
-        {
-            let mut guard = self.latest_spectrum.lock().unwrap();
-            *guard = Some(pkg.clone());
-        }
+        *self.latest_spectrum.lock().unwrap() = Some(pkg.clone());
 
         Ok(pkg)
     }
@@ -233,9 +219,7 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
-        let mut guard = self.calib_coeff.lock().unwrap();
-        *guard = [coeffs[0], coeffs[1], coeffs[2]];
-        drop(guard);
+        *self.calib_coeff.lock().unwrap() = [coeffs[0], coeffs[1], coeffs[2]];
 
         Ok(())
     }

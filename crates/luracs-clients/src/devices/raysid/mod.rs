@@ -18,8 +18,8 @@ use crate::link::{BleLink, DeviceLink};
 #[must_use]
 pub fn open_ble(target_name: impl Into<String>) -> RaysidDriver {
     let name = target_name.into();
-    let link = BleLink::with_default_policy(&name, TX_UUID, RX_UUID);
-    RaysidDriver::new(Arc::new(link), name)
+    let link = Arc::new(BleLink::with_default_policy(&name, TX_UUID, RX_UUID));
+    RaysidDriver::new(link, name)
 }
 
 /// Connect to a RaySID detector over Bluetooth Low Energy.
