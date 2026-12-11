@@ -492,7 +492,7 @@ mod tests {
         assert!((fit.a() - 100.0).abs() < 1e-12);
         assert!((fit.mu() - 661.7).abs() < 1e-12);
         assert!((fit.sigma() - 2.0).abs() < 1e-12);
-        assert!((fit.fwhm() - 2.0 * FWHM_PER_SIGMA).abs() < 1e-12);
+        assert!(2.0f64.mul_add(-FWHM_PER_SIGMA, fit.fwhm()).abs() < 1e-12);
         assert_eq!(fit.tau(), None);
 
         let (raw_p, raw_e) = fit.peak.to_raw_params();

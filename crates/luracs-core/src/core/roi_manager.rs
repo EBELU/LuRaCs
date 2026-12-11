@@ -1726,10 +1726,10 @@ mod tests {
     #[test]
     fn evaluate_roi_group_curves_decouples_sampling_from_bin_size() {
         // Coarse 12-bin spectrum where the ROI spans only ~6 bins.
-        let x_axis: Array1<f64> = (0..12).map(|i| 50.0 + f64::from(i) * 10.0).collect();
+        let x_axis: Array1<f64> = (0..12).map(|i| f64::mul_add(f64::from(i), 10.0, 50.0)).collect();
         let y_axis: Array1<f64> = x_axis
             .iter()
-            .map(|&x| 20.0 + 400.0 * (-0.5 * ((x - 100.0) / 8.0).powi(2)).exp())
+            .map(|&x| 400.0f64.mul_add((-0.5 * ((x - 100.0) / 8.0).powi(2)).exp(), 20.0))
             .collect();
         let mut s = Spectrum::new(12, "coarse");
         s.x_axis = x_axis;
@@ -1762,7 +1762,7 @@ mod tests {
         let c = &curves[0];
         // Decoupled from the ~6 spectrum bins inside [70, 130]
         assert!(
-            c.x.len() >= MIN_ROI_CURVE_SEGMENTS + 1,
+            c.x.len() > MIN_ROI_CURVE_SEGMENTS,
             "expected smooth oversampled curve (>= {} pts), got {}",
             MIN_ROI_CURVE_SEGMENTS + 1,
             c.x.len()

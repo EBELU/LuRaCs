@@ -219,7 +219,7 @@ mod tests {
             .iter()
             .map(|&e| {
                 let le = e.ln();
-                (true_poly[0] + true_poly[1] * le + true_poly[2] * le * le + true_poly[3] * le.powi(3))
+                true_poly[3].mul_add(le.powi(3), (true_poly[2] * le).mul_add(le, true_poly[1].mul_add(le, true_poly[0])))
                     .exp()
             })
             .collect();
