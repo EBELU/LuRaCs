@@ -367,4 +367,3 @@ impl MapTrack {
         Ok(track)
     }
 }
-

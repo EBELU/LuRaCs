@@ -20,8 +20,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use luracs_domain::{
-    EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData,
-    UniqueInstrument,
+    EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData, UniqueInstrument,
 };
 use luracs_numerics::{BkgType, FitType, compress_spectrum, encode_base64};
 
@@ -507,11 +506,7 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
         let mut p = XmlNode::new("Peak");
 
         if let Some(bp) = fit.continuum.to_raw_params() {
-            append_text(
-                &mut p,
-                "BackgroundParameters",
-                XmlValue::floats(bp),
-            );
+            append_text(&mut p, "BackgroundParameters", XmlValue::floats(bp));
         }
 
         let (raw_params, raw_errs) = fit.peak.to_raw_params();

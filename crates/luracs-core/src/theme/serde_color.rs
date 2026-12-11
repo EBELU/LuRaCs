@@ -32,8 +32,6 @@ pub mod vec {
     use luracs_domain::Color;
     use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
 
-    
-
     pub fn serialize<S: Serializer>(
         colors: &Vec<Color>,
         serializer: S,

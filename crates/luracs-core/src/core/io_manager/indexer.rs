@@ -108,11 +108,7 @@ pub struct Indexer {
 }
 
 impl Indexer {
-    pub fn new(
-        kind: IndexKind,
-        parser_kind: ParserKind,
-        path_pattern: impl Into<String>,
-    ) -> Self {
+    pub fn new(kind: IndexKind, parser_kind: ParserKind, path_pattern: impl Into<String>) -> Self {
         Self {
             kind,
             parser_kind,
@@ -173,9 +169,8 @@ impl Indexer {
         }
         if added > 0 {
             tracing::debug!(kind = ?self.kind, added, total = self.registry.len(), "Index updated");
-            self.events.push_back(FileIndexEvent::IndexUpdated {
-                which: self.kind,
-            });
+            self.events
+                .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         }
     }
     /// Persist a new or updated item. Updates the registry, then re-runs the
@@ -218,9 +213,8 @@ impl Indexer {
                 std::fs::remove_file(old_key)?;
             }
         }
-        self.events.push_back(FileIndexEvent::IndexUpdated {
-            which: self.kind,
-        });
+        self.events
+            .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         Ok(new_path)
     }
     /// Delete a file by key. Closes any open handle first.
@@ -231,9 +225,8 @@ impl Indexer {
         if key.exists() {
             std::fs::remove_file(key)?;
         }
-        self.events.push_back(FileIndexEvent::IndexUpdated {
-            which: self.kind,
-        });
+        self.events
+            .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         Ok(())
     }
     /// Return the key of the first file whose `metadata()[attr] == value`.
@@ -372,4 +365,3 @@ impl FileIndex {
         }
     }
 }
-

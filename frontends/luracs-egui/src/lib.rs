@@ -13,7 +13,7 @@ pub mod app;
 pub mod gui;
 pub mod theme_egui;
 
-pub use app::{Gui, EguiApp};
+pub use app::{EguiApp, Gui};
 
 use std::path::PathBuf;
 use std::sync::Arc;

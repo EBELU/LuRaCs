@@ -1,8 +1,8 @@
 use super::*;
-use luracs_domain::{GenericInstrument, UniqueInstrument};
-use serde_json::Value;
 use luracs_domain::SpectrumData;
+use luracs_domain::{GenericInstrument, UniqueInstrument};
 use ndarray::Array1;
+use serde_json::Value;
 
 #[test]
 fn test_indexer_file_index_and_importer_exporter() {
@@ -12,9 +12,7 @@ fn test_indexer_file_index_and_importer_exporter() {
     std::fs::create_dir_all(&spec_dir).unwrap();
 
     let save_spec: SaveFn = Box::new(move |input| match input {
-        SaveInput::Spectrum(s) => {
-            save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string())
-        }
+        SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
         _ => Err("unsupported".into()),
     });
     let noop_save = || -> SaveFn { Box::new(|_| Err("noop".into())) };
@@ -109,10 +107,22 @@ fn test_indexer_file_index_and_importer_exporter() {
     // Importer on real test fixtures across filters
     let outcomes = io.importer.import_paths(
         &[
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/HPGeEU152.TKA")),
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/fontan.Spe")),
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml")),
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db")),
+            PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/HPGeEU152.TKA"
+            )),
+            PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/fontan.Spe"
+            )),
+            PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/Raysid-GRF-Eu152.xml"
+            )),
+            PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/Debug_Sg.db"
+            )),
         ],
         ImportFilter::All,
         &dir,
@@ -120,24 +130,36 @@ fn test_indexer_file_index_and_importer_exporter() {
     assert_eq!(outcomes.len(), 4);
     assert!(
         io.importer
-            .parse_spectrum(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/HPGeEU152.TKA")))
+            .parse_spectrum(Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/data/HPGeEU152.TKA"
+            )))
             .is_some()
     );
 
     let roi_outcomes = io.importer.import_paths(
-        &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
+        &[PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/Raysid-GRF-Eu152.xml"
+        ))],
         ImportFilter::Rois,
         &dir,
     );
     assert_eq!(roi_outcomes.len(), 1);
     let inst_outcomes = io.importer.import_paths(
-        &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
+        &[PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/Raysid-GRF-Eu152.xml"
+        ))],
         ImportFilter::Instrument,
         &dir,
     );
     assert!(inst_outcomes.is_empty());
     let sg_outcomes = io.importer.import_paths(
-        &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db"))],
+        &[PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/Debug_Sg.db"
+        ))],
         ImportFilter::Spectrogram,
         &dir,
     );
@@ -146,7 +168,11 @@ fn test_indexer_file_index_and_importer_exporter() {
     // Exercise Db indexer & IndexedFile accessors
     let sg_dir = dir.join("spectrogram_library");
     std::fs::create_dir_all(&sg_dir).unwrap();
-    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db"), sg_dir.join("Debug_Sg.db")).unwrap();
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Debug_Sg.db"),
+        sg_dir.join("Debug_Sg.db"),
+    )
+    .unwrap();
     io.file_index.run_index_all();
     let sg_idx = io.file_index.indexer_mut(IndexKind::Spectrogram);
     assert_eq!(sg_idx.len(), 1);
@@ -211,9 +237,7 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
     std::fs::create_dir_all(&ui_dir).unwrap();
 
     let save_spec: SaveFn = Box::new(move |input| match input {
-        SaveInput::Spectrum(s) => {
-            save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string())
-        }
+        SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
         _ => Err("unsupported".into()),
     });
     let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
@@ -274,7 +298,10 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
 
     // Import XML with ROIs while tabbed_spectrum_view = true -> owner_spectrum populated
     let roi_outcomes = io.importer.import_paths(
-        &[PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/Raysid-GRF-Eu152.xml"))],
+        &[PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/Raysid-GRF-Eu152.xml"
+        ))],
         ImportFilter::Rois,
         &dir,
     );
@@ -327,10 +354,7 @@ fn test_library_save_fns_and_load_indexed_instruments() {
     std::fs::create_dir_all(&dir).unwrap();
     let paths = Paths::with_overrides(
         PathOverrides::new()
-            .base(PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../.."
-            )))
+            .base(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
             .config(dir.join("cfg"))
             .appdata(dir.join("app"))
             .last_opened_dir(dir.clone()),
@@ -342,16 +366,14 @@ fn test_library_save_fns_and_load_indexed_instruments() {
         .build()
         .unwrap();
 
-    let (spectrum_save, roi_save, unique_save, generic_save) =
-        library_save_fns(&settings.paths);
+    let (spectrum_save, roi_save, unique_save, generic_save) = library_save_fns(&settings.paths);
 
     let generic = GenericInstrument::default();
     let mut unique = UniqueInstrument::from_template("MainDet", &generic);
     unique.name = "MainDet".to_string();
     let spectrum = Spectrum::new(4, "MainSpec");
 
-    let is_wrong_input =
-        |r: &std::result::Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
+    let is_wrong_input = |r: &std::result::Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
     assert!(is_wrong_input(&spectrum_save(
         SaveInput::GenericInstrument(&generic)
     )));
@@ -414,7 +436,15 @@ fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
     let fail_spec: SaveFn = Box::new(|_| Err("simulated spectrum save failure".into()));
     let fail_roi: SaveFn = Box::new(|_| Err("simulated roi save failure".into()));
     let noop = || -> SaveFn { Box::new(|_| Err("unused".into())) };
-    let mut io = IoManager::new(&dir, dir.clone(), false, fail_spec, fail_roi, noop(), noop());
+    let mut io = IoManager::new(
+        &dir,
+        dir.clone(),
+        false,
+        fail_spec,
+        fail_roi,
+        noop(),
+        noop(),
+    );
     io.file_index.run_index_all();
     assert!(io.file_index.spectrum.get(&old_spec_path).is_some());
     assert!(io.file_index.roi.get(&old_roi_path).is_some());

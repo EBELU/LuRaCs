@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{LN_2, PI};
 
-use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use crate::theme_egui::ResolvedPlotColorsExt;
+use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use nucleide_nuclei::NuclideId;
@@ -543,8 +543,8 @@ pub fn compute_point_efficiency(
         ));
     }
 
-    let elapsed_s = (source.measurement_start - source.calibration_time).num_milliseconds() as f64
-        / 1000.0;
+    let elapsed_s =
+        (source.measurement_start - source.calibration_time).num_milliseconds() as f64 / 1000.0;
     let (a_start, a_start_unc) = decay_corrected_activity(
         source.ref_activity_bq,
         source.ref_activity_uncert_bq,
@@ -724,13 +724,9 @@ impl EfficiencyWindow {
         io_manager: &IoManager,
     ) -> bool {
         let peaks = Self::collect_peaks(spectrum_manager);
-        let mut generic_instruments = io_manager
-            .generic_instrument_library
-            .get_instrument_names();
+        let mut generic_instruments = io_manager.generic_instrument_library.get_instrument_names();
         generic_instruments.sort();
-        let mut unique_instruments = io_manager
-            .unique_instrument_library
-            .get_instrument_names();
+        let mut unique_instruments = io_manager.unique_instrument_library.get_instrument_names();
         unique_instruments.sort();
 
         if self.needs_init {
@@ -1008,10 +1004,9 @@ impl EfficiencyWindow {
                                 .parent_nuclide
                                 .map_or_else(|| "Other".to_string(), |n| n.to_name());
                             let energy = em.energy_kev.as_ref().map_or(0.0, |q| q.value.mean());
-                            let (yf, yu) =
-                                em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
-                                    (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
-                                });
+                            let (yf, yu) = em.intensity_percent.as_ref().map_or((0.0, 0.0), |q| {
+                                (q.value.mean() / 100.0, q.value.std_dev() / 100.0)
+                            });
                             (nuc, energy, yf, yu)
                         },
                     );
@@ -1494,7 +1489,10 @@ impl EfficiencyWindow {
                         area_unc,
                     );
                 } else {
-                    ui.add_enabled(false, egui::Label::new("Add or select a source to edit parameters."));
+                    ui.add_enabled(
+                        false,
+                        egui::Label::new("Add or select a source to edit parameters."),
+                    );
                 }
             });
         });
@@ -1989,7 +1987,10 @@ mod tests {
             measurement_end: t0,
             ..src.clone()
         };
-        assert!(compute_point_efficiency(&zero_dur, 4.0 * PI * 100.0, 0.0, 50.0, 5.0, 1.0, 0.0).is_err());
+        assert!(
+            compute_point_efficiency(&zero_dur, 4.0 * PI * 100.0, 0.0, 50.0, 5.0, 1.0, 0.0)
+                .is_err()
+        );
 
         let mut manual_src = EfficiencySource {
             measurement_decay_compensate: true,
@@ -2134,7 +2135,9 @@ mod tests {
         assert_eq!(harness.state().win.selected_source, Some(0));
 
         // Try assigning before fit.
-        harness.get_by_label("Assign to Selected Instrument").click();
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
         harness.run();
         assert_eq!(
             harness.state().win.status_msg,
@@ -2174,7 +2177,9 @@ mod tests {
         assert!(harness.state().win.status_msg.contains("Fitted 4 points"));
 
         // Assign buttons + Close button.
-        harness.get_by_label("Assign to Selected Instrument").click();
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
         harness.run();
         assert!(
             harness

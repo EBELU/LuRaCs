@@ -1,8 +1,8 @@
+use super::ble::BleScanMessage;
+use super::*;
+use crate::gui::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
 use std::sync::mpsc;
 use std::time::Instant;
-use super::ble::BleScanMessage;
-use crate::gui::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
-use super::*;
 
 #[test]
 fn test_ble_device_kind_resolve() {

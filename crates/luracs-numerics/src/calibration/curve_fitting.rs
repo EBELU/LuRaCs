@@ -219,7 +219,11 @@ mod tests {
             .iter()
             .map(|&e| {
                 let le = e.ln();
-                true_poly[3].mul_add(le.powi(3), (true_poly[2] * le).mul_add(le, true_poly[1].mul_add(le, true_poly[0])))
+                true_poly[3]
+                    .mul_add(
+                        le.powi(3),
+                        (true_poly[2] * le).mul_add(le, true_poly[1].mul_add(le, true_poly[0])),
+                    )
                     .exp()
             })
             .collect();
@@ -249,9 +253,8 @@ mod tests {
         let k_true = 1.8_f64;
         let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
 
-        let fit =
-            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
-                .unwrap();
+        let fit = fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
+            .unwrap();
         assert_eq!(fit.params.len(), 1);
         assert!((fit.params[0] - k_true).abs() < 1e-9);
         assert!((fit.r_squared - 1.0).abs() < 1e-9);
@@ -261,7 +264,12 @@ mod tests {
     #[test]
     fn calibration_curve_fitters_reject_invalid_inputs() {
         assert!(matches!(
-            fit_efficiency_curve(EfficiencySignature::ExpPoly, &[100.0, 200.0], &[0.1, 0.05], None),
+            fit_efficiency_curve(
+                EfficiencySignature::ExpPoly,
+                &[100.0, 200.0],
+                &[0.1, 0.05],
+                None
+            ),
             Err(CalibrationFitError::TooFewPoints { needed: 4, got: 2 })
         ));
         assert!(matches!(
@@ -269,7 +277,12 @@ mod tests {
             Err(CalibrationFitError::LengthMismatch { xs: 1, ys: 2 })
         ));
         assert!(matches!(
-            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &[0.0, 100.0], &[0.1, 0.05], None),
+            fit_resolution_curve(
+                ResolutionSignature::KOverSqrtE,
+                &[0.0, 100.0],
+                &[0.1, 0.05],
+                None
+            ),
             Err(CalibrationFitError::InvalidData)
         ));
     }

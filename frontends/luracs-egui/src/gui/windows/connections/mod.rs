@@ -53,7 +53,11 @@ pub(super) fn show_connection_viewport<R: Default>(
     (result, close_requested)
 }
 
-pub(super) fn render_scan_footer(ui: &mut egui::Ui, scanning: bool, can_connect: bool) -> (bool, bool, bool) {
+pub(super) fn render_scan_footer(
+    ui: &mut egui::Ui,
+    scanning: bool,
+    can_connect: bool,
+) -> (bool, bool, bool) {
     let mut rescan = false;
     let mut cancel = false;
     let mut connect = false;
@@ -76,4 +80,3 @@ pub(super) fn render_scan_footer(ui: &mut egui::Ui, scanning: bool, can_connect:
     });
     (rescan, cancel, connect)
 }
-

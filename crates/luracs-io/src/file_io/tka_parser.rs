@@ -195,7 +195,9 @@ mod tests {
             ("bad_real_time", "10\nxyz\n", 2),
             ("bad_channel_count", "10\n12\nfoo\n", 3),
         ] {
-            let err = TkaParser::parse(input, format!("{case}.tka")).err().unwrap();
+            let err = TkaParser::parse(input, format!("{case}.tka"))
+                .err()
+                .unwrap();
             assert!(
                 matches!(err, TkaParseError::InvalidNumber { line, .. } if line == expected_line),
                 "case {case}: unexpected error {err:?}"

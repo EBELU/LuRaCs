@@ -65,13 +65,12 @@ impl SpectrogramScreen {
                                 (x_lim_lo, x_lim_hi),
                             );
                             *current_region = next;
-                            self.gui_actions.push_cmd(
-                                AppCommand::UpdateSpectrogramRoiBounds {
+                            self.gui_actions
+                                .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                                     tag: tag.clone(),
                                     e_region: next,
                                     recompute: false,
-                                },
-                            );
+                                });
                         }
                         SgRoiInteraction::DraggingRegion {
                             tag,
@@ -88,13 +87,12 @@ impl SpectrogramScreen {
                                 (x_lim_lo, x_lim_hi),
                             );
                             *current_region = next;
-                            self.gui_actions.push_cmd(
-                                AppCommand::UpdateSpectrogramRoiBounds {
+                            self.gui_actions
+                                .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                                     tag: tag.clone(),
                                     e_region: next,
                                     recompute: false,
-                                },
-                            );
+                                });
                         }
                         SgRoiInteraction::Idle => {}
                     }
@@ -236,13 +234,12 @@ impl SpectrogramScreen {
                                 current_region: next,
                             };
                             if next != initial {
-                                self.gui_actions.push_cmd(
-                                    AppCommand::UpdateSpectrogramRoiBounds {
+                                self.gui_actions
+                                    .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                                         tag,
                                         e_region: next,
                                         recompute: false,
-                                    },
-                                );
+                                    });
                             }
                         }
                     }
@@ -278,13 +275,12 @@ impl SpectrogramScreen {
                                 current_region: next,
                             };
                             if next != initial {
-                                self.gui_actions.push_cmd(
-                                    AppCommand::UpdateSpectrogramRoiBounds {
+                                self.gui_actions
+                                    .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                                         tag,
                                         e_region: next,
                                         recompute: false,
-                                    },
-                                );
+                                    });
                             }
                         }
                     }
@@ -386,11 +382,17 @@ impl SpectrogramScreen {
             );
             painter.rect_filled(rect, 0.0, fill_color);
             painter.line_segment(
-                [egui::pos2(x_min, area.top()), egui::pos2(x_min, area.bottom())],
+                [
+                    egui::pos2(x_min, area.top()),
+                    egui::pos2(x_min, area.bottom()),
+                ],
                 lo_stroke,
             );
             painter.line_segment(
-                [egui::pos2(x_max, area.top()), egui::pos2(x_max, area.bottom())],
+                [
+                    egui::pos2(x_max, area.top()),
+                    egui::pos2(x_max, area.bottom()),
+                ],
                 hi_stroke,
             );
 
@@ -422,15 +424,20 @@ impl SpectrogramScreen {
                 egui::pos2(px0.min(px1), area.top()),
                 egui::pos2(px0.max(px1), area.bottom()),
             );
-            painter
-                .rect_filled(band, 0.0, preview_color.gamma_multiply(0.22));
+            painter.rect_filled(band, 0.0, preview_color.gamma_multiply(0.22));
             let stroke = egui::Stroke::new(2.0, preview_color);
             painter.line_segment(
-                [egui::pos2(band.left(), area.top()), egui::pos2(band.left(), area.bottom())],
+                [
+                    egui::pos2(band.left(), area.top()),
+                    egui::pos2(band.left(), area.bottom()),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [egui::pos2(band.right(), area.top()), egui::pos2(band.right(), area.bottom())],
+                [
+                    egui::pos2(band.right(), area.top()),
+                    egui::pos2(band.right(), area.bottom()),
+                ],
                 stroke,
             );
         }
@@ -446,7 +453,11 @@ impl SpectrogramScreen {
             let box_size = galley.size() + pad * 2.0;
             let pos = egui::pos2(area.right() - box_size.x - 8.0, area.top() + 8.0);
             let bg_rect = egui::Rect::from_min_size(pos, box_size);
-            painter.rect_filled(bg_rect, 4.0, Color32::from_rgba_unmultiplied(15, 20, 30, 210));
+            painter.rect_filled(
+                bg_rect,
+                4.0,
+                Color32::from_rgba_unmultiplied(15, 20, 30, 210),
+            );
             painter.galley(pos + pad, galley, Color32::WHITE);
         }
 

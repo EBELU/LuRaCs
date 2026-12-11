@@ -78,7 +78,8 @@ impl ConsoleTab {
                                 .cloned()
                                 .unwrap_or_default();
                             input_updated = true;
-                        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+                        } else if ui
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
                         {
                             let matches = self.engine.complete(&self.input, core);
                             if matches.len() == 1 {
@@ -284,14 +285,7 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("unrecognized subcommand 'bogus'"))
         );
-        assert!(
-            harness
-                .state()
-                .1
-                .roi_manager()
-                .get_roi("ROI_1")
-                .is_some()
-        );
+        assert!(harness.state().1.roi_manager().get_roi("ROI_1").is_some());
 
         // Clear output via "clear" command
         harness.state_mut().0.input = "clear".into();

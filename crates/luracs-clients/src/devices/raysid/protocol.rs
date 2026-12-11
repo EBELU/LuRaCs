@@ -338,11 +338,7 @@ impl SpectrumDecodeState<'_> {
 
     fn push_delta(&mut self, diff: i32) -> Option<()> {
         self.current_value += diff;
-        if self.push_div() {
-            Some(())
-        } else {
-            None
-        }
+        if self.push_div() { Some(()) } else { None }
     }
 
     fn decode_delta_block(
@@ -425,8 +421,7 @@ impl SpectrumDecodeState<'_> {
             if self.pos + 1 >= pkt.len() {
                 return None;
             }
-            let mut diff1 =
-                (i32::from(pkt[self.pos]) << 4) | (i32::from(pkt[self.pos + 1]) >> 4);
+            let mut diff1 = (i32::from(pkt[self.pos]) << 4) | (i32::from(pkt[self.pos + 1]) >> 4);
             if diff1 >= 0x800 {
                 diff1 -= 0x1000;
             }

@@ -101,4 +101,3 @@ impl Plugin for TrackOverlayPlugin<'_> {
         }
     }
 }
-

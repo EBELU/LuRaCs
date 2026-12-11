@@ -115,8 +115,7 @@ impl SpeParser {
             }
         }
 
-        let spectrum =
-            build_spe_spectrum(name, data, live_time, real_time, meas_date, calib);
+        let spectrum = build_spe_spectrum(name, data, live_time, real_time, meas_date, calib);
 
         Ok(Self {
             spectrum,

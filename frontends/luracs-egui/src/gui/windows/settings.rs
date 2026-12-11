@@ -247,7 +247,8 @@ impl SettingsDialog {
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
 
-        if self.close_after_modal && !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id)
+        if self.close_after_modal
+            && !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id)
         {
             self.open = false;
             self.close_after_modal = false;
@@ -592,9 +593,10 @@ impl SettingsDialog {
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
-            self.gui_actions.push_cmd(luracs_core::AppCommand::SetTheme {
-                name: self.draft.theme_name.clone(),
-            });
+            self.gui_actions
+                .push_cmd(luracs_core::AppCommand::SetTheme {
+                    name: self.draft.theme_name.clone(),
+                });
             // Belt-and-braces: also persist here so `settings.theme.name`
             // is correct on this frame even before the event queue drains.
             let mut s = settings.write_settings();
@@ -932,10 +934,10 @@ fn apply_font_size_to_ctx(ctx: &egui::Context, size: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_core::settings::{PathOverrides, Paths};
-    use luracs_core::theme::ThemeRegistry;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use luracs_core::settings::{PathOverrides, Paths};
+    use luracs_core::theme::ThemeRegistry;
 
     #[test]
     fn test_settings_dialog_kittest_sections_and_helpers() {

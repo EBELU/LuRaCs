@@ -245,7 +245,8 @@ pub fn run_headless(
     let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<StdinInput>();
 
     #[cfg(feature = "repl")]
-    let completion_snapshot = Arc::new(std::sync::RwLock::new(CompletionSnapshot::from_core(&core)));
+    let completion_snapshot =
+        Arc::new(std::sync::RwLock::new(CompletionSnapshot::from_core(&core)));
 
     #[cfg(feature = "repl")]
     let ack_tx = {
@@ -281,9 +282,7 @@ pub fn run_headless(
         core.tick(&mut frontend);
 
         #[cfg(feature = "repl")]
-        if _had_input
-            && let Ok(mut guard) = completion_snapshot.write()
-        {
+        if _had_input && let Ok(mut guard) = completion_snapshot.write() {
             *guard = CompletionSnapshot::from_core(&core);
         }
 

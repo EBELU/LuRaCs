@@ -321,7 +321,10 @@ pub async fn scan_ble_peripherals(
     duration: Duration,
     cancel: watch::Receiver<bool>,
 ) -> Result<Vec<BleDeviceInfo>, String> {
-    tracing::debug!(duration_ms = duration.as_millis() as u64, "Starting BLE peripheral scan");
+    tracing::debug!(
+        duration_ms = duration.as_millis() as u64,
+        "Starting BLE peripheral scan"
+    );
     let res = default_ble_backend().scan(duration, cancel).await;
     match &res {
         Ok(devs) => tracing::debug!(count = devs.len(), "BLE peripheral scan completed"),
@@ -424,12 +427,10 @@ impl DeviceLink for BleLink {
     }
 
     fn status(&self) -> LinkStatus {
-        self.inner
-            .try_lock()
-            .map_or(LinkStatus::Connecting, |g| {
-                g.as_ref()
-                    .map_or(LinkStatus::Disconnected, |i| i.status.clone())
-            })
+        self.inner.try_lock().map_or(LinkStatus::Connecting, |g| {
+            g.as_ref()
+                .map_or(LinkStatus::Disconnected, |i| i.status.clone())
+        })
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {

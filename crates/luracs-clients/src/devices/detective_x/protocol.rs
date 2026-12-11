@@ -129,7 +129,9 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
         .and_then(|r| r.strip_prefix('T').or_else(|| r.strip_prefix('t')))
         .ok_or_else(|| DeviceError::Protocol(format!("invalid ISO duration {raw:?}")))?;
     if rest.is_empty() {
-        return Err(DeviceError::Protocol(format!("invalid ISO duration {raw:?}")));
+        return Err(DeviceError::Protocol(format!(
+            "invalid ISO duration {raw:?}"
+        )));
     }
 
     let mut total_secs = 0.0_f64;
@@ -153,7 +155,9 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
         num_start = idx + ch.len_utf8();
     }
     if num_start != rest.len() {
-        return Err(DeviceError::Protocol(format!("invalid ISO duration {raw:?}")));
+        return Err(DeviceError::Protocol(format!(
+            "invalid ISO duration {raw:?}"
+        )));
     }
     Ok(sign * total_secs)
 }

@@ -1,7 +1,7 @@
 use super::helpers::*;
-use ndarray::Array1;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ndarray::Array1;
 
 use super::*;
 use luracs_core::settings::{PathOverrides, Paths};
@@ -430,15 +430,8 @@ fn test_square_pixel_waterfall_padding_and_y_limits() {
 
     // Calibrated energy axis: x_scale = 2.5 keV/ch, 1024 channels -> span 2560 keV.
     // Full X view in 800x400 viewport -> visible Y span = 1024 * (400/800) = 512 rows.
-    let (y_lo, y_hi) = square_pixel_y_limits(
-        (0.0, 2560.0),
-        2.5,
-        (800.0, 400.0),
-        700.0,
-        700.0,
-        None,
-        true,
-    );
+    let (y_lo, y_hi) =
+        square_pixel_y_limits((0.0, 2560.0), 2.5, (800.0, 400.0), 700.0, 700.0, None, true);
     assert!((y_hi - 700.0).abs() < 1e-9);
     assert!((y_hi - y_lo - 512.0).abs() < 1e-9);
 

@@ -120,8 +120,8 @@ pub(super) fn square_pixel_y_limits(
     let vis_cols = ((x_vis.1 - x_vis.0).abs() / x_scale).max(1e-6);
     let target_y_span = (vis_cols * (h / w)).clamp(1e-6, y_len);
 
-    let pinned_to_top = anchor_top
-        || current_y.is_none_or(|(lo, hi)| (hi.max(lo) - prev_y_len).abs() < 1e-3);
+    let pinned_to_top =
+        anchor_top || current_y.is_none_or(|(lo, hi)| (hi.max(lo) - prev_y_len).abs() < 1e-3);
     if pinned_to_top {
         return ((y_len - target_y_span).max(0.0), y_len);
     }

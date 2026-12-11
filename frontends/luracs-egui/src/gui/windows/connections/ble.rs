@@ -270,4 +270,3 @@ async fn scan_ble_devices(
         })
         .collect())
 }
-

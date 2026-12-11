@@ -241,8 +241,7 @@ mod tests {
         let root_modal = Modal::root(ModalKind::Info(InfoModal::new("Root", "Msg")));
         assert_eq!(root_modal.target, ViewportId::ROOT);
 
-        let settings_id =
-            ViewportId::from_hash_of(crate::gui::windows::settings::VIEWPORT_ID);
+        let settings_id = ViewportId::from_hash_of(crate::gui::windows::settings::VIEWPORT_ID);
         let settings_modal = Modal::new(
             settings_id,
             ModalKind::Info(InfoModal::new("Settings", "Msg")),
@@ -250,8 +249,7 @@ mod tests {
         assert_eq!(settings_modal.target, settings_id);
         assert_ne!(settings_modal.target, ViewportId::ROOT);
 
-        let deconv_id =
-            ViewportId::from_hash_of(crate::gui::windows::deconvolution::VIEWPORT_ID);
+        let deconv_id = ViewportId::from_hash_of(crate::gui::windows::deconvolution::VIEWPORT_ID);
         let deconv_modal = Modal::new(deconv_id, ModalKind::Info(InfoModal::new("Deconv", "Msg")));
         assert_eq!(deconv_modal.target, deconv_id);
         assert_ne!(deconv_modal.target, settings_id);

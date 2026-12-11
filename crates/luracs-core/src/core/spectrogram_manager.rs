@@ -225,14 +225,12 @@ impl SpectrogramManager {
                 name,
                 library_dir,
                 config,
-            } => {
-                match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
-                    Ok(sp) => self.add_spectrogram(name.clone(), sp),
-                    Err(e) => {
-                        tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
-                    }
+            } => match Spectrogram::open(name, library_dir, *config, SpectrogramMode::Resume) {
+                Ok(sp) => self.add_spectrogram(name.clone(), sp),
+                Err(e) => {
+                    tracing::warn!(spectrogram = %name, "open spectrogram failed: {e}");
                 }
-            }
+            },
             AppCommand::CloseSpectrogram { name } => {
                 self.close_spectrogram(name);
             }

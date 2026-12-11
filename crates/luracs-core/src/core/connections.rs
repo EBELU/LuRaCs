@@ -171,7 +171,10 @@ pub fn resolve_connection_command(
                 BleDeviceKind::Raysid => DeviceKind::Raysid,
                 BleDeviceKind::Auto => return Ok(None),
             };
-            core.settings.write_settings().connections.push(name.clone());
+            core.settings
+                .write_settings()
+                .connections
+                .push(name.clone());
             (DeviceAddress::Ble { name }, kind, ConnectionType::Ble)
         }
         ConnectionCommand::Usb {
@@ -256,10 +259,8 @@ mod tests {
     use std::sync::{Arc, RwLock};
 
     fn test_app_core(tag: &str) -> (AppCore, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_test_conn_{tag}_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_test_conn_{tag}_{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths::with_overrides(

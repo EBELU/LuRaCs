@@ -30,8 +30,8 @@ use crate::gui::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use luracs_core::{
-    AppCommand, ImportOptions, IndexKind, IoManager, SpectrogramManager,
-    SpectrumImportBundle, SpectrumManager,
+    AppCommand, ImportOptions, IndexKind, IoManager, SpectrogramManager, SpectrumImportBundle,
+    SpectrumManager,
 };
 use luracs_io::XmlParser;
 
@@ -204,8 +204,7 @@ impl DataLibraryWindow {
         self.poll_export();
 
         if self.needs_refresh {
-            self.gui_actions
-                .push_cmd(AppCommand::RunFileIndex); // Ensure file index is up-to-date before rendering
+            self.gui_actions.push_cmd(AppCommand::RunFileIndex); // Ensure file index is up-to-date before rendering
             self.needs_refresh = false;
         }
 
@@ -512,11 +511,10 @@ impl DataLibraryWindow {
                     tabbed_spectrum_view: io_manager.importer.tabbed_spectrum_view,
                     load_calibration_from_instrument: true,
                 };
-                self.gui_actions
-                    .push_cmd(AppCommand::LoadLibrarySpectrum {
-                        bundle: Box::new(bundle.clone()),
-                        options: opts,
-                    });
+                self.gui_actions.push_cmd(AppCommand::LoadLibrarySpectrum {
+                    bundle: Box::new(bundle.clone()),
+                    options: opts,
+                });
             } else {
                 self.status_message = Some((format!("Failed to parse {}", path.display()), true));
             }
@@ -539,11 +537,10 @@ impl DataLibraryWindow {
 
             match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
                 Ok(sp) => {
-                    self.gui_actions
-                        .push_cmd(AppCommand::AddSpectrogram {
-                            name: name.clone(),
-                            spectrogram: std::sync::Arc::new(std::sync::Mutex::new(Some(sp))),
-                        });
+                    self.gui_actions.push_cmd(AppCommand::AddSpectrogram {
+                        name: name.clone(),
+                        spectrogram: std::sync::Arc::new(std::sync::Mutex::new(Some(sp))),
+                    });
 
                     self.gui_actions.push(GuiAction::SelectSpectrogram(name));
                 }
@@ -559,9 +556,7 @@ impl DataLibraryWindow {
                 let rois = parser.get_rois();
 
                 self.gui_actions
-                    .push_cmd(AppCommand::LoadRoisToSpectrum(
-                        rois.to_vec(),
-                    ));
+                    .push_cmd(AppCommand::LoadRoisToSpectrum(rois.to_vec()));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrum", rois.len()), false));
             }
@@ -572,9 +567,7 @@ impl DataLibraryWindow {
             if let Ok(parser) = XmlParser::open(path, false) {
                 let rois = parser.get_rois();
                 self.gui_actions
-                    .push_cmd(AppCommand::LoadRoisToSpectrogram(
-                        rois.to_vec(),
-                    ));
+                    .push_cmd(AppCommand::LoadRoisToSpectrogram(rois.to_vec()));
                 self.status_message =
                     Some((format!("Loaded {} ROIs to Spectrogram", rois.len()), false));
             }
@@ -624,12 +617,11 @@ impl DataLibraryWindow {
             PendingDelete::Paths { kind, paths } => match kind {
                 DataLibraryTab::Spectrum => {
                     for path in paths {
-                        self.gui_actions
-                            .push_cmd(AppCommand::DeleteLibraryFile {
-                                kind: IndexKind::Spectrum,
-                                path,
-                                instrument_key: None,
-                            });
+                        self.gui_actions.push_cmd(AppCommand::DeleteLibraryFile {
+                            kind: IndexKind::Spectrum,
+                            path,
+                            instrument_key: None,
+                        });
                     }
                     self.selected_spectrums.clear();
                     self.needs_refresh = true;
@@ -651,24 +643,22 @@ impl DataLibraryWindow {
                         }
                     }
                     for path in paths {
-                        self.gui_actions
-                            .push_cmd(AppCommand::DeleteLibraryFile {
-                                kind: IndexKind::Spectrogram,
-                                path,
-                                instrument_key: None,
-                            });
+                        self.gui_actions.push_cmd(AppCommand::DeleteLibraryFile {
+                            kind: IndexKind::Spectrogram,
+                            path,
+                            instrument_key: None,
+                        });
                     }
                     self.selected_spectrograms.clear();
                     self.needs_refresh = true;
                 }
                 DataLibraryTab::Roi => {
                     for path in paths {
-                        self.gui_actions
-                            .push_cmd(AppCommand::DeleteLibraryFile {
-                                kind: IndexKind::Roi,
-                                path,
-                                instrument_key: None,
-                            });
+                        self.gui_actions.push_cmd(AppCommand::DeleteLibraryFile {
+                            kind: IndexKind::Roi,
+                            path,
+                            instrument_key: None,
+                        });
                     }
                     self.selected_rois.clear();
                     self.needs_refresh = true;
@@ -678,24 +668,22 @@ impl DataLibraryWindow {
             PendingDelete::Instruments { kind, keys } => match kind {
                 DataLibraryTab::UniqueInstruments => {
                     for key in keys {
-                        self.gui_actions
-                            .push_cmd(AppCommand::DeleteLibraryFile {
-                                kind: IndexKind::UniqueInstrument,
-                                path: PathBuf::from(&key),
-                                instrument_key: Some(key),
-                            });
+                        self.gui_actions.push_cmd(AppCommand::DeleteLibraryFile {
+                            kind: IndexKind::UniqueInstrument,
+                            path: PathBuf::from(&key),
+                            instrument_key: Some(key),
+                        });
                     }
                     self.selected_unique_instruments.clear();
                     self.needs_refresh = true;
                 }
                 DataLibraryTab::GenericInstruments => {
                     for key in keys {
-                        self.gui_actions
-                            .push_cmd(AppCommand::DeleteLibraryFile {
-                                kind: IndexKind::GenericInstrument,
-                                path: PathBuf::from(&key),
-                                instrument_key: Some(key),
-                            });
+                        self.gui_actions.push_cmd(AppCommand::DeleteLibraryFile {
+                            kind: IndexKind::GenericInstrument,
+                            path: PathBuf::from(&key),
+                            instrument_key: Some(key),
+                        });
                     }
                     self.selected_generic_instruments.clear();
                     self.needs_refresh = true;
@@ -721,4 +709,3 @@ fn format_duration(seconds: f64) -> String {
         format!("{minutes:02}:{secs:02}")
     }
 }
-

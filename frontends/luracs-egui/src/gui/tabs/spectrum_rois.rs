@@ -5,9 +5,9 @@
 
 use eframe::egui;
 
-use luracs_domain::CountField;
-use luracs_core::SpectrumManager;
 use crate::gui::{ConfirmAction, ConfirmModal, Modal, ModalKind};
+use luracs_core::SpectrumManager;
+use luracs_domain::CountField;
 
 pub struct SpectrumRoisTab {
     cps: bool,
@@ -317,11 +317,7 @@ fn render_roi_row(
                     .map_or_else(|| "Annihilation".into(), |id| id.to_name());
                 if let Some(ekev) = &em.energy_kev {
                     let e = ekev.value.mean();
-                    (
-                        n,
-                        format!("{e:.2} keV"),
-                        format!("{:.3} keV", fit.mu() - e),
-                    )
+                    (n, format!("{e:.2} keV"), format!("{:.3} keV", fit.mu() - e))
                 } else {
                     (n, "None".into(), "None".into())
                 }
@@ -396,12 +392,12 @@ fn format_grouped_int(v: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_domain::{Emission, SpectrumData};
-    use luracs_numerics::{BkgType, FitType};
-    use luracs_core::{ForegroundInput, NewRoi};
-    use luracs_core::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::{ForegroundInput, NewRoi};
+    use luracs_domain::{Emission, SpectrumData};
+    use luracs_numerics::{BkgType, FitType};
     use ndarray::Array1;
     use std::path::Path;
 
@@ -425,7 +421,10 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
 

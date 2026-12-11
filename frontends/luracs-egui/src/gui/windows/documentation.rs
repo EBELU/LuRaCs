@@ -264,11 +264,13 @@ mod tests {
             "/../../resources/docs/documentation"
         )));
         assert!(docs.iter().any(|e| e.label == "Welcome"));
-        assert!(Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/docs/bibliography.md"
-        ))
-        .is_file());
+        assert!(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/docs/bibliography.md"
+            ))
+            .is_file()
+        );
     }
 
     #[test]

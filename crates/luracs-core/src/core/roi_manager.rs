@@ -25,8 +25,8 @@ use serde_json::{Map, Value};
 use crate::core::events::{AppCommand, AppEvent, NewRoi, RoiManagerEvent, SpectrumManagerEvent};
 use luracs_domain::{Emission, Roi, Spectrum, SpectrumData};
 use luracs_numerics::{
-    BkgType, ContinuumMode, ContinuumShape, Fit, FitType, PeakFitOptions, PeakShape,
-    RoiFitRequest, RoiWeighting, fit_roi_peaks,
+    BkgType, ContinuumMode, ContinuumShape, Fit, FitType, PeakFitOptions, PeakShape, RoiFitRequest,
+    RoiWeighting, fit_roi_peaks,
 };
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
@@ -473,14 +473,10 @@ impl RoiManager {
 
         // Propagate the shared fields to the rest of the group.
         // (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`.)
-        let snapshot = self.roi_registry.get(tag).map(|r| {
-            (
-                r.fit_type,
-                r.bkg_type,
-                r.weighting,
-                r.bkg_est_channels,
-            )
-        });
+        let snapshot = self
+            .roi_registry
+            .get(tag)
+            .map(|r| (r.fit_type, r.bkg_type, r.weighting, r.bkg_est_channels));
         if let Some((ft, bt, wt, bkg)) = snapshot {
             for t in &group {
                 if t == tag {
@@ -967,12 +963,8 @@ impl RoiManager {
                 .zip(cont_y.iter())
                 .map(|(&p, &c)| (p + c) * scale)
                 .collect();
-            let continuum_y = (!group.continuum.is_none()).then(|| {
-                cont_y
-                    .iter()
-                    .map(|&c| c * scale)
-                    .collect::<Vec<f64>>()
-            });
+            let continuum_y = (!group.continuum.is_none())
+                .then(|| cont_y.iter().map(|&c| c * scale).collect::<Vec<f64>>());
 
             out.push(EvaluatedRoiGroupCurve {
                 x_min: group.x_min,
@@ -1726,7 +1718,9 @@ mod tests {
     #[test]
     fn evaluate_roi_group_curves_decouples_sampling_from_bin_size() {
         // Coarse 12-bin spectrum where the ROI spans only ~6 bins.
-        let x_axis: Array1<f64> = (0..12).map(|i| f64::mul_add(f64::from(i), 10.0, 50.0)).collect();
+        let x_axis: Array1<f64> = (0..12)
+            .map(|i| f64::mul_add(f64::from(i), 10.0, 50.0))
+            .collect();
         let y_axis: Array1<f64> = x_axis
             .iter()
             .map(|&x| 400.0f64.mul_add((-0.5 * ((x - 100.0) / 8.0).powi(2)).exp(), 20.0))

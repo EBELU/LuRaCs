@@ -242,4 +242,3 @@ async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
 
     Ok(out)
 }
-

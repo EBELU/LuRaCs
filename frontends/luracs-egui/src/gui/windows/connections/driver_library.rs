@@ -114,4 +114,3 @@ impl DriverLibraryDialog {
         self.last_dir = Some(dir.to_path_buf());
     }
 }
-

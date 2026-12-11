@@ -263,7 +263,12 @@ impl ResolutionWindow {
                 self.params = res.params;
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
                 self.status_msg.clear();
-                tracing::info!(k, r2, points = self.energy_points.len(), "Resolution curve fitted");
+                tracing::info!(
+                    k,
+                    r2,
+                    points = self.energy_points.len(),
+                    "Resolution curve fitted"
+                );
             }
             Err(e) => {
                 tracing::warn!(error = ?e, points = self.energy_points.len(), "Resolution fit failed");
@@ -465,9 +470,8 @@ mod tests {
         let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
         let k_true = 1.8_f64;
         let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
-        let fit =
-            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
-                .unwrap();
+        let fit = fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
+            .unwrap();
         let k_fit = fit.params[0];
         assert!((k_fit - k_true).abs() < 1e-6);
         assert!((fit.r_squared - 1.0).abs() < 1e-9);

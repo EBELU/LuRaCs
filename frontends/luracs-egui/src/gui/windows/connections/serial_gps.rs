@@ -202,4 +202,3 @@ impl SerialGpsWindow {
         (request, close_requested)
     }
 }
-

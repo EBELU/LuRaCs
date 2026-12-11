@@ -29,8 +29,8 @@ use eframe::egui::{Align2, Color32, Id, Vec2};
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
 
-use luracs_core::{IoManager, SpectrumManager};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
 // ===========================================================================
@@ -204,10 +204,17 @@ impl DeconvolutionWindow {
 
                 // Act on a confirmed large-spectrum calculation.
                 if let Some(algo) = self.confirmed_algorithm.take() {
-                    self.dispatch_calculation(spectrum_manager, io_manager, settings, ui.ctx(), algo);
+                    self.dispatch_calculation(
+                        spectrum_manager,
+                        io_manager,
+                        settings,
+                        ui.ctx(),
+                        algo,
+                    );
                 }
 
-                let modal_open = self.pending_confirmation.is_some() || self.error_message.is_some();
+                let modal_open =
+                    self.pending_confirmation.is_some() || self.error_message.is_some();
 
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
@@ -354,13 +361,10 @@ impl DeconvolutionWindow {
             self.set_error("No spectrum selected");
             None
         })?;
-        let spec = spectrum_manager
-            .spectrum_registry
-            .get(&key)
-            .or_else(|| {
-                self.set_error(format!("Spectrum '{key}' not found"));
-                None
-            })?;
+        let spec = spectrum_manager.spectrum_registry.get(&key).or_else(|| {
+            self.set_error(format!("Spectrum '{key}' not found"));
+            None
+        })?;
         if self.subtract_background && spec.background.is_none() {
             self.set_error("Selected spectrum has no background to subtract. Aborting.");
             return None;
@@ -907,9 +911,9 @@ fn run_mlem_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_domain::{Spectrum, SpectrumData};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use luracs_domain::{Spectrum, SpectrumData};
 
     #[test]
     fn test_deconvolution_window_kittest_ui_and_modals() {

@@ -750,8 +750,11 @@ impl Gui {
         for ev in frame_events {
             match ev {
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
-                    self.spectrum_screen
-                        .on_roi_created(tag, core.spectrum_manager(), core.roi_manager());
+                    self.spectrum_screen.on_roi_created(
+                        tag,
+                        core.spectrum_manager(),
+                        core.roi_manager(),
+                    );
                 }
                 AppEvent::Spectrogram(sp_ev) => match sp_ev.as_ref() {
                     SpectrogramManagerEvent::Started { name } => {

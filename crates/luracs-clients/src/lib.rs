@@ -20,7 +20,9 @@ pub use device_wrapper_base::{
     WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 #[allow(unused_imports)]
-pub use devices::{ConnectedDriver, DeviceKind, connect_device, match_driver_to_str, register_driver};
+pub use devices::{
+    ConnectedDriver, DeviceKind, connect_device, match_driver_to_str, register_driver,
+};
 #[allow(unused_imports)]
 pub use driver::{DeviceDriver, DeviceError, DeviceInfo, HvControl};
 pub use gps::*;

@@ -11,9 +11,9 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::Local;
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::theme_egui::ResolvedPlotColorsExt;
+use chrono::Local;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
@@ -252,7 +252,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_y_min_pos(Some(0.0));
             waterfall_plot.set_y_inverted(false);
             waterfall_plot.set_y_tick_count(Some(0));
-            waterfall_plot.set_graph_grid(true);
+            waterfall_plot.set_graph_grid(false);
             waterfall_plot.set_show_colorbar(false);
 
             bar_plot.set_interaction_mode(PlotInteractionMode::Select);
@@ -543,8 +543,9 @@ impl SpectrogramScreen {
                 });
             }
             if ui.button("Load").clicked() {
-                self.gui_actions
-                    .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Spectrogram)));
+                self.gui_actions.push(GuiAction::OpenDataLibrary(Some(
+                    DataLibraryTab::Spectrogram,
+                )));
             }
         });
 

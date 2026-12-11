@@ -6,9 +6,9 @@
 //! axes, then transforms the coefficients and covariance back to descending
 //! `[a_n, …, a_0]` order matching [`crate::helpers::polyval`].
 
+use nalgebra::{DMatrix, DVector};
 use rslmfit::models::Polynomial;
 use rslmfit::{Model, TrustRegionLm, Weights};
-use nalgebra::{DMatrix, DVector};
 use thiserror::Error;
 
 #[derive(Debug, Error)]

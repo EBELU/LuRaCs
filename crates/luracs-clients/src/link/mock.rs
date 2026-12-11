@@ -59,7 +59,11 @@ impl MockLink {
 
     /// Enqueue bytes to be returned by future `recv()` calls.
     pub fn push_incoming(&self, data: impl Into<Vec<u8>>) {
-        self.state.lock().unwrap().incoming_queue.push_back(data.into());
+        self.state
+            .lock()
+            .unwrap()
+            .incoming_queue
+            .push_back(data.into());
     }
 
     /// Retrieve all packets sent through this link so far.

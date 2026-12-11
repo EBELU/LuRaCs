@@ -114,6 +114,13 @@ impl SpectrogramScreen {
                 } else {
                     plot.set_graph_y_limits(0.0, y_top, YAxis::Left);
                 }
+
+                // Keep the energy axis within the calibrated extent.
+                plot.set_x_min_pos(Some(x_origin));
+                plot.set_x_max_pos(Some(x_end));
+
+                // Counts are non-negative.
+                plot.set_y_min_pos(Some(0.0));
             }
 
             plot.show(ui)
@@ -180,7 +187,10 @@ impl SpectrogramScreen {
         let plot_size = self
             .last_waterfall_area
             .unwrap_or_else(|| ui.available_size());
-        let plot_size_f64 = (f64::from(plot_size.x.max(1.0)), f64::from(plot_size.y.max(1.0)));
+        let plot_size_f64 = (
+            f64::from(plot_size.x.max(1.0)),
+            f64::from(plot_size.y.max(1.0)),
+        );
         let prev_y_len = self.last_padded_rows.unwrap_or(n_rows) as f64;
         let padded_rows = padded_waterfall_rows(n_rows, channels, plot_size_f64);
         let pad_rows = padded_rows - n_rows;
@@ -401,7 +411,6 @@ impl SpectrogramScreen {
         // and horizontal grid lines in the left gutter.
         let painter = ui.painter();
         let text_color = ui.visuals().text_color();
-        let grid_color = text_color.gamma_multiply(0.18);
         let tick_stroke = egui::Stroke::new(1.0, text_color.gamma_multiply(0.5));
         let font = egui::FontId::proportional(10.5);
         let n_ticks = 10usize;
@@ -416,11 +425,6 @@ impl SpectrogramScreen {
             if py < area.top() - 1.0 || py > area.bottom() + 1.0 {
                 continue;
             }
-            painter.with_clip_rect(area).hline(
-                area.x_range(),
-                py,
-                egui::Stroke::new(1.0, grid_color),
-            );
             painter.line_segment(
                 [
                     egui::pos2(area.left() - 4.0, py),

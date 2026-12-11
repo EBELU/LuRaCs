@@ -219,7 +219,11 @@ impl DataLibraryWindow {
 
         double_clicked_path
     }
-    pub(super) fn render_roi_tab(&mut self, file_index: &FileIndex, ui: &mut egui::Ui) -> Option<PathBuf> {
+    pub(super) fn render_roi_tab(
+        &mut self,
+        file_index: &FileIndex,
+        ui: &mut egui::Ui,
+    ) -> Option<PathBuf> {
         let registry = &file_index.roi;
         let mut paths: Vec<PathBuf> = registry.paths().cloned().collect();
         paths.sort();

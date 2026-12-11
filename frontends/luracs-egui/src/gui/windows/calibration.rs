@@ -7,8 +7,8 @@ use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
 
-use luracs_domain::CountField;
 use luracs_core::{IoManager, SpectrumManager};
+use luracs_domain::CountField;
 use luracs_numerics::calibration::calibrate_x_axis;
 
 #[derive(Debug, Clone)]
@@ -329,7 +329,10 @@ impl CalibrationWindow {
             .spectrum_registry
             .contains_key(&self.selected_spectrum)
         {
-            self.status_msg = format!("Assign failed: unknown spectrum '{}'.", self.selected_spectrum);
+            self.status_msg = format!(
+                "Assign failed: unknown spectrum '{}'.",
+                self.selected_spectrum
+            );
             return;
         }
         self.gui_actions
@@ -339,11 +342,7 @@ impl CalibrationWindow {
             });
         self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
     }
-    fn assign_to_instrument(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) {
+    fn assign_to_instrument(&mut self, spectrum_manager: &SpectrumManager, io_manager: &IoManager) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
             self.status_msg = "No calibration coefficients to assign.".into();
@@ -421,14 +420,7 @@ impl CalibrationWindow {
                     .num_columns(6)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        for h in [
-                            "",
-                            "ROI",
-                            "Nuclide",
-                            "Measured",
-                            "Reference",
-                            "Difference",
-                        ] {
+                        for h in ["", "ROI", "Nuclide", "Measured", "Reference", "Difference"] {
                             ui.strong(h);
                         }
                         ui.end_row();
@@ -511,11 +503,11 @@ mod tests {
 
     #[test]
     fn test_calibration_window_kittest_workflow() {
-        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
-        use luracs_core::ForegroundInput;
-        use luracs_core::theme::ColorScheme;
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
+        use luracs_core::ForegroundInput;
+        use luracs_core::theme::ColorScheme;
+        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
         use ndarray::Array1;
         use std::path::Path;
 
@@ -526,7 +518,10 @@ mod tests {
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
         sm.create_spectrum("CalSpec", 1024, None, false).unwrap();
@@ -549,15 +544,7 @@ mod tests {
         .unwrap();
 
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = IoManager::new(
-            &dir,
-            dir.clone(),
-            false,
-            noop(),
-            noop(),
-            noop(),
-            noop(),
-        );
+        let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let mut u = UniqueInstrument::from_template("CalDet", &GenericInstrument::default());
         u.name = "CalDet".to_string();
         u.calibration_coefficients = Some(vec![2.0, 0.0]);
@@ -678,7 +665,14 @@ mod tests {
         harness.state_mut().0.open();
         harness.run();
         assert_eq!(harness.state().0.rows.len(), 3);
-        assert!(harness.state().0.rows.iter().any(|r| r.roi_name == "CalPeak"));
+        assert!(
+            harness
+                .state()
+                .0
+                .rows
+                .iter()
+                .any(|r| r.roi_name == "CalPeak")
+        );
 
         // Adding another ROI while open live-updates on the next frame
         {
@@ -690,7 +684,14 @@ mod tests {
         }
         harness.run();
         assert_eq!(harness.state().0.rows.len(), 4);
-        assert!(harness.state().0.rows.iter().any(|r| r.roi_name == "CalPeak2"));
+        assert!(
+            harness
+                .state()
+                .0
+                .rows
+                .iter()
+                .any(|r| r.roi_name == "CalPeak2")
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

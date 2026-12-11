@@ -711,9 +711,7 @@ mod tests {
             gps_data: None,
         });
         let link2 = MockLink::ble_mock("BLE:ReconnFail");
-        link2.set_fail_next_reconnect(Some(crate::link::LinkError::Disconnected(
-            "nope".into(),
-        )));
+        link2.set_fail_next_reconnect(Some(crate::link::LinkError::Disconnected("nope".into())));
         let h2 = DeviceRunner::spawn(drv2, Box::new(link2), tx2, cfg2);
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(h2.is_finished());

@@ -181,12 +181,8 @@ fn all_corpus_peak_search_rois_converge_in_roi_manager() {
                 },
             )
             .unwrap();
-            let fits_s34 = assert_all_rois_fit_in_roi_manager(
-                file,
-                "multiscale_s=3.4",
-                &spec,
-                &res_s34.peaks,
-            );
+            let fits_s34 =
+                assert_all_rois_fit_in_roi_manager(file, "multiscale_s=3.4", &spec, &res_s34.peaks);
             println!(
                 "  DetX s=3.4: {}/{} fitted",
                 fits_s34.len(),

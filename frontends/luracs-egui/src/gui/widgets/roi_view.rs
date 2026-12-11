@@ -32,7 +32,14 @@ pub fn draw_rois(
     };
 
     if editable && view.interaction.is_active() {
-        update_active_drag(plot_response, roi_manager, view, &px_to_x, &mut events, commands);
+        update_active_drag(
+            plot_response,
+            roi_manager,
+            view,
+            &px_to_x,
+            &mut events,
+            commands,
+        );
     }
 
     let (hovered_tag, hovered_edge) = handle_roi_pointer(

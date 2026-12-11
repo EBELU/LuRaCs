@@ -25,7 +25,11 @@ impl SpectrogramScreen {
             row_range,
         });
     }
-    pub(super) fn render_start_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    pub(super) fn render_start_dialog(
+        &mut self,
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
         let Some(mut dialog) = self.start_dialog.take() else {
             return;
         };
@@ -105,7 +109,11 @@ impl SpectrogramScreen {
             self.start_dialog = Some(dialog);
         }
     }
-    pub(super) fn render_export_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    pub(super) fn render_export_dialog(
+        &mut self,
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
         let Some(mut dialog) = self.export_dialog.take() else {
             return;
         };
@@ -168,7 +176,11 @@ impl SpectrogramScreen {
             self.export_dialog = Some(dialog);
         }
     }
-    pub(super) fn render_add_roi_dialog(&mut self, commands: &mut Vec<SpectrogramCommand>, ui: &egui::Ui) {
+    pub(super) fn render_add_roi_dialog(
+        &mut self,
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
         let Some(mut dialog) = self.add_roi_dialog.take() else {
             return;
         };
@@ -311,7 +323,9 @@ impl SpectrogramScreen {
             let low = dialog.low.trim().parse::<f64>();
             let high = dialog.high.trim().parse::<f64>();
             match (low, high) {
-                (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() >= MIN_SG_ROI_WIDTH => {
+                (Ok(l), Ok(h))
+                    if l.is_finite() && h.is_finite() && (h - l).abs() >= MIN_SG_ROI_WIDTH =>
+                {
                     self.gui_actions
                         .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                             tag: dialog.tag.clone(),

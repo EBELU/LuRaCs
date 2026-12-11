@@ -1,6 +1,6 @@
-use walkers::sources::TileSource;
-use walkers::TileId;
 use super::*;
+use walkers::TileId;
+use walkers::sources::TileSource;
 
 #[test]
 fn test_geojson_roundtrip_and_rctrk_parse() {

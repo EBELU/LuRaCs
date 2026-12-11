@@ -42,7 +42,11 @@ impl DataLibraryWindow {
             remark,
         });
     }
-    pub(super) fn start_edit_spectrogram(&mut self, spectrogram_manager: &SpectrogramManager, path: &Path) {
+    pub(super) fn start_edit_spectrogram(
+        &mut self,
+        spectrogram_manager: &SpectrogramManager,
+        path: &Path,
+    ) {
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -90,7 +94,12 @@ impl DataLibraryWindow {
             selected_generic_template: None,
         });
     }
-    pub(super) fn start_edit_instrument(&mut self, io_manager: &IoManager, is_unique: bool, key: &str) {
+    pub(super) fn start_edit_instrument(
+        &mut self,
+        io_manager: &IoManager,
+        is_unique: bool,
+        key: &str,
+    ) {
         if is_unique {
             if let Some(inst) = io_manager
                 .unique_instrument_library
@@ -206,12 +215,11 @@ impl DataLibraryWindow {
                         {
                             spec.name.clone_from(&state.name);
                             spec.remark.clone_from(&state.remark);
-                            self.gui_actions.push_cmd(
-                                AppCommand::UpdateLibrarySpectrum {
+                            self.gui_actions
+                                .push_cmd(AppCommand::UpdateLibrarySpectrum {
                                     old_path: state.path.clone(),
                                     spectrum: Box::new(spec),
-                                },
-                            );
+                                });
                             self.needs_refresh = true;
                             self.status_message = Some(("Spectrum updated".into(), false));
                         }
@@ -249,12 +257,11 @@ impl DataLibraryWindow {
                         let new_name = state.name.trim();
                         if !new_name.is_empty() {
                             let new_path = state.path.with_file_name(format!("{new_name}.db"));
-                            self.gui_actions.push_cmd(
-                                AppCommand::RenameLibrarySpectrogram {
+                            self.gui_actions
+                                .push_cmd(AppCommand::RenameLibrarySpectrogram {
                                     old_path: state.path.clone(),
                                     new_path,
-                                },
-                            );
+                                });
                             self.needs_refresh = true;
                             self.status_message = Some(("Spectrogram renamed".into(), false));
                         }
@@ -294,13 +301,11 @@ impl DataLibraryWindow {
                             && let Ok(parser) = XmlParser::open(&state.path, false)
                         {
                             let rois = parser.get_rois().to_vec();
-                            self.gui_actions.push_cmd(
-                                AppCommand::UpdateLibraryRois {
-                                    old_path: state.path.clone(),
-                                    name: new_name.to_string(),
-                                    rois,
-                                },
-                            );
+                            self.gui_actions.push_cmd(AppCommand::UpdateLibraryRois {
+                                old_path: state.path.clone(),
+                                name: new_name.to_string(),
+                                rois,
+                            });
                             self.needs_refresh = true;
                             self.status_message = Some(("ROI file updated".into(), false));
                         }
@@ -314,7 +319,11 @@ impl DataLibraryWindow {
 
         self.edit_roi = if close_dialog { None } else { Some(state) };
     }
-    pub(super) fn render_edit_instrument_modal(&mut self, ctx: &egui::Context, io_manager: &IoManager) {
+    pub(super) fn render_edit_instrument_modal(
+        &mut self,
+        ctx: &egui::Context,
+        io_manager: &IoManager,
+    ) {
         let Some(mut state) = self.edit_instrument.clone() else {
             return;
         };
@@ -403,7 +412,11 @@ impl DataLibraryWindow {
 
         self.edit_instrument = if close_dialog { None } else { Some(state) };
     }
-    pub(super) fn save_edited_instrument(&mut self, io_manager: &IoManager, state: &EditInstrumentState) {
+    pub(super) fn save_edited_instrument(
+        &mut self,
+        io_manager: &IoManager,
+        state: &EditInstrumentState,
+    ) {
         if state.is_unique {
             if state.name.trim().is_empty() {
                 return;

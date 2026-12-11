@@ -361,7 +361,13 @@ fn configure_and_rebuild_plot(
         add_solid_curve(plot, curve, CurveInterpolation::StepPost, log, y_bottom);
     }
     for group in roi_curves {
-        add_solid_curve(plot, group.gaussian, CurveInterpolation::Linear, log, y_bottom);
+        add_solid_curve(
+            plot,
+            group.gaussian,
+            CurveInterpolation::Linear,
+            log,
+            y_bottom,
+        );
         if let Some(lin) = group.linear {
             add_dashed_curve(plot, lin);
         }

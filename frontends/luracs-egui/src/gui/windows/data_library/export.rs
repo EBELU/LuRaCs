@@ -85,7 +85,11 @@ impl DataLibraryWindow {
         );
     }
 
-    pub(super) fn start_export_xlsx_spectrogram(&mut self, ctx: &egui::Context, selected: &[PathBuf]) {
+    pub(super) fn start_export_xlsx_spectrogram(
+        &mut self,
+        ctx: &egui::Context,
+        selected: &[PathBuf],
+    ) {
         self.spawn_export_dialog(
             ctx,
             selected,
@@ -237,4 +241,3 @@ fn run_spectrogram_xlsx_export(
         )
     }
 }
-

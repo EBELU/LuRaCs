@@ -5,20 +5,20 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Local, Utc};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
+use chrono::{DateTime, Local, Utc};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use ndarray::Array1;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
-use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
-use luracs_core::SpectrumManager;
-use luracs_core::theme::{ColorRotator, ColorScheme};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
+use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
+use luracs_core::SpectrumManager;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::theme::{ColorRotator, ColorScheme};
+use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use luracs_io::N42ReportWriter;
 
 // ---------------------------------------------------------------------------
@@ -1184,7 +1184,10 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir,
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
 

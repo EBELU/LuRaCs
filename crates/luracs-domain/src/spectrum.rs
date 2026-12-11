@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use crate::Color;
+use chrono::{DateTime, Utc};
 use ndarray::Array1;
 
 use super::instrument::UniqueInstrument;
@@ -332,10 +332,7 @@ mod tests {
             make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0),
             Some(Color::RED),
         );
-        spec.set_background(
-            make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0),
-            Some(Color::BLUE),
-        );
+        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), Some(Color::BLUE));
 
         assert_eq!(spec.color_foreground, Color::RED);
         assert_eq!(spec.color_background, Color::BLUE);

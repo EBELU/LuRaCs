@@ -1,9 +1,7 @@
 //! `egui` / `rsplot` adapters for `luracs_domain::{Color, Stroke}` and `luracs_core::theme`.
 
 use eframe::egui;
-use luracs_core::theme::{
-    ResolvedPlotColors, ThemeDefinition, ThemeManager, ThemeResult, Variant,
-};
+use luracs_core::theme::{ResolvedPlotColors, ThemeDefinition, ThemeManager, ThemeResult, Variant};
 use luracs_domain::{Color, Stroke};
 
 pub trait ToEguiColor {
@@ -218,10 +216,8 @@ mod tests {
 
     #[test]
     fn apply_theme_by_name_updates_context_and_rejects_unknown_theme() {
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_test_theme_egui_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_test_theme_egui_{}", std::process::id()));
         let mut mgr = ThemeManager::new(&dir, &dir, Some(names::CATPPUCCIN_MOCHA));
         let ctx = egui::Context::default();
 

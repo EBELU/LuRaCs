@@ -174,11 +174,8 @@ async fn test_identifinder_connect_network_and_driver_methods() {
     drop(drv.stop_acquisition().await);
 
     // Connect error -> map_reqwest_err
-    let dead = crate::devices::identifinder::IdentifinderDriver::new(
-        "http://127.0.0.1:1",
-        "Dead",
-    )
-    .unwrap();
+    let dead = crate::devices::identifinder::IdentifinderDriver::new("http://127.0.0.1:1", "Dead")
+        .unwrap();
     assert!(dead.command("Start").await.is_err());
 
     // Stream line edge cases (empty after data:, non-numeric, null/bool values)
@@ -208,11 +205,9 @@ async fn test_identifinder_connect_network_and_driver_methods() {
             }
         }
     });
-    let err_drv = crate::devices::identifinder::IdentifinderDriver::new(
-        format!("http://{err_addr}"),
-        "Err",
-    )
-    .unwrap();
+    let err_drv =
+        crate::devices::identifinder::IdentifinderDriver::new(format!("http://{err_addr}"), "Err")
+            .unwrap();
     assert!(matches!(
         err_drv.command("Start").await,
         Err(crate::driver::DeviceError::Hardware(_))

@@ -211,10 +211,8 @@ mod tests {
 
     #[test]
     fn unzip_library_rejects_zip_slip_traversal_entries() {
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_test_lib_zip_slip_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_test_lib_zip_slip_{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         let dst = dir.join("dst_lib");
         fs::create_dir_all(&dir).unwrap();

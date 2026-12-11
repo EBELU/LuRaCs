@@ -9,12 +9,12 @@
 //!   optimize `Peaks + Continuum` jointly for exact peak–background covariance)
 //!   and `ContinuumMode::FlankLocked` (opt-in flank-locked continuum).
 
+use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
 use rslmfit::{
     Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie,
     TrustRegionLm, Weights,
 };
-use nalgebra::{DMatrix, DVector};
 use thiserror::Error;
 
 use super::fit_result::{
@@ -659,10 +659,16 @@ impl ComposedRoiModel {
                     .set(step.step(), 0.0)
                     .map_err(|_| FitError::InvalidInitialParams)?;
                 params
-                    .tie(step.center(), Tie::alias(self.peaks[0].center_name().as_str()))
+                    .tie(
+                        step.center(),
+                        Tie::alias(self.peaks[0].center_name().as_str()),
+                    )
                     .map_err(|_| FitError::InvalidInitialParams)?;
                 params
-                    .tie(step.sigma(), Tie::alias(self.peaks[0].sigma_name().as_str()))
+                    .tie(
+                        step.sigma(),
+                        Tie::alias(self.peaks[0].sigma_name().as_str()),
+                    )
                     .map_err(|_| FitError::InvalidInitialParams)?;
             }
         }
@@ -830,9 +836,7 @@ fn extract_peaks_and_cov(
 
     // In FlankLocked mode, propagate the flank background covariance into the peak covariance
     // using the exact compiled rslmfit tape Jacobian (supports both Gaussian and SkewedGaussian).
-    if !use_joint_continuum
-        && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov)
-    {
+    if !use_joint_continuum && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov) {
         cov = propagate_background_covariance(spec, report, x_region, &cov, pc, poly_order)?;
     }
 
@@ -855,9 +859,9 @@ fn propagate_background_covariance(
         .map_err(|_| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
     for handle in &spec.peaks {
         for name in handle.param_names() {
-            let val = report
-                .value(name.as_str())
-                .map_err(|_| FitError::NonPhysical("missing parameter in background propagation"))?;
+            let val = report.value(name.as_str()).map_err(|_| {
+                FitError::NonPhysical("missing parameter in background propagation")
+            })?;
             let entry = phys_params
                 .set(name.as_str(), val)
                 .map_err(|_| FitError::NonPhysical("failed to set parameter in propagation"))?;
@@ -1568,9 +1572,21 @@ mod tests {
         ))
         .expect("Poisson-weighted fit with negative y_net wing bins should succeed");
 
-        assert!((out.fits[0].mu() - 30.0).abs() < 0.6, "mu={}", out.fits[0].mu());
-        assert!((out.fits[0].a() - 300.0).abs() < 45.0, "a={}", out.fits[0].a());
-        assert!((out.fits[0].sigma() - 3.0).abs() < 0.6, "sigma={}", out.fits[0].sigma());
+        assert!(
+            (out.fits[0].mu() - 30.0).abs() < 0.6,
+            "mu={}",
+            out.fits[0].mu()
+        );
+        assert!(
+            (out.fits[0].a() - 300.0).abs() < 45.0,
+            "a={}",
+            out.fits[0].a()
+        );
+        assert!(
+            (out.fits[0].sigma() - 3.0).abs() < 0.6,
+            "sigma={}",
+            out.fits[0].sigma()
+        );
         assert!(
             out.fits[0].a_err() > 5.0 && out.fits[0].a_err() < 100.0,
             "a_err={}",

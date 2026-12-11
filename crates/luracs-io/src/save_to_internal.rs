@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 use crate::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument_xml};
+use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 
 // ---------------------------------------------------------------------------
 // Errors

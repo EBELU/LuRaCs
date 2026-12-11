@@ -124,24 +124,30 @@ pub fn calibrate_x_axis(
         None => ref_channel_points.to_vec(),
     };
 
-    let coefficients = polyfit_weighted(&effective_channels, ref_energy_points, None, polynomial_degree, false)
-        .map_err(|err| match err {
-            PolyfitError::TooFewPoints {
-                degree,
-                got,
-                needed,
-            } => CalibrationError::TooFewPoints {
-                degree,
-                needed,
-                got,
-            },
-            PolyfitError::SizeMismatch { nx, ny } => CalibrationError::LengthMismatch {
-                channels: nx,
-                energies: ny,
-            },
-            PolyfitError::SvdFailed => CalibrationError::FitFailed,
-        })?
-        .coefficients;
+    let coefficients = polyfit_weighted(
+        &effective_channels,
+        ref_energy_points,
+        None,
+        polynomial_degree,
+        false,
+    )
+    .map_err(|err| match err {
+        PolyfitError::TooFewPoints {
+            degree,
+            got,
+            needed,
+        } => CalibrationError::TooFewPoints {
+            degree,
+            needed,
+            got,
+        },
+        PolyfitError::SizeMismatch { nx, ny } => CalibrationError::LengthMismatch {
+            channels: nx,
+            energies: ny,
+        },
+        PolyfitError::SvdFailed => CalibrationError::FitFailed,
+    })?
+    .coefficients;
 
     let x_axis: Array1<f64> =
         Array1::from_iter((0..axis_len).map(|i| polyval(&coefficients, i as f64)));

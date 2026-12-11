@@ -119,4 +119,3 @@ impl NetworkWindow {
         (request, close_requested)
     }
 }
-

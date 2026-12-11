@@ -312,12 +312,7 @@ impl CompletionSnapshot {
             .collect();
         spectra.sort();
 
-        let mut rois: Vec<String> = core
-            .roi_manager()
-            .registry()
-            .keys()
-            .cloned()
-            .collect();
+        let mut rois: Vec<String> = core.roi_manager().registry().keys().cloned().collect();
         rois.sort();
 
         let mut spectrograms: Vec<String> = core
@@ -434,7 +429,8 @@ impl ScriptEngine {
                     }
                 }
             }
-            if cmd.get_subcommands().any(|s| !s.is_hide_set()) && !cmd.is_disable_help_subcommand_set()
+            if cmd.get_subcommands().any(|s| !s.is_hide_set())
+                && !cmd.is_disable_help_subcommand_set()
             {
                 candidates.push("help".to_string());
             }
@@ -541,7 +537,8 @@ impl ScriptEngine {
                 }
             }
             ConsoleCmd::Theme { name } => {
-                out.commands.push(AppCommand::SetTheme { name: name.clone() });
+                out.commands
+                    .push(AppCommand::SetTheme { name: name.clone() });
                 out.line(format!("Requested theme '{name}'."));
             }
             ConsoleCmd::Plot {
@@ -559,16 +556,12 @@ impl ScriptEngine {
         out
     }
 
-    fn handle_exec(
-        &self,
-        raw_path: &str,
-        core: &AppCore,
-        depth: usize,
-        out: &mut ScriptOutput,
-    ) {
+    fn handle_exec(&self, raw_path: &str, core: &AppCore, depth: usize, out: &mut ScriptOutput) {
         if depth >= MAX_EXEC_DEPTH {
             tracing::warn!(path = %raw_path, depth, "Script exec exceeded max recursion depth");
-            out.line(format!("exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"));
+            out.line(format!(
+                "exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"
+            ));
             return;
         }
 
@@ -762,7 +755,8 @@ fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
             out.line(format!("Queued ROI [{lo}, {hi}]."));
         }
         RoiCmd::Remove { tag } => {
-            out.commands.push(AppCommand::RemoveRoi { tag: tag.clone() });
+            out.commands
+                .push(AppCommand::RemoveRoi { tag: tag.clone() });
             out.line(format!("Queued removal of ROI '{tag}'."));
         }
         RoiCmd::Clear => {
@@ -891,8 +885,9 @@ fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
             out.line(format!("Resumed spectrogram '{db_name}'."));
         }
         SpectrogramCmd::Close { db_name } => {
-            out.commands
-                .push(AppCommand::CloseSpectrogram { name: db_name.clone() });
+            out.commands.push(AppCommand::CloseSpectrogram {
+                name: db_name.clone(),
+            });
             out.line(format!("Closed spectrogram '{db_name}'."));
         }
     }
@@ -1009,9 +1004,9 @@ fn handle_plot(
         .iter()
         .map(|(_, pts, _, color)| (Shape::Lines(pts), *color))
         .collect();
-    let chart = shapes
-        .iter()
-        .fold(&mut chart, |c, (shape, color)| c.linecolorplot(shape, *color));
+    let chart = shapes.iter().fold(&mut chart, |c, (shape, color)| {
+        c.linecolorplot(shape, *color)
+    });
     chart.axis();
     chart.figures();
     let rendered = chart.to_string();
@@ -1118,7 +1113,8 @@ mod tests {
             [AppCommand::ConnectMockGps]
         ));
         assert!(matches!(
-            engine.eval("spectrogram start sg0 dev0 2.0 1", &core)
+            engine
+                .eval("spectrogram start sg0 dev0 2.0 1", &core)
                 .commands
                 .as_slice(),
             [AppCommand::StartSpectrogram { .. }]

@@ -161,9 +161,8 @@ impl DetectorsTab {
                                     }
                                 },
                             );
-                            let state = row
-                                .and_then(|r| r.state)
-                                .unwrap_or(DeviceState::Connecting);
+                            let state =
+                                row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
 
                             ui.label(temp);
                             ui.label(battery);
@@ -186,13 +185,13 @@ impl DetectorsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use luracs_clients::link::MockLink;
     use luracs_clients::{
         ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
         PollConfig, register_driver,
     };
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn test_detectors_tab_empty_populated_status_and_menu_actions() {
@@ -202,13 +201,17 @@ mod tests {
             fn info(&self) -> DeviceInfo {
                 self.0.clone()
             }
-            async fn read_realtime(&self) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
+            async fn read_realtime(
+                &self,
+            ) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
                 Ok(luracs_clients::WrappedRealTimePackage::default())
             }
             async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
                 Ok(WrappedStatusPackage::default())
             }
-            async fn read_spectrum(&self) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
+            async fn read_spectrum(
+                &self,
+            ) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
                 Ok(luracs_clients::WrappedSpectrumPackage::default())
             }
         }

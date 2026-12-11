@@ -13,9 +13,9 @@ use rsplot::core::items::CurveInterpolation;
 use rsplot::{Plot1D, YAxis};
 
 use luracs_core::SpectrogramManager;
-use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_core::settings::Settings;
 use luracs_core::theme::ResolvedPlotColors;
+use luracs_core::theme::{ColorRotator, ColorScheme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalcOp {
@@ -501,10 +501,10 @@ mod tests {
 
     #[test]
     fn test_spectrogram_rois_tab_kittest_ui() {
-        use luracs_core::NewSpectrogramRoi;
-        use luracs_core::settings::{PathOverrides, Paths};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
+        use luracs_core::NewSpectrogramRoi;
+        use luracs_core::settings::{PathOverrides, Paths};
 
         let dir = std::env::temp_dir().join("luracs_test_sg_rois_ui");
         drop(std::fs::remove_dir_all(&dir));
@@ -524,14 +524,20 @@ mod tests {
         let sg_mgr = SpectrogramManager::new();
 
         let tab = SpectrogramRoisTab::new(ColorScheme::default());
-        let mut harness = Harness::builder()
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (tab, sg_mgr, settings): &mut (SpectrogramRoisTab, SpectrogramManager, Settings)| {
-                    tab.render_impl(ui, sg_mgr, settings, None, false);
-                },
-                (tab, sg_mgr, settings),
-            );
+        let mut harness =
+            Harness::builder()
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui,
+                     (tab, sg_mgr, settings): &mut (
+                        SpectrogramRoisTab,
+                        SpectrogramManager,
+                        Settings,
+                    )| {
+                        tab.render_impl(ui, sg_mgr, settings, None, false);
+                    },
+                    (tab, sg_mgr, settings),
+                );
 
         // 1. Empty state
         harness.run();
@@ -542,14 +548,11 @@ mod tests {
         );
 
         // 2. Add ROI + counts + Calc ROI
-        let tag = harness
-            .state_mut()
-            .1
-            .add_roi(NewSpectrogramRoi {
-                e_region: (50.0, 150.0),
-                alias: Some("Cs137".into()),
-                emission: None,
-            });
+        let tag = harness.state_mut().1.add_roi(NewSpectrogramRoi {
+            e_region: (50.0, 150.0),
+            alias: Some("Cs137".into()),
+            emission: None,
+        });
         harness
             .state_mut()
             .1

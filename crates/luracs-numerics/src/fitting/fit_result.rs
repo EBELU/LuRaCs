@@ -513,7 +513,10 @@ mod tests {
 
         let c_lo = fit.eval_continuum(&[640.0])[0];
         let c_hi = fit.eval_continuum(&[685.0])[0];
-        assert!(c_lo > c_hi + 10.0, "stepped continuum must drop across peak");
+        assert!(
+            c_lo > c_hi + 10.0,
+            "stepped continuum must drop across peak"
+        );
 
         assert_eq!(
             RoiWeighting::from_str("PoissonCash").unwrap(),

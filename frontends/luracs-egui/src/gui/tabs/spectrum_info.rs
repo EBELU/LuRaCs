@@ -221,12 +221,12 @@ fn format_large_u64(val: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_clients::PollConfig;
-    use luracs_domain::SpectrumData;
-    use luracs_core::ForegroundInput;
-    use luracs_core::theme::ColorScheme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use luracs_clients::PollConfig;
+    use luracs_core::ForegroundInput;
+    use luracs_core::theme::ColorScheme;
+    use luracs_domain::SpectrumData;
     use ndarray::Array1;
     use std::path::Path;
 
@@ -261,7 +261,10 @@ mod tests {
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/nuclide_data")),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
         )
         .unwrap();
 

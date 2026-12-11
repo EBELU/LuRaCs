@@ -624,4 +624,3 @@ fn draw_lut_sidebar(screen: &mut MapScreen, height: f32, ui: &mut egui::Ui) {
         screen.recompute_auto_levels();
     }
 }
-

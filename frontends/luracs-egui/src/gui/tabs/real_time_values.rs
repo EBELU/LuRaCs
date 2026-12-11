@@ -16,8 +16,8 @@ use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{LineStyle, Marker, Plot1D, PlotInteractionMode, YAxis};
 
-use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_core::settings::Settings;
+use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_numerics::nanmean;
 
 pub struct RealTimeValuesTab {

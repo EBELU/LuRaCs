@@ -106,10 +106,7 @@ pub enum InstrumentLibraryEvent {
         changes: Vec<String>,
     },
     /// Emitted when an instrument is removed from the registry.
-    InstrumentRemoved {
-        key: String,
-        instrument: Instrument,
-    },
+    InstrumentRemoved { key: String, instrument: Instrument },
     /// Emitted by `add_instrument`. The listener is expected to insert.
     NewInstrumentAdded { instrument: Instrument },
     /// Declared by the Python `sigRegistryUpdated`. Never emitted there;
@@ -357,9 +354,9 @@ impl InstrumentLibrary {
         e_points: &[f64],
         eff_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
+        use chrono::Utc;
         use luracs_domain::dimensionless;
         use luracs_numerics::EfficiencySignature;
-        use chrono::Utc;
         use physure_core::quantity::Quantity;
 
         let to_qty =
@@ -450,9 +447,9 @@ impl InstrumentLibrary {
         e_points: &[f64],
         fwhm_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
+        use chrono::Utc;
         use luracs_domain::dimensionless;
         use luracs_numerics::ResolutionSignature;
-        use chrono::Utc;
         use physure_core::quantity::Quantity;
 
         let q_fwhm: Vec<Quantity> = fwhm_points

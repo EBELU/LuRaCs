@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nusb::transfer::{Bulk, In, Out};
 #[cfg(not(target_os = "android"))]
 use nusb::DeviceInfo;
+use nusb::transfer::{Bulk, In, Out};
 use nusb::{Device, Interface};
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
@@ -152,9 +152,9 @@ impl UsbBackend for NusbBackend {
             .await
             .map_err(|e| LinkError::Fatal(format!("USB FD opener task failed: {e}")))??;
 
-            let device = Device::from_fd(handle.fd)
-                .await
-                .map_err(|e| LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}")))?;
+            let device = Device::from_fd(handle.fd).await.map_err(|e| {
+                LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}"))
+            })?;
 
             let interface = device
                 .detach_and_claim_interface(interface_number)

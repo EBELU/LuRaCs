@@ -268,7 +268,6 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
     cmds
 }
 
-
 pub enum MenuFileResult {
     ExportLibrary(Option<std::path::PathBuf>),
     ImportLibrary(Option<std::path::PathBuf>),
@@ -344,10 +343,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Connect USB").click();
         harness.run();
-        assert_eq!(
-            harness.state().cmds.last(),
-            Some(&MenuBarCommand::OpenUsb)
-        );
+        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::OpenUsb));
 
         // Gamma Tools -> Calibration
         harness.get_by_label("Gamma Tools").click();
@@ -408,5 +404,4 @@ mod tests {
             Some(&MenuBarCommand::ShowAbout)
         );
     }
-
 }

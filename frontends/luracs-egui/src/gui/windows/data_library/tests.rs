@@ -1,8 +1,8 @@
 use super::*;
+use crate::app::EguiApp;
 use luracs_core::{FileIndex, Instrument};
 use luracs_domain::{GenericInstrument, UniqueInstrument};
 use std::path::Path;
-use crate::app::EguiApp;
 
 #[test]
 fn test_data_library_initial_state() {
@@ -190,7 +190,13 @@ fn test_data_library_app_handlers_load_edit_delete() {
     let mut app = make_headless_app(&dir);
 
     // Save a valid N42 XML spectrum into spectrum_library and index it.
-    let spec_dir = app.core.settings.read_settings().paths.spectrum_library.clone();
+    let spec_dir = app
+        .core
+        .settings
+        .read_settings()
+        .paths
+        .spectrum_library
+        .clone();
     std::fs::create_dir_all(&spec_dir).unwrap();
     let spec_path = spec_dir.join("SpecOne.xml");
     let mut spec = Spectrum::new(32, "SpecOne");
