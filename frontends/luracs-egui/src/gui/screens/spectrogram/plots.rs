@@ -10,7 +10,10 @@ use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::theme::ThemeDefinition;
 
-use super::helpers::{apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp};
+use super::helpers::{
+    apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp, padded_waterfall_rows,
+    square_pixel_y_limits,
+};
 use super::{SgRoiPlot, SpectrogramScreen};
 
 impl SpectrogramScreen {
@@ -140,6 +143,7 @@ impl SpectrogramScreen {
                 plot.clear();
             }
             self.last_image_key = None;
+            self.last_padded_rows = None;
             ui.centered_and_justified(|ui| {
                 ui.label("Waterfall");
             });
@@ -150,6 +154,7 @@ impl SpectrogramScreen {
                 plot.clear();
             }
             self.last_image_key = None;
+            self.last_padded_rows = None;
             ui.centered_and_justified(|ui| {
                 ui.label("Waiting for data…");
             });
@@ -166,34 +171,46 @@ impl SpectrogramScreen {
         if n_rows == 0 || channels == 0 {
             plot.clear();
             self.last_image_key = None;
+            self.last_padded_rows = None;
             plot.show(ui);
             return;
         }
 
         let (x_origin, x_scale, x_end) = energy_x_extent(p);
-        let y_len = n_rows.max(256) as f64;
+        let plot_size = self
+            .last_waterfall_area
+            .unwrap_or_else(|| ui.available_size());
+        let plot_size_f64 = (f64::from(plot_size.x.max(1.0)), f64::from(plot_size.y.max(1.0)));
+        let prev_y_len = self.last_padded_rows.unwrap_or(n_rows) as f64;
+        let padded_rows = padded_waterfall_rows(n_rows, channels, plot_size_f64);
+        let pad_rows = padded_rows - n_rows;
+        let y_len = padded_rows as f64;
         // Non-inverted Y (`y = y_len` at top, `y = 0` at bottom) so rsplot's pan
         // direction matches the cursor. Reversed-row index `rev` (0 = newest) maps
         // to plot Y via `y_plot = y_len - rev`.
         let rev_to_y = |rev: f64| y_len - rev;
         let y_to_rev = |y: f64| y_len - y;
 
-        // Upload the spectrogram 2D colormapped image when the data or LUT changes.
-        // `image.wgsl` places texture row 0 at `origin.1` (bottom) and row `n_rows - 1`
-        // at `origin.1 + n_rows` (top), so storing oldest-first at `origin.1 = y_len - n_rows`
-        // pins the newest spectrum at the top (`y = y_len`, adjacent to the bar plot).
+        // Upload the spectrogram 2D colormapped image when the data, padding, or LUT changes.
+        // `image.wgsl` places texture row 0 at `origin.1` (bottom) and row `padded_rows - 1`
+        // at `origin.1 + padded_rows` (top), so zero-padding rows `0..pad_rows` and storing
+        // oldest-first real spectra in `pad_rows..padded_rows` at `origin.1 = 0.0` pins the
+        // newest spectrum at the top (`y = y_len`) and pads the bottom seamlessly.
         let current_key = Arc::as_ptr(p) as usize;
         let data_changed = self.last_image_key != Some(current_key);
+        let pad_changed = self.last_padded_rows != Some(padded_rows);
         let is_new_spec = self.last_zoom_spectrogram.as_deref() != Some(name.as_str());
-        if (!self.pause_visual || is_new_spec) && (data_changed || self.lut_dirty) {
+        if (!self.pause_visual || is_new_spec || pad_changed)
+            && (data_changed || pad_changed || self.lut_dirty)
+        {
             plot.set_auto_reset_zoom(false);
             plot.clear_images();
 
-            let mut data = vec![0.0f32; n_rows * channels];
+            let mut data = vec![0.0f32; padded_rows * channels];
             let mut max_val = 0.0f32;
 
             for (r, spec) in p.spectrogram.iter().enumerate().take(n_rows) {
-                let row_offset = r * channels;
+                let row_offset = (pad_rows + r) * channels;
                 for (c, &val) in spec.iter().enumerate().take(channels) {
                     let v = val as f32;
                     data[row_offset + c] = v;
@@ -204,9 +221,13 @@ impl SpectrogramScreen {
             }
 
             if data_changed {
-                let stride = (data.len() / 8192).max(1);
-                let samples: Vec<f64> =
-                    data.iter().step_by(stride).map(|&v| f64::from(v)).collect();
+                let real_data = &data[pad_rows * channels..];
+                let stride = (real_data.len() / 8192).max(1);
+                let samples: Vec<f64> = real_data
+                    .iter()
+                    .step_by(stride)
+                    .map(|&v| f64::from(v))
+                    .collect();
                 if apply_lut_data(
                     &mut self.lut_state,
                     &mut self.lut_auto,
@@ -229,14 +250,14 @@ impl SpectrogramScreen {
             let colormap = Colormap::from_colors(&lut_rgba, vmin, vmax)
                 .unwrap_or_else(|| Colormap::viridis(vmin, vmax));
             let geometry = ImageGeometry {
-                origin: (x_origin, y_len - n_rows as f64),
+                origin: (x_origin, 0.0),
                 scale: (x_scale, 1.0),
                 alpha: 1.0,
             };
 
             if let Err(e) = plot.add_image_with_geometry(
                 channels as u32,
-                n_rows as u32,
+                padded_rows as u32,
                 &data,
                 colormap,
                 geometry,
@@ -245,6 +266,7 @@ impl SpectrogramScreen {
             }
 
             self.last_image_key = Some(current_key);
+            self.last_padded_rows = Some(padded_rows);
             self.lut_dirty = false;
         }
 
@@ -269,6 +291,7 @@ impl SpectrogramScreen {
         };
         let markers_key = (
             effective_key,
+            padded_rows,
             self.show_break_lines,
             self.time_selector_enabled,
         );
@@ -328,35 +351,51 @@ impl SpectrogramScreen {
         } else if self.time_selector_enabled
             && let Some((h1, h2)) = self.selector_handles
         {
-            plot.set_marker_position(
-                h1,
-                0.0,
-                rev_to_y(self.selector_range.0.clamp(0.0, max_row)),
-            );
-            plot.set_marker_position(
-                h2,
-                0.0,
-                rev_to_y(self.selector_range.1.clamp(0.0, max_row)),
-            );
+            plot.set_marker_position(h1, 0.0, rev_to_y(self.selector_range.0.clamp(0.0, max_row)));
+            plot.set_marker_position(h2, 0.0, rev_to_y(self.selector_range.1.clamp(0.0, max_row)));
         }
 
-        // Enforce bounds, non-inverted Y (newest row at `y_len` = top), and aspect ratio.
+        // Enforce bounds, non-inverted Y (newest row at `y_len` = top), and 1:1 square pixels.
         plot.set_x_min_pos(Some(x_origin));
         plot.set_x_max_pos(Some(x_end));
         plot.set_y_min_pos(Some(0.0));
         plot.set_y_max_pos(Some(y_len));
         plot.set_y_inverted(false);
-        plot.set_keep_data_aspect_ratio(self.keep_aspect);
 
+        let x_vis = if is_new_spec {
+            (x_origin, x_end)
+        } else {
+            plot.x_limits()
+        };
+        let (y_vis_min, y_vis_max) = square_pixel_y_limits(
+            x_vis,
+            x_scale,
+            plot_size_f64,
+            y_len,
+            prev_y_len,
+            plot.y_limits(YAxis::Left),
+            is_new_spec,
+        );
         if is_new_spec {
-            plot.set_limits(x_origin, x_end, 0.0, y_len, None);
+            plot.set_limits(x_origin, x_end, y_vis_min, y_vis_max, None);
             self.last_zoom_spectrogram = Some(name.clone());
+        } else {
+            plot.set_graph_y_limits(y_vis_min, y_vis_max, YAxis::Left);
         }
 
-        let (y_vis_min, y_vis_max) = plot.y_limits(YAxis::Left).unwrap_or((0.0, y_len));
         let plot_resp = plot.show(ui);
         let transform = &plot_resp.transform;
         let area = transform.area;
+        let new_area = area.size();
+        if new_area.x > 1.0 && new_area.y > 1.0 {
+            let changed = self.last_waterfall_area.is_none_or(|prev| {
+                (prev.x - new_area.x).abs() > 1.0 || (prev.y - new_area.y).abs() > 1.0
+            });
+            self.last_waterfall_area = Some(new_area);
+            if changed {
+                ui.ctx().request_repaint();
+            }
+        }
 
         // Paint custom local wall-clock Y-axis timestamps (`%H:%M:%S` / `%H:%M:%S\n%m-%d`)
         // and horizontal grid lines in the left gutter.
@@ -377,11 +416,16 @@ impl SpectrogramScreen {
             if py < area.top() - 1.0 || py > area.bottom() + 1.0 {
                 continue;
             }
-            painter
-                .with_clip_rect(area)
-                .hline(area.x_range(), py, egui::Stroke::new(1.0, grid_color));
+            painter.with_clip_rect(area).hline(
+                area.x_range(),
+                py,
+                egui::Stroke::new(1.0, grid_color),
+            );
             painter.line_segment(
-                [egui::pos2(area.left() - 4.0, py), egui::pos2(area.left(), py)],
+                [
+                    egui::pos2(area.left() - 4.0, py),
+                    egui::pos2(area.left(), py),
+                ],
                 tick_stroke,
             );
             let rev_idx = y_to_rev(y_pos).round();
@@ -407,8 +451,18 @@ impl SpectrogramScreen {
         // Translucent shaded band between the two time-selector lines (Python: LinearRegionItem).
         let mut blocked_y_pixels = Vec::new();
         if self.time_selector_enabled {
-            let y0 = rev_to_y(self.selector_range.0.min(self.selector_range.1).clamp(0.0, max_row));
-            let y1 = rev_to_y(self.selector_range.0.max(self.selector_range.1).clamp(0.0, max_row));
+            let y0 = rev_to_y(
+                self.selector_range
+                    .0
+                    .min(self.selector_range.1)
+                    .clamp(0.0, max_row),
+            );
+            let y1 = rev_to_y(
+                self.selector_range
+                    .0
+                    .max(self.selector_range.1)
+                    .clamp(0.0, max_row),
+            );
             let py0 = transform.data_to_pixel(x_origin, y0).y;
             let py1 = transform.data_to_pixel(x_origin, y1).y;
             blocked_y_pixels.push(py0);

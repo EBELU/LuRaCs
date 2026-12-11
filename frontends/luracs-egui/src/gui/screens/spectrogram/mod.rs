@@ -191,7 +191,6 @@ pub struct SpectrogramScreen {
     pub pause_visual: bool,
     pub time_selector_enabled: bool,
     pub show_break_lines: bool,
-    pub keep_aspect: bool,
     pub show_date_on_y: bool,
     /// Reversed-row index range selected by the time selector.
     pub selector_range: (f64, f64),
@@ -220,9 +219,11 @@ pub struct SpectrogramScreen {
     // Waterfall image & marker cache (kept so texture/marker rebuilds only fire
     // when data, LUT, or marker toggles change).
     last_image_key: Option<usize>,
+    last_padded_rows: Option<usize>,
+    last_waterfall_area: Option<egui::Vec2>,
     last_bar_zoom_key: Option<(String, usize)>,
     last_zoom_spectrogram: Option<String>,
-    last_markers_key: Option<(usize, bool, bool)>,
+    last_markers_key: Option<(usize, usize, bool, bool)>,
     selector_handles: Option<(ItemHandle, ItemHandle)>,
     lut_state: HistogramLutState,
     lut_auto: bool,
@@ -268,7 +269,6 @@ impl SpectrogramScreen {
             pause_visual: false,
             time_selector_enabled: false,
             show_break_lines: true,
-            keep_aspect: false,
             show_date_on_y: false,
             selector_range: (1.0, 9.0),
             start_dialog: None,
@@ -285,6 +285,8 @@ impl SpectrogramScreen {
             last_bar_x: Vec::new(),
             last_bar_heights: Vec::new(),
             last_image_key: None,
+            last_padded_rows: None,
+            last_waterfall_area: None,
             last_bar_zoom_key: None,
             last_zoom_spectrogram: None,
             last_markers_key: None,
@@ -615,7 +617,6 @@ impl SpectrogramScreen {
                 }
                 ui.separator();
                 ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
-                ui.checkbox(&mut self.keep_aspect, "Keep Aspect Ratio");
                 ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
                 ui.separator();
                 if ui.button("Add ROI").clicked() {

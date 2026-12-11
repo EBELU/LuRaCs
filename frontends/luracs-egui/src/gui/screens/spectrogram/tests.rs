@@ -418,3 +418,41 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn test_square_pixel_waterfall_padding_and_y_limits() {
+    use super::helpers::{padded_waterfall_rows, square_pixel_y_limits};
+
+    // 1024 channels in an 800x400 viewport -> needs 512 rows for 1:1 square pixels.
+    assert_eq!(padded_waterfall_rows(50, 1024, (800.0, 400.0)), 512);
+    // When data already exceeds the viewport square-pixel height, keep n_rows verbatim.
+    assert_eq!(padded_waterfall_rows(700, 1024, (800.0, 400.0)), 700);
+
+    // Calibrated energy axis: x_scale = 2.5 keV/ch, 1024 channels -> span 2560 keV.
+    // Full X view in 800x400 viewport -> visible Y span = 1024 * (400/800) = 512 rows.
+    let (y_lo, y_hi) = square_pixel_y_limits(
+        (0.0, 2560.0),
+        2.5,
+        (800.0, 400.0),
+        700.0,
+        700.0,
+        None,
+        true,
+    );
+    assert!((y_hi - 700.0).abs() < 1e-9);
+    assert!((y_hi - y_lo - 512.0).abs() < 1e-9);
+
+    // Zoomed in 4x on X (256 cols visible) -> visible Y span = 128 rows (1:1 square pixels).
+    let (z_lo, z_hi) = square_pixel_y_limits(
+        (500.0, 1140.0),
+        2.5,
+        (800.0, 400.0),
+        700.0,
+        700.0,
+        Some((200.0, 400.0)),
+        false,
+    );
+    assert!((z_hi - z_lo - 128.0).abs() < 1e-9);
+    // Preserves Y center (300.0) when not pinned to top.
+    assert!(((z_lo + z_hi) * 0.5 - 300.0).abs() < 1e-9);
+}

@@ -4,8 +4,8 @@ use chrono::{DateTime, Local, TimeZone};
 use egui_histogram_lut::HistogramLutState;
 use ndarray::Array1;
 
-use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::SpectrogramRoi;
+use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_domain::Edge;
 use luracs_numerics::polyval;
 
@@ -65,10 +65,80 @@ pub(super) fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
         let e_last = x_axis[x_axis.len() - 1];
         let step = (e_last - e0) / (x_axis.len() - 1) as f64;
         if step.is_finite() && step > 0.0 {
-            return (0.5f64.mul_add(-step, e0), step, 0.5f64.mul_add(step, e_last));
+            return (
+                0.5f64.mul_add(-step, e0),
+                step,
+                0.5f64.mul_add(step, e_last),
+            );
         }
     }
     (0.0, 1.0, channels as f64)
+}
+
+/// Compute the total waterfall texture height in rows so the image is padded
+/// to at least the number of square pixels needed to fill the plot viewport
+/// at full X extent.
+pub(super) fn padded_waterfall_rows(
+    n_rows: usize,
+    channels: usize,
+    plot_size: (f64, f64),
+) -> usize {
+    let (w, h) = plot_size;
+    let min_rows = if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && channels > 0 {
+        ((channels as f64) * (h / w)).ceil().max(1.0) as usize
+    } else {
+        1
+    };
+    n_rows.max(min_rows)
+}
+
+/// Compute Y-axis limits `(y_lo, y_hi)` within `[0.0, y_len]` that keep
+/// waterfall image pixels 1:1 square (`px_per_col == px_per_row`) for the
+/// current visible X range `x_vis` and plot viewport size `plot_size`.
+pub(super) fn square_pixel_y_limits(
+    x_vis: (f64, f64),
+    x_scale: f64,
+    plot_size: (f64, f64),
+    y_len: f64,
+    prev_y_len: f64,
+    current_y: Option<(f64, f64)>,
+    anchor_top: bool,
+) -> (f64, f64) {
+    let (w, h) = plot_size;
+    if !w.is_finite()
+        || !h.is_finite()
+        || w <= 0.0
+        || h <= 0.0
+        || !x_scale.is_finite()
+        || x_scale <= 0.0
+        || !y_len.is_finite()
+        || y_len <= 0.0
+    {
+        return (0.0, y_len.max(1.0));
+    }
+
+    let vis_cols = ((x_vis.1 - x_vis.0).abs() / x_scale).max(1e-6);
+    let target_y_span = (vis_cols * (h / w)).clamp(1e-6, y_len);
+
+    let pinned_to_top = anchor_top
+        || current_y.is_none_or(|(lo, hi)| (hi.max(lo) - prev_y_len).abs() < 1e-3);
+    if pinned_to_top {
+        return ((y_len - target_y_span).max(0.0), y_len);
+    }
+
+    let (cur_lo, cur_hi) = current_y.unwrap_or((0.0, y_len));
+    let y_center = 0.5 * (cur_lo + cur_hi);
+    let half_span = 0.5 * target_y_span;
+    let mut new_lo = y_center - half_span;
+    let mut new_hi = y_center + half_span;
+    if new_hi > y_len {
+        new_hi = y_len;
+        new_lo = (y_len - target_y_span).max(0.0);
+    } else if new_lo < 0.0 {
+        new_lo = 0.0;
+        new_hi = target_y_span.min(y_len);
+    }
+    (new_lo, new_hi)
 }
 
 /// Hit-test spectrogram ROIs at pixel `px_x`.
@@ -138,7 +208,10 @@ pub(super) fn compute_sg_roi_drag_bounds(
     x_limits: (f64, f64),
 ) -> (f64, f64) {
     let (lim_lo, lim_hi) = (x_limits.0.min(x_limits.1), x_limits.0.max(x_limits.1));
-    let (lo, hi) = (base_region.0.min(base_region.1), base_region.0.max(base_region.1));
+    let (lo, hi) = (
+        base_region.0.min(base_region.1),
+        base_region.0.max(base_region.1),
+    );
     match edge {
         Some(Edge::Lower) => {
             let max_lo = (hi - MIN_SG_ROI_WIDTH).max(lim_lo);
@@ -210,4 +283,3 @@ pub(super) fn format_dose(dose: f64) -> (f64, &'static str) {
         (dose, "uSv")
     }
 }
-
