@@ -740,9 +740,14 @@ pub fn list_nuclides_and_chains(
         let chains: Vec<DecayChainDto> = lib
             .decay_chains()
             .iter()
-            .map(|(name, members)| DecayChainDto {
+            .map(|(name, _root)| DecayChainDto {
                 name: (*name).to_string(),
-                members: members.iter().map(|m| (*m).to_string()).collect(),
+                members: lib
+                    .decay_chain_ids(name)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|id| id.to_name())
+                    .collect(),
             })
             .collect();
 
@@ -840,6 +845,7 @@ pub fn auto_match_rois(
         filter_by_intensity_percent: request
             .min_intensity_percent
             .map_or(f64::NEG_INFINITY, |v| finite_or(v, f64::NEG_INFINITY)),
+        photons_only: true,
     };
 
     let (cmds, results) = state.with_core(|core| -> Result<_, String> {
