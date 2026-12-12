@@ -10,7 +10,7 @@ use eframe::egui;
 use crate::gui::widgets::table_sort::{
     SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci,
 };
-use luracs_clients::{DeviceCommand, DeviceState, SupportedSetting, WrappedStatusPackage};
+use luracs_clients::{DeviceCommand, DeviceState, WrappedStatusPackage};
 use luracs_core::RunManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,41 +31,10 @@ struct DetectorRowState {
     status: Option<WrappedStatusPackage>,
 }
 
-#[derive(Debug, Clone)]
-struct DetectorSettingsDialog {
-    device_name: String,
-    hv_enabled: bool,
-    hv_volts: f64,
-    fine_gain: f64,
-    lld: f64,
-    uld: f64,
-    cal_coeffs: [f64; 3],
-    status_msg: String,
-}
-
-impl DetectorSettingsDialog {
-    fn new(device_name: String, channels: usize, status: Option<&WrappedStatusPackage>) -> Self {
-        let initial_v = status
-            .map(|s| s.voltage)
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(0.0);
-        Self {
-            device_name,
-            hv_enabled: initial_v > 1.0,
-            hv_volts: initial_v,
-            fine_gain: 1.0,
-            lld: 0.0,
-            uld: channels.max(1) as f64,
-            cal_coeffs: [0.0, 1.0, 0.0],
-            status_msg: String::new(),
-        }
-    }
-}
-
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
     sort: SortState<DetectorCol>,
-    settings_dialog: Option<DetectorSettingsDialog>,
+    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for DetectorsTab {
@@ -79,7 +48,7 @@ impl DetectorsTab {
         Self {
             rows: HashMap::new(),
             sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
-            settings_dialog: None,
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
 
@@ -97,13 +66,6 @@ impl DetectorsTab {
 
     pub fn on_device_removed(&mut self, name: &str) {
         self.rows.remove(name);
-        if self
-            .settings_dialog
-            .as_ref()
-            .is_some_and(|d| d.device_name == name)
-        {
-            self.settings_dialog = None;
-        }
     }
 
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
@@ -182,7 +144,7 @@ impl DetectorsTab {
         });
 
         let mut disconnect_target: Option<String> = None;
-        let mut open_settings_for: Option<(String, usize)> = None;
+        let mut open_settings_for: Option<String> = None;
 
         egui::ScrollArea::vertical()
             .id_salt("detectors_tab_scroll")
@@ -213,10 +175,8 @@ impl DetectorsTab {
                             let status = row.and_then(|r| r.status.as_ref());
 
                             ui.menu_button("...", |ui| {
-                                if !dev.supported_settings.is_empty()
-                                    && ui.button("Settings…").clicked()
-                                {
-                                    open_settings_for = Some((name.clone(), dev.channels));
+                                if ui.button("Settings…").clicked() {
+                                    open_settings_for = Some(name.clone());
                                     ui.close();
                                 }
                                 if ui.button("Disconnect").clicked() {
@@ -293,180 +253,13 @@ impl DetectorsTab {
                     });
             });
 
-        if let Some((dev_name, channels)) = open_settings_for {
-            let status = self.rows.get(&dev_name).and_then(|r| r.status.as_ref());
-            self.settings_dialog = Some(DetectorSettingsDialog::new(dev_name, channels, status));
+        if let Some(dev_name) = open_settings_for {
+            self.gui_actions
+                .push(crate::gui::GuiAction::OpenDetectorSettings(dev_name));
         }
-
-        self.render_settings_dialog(ui.ctx(), run_manager);
 
         if let Some(name) = disconnect_target {
-            if self
-                .settings_dialog
-                .as_ref()
-                .is_some_and(|d| d.device_name == name)
-            {
-                self.settings_dialog = None;
-            }
             run_manager.remove_device(name, false);
-        }
-    }
-
-    fn render_settings_dialog(&mut self, ctx: &egui::Context, run_manager: &RunManager) {
-        let Some(mut dlg) = self.settings_dialog.take() else {
-            return;
-        };
-        let Some(dev) = run_manager.get_device(&dlg.device_name) else {
-            return;
-        };
-
-        let live_voltage = self
-            .rows
-            .get(&dlg.device_name)
-            .and_then(|r| r.status.as_ref())
-            .map(|s| s.voltage)
-            .filter(|v| v.is_finite());
-
-        let has_hv = dev.supported_settings.contains(&SupportedSetting::HvAndAmp);
-        let has_cal = dev
-            .supported_settings
-            .contains(&SupportedSetting::Calibration);
-        let max_ch = dev.channels.max(1) as f64;
-
-        let mut open = true;
-        egui::Window::new(format!("Detector Settings — {}", dlg.device_name))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                if has_hv {
-                    ui.strong("High Voltage & Amplifier");
-                    egui::Grid::new("detector_hv_settings_grid")
-                        .num_columns(3)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("HV Power:");
-                            let hv_label = if dlg.hv_enabled { "HV On" } else { "HV Off" };
-                            if ui.checkbox(&mut dlg.hv_enabled, hv_label).changed() {
-                                run_manager.send_device_command(
-                                    &dlg.device_name,
-                                    DeviceCommand::SetHvEnabled(dlg.hv_enabled),
-                                );
-                                dlg.status_msg = if dlg.hv_enabled {
-                                    "Sent HV ON command.".to_string()
-                                } else {
-                                    "Sent HV OFF command.".to_string()
-                                };
-                            }
-                            if let Some(v) = live_voltage {
-                                ui.weak(format!("Measured: {v:.1} V"));
-                            } else {
-                                ui.label("");
-                            }
-                            ui.end_row();
-
-                            ui.label("Target HV:");
-                            ui.add(
-                                egui::DragValue::new(&mut dlg.hv_volts)
-                                    .speed(1.0)
-                                    .range(0.0..=2000.0)
-                                    .suffix(" V"),
-                            );
-                            if ui.button("Set HV").clicked() {
-                                run_manager.send_device_command(
-                                    &dlg.device_name,
-                                    DeviceCommand::SetHv(dlg.hv_volts),
-                                );
-                                dlg.status_msg = format!("Set HV target to {:.1} V.", dlg.hv_volts);
-                            }
-                            ui.end_row();
-
-                            ui.label("Fine Gain:");
-                            ui.add(
-                                egui::DragValue::new(&mut dlg.fine_gain)
-                                    .speed(0.01)
-                                    .range(0.0..=4.0)
-                                    .max_decimals(4),
-                            );
-                            if ui.button("Set Gain").clicked() {
-                                run_manager.send_device_command(
-                                    &dlg.device_name,
-                                    DeviceCommand::SetFineGain(dlg.fine_gain),
-                                );
-                                dlg.status_msg = format!("Set fine gain to {:.4}.", dlg.fine_gain);
-                            }
-                            ui.end_row();
-
-                            ui.label("LLD:");
-                            ui.add(
-                                egui::DragValue::new(&mut dlg.lld)
-                                    .speed(1.0)
-                                    .range(0.0..=max_ch)
-                                    .suffix(" ch"),
-                            );
-                            if ui.button("Set LLD").clicked() {
-                                run_manager.send_device_command(
-                                    &dlg.device_name,
-                                    DeviceCommand::SetLld(dlg.lld),
-                                );
-                                dlg.status_msg = format!("Set LLD to {:.0} ch.", dlg.lld);
-                            }
-                            ui.end_row();
-
-                            ui.label("ULD:");
-                            ui.add(
-                                egui::DragValue::new(&mut dlg.uld)
-                                    .speed(1.0)
-                                    .range(0.0..=max_ch)
-                                    .suffix(" ch"),
-                            );
-                            if ui.button("Set ULD").clicked() {
-                                run_manager.send_device_command(
-                                    &dlg.device_name,
-                                    DeviceCommand::SetUld(dlg.uld),
-                                );
-                                dlg.status_msg = format!("Set ULD to {:.0} ch.", dlg.uld);
-                            }
-                            ui.end_row();
-                        });
-                }
-
-                if has_cal {
-                    if has_hv {
-                        ui.separator();
-                    }
-                    ui.strong("Device Energy Calibration");
-                    egui::Grid::new("detector_cal_settings_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            for (i, coeff) in dlg.cal_coeffs.iter_mut().enumerate() {
-                                ui.label(format!("a{i}:"));
-                                ui.add(
-                                    egui::DragValue::new(coeff)
-                                        .speed(0.01)
-                                        .max_decimals(6),
-                                );
-                                ui.end_row();
-                            }
-                        });
-                    if ui.button("Write Calibration").clicked() {
-                        run_manager.send_device_command(
-                            &dlg.device_name,
-                            DeviceCommand::SetCalibration(dlg.cal_coeffs.to_vec()),
-                        );
-                        dlg.status_msg = "Sent calibration coefficients.".to_string();
-                    }
-                }
-
-                if !dlg.status_msg.is_empty() {
-                    ui.separator();
-                    ui.weak(&dlg.status_msg);
-                }
-            });
-
-        if open {
-            self.settings_dialog = Some(dlg);
         }
     }
 }
@@ -513,9 +306,11 @@ mod tests {
                 driver: Box::new(DetTabDriver(DeviceInfo {
                     name,
                     model: "DetTabDummy".into(),
+                    kind: luracs_clients::DeviceKind::Mock,
                     channels: 16,
                     connection_type: conn,
                     supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
                 })),
                 link: Box::new(MockLink::usb_mock("MOCK:DetTab")),
             })

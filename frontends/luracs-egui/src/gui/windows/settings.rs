@@ -16,13 +16,18 @@
 //! (`logging.buffer_length` today) trigger a restart-required modal on
 //! Apply.
 
+use std::collections::HashMap;
+
 use eframe::egui;
 use serde_json::Value;
 
 use crate::gui::events::SettingsSideEffects;
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
+use luracs_core::RunManager;
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::theme::{ColorScheme, ThemeManager};
+
+use super::detector_settings::{DeviceSettingsDraft, render_detector_settings_pane};
 
 // ===========================================================================
 // Draw-mode helper
@@ -187,12 +192,63 @@ impl SettingsDraft {
 
 pub const VIEWPORT_ID: &str = "settings_window";
 
+/// Application-level settings categories in the left navigation sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppSettingsSection {
+    Theme,
+    Plotting,
+    Importing,
+    Scanning,
+    Gps,
+    Optimizer,
+    RealTime,
+    Spectrogram,
+    Logging,
+}
+
+impl AppSettingsSection {
+    const ALL: [Self; 9] = [
+        Self::Theme,
+        Self::Plotting,
+        Self::Importing,
+        Self::Scanning,
+        Self::Gps,
+        Self::Optimizer,
+        Self::RealTime,
+        Self::Spectrogram,
+        Self::Logging,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Theme => "Theme",
+            Self::Plotting => "Plotting",
+            Self::Importing => "Importing",
+            Self::Scanning => "Scanning",
+            Self::Gps => "GPS & map",
+            Self::Optimizer => "Optimizer",
+            Self::RealTime => "Real-time values",
+            Self::Spectrogram => "Spectrogram",
+            Self::Logging => "Logging",
+        }
+    }
+}
+
+/// Active item in the two-pane Settings window sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsNavSelection {
+    App(AppSettingsSection),
+    Detector(String),
+}
+
 pub struct SettingsDialog {
     /// Whether the window should be shown. The window's X button and the
     /// Cancel button both flip this to `false`; the `open_with` constructor
     /// flips it back to `true` after refreshing the draft.
     pub open: bool,
     draft: SettingsDraft,
+    selected_nav: SettingsNavSelection,
+    device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
     pub gui_actions: crate::gui::GuiActionQueue,
 }
@@ -204,6 +260,8 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::default(),
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
@@ -215,6 +273,8 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::from_settings(settings),
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
@@ -224,6 +284,16 @@ impl SettingsDialog {
     /// Call this from a menu-item handler.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
+        self.open = true;
+        self.close_after_modal = false;
+    }
+
+    /// Open the dialog directly to a connected detector's subcategory.
+    pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
+        if !self.open {
+            self.draft = SettingsDraft::from_settings(settings);
+        }
+        self.selected_nav = SettingsNavSelection::Detector(device_name);
         self.open = true;
         self.close_after_modal = false;
     }
@@ -238,6 +308,7 @@ impl SettingsDialog {
         ui: &egui::Ui,
         settings: &SharedSettings,
         theme_manager: &ThemeManager,
+        run_manager: &RunManager,
         modal_stack: &mut Vec<Modal>,
     ) {
         let mut effects = SettingsSideEffects::default();
@@ -257,8 +328,9 @@ impl SettingsDialog {
 
         let builder = egui::ViewportBuilder::default()
             .with_title("Settings")
-            .with_inner_size([460.0, 620.0])
-            .with_resizable(false);
+            .with_inner_size([660.0, 600.0])
+            .with_min_inner_size([520.0, 420.0])
+            .with_resizable(true);
 
         let mut close_from_buttons = false;
         ui.ctx()
@@ -281,13 +353,7 @@ impl SettingsDialog {
                     });
                 });
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.add_enabled_ui(!modal_open, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            self.render_sections_with_registry(theme_manager.registry(), ui);
-                        });
-                    });
-                });
+                self.render_two_pane_content(ui, theme_manager.registry(), run_manager, modal_open);
 
                 if matches!(
                     crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
@@ -306,6 +372,109 @@ impl SettingsDialog {
         }
     }
 
+    fn render_two_pane_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        registry: &luracs_core::theme::ThemeRegistry,
+        run_manager: &RunManager,
+        modal_open: bool,
+    ) {
+        let mut connected = run_manager.list_devices();
+        connected.sort();
+
+        // Prune drafts for disconnected devices and fall back cleanly if the selected
+        // detector disconnected while the dialog was open.
+        self.device_drafts
+            .retain(|name, _| connected.iter().any(|c| c == name));
+        if let SettingsNavSelection::Detector(ref active_dev) = self.selected_nav
+            && !connected.iter().any(|c| c == active_dev)
+        {
+            self.selected_nav = SettingsNavSelection::App(AppSettingsSection::Theme);
+        }
+
+        egui::Panel::left("settings_nav_sidebar")
+            .default_size(185.0)
+            .min_size(150.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.strong("Application");
+                        ui.add_space(2.0);
+                        for sec in AppSettingsSection::ALL {
+                            let is_sel = self.selected_nav == SettingsNavSelection::App(sec);
+                            if ui.selectable_label(is_sel, sec.label()).clicked() {
+                                self.selected_nav = SettingsNavSelection::App(sec);
+                            }
+                        }
+
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        ui.strong("Connected Detectors");
+                        ui.add_space(2.0);
+                        if connected.is_empty() {
+                            ui.weak("None connected");
+                        } else {
+                            for name in &connected {
+                                let is_sel = matches!(
+                                    &self.selected_nav,
+                                    SettingsNavSelection::Detector(sel) if sel == name
+                                );
+                                let model_suffix = run_manager
+                                    .get_device(name)
+                                    .map_or_else(String::new, |d| format!(" ({})", d.model));
+                                if ui
+                                    .selectable_label(is_sel, format!("{name}{model_suffix}"))
+                                    .clicked()
+                                {
+                                    self.selected_nav = SettingsNavSelection::Detector(name.clone());
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_enabled_ui(!modal_open, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| match self.selected_nav.clone() {
+                    SettingsNavSelection::App(sec) => {
+                        self.render_single_app_section(sec, registry, ui);
+                    }
+                    SettingsNavSelection::Detector(name) => {
+                        if let Some(dev) = run_manager.get_device(&name) {
+                            let draft = self.device_drafts.entry(name).or_default();
+                            render_detector_settings_pane(ui, &dev, draft, run_manager);
+                        } else {
+                            ui.weak("Detector disconnected.");
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    fn render_single_app_section(
+        &mut self,
+        sec: AppSettingsSection,
+        registry: &luracs_core::theme::ThemeRegistry,
+        ui: &mut egui::Ui,
+    ) {
+        section(ui, sec.label(), |ui| match sec {
+            AppSettingsSection::Theme => self.render_theme_with_registry(registry, ui),
+            AppSettingsSection::Plotting => self.render_plotting(ui),
+            AppSettingsSection::Importing => self.render_importing(ui),
+            AppSettingsSection::Scanning => self.render_scanning(ui),
+            AppSettingsSection::Gps => self.render_gps(ui),
+            AppSettingsSection::Optimizer => self.render_optimizer(ui),
+            AppSettingsSection::RealTime => self.render_real_time(ui),
+            AppSettingsSection::Spectrogram => self.render_spectrogram(ui),
+            AppSettingsSection::Logging => self.render_logging(ui),
+        });
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     fn render_sections_with_registry(
         &mut self,
         registry: &luracs_core::theme::ThemeRegistry,
@@ -970,6 +1139,8 @@ mod tests {
         let dlg = SettingsDialog {
             open: false,
             draft,
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
         };
@@ -1001,5 +1172,124 @@ mod tests {
 
         apply_font_size_to_ctx(&harness.ctx, 16);
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() {
+        use luracs_clients::driver::hv_and_amp_schema;
+        use luracs_clients::link::MockLink;
+        use luracs_clients::{
+            ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
+            DeviceKind, PollConfig, SettingValue, SupportedSetting, register_driver,
+        };
+
+        struct TwoPaneDriver(DeviceInfo);
+        #[async_trait::async_trait]
+        impl DeviceDriver for TwoPaneDriver {
+            fn info(&self) -> DeviceInfo {
+                self.0.clone()
+            }
+            async fn read_realtime(
+                &self,
+            ) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
+                Ok(luracs_clients::WrappedRealTimePackage::default())
+            }
+            async fn read_status(
+                &self,
+            ) -> Result<luracs_clients::WrappedStatusPackage, DeviceError> {
+                Ok(luracs_clients::WrappedStatusPackage::default())
+            }
+            async fn read_spectrum(
+                &self,
+            ) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
+                Ok(luracs_clients::WrappedSpectrumPackage::default())
+            }
+        }
+
+        register_driver("TwoPaneDigiBase", |addr, conn| {
+            let name = match addr {
+                DeviceAddress::Other(s) => s,
+                _ => "TwoPaneDigiBase".into(),
+            };
+            Ok(ConnectedDriver {
+                driver: Box::new(TwoPaneDriver(DeviceInfo {
+                    name,
+                    model: "digiBase".into(),
+                    kind: DeviceKind::DigiBase,
+                    channels: 1024,
+                    connection_type: conn,
+                    supported_settings: vec![SupportedSetting::HvAndAmp],
+                    settings_schema: hv_and_amp_schema(1200.0, 0.5, 2.0, 1024),
+                })),
+                link: Box::new(MockLink::usb_mock("MOCK:TwoPane")),
+            })
+        });
+
+        let rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let j1 = rm.add_device(
+            DeviceAddress::Other("DigiA".into()),
+            DeviceKind::Custom("TwoPaneDigiBase".into()),
+            ConnectionType::Usb,
+        );
+        let j2 = rm.add_device(
+            DeviceAddress::Other("DigiB".into()),
+            DeviceKind::Custom("TwoPaneDigiBase".into()),
+            ConnectionType::Usb,
+        );
+        rm.runtime_handle().block_on(async {
+            j1.await.unwrap();
+            j2.await.unwrap();
+        });
+
+        let mut dlg = SettingsDialog::new();
+        dlg.selected_nav = SettingsNavSelection::Detector("DigiA".into());
+        let reg = ThemeRegistry::with_builtins();
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(660.0, 520.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (dlg, reg, rm): &mut (SettingsDialog, ThemeRegistry, RunManager)| {
+                    dlg.render_two_pane_content(ui, reg, rm, false);
+                },
+                (dlg, reg, rm),
+            );
+        harness.run();
+
+        // Both connected detectors appear as separate sidebar entries, and DigiA's HV controls render.
+        assert!(harness.query_by_label("DigiA (digiBase)").is_some());
+        assert!(harness.query_by_label("DigiB (digiBase)").is_some());
+        assert!(harness.query_by_label("High Voltage").is_some());
+
+        // Mutate DigiA's draft and switch to DigiB -> DigiB must remain isolated at default.
+        harness
+            .state_mut()
+            .0
+            .device_drafts
+            .get_mut("DigiA")
+            .unwrap()
+            .values
+            .insert("hv_volts".into(), SettingValue::Float(750.0));
+        harness.get_by_label("DigiB (digiBase)").click();
+        harness.run();
+        assert_eq!(
+            harness.state().0.selected_nav,
+            SettingsNavSelection::Detector("DigiB".into())
+        );
+        assert_eq!(
+            harness.state().0.device_drafts["DigiB"]
+                .values
+                .get("hv_volts"),
+            Some(&SettingValue::Float(0.0))
+        );
+
+        // Disconnecting the active detector cleanly falls back to Application(Theme) and prunes draft.
+        harness.state().2.remove_device("DigiB".to_string(), false);
+        harness.run();
+        assert_eq!(
+            harness.state().0.selected_nav,
+            SettingsNavSelection::App(AppSettingsSection::Theme)
+        );
+        assert!(!harness.state().0.device_drafts.contains_key("DigiB"));
     }
 }

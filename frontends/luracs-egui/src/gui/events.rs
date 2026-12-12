@@ -13,6 +13,7 @@ pub enum GuiAction {
     OpenImportDialog,
     OpenDataLibrary(Option<DataLibraryTab>),
     OpenUsbConnect,
+    OpenDetectorSettings(String),
     SelectSpectrogram(String),
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),

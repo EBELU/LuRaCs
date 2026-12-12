@@ -2,6 +2,7 @@ mod calibration;
 pub mod connections;
 mod data_library;
 pub mod deconvolution;
+pub mod detector_settings;
 mod documentation;
 mod efficiency;
 mod peak_features;

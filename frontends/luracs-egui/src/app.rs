@@ -672,6 +672,7 @@ impl Gui {
                 core.theme_manager()
                     .as_ref()
                     .expect("GUI AppCore has theme_manager"),
+                core.run_manager(),
                 &mut self.modal_stack,
             );
             let tabbed = core.settings.read_settings().plotting.tabbed_spectrum_view;
@@ -866,6 +867,7 @@ impl Gui {
         out.extend(self.isotopics_tab.gui_actions.drain());
         out.extend(self.spectrum_info_tab.gui_actions.drain());
         out.extend(self.spectrum_roi_tab.gui_actions.drain());
+        out.extend(self.devices_tab.gui_actions.drain());
         out.extend(self.calibration_window.gui_actions.drain());
         out.extend(self.resolution_window.gui_actions.drain());
         out.extend(self.efficiency_window.gui_actions.drain());
@@ -897,6 +899,10 @@ impl Gui {
                     self.data_library.open_tab(idx);
                 }
                 GuiAction::OpenUsbConnect => self.usb_window.open = true,
+                GuiAction::OpenDetectorSettings(name) => {
+                    self.settings_dialog
+                        .open_for_device(&core.settings.read_settings(), name);
+                }
                 GuiAction::SelectSpectrogram(name) => {
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
