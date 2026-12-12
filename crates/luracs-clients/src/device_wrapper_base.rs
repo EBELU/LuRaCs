@@ -47,6 +47,49 @@ pub enum SupportedSetting {
     HvAndAmp,
 }
 
+/// UI-agnostic descriptor for a single hardware setting exposed by a [`DeviceDriver`](crate::driver::DeviceDriver).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingKind {
+    Bool,
+    Float {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: &'static str,
+    },
+    Int {
+        min: i64,
+        max: i64,
+        unit: &'static str,
+    },
+    Choice {
+        options: Vec<String>,
+    },
+    CalibrationPoly {
+        degree: usize,
+    },
+}
+
+/// Concrete runtime value for a hardware setting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingValue {
+    Bool(bool),
+    Float(f64),
+    Int(i64),
+    Choice(String),
+    CalibrationPoly(Vec<f64>),
+}
+
+/// Metadata describing one adjustable hardware parameter for a detector type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingDescriptor {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
+    pub kind: SettingKind,
+    pub default_value: SettingValue,
+}
+
 // ---------------------------------------------------------------------------
 // Data packages
 // ---------------------------------------------------------------------------

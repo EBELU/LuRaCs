@@ -237,9 +237,11 @@ impl DeviceDriver for IdentifinderDriver {
         DeviceInfo {
             name: self.device_name.clone(),
             model: "IdentiFINDER R400".into(),
+            kind: crate::devices::DeviceKind::Identifinder400,
             channels: DEFAULT_CHANNELS,
             connection_type: ConnectionType::Network,
             supported_settings: Vec::new(),
+            settings_schema: Vec::new(),
         }
     }
 

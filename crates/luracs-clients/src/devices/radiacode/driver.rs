@@ -10,11 +10,13 @@ use async_trait::async_trait;
 use ndarray::Array1;
 
 use super::protocol::{self, Command, DecodedSpectrum, VirtualString};
+use std::collections::HashMap;
 use crate::device_wrapper_base::{
-    ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::devices::DeviceKind;
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, calibration_poly_schema};
 use crate::link::DeviceLink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -103,10 +105,22 @@ impl DeviceDriver for RadiacodeDriver {
         DeviceInfo {
             name: self.device_name.clone(),
             model: "RadiaCode".into(),
+            kind: DeviceKind::Radiacode,
             channels: self.channels,
             connection_type: conn_type,
             supported_settings: vec![SupportedSetting::Calibration],
+            settings_schema: vec![calibration_poly_schema(2)],
         }
+    }
+
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        let coeffs = *self.calib_coeff.lock().unwrap();
+        let mut out = HashMap::new();
+        out.insert(
+            "calibration".to_string(),
+            SettingValue::CalibrationPoly(coeffs.to_vec()),
+        );
+        Ok(out)
     }
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {

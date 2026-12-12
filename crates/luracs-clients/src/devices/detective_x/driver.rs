@@ -211,9 +211,11 @@ impl DeviceDriver for DetectiveXDriver {
         DeviceInfo {
             name: self.device_name.clone(),
             model: "DetectiveX".into(),
+            kind: crate::devices::DeviceKind::DetectiveX,
             channels: DETECTIVE_X_CHANNELS,
             connection_type: ConnectionType::Network,
             supported_settings: Vec::new(),
+            settings_schema: Vec::new(),
         }
     }
 

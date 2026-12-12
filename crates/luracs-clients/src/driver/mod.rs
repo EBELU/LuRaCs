@@ -5,14 +5,17 @@
 
 pub mod rate_estimator;
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use ndarray::Array1;
 use thiserror::Error;
 
 use crate::device_wrapper_base::{
-    ConnectionType, DeviceAddress, SupportedSetting, WrappedRealTimePackage,
-    WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, DeviceAddress, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
+    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
+use crate::devices::DeviceKind;
 use crate::gps::GpsData;
 use crate::link::LinkError;
 pub use rate_estimator::CpsEstimator;
@@ -41,9 +44,93 @@ pub enum DeviceError {
 pub struct DeviceInfo {
     pub name: String,
     pub model: String,
+    pub kind: DeviceKind,
     pub channels: usize,
     pub connection_type: ConnectionType,
     pub supported_settings: Vec<SupportedSetting>,
+    pub settings_schema: Vec<SettingDescriptor>,
+}
+
+/// Build the standard HV & Amplifier [`SettingDescriptor`] list with hardware-specific ranges.
+#[must_use]
+pub fn hv_and_amp_schema(
+    max_hv_volts: f64,
+    min_fine_gain: f64,
+    max_fine_gain: f64,
+    channels: usize,
+) -> Vec<SettingDescriptor> {
+    let max_ch = channels.max(1) as i64;
+    vec![
+        SettingDescriptor {
+            id: "hv_enabled",
+            group: "High Voltage",
+            label: "HV Power",
+            kind: SettingKind::Bool,
+            default_value: SettingValue::Bool(false),
+        },
+        SettingDescriptor {
+            id: "hv_volts",
+            group: "High Voltage",
+            label: "Target HV",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: max_hv_volts,
+                step: 1.0,
+                unit: "V",
+            },
+            default_value: SettingValue::Float(0.0),
+        },
+        SettingDescriptor {
+            id: "fine_gain",
+            group: "Amplifier",
+            label: "Fine Gain",
+            kind: SettingKind::Float {
+                min: min_fine_gain,
+                max: max_fine_gain,
+                step: 0.01,
+                unit: "",
+            },
+            default_value: SettingValue::Float(1.0),
+        },
+        SettingDescriptor {
+            id: "lld",
+            group: "Amplifier",
+            label: "LLD",
+            kind: SettingKind::Int {
+                min: 0,
+                max: max_ch,
+                unit: "ch",
+            },
+            default_value: SettingValue::Int(0),
+        },
+        SettingDescriptor {
+            id: "uld",
+            group: "Amplifier",
+            label: "ULD",
+            kind: SettingKind::Int {
+                min: 0,
+                max: max_ch,
+                unit: "ch",
+            },
+            default_value: SettingValue::Int(max_ch),
+        },
+    ]
+}
+
+/// Build a polynomial energy calibration [`SettingDescriptor`].
+#[must_use]
+pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
+    let mut default_coeffs = vec![0.0; degree + 1];
+    if default_coeffs.len() > 1 {
+        default_coeffs[1] = 1.0;
+    }
+    SettingDescriptor {
+        id: "calibration",
+        group: "Calibration",
+        label: "Energy Calibration",
+        kind: SettingKind::CalibrationPoly { degree },
+        default_value: SettingValue::CalibrationPoly(default_coeffs),
+    }
 }
 
 /// Control interface for instruments with adjustable High Voltage and Analog Front-End
@@ -110,6 +197,52 @@ pub trait DeviceDriver: Send + Sync {
     fn hv_control(&self) -> Option<&dyn HvControl> {
         None
     }
+
+    /// Read current hardware setting values (keyed by [`SettingDescriptor::id`]).
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        Ok(HashMap::new())
+    }
+
+    /// Apply a single hardware setting by [`SettingDescriptor::id`].
+    ///
+    /// Default implementation routes standard HV/amplifier and calibration IDs
+    /// to [`Self::hv_control`] and [`Self::set_calibration`].
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("hv_enabled", SettingValue::Bool(enabled)) => match self.hv_control() {
+                Some(hv) => hv.set_hv_enabled(enabled).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("hv_volts", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_hv(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("fine_gain", SettingValue::Float(g)) => match self.hv_control() {
+                Some(hv) => hv.set_fine_gain(g).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("lld", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_lld(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("lld", SettingValue::Int(v)) => match self.hv_control() {
+                Some(hv) => hv.set_lld(v as f64).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("uld", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_uld(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("uld", SettingValue::Int(v)) => match self.hv_control() {
+                Some(hv) => hv.set_uld(v as f64).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("calibration", SettingValue::CalibrationPoly(coeffs)) => {
+                self.set_calibration(&coeffs).await
+            }
+            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -142,9 +275,11 @@ impl DeviceDriver for DummyDevice {
         DeviceInfo {
             name: self.name.clone(),
             model: "Dummy".to_string(),
+            kind: DeviceKind::Mock,
             channels: 1024,
             connection_type: self.connection,
             supported_settings: Vec::new(),
+            settings_schema: Vec::new(),
         }
     }
 
@@ -200,9 +335,11 @@ mod tests {
         let drv = MinimalDriver(DeviceInfo {
             name: "min".into(),
             model: "min".into(),
+            kind: DeviceKind::Mock,
             channels: 0,
             connection_type: ConnectionType::Network,
             supported_settings: vec![],
+            settings_schema: vec![],
         });
         assert!(drv.hv_control().is_none());
         assert!(drv.read_gps().await.is_none());

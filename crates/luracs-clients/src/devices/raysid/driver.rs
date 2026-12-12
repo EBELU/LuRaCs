@@ -10,8 +10,10 @@ use tokio::task::JoinHandle;
 
 use super::protocol::{self, EnergyRange, NUM_CHANNELS, SpectrumAccumulator};
 use crate::device_wrapper_base::{
-    ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, SettingDescriptor, SettingKind, SettingValue, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
+use crate::devices::DeviceKind;
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
 use crate::link::{DeviceLink, LinkError};
 
@@ -244,9 +246,39 @@ impl DeviceDriver for RaysidDriver {
         DeviceInfo {
             name: self.device_name.clone(),
             model: "RaySID".into(),
+            kind: DeviceKind::Raysid,
             channels: NUM_CHANNELS,
             connection_type: ConnectionType::Ble,
             supported_settings: Vec::new(),
+            settings_schema: vec![SettingDescriptor {
+                id: "energy_range",
+                group: "Acquisition",
+                label: "Energy Range",
+                kind: SettingKind::Choice {
+                    options: vec![
+                        "Low (25-1000 keV)".to_string(),
+                        "Mid (30-2000 keV)".to_string(),
+                        "High (40-3500 keV)".to_string(),
+                    ],
+                },
+                default_value: SettingValue::Choice("Mid (30-2000 keV)".to_string()),
+            }],
+        }
+    }
+
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("energy_range", SettingValue::Choice(choice)) => {
+                let range = if choice.starts_with("Low") {
+                    EnergyRange::Low
+                } else if choice.starts_with("High") {
+                    EnergyRange::High
+                } else {
+                    EnergyRange::Mid
+                };
+                self.set_energy_range(range).await
+            }
+            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
         }
     }
 

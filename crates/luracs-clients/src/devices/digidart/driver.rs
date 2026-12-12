@@ -12,7 +12,10 @@ use crate::device_wrapper_base::{
     ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
 };
-use crate::driver::{CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl};
+use crate::devices::DeviceKind;
+use crate::driver::{
+    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, hv_and_amp_schema,
+};
 use crate::link::DeviceLink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -71,12 +74,15 @@ impl DigiDartDriver {
 #[async_trait]
 impl DeviceDriver for DigiDartDriver {
     fn info(&self) -> DeviceInfo {
+        let channels = self.channels.load(Ordering::Relaxed);
         DeviceInfo {
             name: self.device_name.clone(),
             model: "digiDART".into(),
-            channels: self.channels.load(Ordering::Relaxed),
+            kind: DeviceKind::DigiDart,
+            channels,
             connection_type: ConnectionType::Usb,
             supported_settings: vec![SupportedSetting::HvAndAmp],
+            settings_schema: hv_and_amp_schema(5000.0, 0.5, 1.25, channels),
         }
     }
 

@@ -1,7 +1,9 @@
 //! Event and command messages for the isolated device runner.
 
+use std::collections::HashMap;
+
 use crate::device_wrapper_base::{
-    DeviceState, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
+    DeviceState, SettingValue, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::gps::GpsData;
 
@@ -43,6 +45,17 @@ pub enum DeviceEvent {
         state: DeviceState,
         reason: String,
     },
+    /// Snapshot of current hardware setting values read back from the driver.
+    SettingsSnapshot {
+        name: String,
+        values: HashMap<String, SettingValue>,
+    },
+    /// Result of applying a single hardware setting via [`DeviceCommand::SetSetting`].
+    SettingApplyResult {
+        name: String,
+        id: String,
+        result: Result<(), String>,
+    },
     /// The runner task panicked or encountered an isolated fatal crash.
     TaskPanicked {
         name: String,
@@ -62,5 +75,10 @@ pub enum DeviceCommand {
     SetLld(f64),
     SetUld(f64),
     SetFineGain(f64),
+    SetSetting {
+        id: String,
+        value: SettingValue,
+    },
+    RefreshSettings,
     Shutdown,
 }

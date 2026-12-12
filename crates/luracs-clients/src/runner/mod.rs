@@ -324,6 +324,38 @@ impl DeviceRunner {
                 Some(hv) => hv.set_fine_gain(gain).await,
                 None => Err(DeviceError::NotSupported("hv_control")),
             },
+            DeviceCommand::SetSetting { id, value } => {
+                let apply_res = self.driver.apply_setting(&id, value).await;
+                let event_res = match &apply_res {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(e.to_string()),
+                };
+                drop(self.events_tx.send(DeviceEvent::SettingApplyResult {
+                    name: name.to_string(),
+                    id,
+                    result: event_res,
+                }));
+                if apply_res.is_ok()
+                    && let Ok(values) = self.driver.read_settings().await
+                    && !values.is_empty()
+                {
+                    drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
+                        name: name.to_string(),
+                        values,
+                    }));
+                }
+                apply_res
+            }
+            DeviceCommand::RefreshSettings => match self.driver.read_settings().await {
+                Ok(values) => {
+                    drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
+                        name: name.to_string(),
+                        values,
+                    }));
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
             DeviceCommand::Shutdown => {
                 tracing::info!(device = %name, "Detector received stop command");
                 if let Err(e) = self.driver.stop_acquisition().await {
@@ -435,9 +467,11 @@ mod tests {
             DeviceInfo {
                 name: self.name.clone(),
                 model: "TestModel".into(),
+                kind: crate::devices::DeviceKind::Mock,
                 channels: 1024,
                 connection_type: ConnectionType::Ble,
                 supported_settings: Vec::new(),
+                settings_schema: Vec::new(),
             }
         }
 
@@ -567,9 +601,11 @@ mod tests {
             DeviceInfo {
                 name: self.name.clone(),
                 model: "ConfigModel".into(),
+                kind: crate::devices::DeviceKind::Mock,
                 channels: 512,
                 connection_type: ConnectionType::Ble,
                 supported_settings: Vec::new(),
+                settings_schema: Vec::new(),
             }
         }
 

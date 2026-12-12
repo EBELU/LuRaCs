@@ -16,8 +16,9 @@ pub mod runner;
 
 #[allow(unused_imports)]
 pub use device_wrapper_base::{
-    ConnectionType, DeviceAddress, DeviceState, PollConfig, SupportedSetting,
-    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, DeviceAddress, DeviceState, PollConfig, SettingDescriptor, SettingKind,
+    SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
+    WrappedStatusPackage,
 };
 #[allow(unused_imports)]
 pub use devices::{

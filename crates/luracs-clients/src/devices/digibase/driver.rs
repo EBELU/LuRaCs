@@ -8,11 +8,15 @@ use async_trait::async_trait;
 use ndarray::Array1;
 
 use super::protocol::{self, NUM_CHANNELS, StatusRegister};
+use std::collections::HashMap;
 use crate::device_wrapper_base::{
-    ConnectionType, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage,
+    WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::driver::{CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl};
+use crate::devices::DeviceKind;
+use crate::driver::{
+    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, hv_and_amp_schema,
+};
 use crate::link::DeviceLink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -90,9 +94,11 @@ impl DeviceDriver for DigiBaseDriver {
         DeviceInfo {
             name: self.device_name.clone(),
             model: "digiBase".into(),
+            kind: DeviceKind::DigiBase,
             channels: NUM_CHANNELS,
             connection_type: ConnectionType::Usb,
             supported_settings: vec![SupportedSetting::HvAndAmp],
+            settings_schema: hv_and_amp_schema(1200.0, 0.5, 2.0, NUM_CHANNELS),
         }
     }
 
@@ -214,6 +220,27 @@ impl DeviceDriver for DigiBaseDriver {
 
     fn hv_control(&self) -> Option<&dyn HvControl> {
         Some(self)
+    }
+
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let reg = self.sync_read_status().await?;
+        let mut out = HashMap::new();
+        out.insert(
+            "hv_enabled".to_string(),
+            SettingValue::Bool(reg.hv_enabled()),
+        );
+        out.insert(
+            "hv_volts".to_string(),
+            SettingValue::Float(reg.hv_target()),
+        );
+        out.insert(
+            "fine_gain".to_string(),
+            SettingValue::Float(reg.fine_gain()),
+        );
+        out.insert("lld".to_string(), SettingValue::Int(i64::from(reg.lld())));
+        out.insert("uld".to_string(), SettingValue::Int(i64::from(reg.uld())));
+        Ok(out)
     }
 }
 

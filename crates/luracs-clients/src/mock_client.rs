@@ -235,12 +235,16 @@ impl MockDevice {
 #[async_trait]
 impl DeviceDriver for MockDevice {
     fn info(&self) -> DeviceInfo {
+        let mut schema = crate::driver::hv_and_amp_schema(1200.0, 0.5, 2.0, self.channels);
+        schema.push(crate::driver::calibration_poly_schema(2));
         DeviceInfo {
             name: self.name.clone(),
             model: "mock".to_string(),
+            kind: crate::devices::DeviceKind::Mock,
             channels: self.channels,
             connection_type: self.connection,
             supported_settings: MOCK_SUPPORTED.to_vec(),
+            settings_schema: schema,
         }
     }
 
