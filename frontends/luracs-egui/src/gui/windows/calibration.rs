@@ -9,7 +9,7 @@ use rsplot::{Marker, Plot1D, YAxis};
 
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_domain::CountField;
-use luracs_numerics::calibration::calibrate_x_axis;
+use luracs_numerics::calibration::calibrate_x_axis_with_uncertainties;
 
 #[derive(Debug, Clone)]
 pub struct CalibrationRow {
@@ -18,6 +18,7 @@ pub struct CalibrationRow {
     pub roi_name: String,
     pub nuclide: String,
     pub measured: f64,
+    pub measured_err: Option<f64>,
     pub reference: f64,
     last_emission_ref: Option<f64>,
 }
@@ -206,6 +207,9 @@ impl CalibrationWindow {
                 .get_count_data(CountField::Mu, false)
                 .filter(|v| v.is_finite())
                 .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
+            let measured_err = roi
+                .get_count_data(CountField::Mu, true)
+                .filter(|v| v.is_finite() && *v > 0.0);
             let (nuclide, emission_ref) = roi.emission.as_ref().map_or_else(
                 || ("None".to_string(), None),
                 |em| {
@@ -224,6 +228,7 @@ impl CalibrationWindow {
             {
                 existing.roi_name.clone_from(&roi.alias);
                 existing.measured = measured;
+                existing.measured_err = measured_err;
                 existing.nuclide = nuclide;
                 if emission_ref != existing.last_emission_ref {
                     if let Some(e) = emission_ref {
@@ -238,6 +243,7 @@ impl CalibrationWindow {
                     roi_name: roi.alias.clone(),
                     nuclide,
                     measured,
+                    measured_err,
                     reference: emission_ref.unwrap_or(0.0),
                     last_emission_ref: emission_ref,
                 });
@@ -260,10 +266,12 @@ impl CalibrationWindow {
         };
 
         let mut centroids = Vec::new();
+        let mut centroid_sigmas = Vec::new();
         let mut refs = Vec::new();
         for row in &self.rows {
             if row.checked {
                 centroids.push(row.measured);
+                centroid_sigmas.push(row.measured_err.unwrap_or(0.0));
                 refs.push(row.reference);
             }
         }
@@ -281,8 +289,16 @@ impl CalibrationWindow {
         } else {
             None
         };
+        let use_odr = centroid_sigmas.iter().all(|&s| s.is_finite() && s > 0.0);
 
-        match calibrate_x_axis(&centroids, &refs, self.poly_degree, fg.channels, current_x) {
+        match calibrate_x_axis_with_uncertainties(
+            &centroids,
+            &refs,
+            use_odr.then_some(centroid_sigmas.as_slice()),
+            self.poly_degree,
+            fg.channels,
+            current_x,
+        ) {
             Ok(res) => {
                 self.set_coeffs_from_high_first(&res.coefficients);
                 self.ref_channels = res.reference_channels;
@@ -293,6 +309,11 @@ impl CalibrationWindow {
                     let ch_x: Vec<f64> = (0..res.x_axis.len()).map(|i| i as f64).collect();
                     let y_axis: Vec<f64> = res.x_axis.iter().copied().collect();
                     plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(255, 200, 60));
+                    if let Some(band) = &res.confidence_band {
+                        let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                        plot.add_curve(&band.x, &band.lower, band_color);
+                        plot.add_curve(&band.x, &band.upper, band_color);
+                    }
                     for (&cx, &ey) in self.ref_channels.iter().zip(self.ref_energies.iter()) {
                         let mut m = Marker::point(cx, ey);
                         m.color = Color32::from_rgb(80, 200, 255);
@@ -300,7 +321,11 @@ impl CalibrationWindow {
                     }
                     plot.set_auto_reset_zoom(true);
                 }
-                self.status_msg = format!("Calibrated degree-{} polynomial.", self.poly_degree);
+                self.status_msg = if use_odr {
+                    format!("Calibrated degree-{} polynomial (ODR).", self.poly_degree)
+                } else {
+                    format!("Calibrated degree-{} polynomial.", self.poly_degree)
+                };
                 tracing::info!(
                     spectrum = %self.selected_spectrum,
                     degree = self.poly_degree,
@@ -404,6 +429,7 @@ impl CalibrationWindow {
                     roi_name: "None".into(),
                     nuclide: "None".into(),
                     measured: 0.0,
+                    measured_err: None,
                     reference: 0.0,
                     last_emission_ref: None,
                 });
@@ -495,7 +521,14 @@ mod tests {
         assert!((coeffs_asc[1] - 2.5).abs() < 1e-12);
         assert!((coeffs_asc[2] - 0.001).abs() < 1e-12);
 
-        let res = calibrate_x_axis(&[100.0, 500.0], &[300.0, 1500.0], 1, 1024, None).unwrap();
+        let res = luracs_numerics::calibration::calibrate_x_axis(
+            &[100.0, 500.0],
+            &[300.0, 1500.0],
+            1,
+            1024,
+            None,
+        )
+        .unwrap();
         assert_eq!(res.coefficients.len(), 2);
         assert!((res.coefficients[0] - 3.0).abs() < 1e-9);
         assert!(res.coefficients[1].abs() < 1e-9);

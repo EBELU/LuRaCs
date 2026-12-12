@@ -14,7 +14,7 @@ use iridium::NuclideId;
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 
-use luracs_core::{IoManager, SpectrumManager, fit_efficiency_curve};
+use luracs_core::{ConfidenceBand, IoManager, SpectrumManager, fit_efficiency_curve_with_band};
 use luracs_domain::CountField;
 use luracs_numerics::EfficiencySignature;
 use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
@@ -650,6 +650,7 @@ pub struct EfficiencyWindow {
     efficiencies: Vec<(f64, f64)>,
     fit_params: Vec<f64>,
     fit_uncerts: Vec<f64>,
+    fit_band: Option<ConfidenceBand>,
     status_msg: String,
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
@@ -801,6 +802,7 @@ impl EfficiencyWindow {
             efficiencies: Vec::new(),
             fit_params: Vec::new(),
             fit_uncerts: Vec::new(),
+            fit_band: None,
             status_msg: String::new(),
             plot,
             import_slot: crate::gui::PendingFileSlot::default(),
@@ -1170,16 +1172,25 @@ impl EfficiencyWindow {
 
         let ydata: Vec<f64> = self.efficiencies.iter().map(|(e, _)| *e).collect();
         let sigmas: Vec<f64> = self.efficiencies.iter().map(|(_, s)| *s).collect();
-        let fit_res = fit_efficiency_curve(
+        let max_e = self.energies.iter().copied().fold(100.0_f64, f64::max);
+        let n_curve = 1000usize;
+        let e_hi = max_e + 500.0;
+        let xs: Vec<f64> = (0..n_curve)
+            .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
+            .collect();
+        let fit_res = fit_efficiency_curve_with_band(
             EfficiencySignature::ExpPoly,
             &self.energies,
             &ydata,
             self.weighted_fit.then_some(sigmas.as_slice()),
+            Some(&xs),
+            0.95,
         );
         match fit_res {
             Ok(res) => {
                 self.fit_params = res.params;
                 self.fit_uncerts = res.param_errs;
+                self.fit_band = res.confidence_band;
                 self.status_msg = format!(
                     "Fitted {} points (chi2 = {:.4}).",
                     self.efficiencies.len(),
@@ -1195,6 +1206,7 @@ impl EfficiencyWindow {
                 );
             }
             Err(e) => {
+                self.fit_band = None;
                 tracing::warn!(error = ?e, points = self.efficiencies.len(), "Efficiency fit failed");
                 self.status_msg = format!("Efficiency fit failed: {e:?}");
             }
@@ -1231,6 +1243,11 @@ impl EfficiencyWindow {
                 .map(|&e| eval_fn(e, &self.fit_params).unwrap_or(0.0))
                 .collect();
             plot.add_curve(&xs, &fy, Color32::from_rgb(255, 200, 60));
+            if let Some(band) = &self.fit_band {
+                let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                plot.add_curve(&band.x, &band.lower, band_color);
+                plot.add_curve(&band.x, &band.upper, band_color);
+            }
         }
         plot.set_auto_reset_zoom(true);
     }
@@ -1982,7 +1999,7 @@ mod tests {
         // Validation errors match Python's ValueError checks
         assert!(compute_point_efficiency(&src, 1.0, 0.0, 50.0, 5.0, 0.0, 0.0).is_err());
         let zero_dur = EfficiencySource {
-            measurement_end: t0.clone(),
+            measurement_end: t0,
             ..src.clone()
         };
         assert!(
@@ -2152,7 +2169,7 @@ mod tests {
             src.distance_cm = 10.0;
             src.distance_uncert_cm = 0.2;
             src.calibration_time = t0.clone();
-            src.measurement_start = t0.clone();
+            src.measurement_start = t0;
             src.measurement_end = t1;
         }
         harness.state_mut().win.draft =

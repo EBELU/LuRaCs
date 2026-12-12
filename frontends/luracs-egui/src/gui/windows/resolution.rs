@@ -9,7 +9,7 @@ use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
 
-use luracs_core::{IoManager, SpectrumManager, fit_resolution_curve};
+use luracs_core::{ConfidenceBand, IoManager, SpectrumManager, fit_resolution_curve_with_band};
 use luracs_domain::CountField;
 use luracs_numerics::ResolutionSignature;
 use luracs_numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
@@ -43,6 +43,7 @@ pub struct ResolutionWindow {
     fwhm_points: Vec<(f64, f64)>,
     resolution_points: Vec<f64>,
     params: Vec<f64>,
+    fit_band: Option<ConfidenceBand>,
     result_text: String,
     status_msg: String,
     plot: Option<Plot1D>,
@@ -67,6 +68,7 @@ impl ResolutionWindow {
             fwhm_points: Vec::new(),
             resolution_points: Vec::new(),
             params: Vec::new(),
+            fit_band: None,
             result_text: String::new(),
             status_msg: String::new(),
             plot,
@@ -236,12 +238,16 @@ impl ResolutionWindow {
         self.fwhm_points.clear();
         self.resolution_points.clear();
         self.params.clear();
+        self.fit_band = None;
 
+        let mut res_sigmas = Vec::new();
         for row in peaks {
             if self.selected_peaks.contains(&row.tag) {
                 self.energy_points.push(row.energy_kev);
                 self.fwhm_points.push((row.fwhm_kev, row.fwhm_err_kev));
                 self.resolution_points.push(row.resolution);
+                let rel_sigma = row.fwhm_err_kev / row.energy_kev.max(1e-12);
+                res_sigmas.push(rel_sigma);
             }
         }
         if self.energy_points.is_empty() {
@@ -250,17 +256,28 @@ impl ResolutionWindow {
             return;
         }
 
-        let fit_res = fit_resolution_curve(
+        let use_sigmas = res_sigmas.iter().all(|s| s.is_finite() && *s > 0.0);
+        let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
+        let n_curve = 250usize;
+        let e_hi = max_e + 500.0;
+        let x_curve: Vec<f64> = (0..n_curve)
+            .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
+            .collect();
+
+        let fit_res = fit_resolution_curve_with_band(
             ResolutionSignature::KOverSqrtE,
             &self.energy_points,
             &self.resolution_points,
-            None,
+            use_sigmas.then_some(res_sigmas.as_slice()),
+            Some(&x_curve),
+            0.95,
         );
         match fit_res {
             Ok(res) => {
                 let k = res.params.first().copied().unwrap_or(0.0);
                 let r2 = res.r_squared;
                 self.params = res.params;
+                self.fit_band = res.confidence_band;
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
                 self.status_msg.clear();
                 tracing::info!(
@@ -312,6 +329,13 @@ impl ResolutionWindow {
                     .map(|(r, e)| r * e)
                     .collect();
                 plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+                if let Some(band) = &self.fit_band {
+                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let lo: Vec<f64> = band.lower.iter().zip(band.x.iter()).map(|(r, e)| r * e).collect();
+                    let hi: Vec<f64> = band.upper.iter().zip(band.x.iter()).map(|(r, e)| r * e).collect();
+                    plot.add_curve(&band.x, &lo, band_color);
+                    plot.add_curve(&band.x, &hi, band_color);
+                }
             }
             ResolutionPlotMode::ResVsE => {
                 plot.set_graph_x_label("E [keV]");
@@ -323,6 +347,13 @@ impl ResolutionWindow {
                 }
                 let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
                 plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+                if let Some(band) = &self.fit_band {
+                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let lo: Vec<f64> = band.lower.iter().map(|r| r * 100.0).collect();
+                    let hi: Vec<f64> = band.upper.iter().map(|r| r * 100.0).collect();
+                    plot.add_curve(&band.x, &lo, band_color);
+                    plot.add_curve(&band.x, &hi, band_color);
+                }
             }
             ResolutionPlotMode::ResVsInvSqrtE => {
                 plot.set_graph_x_label("1 / √(E) [1/√(keV)]");
@@ -335,6 +366,14 @@ impl ResolutionWindow {
                 let inv_x: Vec<f64> = x_curve.iter().map(|e| 1.0 / e.sqrt()).collect();
                 let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
                 plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(255, 200, 60));
+                if let Some(band) = &self.fit_band {
+                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let bx: Vec<f64> = band.x.iter().map(|e| 1.0 / e.sqrt()).collect();
+                    let lo: Vec<f64> = band.lower.iter().map(|r| r * 100.0).collect();
+                    let hi: Vec<f64> = band.upper.iter().map(|r| r * 100.0).collect();
+                    plot.add_curve(&bx, &lo, band_color);
+                    plot.add_curve(&bx, &hi, band_color);
+                }
             }
         }
         plot.set_auto_reset_zoom(true);
@@ -470,7 +509,8 @@ mod tests {
         let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
         let k_true = 1.8_f64;
         let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
-        let fit = fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
+        let fit =
+            luracs_core::fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
             .unwrap();
         let k_fit = fit.params[0];
         assert!((k_fit - k_true).abs() < 1e-6);

@@ -15,8 +15,11 @@
 //! first**. `coefficients[0] * x^n + … + coefficients[n]`.
 
 use ndarray::Array1;
+use rslmfit::models::Polynomial;
+use rslmfit::{Model, OdrBuilder, OdrMethod, TrustRegionLm, Weights};
 use thiserror::Error;
 
+use super::curve_fitting::ConfidenceBand;
 use crate::fitting::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{interp, is_monotonic_increasing, polyval};
 
@@ -71,6 +74,10 @@ pub struct CalibrationResult {
 
     /// Reference energies, unchanged from the input.
     pub reference_energies: Vec<f64>,
+
+    /// Optional 95% pointwise confidence band `(lower, upper)` over channel coordinates,
+    /// populated when `reference_channels.len() > polynomial_degree + 1`.
+    pub confidence_band: Option<ConfidenceBand>,
 }
 
 // ---------------------------------------------------------------------------
@@ -95,16 +102,46 @@ pub fn calibrate_x_axis(
     axis_len: usize,
     current_x_axis: Option<&[f64]>,
 ) -> CalibrationnResult<CalibrationResult> {
+    calibrate_x_axis_with_uncertainties(
+        ref_channel_points,
+        ref_energy_points,
+        None,
+        polynomial_degree,
+        axis_len,
+        current_x_axis,
+    )
+}
+
+/// Calibrate an energy axis from reference peaks, optionally accounting for
+/// measured centroid uncertainties `ref_channel_sigmas` via Orthogonal Distance
+/// Regression (`rslmfit::OdrBuilder`).
+pub fn calibrate_x_axis_with_uncertainties(
+    ref_channel_points: &[f64],
+    ref_energy_points: &[f64],
+    ref_channel_sigmas: Option<&[f64]>,
+    polynomial_degree: usize,
+    axis_len: usize,
+    current_x_axis: Option<&[f64]>,
+) -> CalibrationnResult<CalibrationResult> {
     if ref_channel_points.len() != ref_energy_points.len() {
         return Err(CalibrationError::LengthMismatch {
             channels: ref_channel_points.len(),
             energies: ref_energy_points.len(),
         });
     }
+    if let Some(sigmas) = ref_channel_sigmas
+        && sigmas.len() != ref_channel_points.len()
+    {
+        return Err(CalibrationError::LengthMismatch {
+            channels: sigmas.len(),
+            energies: ref_energy_points.len(),
+        });
+    }
 
     // If the reference points were measured against an already-calibrated
-    // axis, map them back to raw channel indices via linear interpolation.
-    let effective_channels: Vec<f64> = match current_x_axis {
+    // axis, map them (and any centroid uncertainties) back to raw channel indices.
+    let (effective_channels, effective_sigmas): (Vec<f64>, Option<Vec<f64>>) = match current_x_axis
+    {
         Some(current) => {
             if current.len() != axis_len {
                 return Err(CalibrationError::AxisLengthMismatch {
@@ -116,15 +153,36 @@ pub fn calibrate_x_axis(
                 return Err(CalibrationError::NonMonotonicAxis);
             }
             let fp: Vec<f64> = (0..axis_len).map(|i| i as f64).collect();
-            ref_channel_points
+            let mapped_ch: Vec<f64> = ref_channel_points
                 .iter()
                 .map(|&x| interp(x, current, &fp))
-                .collect()
+                .collect();
+            let mapped_sigmas = ref_channel_sigmas.map(|sigmas| {
+                ref_channel_points
+                    .iter()
+                    .zip(sigmas.iter())
+                    .map(|(&x, &sx)| {
+                        let h = sx.abs().max(1e-6);
+                        let ch_hi = interp(x + h, current, &fp);
+                        let ch_lo = interp(x - h, current, &fp);
+                        let dch_de = ((ch_hi - ch_lo) / (2.0 * h)).abs();
+                        if dch_de > 0.0 && dch_de.is_finite() {
+                            sx * dch_de
+                        } else {
+                            sx
+                        }
+                    })
+                    .collect()
+            });
+            (mapped_ch, mapped_sigmas)
         }
-        None => ref_channel_points.to_vec(),
+        None => (
+            ref_channel_points.to_vec(),
+            ref_channel_sigmas.map(<[f64]>::to_vec),
+        ),
     };
 
-    let coefficients = polyfit_weighted(
+    let seed_coeffs = polyfit_weighted(
         &effective_channels,
         ref_energy_points,
         None,
@@ -149,12 +207,37 @@ pub fn calibrate_x_axis(
     })?
     .coefficients;
 
+    let band_grid: Vec<f64> = if axis_len >= 2 {
+        let n_grid = axis_len.min(256);
+        let max_ch = (axis_len - 1) as f64;
+        (0..n_grid)
+            .map(|i| (i as f64) * max_ch / ((n_grid - 1) as f64))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let valid_odr_sigmas = effective_sigmas
+        .as_deref()
+        .filter(|sx| sx.iter().all(|&s| s.is_finite() && s > 0.0));
+
+    let (coefficients, confidence_band) = fit_calibration_with_rslmfit(
+        &effective_channels,
+        ref_energy_points,
+        valid_odr_sigmas,
+        polynomial_degree,
+        &seed_coeffs,
+        &band_grid,
+    )
+    .unwrap_or((seed_coeffs, None));
+
     let x_axis: Array1<f64> =
         Array1::from_iter((0..axis_len).map(|i| polyval(&coefficients, i as f64)));
 
     tracing::debug!(
         degree = polynomial_degree,
         points = ref_channel_points.len(),
+        odr = valid_odr_sigmas.is_some(),
         axis_len,
         "Calibrated energy axis"
     );
@@ -164,7 +247,77 @@ pub fn calibrate_x_axis(
         coefficients,
         reference_channels: effective_channels,
         reference_energies: ref_energy_points.to_vec(),
+        confidence_band,
     })
+}
+
+/// Refine a polynomial energy calibration via `rslmfit` (using errors-in-$x$ ODR when
+/// `sigma_x` is provided) and compute a 95% pointwise confidence band on `band_grid`.
+fn fit_calibration_with_rslmfit(
+    channels: &[f64],
+    energies: &[f64],
+    sigma_x: Option<&[f64]>,
+    degree: usize,
+    seed_high_first: &[f64],
+    band_grid: &[f64],
+) -> Option<(Vec<f64>, Option<ConfidenceBand>)> {
+    let n = channels.len();
+    if n <= degree + 1 {
+        return None;
+    }
+
+    let poly = Polynomial::new("cal_", degree);
+    let model = Model::from(poly.clone());
+    let mut params = model.make_params().ok()?;
+    for k in 0..=degree {
+        let seed_c = seed_high_first.get(degree - k).copied().unwrap_or(0.0);
+        params.set(poly.coeff(k), seed_c).ok()?;
+    }
+
+    let report = if let Some(sx) = sigma_x {
+        // Nuclear reference energies are effectively exact compared to channel centroids.
+        let sy = vec![1e-4_f64; n];
+        OdrBuilder::new(model, &params, channels, energies, sx, &sy)
+            .method(OdrMethod::EffectiveVariance)
+            .max_iter(200)
+            .scale_covar(true)
+            .run()
+            .ok()?
+            .report
+    } else {
+        model
+            .fit(&params, channels, energies)
+            .weights(Weights::Unweighted)
+            .scale_covar(true)
+            .solver(TrustRegionLm::default().with_max_iter(64))
+            .run()
+            .ok()?
+    };
+
+    let mut coeffs_high_first = Vec::with_capacity(degree + 1);
+    for k in (0..=degree).rev() {
+        let c = report.value(poly.coeff(k)).ok()?;
+        if !c.is_finite() {
+            return None;
+        }
+        coeffs_high_first.push(c);
+    }
+
+    let band = if !band_grid.is_empty() && report.dof > 0 {
+        report
+            .eval_confidence_band(band_grid, 0.95)
+            .ok()
+            .filter(|(lo, hi)| lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()))
+            .map(|(lower, upper)| ConfidenceBand {
+                x: band_grid.to_vec(),
+                lower,
+                upper,
+            })
+    } else {
+        None
+    };
+
+    Some((coeffs_high_first, band))
 }
 
 #[cfg(test)]
@@ -221,5 +374,27 @@ mod tests {
             calibrate_x_axis(&[1.0, 2.0], &[10.0, 20.0], 1, 3, Some(&[0.0, 5.0, 2.0])),
             Err(CalibrationError::NonMonotonicAxis)
         ));
+    }
+
+    #[test]
+    fn calibrate_x_axis_odr_downweights_noisy_centroid_and_computes_band() {
+        // True line: E = 2.0 * ch + 10.0, with one noisy outlier centroid at ch = 250.
+        let ch = [100.0, 250.0 + 15.0, 400.0, 600.0];
+        let en = [210.0, 510.0, 810.0, 1210.0];
+        let sx = [0.05, 25.0, 0.05, 0.05];
+
+        let odr = calibrate_x_axis_with_uncertainties(&ch, &en, Some(&sx), 1, 1024, None).unwrap();
+        let unweighted = calibrate_x_axis(&ch, &en, 1, 1024, None).unwrap();
+
+        assert!(
+            (odr.coefficients[0] - 2.0).abs() < (unweighted.coefficients[0] - 2.0).abs(),
+            "ODR slope {} should beat unweighted {}",
+            odr.coefficients[0],
+            unweighted.coefficients[0]
+        );
+        assert!((odr.coefficients[0] - 2.0).abs() < 1e-2);
+        let band = odr.confidence_band.expect("95% band should be populated");
+        assert_eq!(band.x.len(), 256);
+        assert!(band.lower.iter().zip(band.upper.iter()).all(|(l, u)| l <= u));
     }
 }

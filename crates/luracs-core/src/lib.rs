@@ -16,8 +16,10 @@ pub mod theme;
 pub use core::*;
 pub use logging::*;
 pub use luracs_numerics::{
-    CalibrationCurveFit, CalibrationFitError, ContinuumShape, FitQuality, PeakShape, RoiWeighting,
-    fit_efficiency_curve, fit_resolution_curve,
+    CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumShape, FitQuality,
+    PSplineEfficiencyFit, PeakShape, RoiWeighting, fit_efficiency_curve,
+    fit_efficiency_curve_with_band, fit_efficiency_pspline, fit_resolution_curve,
+    fit_resolution_curve_with_band,
 };
 pub use settings::*;
 pub use spectrogram::*;
