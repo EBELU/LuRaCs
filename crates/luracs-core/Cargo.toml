@@ -4,32 +4,32 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chrono = { version = "=0.4.39", features = ["serde"] }
-directories = "6.0.0"
-flate2 = "1.1.11"
-luracs-clients = { path = "../luracs-clients" }
-luracs-domain = { path = "../luracs-domain" }
-luracs-io = { path = "../luracs-io" }
-luracs-numerics = { path = "../luracs-numerics" }
-ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
-nucleide-nuclei = "0.20.0"
-nusb = "0.2.9"
-physure = "0.4.0"
-quick-xml = { version = "0.42.0", features = ["serde", "serialize"] }
-rusqlite = "0.43.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
-toml = "1.2.3"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+jiff = { workspace = true, features = ["serde"] }
+directories = { workspace = true }
+flate2 = { workspace = true }
+luracs-clients = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-io = { workspace = true }
+luracs-numerics = { workspace = true }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+nucleide-nuclei = { workspace = true }
+nusb = { workspace = true }
+physure = { workspace = true }
+quick-xml = { workspace = true, features = ["serde", "serialize"] }
+rusqlite = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+toml = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [dev-dependencies]
-async-trait = "0.1.92"
+async-trait = { workspace = true }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use chrono::{SecondsFormat, Utc};
+use luracs_domain::datetime;
 use ndarray::Array2;
 use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
@@ -246,7 +246,7 @@ impl<'a> N42Writer<'a> {
 
     pub fn build_root(&self) -> N42Result<XmlNode> {
         let uuid = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+        let now = datetime::to_rfc3339(&datetime::now());
 
         let mut root = XmlNode::new("RadInstrumentData")
             .attr("xmlns", NS)
@@ -387,9 +387,10 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
     append_text(&mut rad, "MeasurementClassCode", XmlValue::scalar(kind));
 
     // StartDateTime is always present; empty text when start_date is None.
-    let start_text = data.start_date.as_ref().map_or_else(String::new, |dt| {
-        dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-    });
+    let start_text = data
+        .start_date
+        .as_ref()
+        .map_or_else(String::new, datetime::to_rfc3339);
     append_text(&mut rad, "StartDateTime", XmlValue::scalar(start_text));
 
     // RealTimeDuration: skip when zero (Python truthiness).
@@ -657,7 +658,11 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
         cal.push(points);
 
         if let Some(dt) = &instrument.calibration_date {
-            append_text(&mut cal, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+            append_text(
+                &mut cal,
+                "CreatedTS",
+                XmlValue::scalar(datetime::to_rfc3339(dt)),
+            );
         }
         section.push(cal);
     }
@@ -726,7 +731,11 @@ fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut Xml
     let mut res = XmlNode::new("Resolution").attr("type", "energy");
 
     if let Some(dt) = &instrument.resolution_created {
-        append_text(&mut res, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+        append_text(
+            &mut res,
+            "CreatedTS",
+            XmlValue::scalar(datetime::to_rfc3339(dt)),
+        );
     }
     append_text(
         &mut res,
@@ -771,7 +780,11 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut Xml
     let mut eff = XmlNode::new("Efficiency").attr("type", "intrinsic");
 
     if let Some(dt) = &instrument.int_efficiency_created {
-        append_text(&mut eff, "CreatedTS", XmlValue::scalar(dt.to_rfc3339()));
+        append_text(
+            &mut eff,
+            "CreatedTS",
+            XmlValue::scalar(datetime::to_rfc3339(dt)),
+        );
     }
     append_text(
         &mut eff,
@@ -817,7 +830,11 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut Xml
     eff.push(points);
 
     if let Some(dt) = &instrument.int_efficiency_created {
-        append_text(&mut eff, "Created", XmlValue::scalar(dt.to_rfc3339()));
+        append_text(
+            &mut eff,
+            "Created",
+            XmlValue::scalar(datetime::to_rfc3339(dt)),
+        );
     }
     if let Some(desc) = &instrument.int_efficiency_description {
         append_text(&mut eff, "Description", XmlValue::scalar(desc.clone()));

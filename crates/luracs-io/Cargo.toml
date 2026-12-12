@@ -4,29 +4,29 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chrono = { version = "=0.4.39", features = ["serde"] }
-csv = "1.4.0"
-flate2 = "1.1.11"
-luracs-domain = { path = "../luracs-domain" }
-luracs-numerics = { path = "../luracs-numerics" }
-mendeleev = { version = "0.8.4", features = ["serde"] }
-ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
-nucleide-nuclei = "0.20.0"
-physure = "0.4.0"
-quick-xml = { version = "0.42.0", features = ["serde", "serialize"] }
-roxmltree = "0.21.2"
-rusqlite = "0.43.0"
-rust_xlsxwriter = "0.104.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-thiserror = "2.0.21"
-tracing = "0.1.44"
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
-walkdir = "2.5.1"
-zip = { version = "9.9.0", default-features = false, features = ["deflate", "rayon"] }
+jiff = { workspace = true, features = ["serde"] }
+csv = { workspace = true }
+flate2 = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-numerics = { workspace = true }
+mendeleev = { workspace = true, features = ["serde"] }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+nucleide-nuclei = { workspace = true }
+physure = { workspace = true }
+quick-xml = { workspace = true, features = ["serde", "serialize"] }
+roxmltree = { workspace = true }
+rusqlite = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+walkdir = { workspace = true }
+zip = { workspace = true, features = ["deflate", "rayon"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [lints]
 workspace = true

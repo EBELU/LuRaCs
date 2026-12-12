@@ -380,7 +380,7 @@ pub async fn share_system_logs(
     };
 
     let export_dir = staging_export_dir(state.app_data_dir())?;
-    let ts = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let ts = luracs_domain::datetime::now().strftime("%Y-%m-%d_%H-%M-%S");
     let log_path = export_dir.join(format!("luracs-mobile-logs-{ts}.txt"));
     let log_clone = log_path.clone();
 

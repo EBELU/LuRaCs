@@ -6,12 +6,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-clap = { version = "4.6.10", features = ["derive"] }
-luracs-core = { path = "crates/luracs-core" }
-luracs-egui = { path = "frontends/luracs-egui" }
-luracs-headless = { path = "frontends/luracs-headless", features = ["repl"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-tracing = "0.1.44"
+clap = { workspace = true, features = ["derive"] }
+luracs-core = { workspace = true }
+luracs-egui = { workspace = true }
+luracs-headless = { workspace = true, features = ["repl"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12", "aws_lc_rs"] }
+tracing = { workspace = true }
 
 [lints]
 workspace = true
@@ -71,3 +71,57 @@ unsafe_attr_outside_unsafe = "warn"
 unsafe_op_in_unsafe_fn = "warn"
 variant_size_differences = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }
+
+[workspace.dependencies]
+async-trait = "0.1.92"
+base64 = "0.23.1"
+clap = "4.6.10"
+csv = "1.4.0"
+directories = "6.0.0"
+eframe = { version = "0.38.0", default-features = false }
+egui_commonmark = "0.27"
+egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
+egui_kittest = "0.38.0"
+flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false }
+jiff = "1.1.1"
+luracs-clients = { path = "crates/luracs-clients" }
+luracs-core = { path = "crates/luracs-core" }
+luracs-domain = { path = "crates/luracs-domain" }
+luracs-egui = { path = "frontends/luracs-egui" }
+luracs-headless = { path = "frontends/luracs-headless" }
+luracs-io = { path = "crates/luracs-io" }
+luracs-numerics = { path = "crates/luracs-numerics" }
+mendeleev = "0.8.4"
+nalgebra = "0.35.0"
+ndarray = "0.17.2"
+ndarray-npy = "0.11.0"
+nucleide-nuclei = "0.20.0"
+nusb = "0.2.9"
+physure = "0.5.0"
+quick-xml = "0.42.0"
+rayon = "1.12.0"
+reqwest = { version = "0.13.5", default-features = false }
+rfd = "0.18.0"
+rgb = "0.8.53"
+roxmltree = "0.21.3"
+rslmfit = { git = "https://github.com/elongatedsquid/rslmfit", branch = "dev" }
+rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }
+rusqlite = "0.44.0"
+rust_xlsxwriter = "0.105.0"
+rustls = { version = "0.23.49", default-features = false }
+rustyline = "19.0.0"
+serde = "1.0.230"
+serde_json = "1.0.157"
+serialport = "4.10.1"
+shlex = "2.0.1"
+textplots = "0.8.7"
+thiserror = "2.0.21"
+tokio = "1.54.2"
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+uuid = "1.29.3"
+walkdir = "3.1.0"
+walkers = { version = "0.68.0", default-features = false }
+zip = { version = "9.9.0", default-features = false }

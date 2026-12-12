@@ -1,7 +1,6 @@
 use super::helpers::decompress_counted_zeroes;
 use super::*;
 use crate::file_io::{N42Writer, WriteOptions};
-use chrono::Utc;
 use luracs_domain::{Emission, cm, dimensionless};
 use luracs_numerics::{BkgType, EfficiencySignature, Fit, FitType, ResolutionSignature};
 use ndarray::Array1;
@@ -21,7 +20,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
     spec.instrument_id = Some("SN-1".to_string());
     spec.apply_calibration(vec![2.0, 10.0]);
 
-    let now = Utc::now();
+    let now = luracs_domain::datetime::now();
     let make_sd = |counts: Vec<f64>| SpectrumData {
         y_axis: Array1::from_vec(counts),
         channels: 4,
@@ -30,8 +29,8 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         real_time: Some(10.5),
         avg_dose_rate: Some(0.12),
         avg_cps: Some(10.0),
-        start_date: Some(now),
-        end_date: Some(now),
+        start_date: Some(now.clone()),
+        end_date: Some(now.clone()),
         spectrum_name: Some("fg".to_string()),
         instrument: None,
     };
@@ -55,7 +54,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
             None,
             None,
         )]),
-        resolution_created: Some(now),
+        resolution_created: Some(now.clone()),
         int_efficiency_fn: Some(EfficiencySignature::ExpAtten),
         int_efficiency_params: Some(vec![
             Quantity::new_scalar(1.0, 0.05, dimensionless(), None, None),
@@ -69,7 +68,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
             None,
             None,
         )]),
-        int_efficiency_created: Some(now),
+        int_efficiency_created: Some(now.clone()),
         int_efficiency_description: Some("test eff".to_string()),
         response_matrix: Some(Array2::eye(2)),
         response_matrix_shape: Some([2, 2]),
@@ -80,7 +79,7 @@ fn test_n42_write_and_xml_parser_roundtrip() {
     unique.calibration_coefficients = Some(vec![2.0, 10.0]);
     unique.calibration_energy_points = Some(vec![10.0, 12.0]);
     unique.calibration_channel_points = Some(vec![0.0, 1.0]);
-    unique.calibration_date = Some(now);
+    unique.calibration_date = Some(now.clone());
     spec.set_instrument(unique);
 
     let fit = Fit {

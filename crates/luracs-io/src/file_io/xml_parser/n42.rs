@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use ndarray::Array1;
 use physure_core::quantity::Quantity;
 use roxmltree::Node;
@@ -352,7 +351,7 @@ type ParsedResolution = (
     Option<Vec<f64>>,
     Option<Vec<Quantity>>,
     Option<Vec<f64>>,
-    Option<DateTime<Utc>>,
+    Option<jiff::ZonedDateTime>,
 );
 
 fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
@@ -365,8 +364,7 @@ fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
     let params =
         parse_array_opt(get_text(res, Some(N42), "Parameters").as_deref()).map(|a| a.to_vec());
     let created = get_text(res, Some(N42), "CreatedTS")
-        .and_then(|t| DateTime::parse_from_rfc3339(&t).ok())
-        .map(|dt| dt.with_timezone(&Utc));
+        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
 
     let mut fwhm: Vec<Quantity> = Vec::new();
     let mut e_pts: Vec<f64> = Vec::new();
@@ -391,7 +389,7 @@ type ParsedEfficiency = (
     Option<Vec<Quantity>>,
     Option<Vec<Quantity>>,
     Option<Vec<f64>>,
-    Option<DateTime<Utc>>,
+    Option<jiff::ZonedDateTime>,
     Option<String>,
 );
 
@@ -406,8 +404,7 @@ fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
     let uncerts = parse_array_opt(get_text(eff, Some(N42), "ParametersUncertainty").as_deref());
     let params = combine_quantity_pairs(means, uncerts, dimensionless);
     let created = get_text(eff, Some(N42), "CreatedTS")
-        .and_then(|t| DateTime::parse_from_rfc3339(&t).ok())
-        .map(|dt| dt.with_timezone(&Utc));
+        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
     let desc = get_text(eff, Some(N42), "Description");
 
     let mut eff_pts: Vec<Quantity> = Vec::new();
@@ -438,7 +435,7 @@ type ParsedCalibration = (
     Option<Vec<f64>>,
     Option<Vec<f64>>,
     Option<Vec<f64>>,
-    Option<DateTime<Utc>>,
+    Option<jiff::ZonedDateTime>,
 );
 
 fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
@@ -457,9 +454,8 @@ fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
         e_pts.push(get_float(dp, Some(N42), "Energy"));
         c_pts.push(get_float(dp, Some(N42), "Channel"));
     }
-    let date = get_text(cal, Some(N42), "Date")
-        .and_then(|t| DateTime::parse_from_rfc3339(&t).ok())
-        .map(|dt| dt.with_timezone(&Utc));
+    let date =
+        get_text(cal, Some(N42), "Date").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
     (
         Some(order),
         coeffs,

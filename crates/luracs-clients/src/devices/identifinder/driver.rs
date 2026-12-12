@@ -47,7 +47,7 @@ impl IdentifinderDriver {
         base_url: impl Into<String>,
         device_name: impl Into<String>,
     ) -> Result<Self, DeviceError> {
-        drop(rustls::crypto::ring::default_provider().install_default());
+        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let client = reqwest::Client::builder()
             .timeout(COMMAND_TIMEOUT)
             .build()

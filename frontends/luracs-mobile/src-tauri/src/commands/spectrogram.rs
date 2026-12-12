@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use chrono::{TimeZone, Utc};
 use luracs_core::AppCommand;
+use luracs_domain::datetime;
 use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum};
 use luracs_io::N42ReportWriter;
 use tauri::{AppHandle, State};
@@ -151,11 +151,11 @@ fn map_ground_measurement(dto: Option<GroundMeasurementDto>) -> GroundMeasuremen
     };
     let start_time = g
         .start_timestamp_ms
-        .and_then(|ms| Utc.timestamp_millis_opt(ms).single());
+        .and_then(|ms| datetime::from_unix_millis(ms));
     let stop_timestamps = g
         .stop_timestamps_ms
         .into_iter()
-        .filter_map(|ms| Utc.timestamp_millis_opt(ms).single())
+        .filter_map(|ms| datetime::from_unix_millis(ms))
         .collect();
     GroundMeasurement {
         detector_name: g.detector_name,
@@ -215,8 +215,8 @@ pub async fn export_n42_report(
                         real_time: Some(1.0),
                         avg_dose_rate: None,
                         avg_cps: None,
-                        start_date: Some(Utc::now()),
-                        end_date: Some(Utc::now()),
+                        start_date: Some(datetime::now()),
+                        end_date: Some(datetime::now()),
                         spectrum_name: Some("MeasurementReport".to_string()),
                         instrument: None,
                     },
@@ -228,7 +228,7 @@ pub async fn export_n42_report(
     })??;
 
     let report = MeasurementReport {
-        date: Utc::now(),
+        date: datetime::now(),
         author_name: request.author_name,
         location: request.location,
         longitude: finite_or(request.longitude, 0.0),
@@ -243,7 +243,7 @@ pub async fn export_n42_report(
     };
 
     let export_dir = staging_export_dir(state.app_data_dir())?;
-    let ts = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let ts = datetime::now().strftime("%Y-%m-%d_%H-%M-%S");
     let default_stem = format!("MeasurementReport_{ts}");
     let raw_name = request.file_name.as_deref().unwrap_or(&default_stem);
     let file_name = sanitize_export_filename(raw_name, &default_stem, "xml");
@@ -290,8 +290,8 @@ mod tests {
                 real_time: Some(10.0),
                 avg_dose_rate: None,
                 avg_cps: Some(8.0),
-                start_date: Some(Utc::now()),
-                end_date: Some(Utc::now()),
+                start_date: Some(datetime::now()),
+                end_date: Some(datetime::now()),
                 spectrum_name: Some("ReportSpec".into()),
                 instrument: None,
             },
@@ -311,7 +311,7 @@ mod tests {
             ..Default::default()
         };
         report.fg_measurement.detector_name = "RadiaCode-103".into();
-        report.fg_measurement.start_time = Some(Utc::now());
+        report.fg_measurement.start_time = Some(datetime::now());
         report.fg_measurement.mean_count_rate = 14.2;
         report.fg_measurement.mean_dose_rate = 0.085;
 

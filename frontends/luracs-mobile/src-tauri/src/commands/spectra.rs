@@ -1,7 +1,6 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, MatchOptions, NewRoi, RoiSettingsPatch};
 use luracs_domain::{Nuclide, Spectrum, SpectrumData};
@@ -181,10 +180,11 @@ pub fn write_spe_file(spectrum: &Spectrum, dest: &Path) -> Result<(), String> {
     let mut out = String::with_capacity(spectrum.channels * 10 + 512);
     let _ = writeln!(out, "$SPEC_ID:\n{}", spectrum.name);
 
-    let meas_dt = fg
-        .start_date
-        .map_or_else(Local::now, |dt| dt.with_timezone(&Local));
-    let _ = writeln!(out, "$DATE_MEA:\n{}", meas_dt.format("%m/%d/%Y %H:%M:%S"));
+    let meas_dt = fg.start_date.as_ref().map_or_else(
+        luracs_domain::datetime::now,
+        luracs_domain::datetime::to_system_tz,
+    );
+    let _ = writeln!(out, "$DATE_MEA:\n{}", meas_dt.strftime("%m/%d/%Y %H:%M:%S"));
 
     let lt = finite_or(fg.live_time, 0.0).max(0.0);
     let rt = finite_or(fg.real_time.unwrap_or(lt), lt).max(lt);

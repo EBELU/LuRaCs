@@ -15,7 +15,8 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
+use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
 use ndarray::Array1;
 use thiserror::Error;
 
@@ -79,7 +80,7 @@ impl SpeParser {
     pub fn parse(content: &str, name: String) -> Result<Self, SpeParseError> {
         let lines: Vec<&str> = content.lines().collect();
 
-        let mut meas_date: Option<DateTime<Local>> = None;
+        let mut meas_date: Option<ZonedDateTime> = None;
         let mut live_time: Option<f64> = None;
         let mut real_time: Option<f64> = None;
         let mut calib: Option<Vec<f64>> = None;
@@ -157,20 +158,19 @@ impl SpectrumParser for SpeParser {
     // them via `roi_bounds()` and keep the trait default (empty) here.
 }
 
-fn parse_spe_date(s: &str, file: &str) -> Result<DateTime<Local>, SpeParseError> {
-    let naive = NaiveDateTime::parse_from_str(s, "%m/%d/%Y %H:%M:%S").map_err(|_| {
-        SpeParseError::InvalidDate {
-            file: file.to_string(),
-            value: s.to_string(),
-        }
-    })?;
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .ok_or_else(|| SpeParseError::InvalidDate {
-            file: file.to_string(),
-            value: s.to_string(),
-        })
+/// `$DATE_MEA` is a zone-less wall-clock time; interpret it in the system time zone.
+fn parse_spe_date(s: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
+    let invalid = || SpeParseError::InvalidDate {
+        file: file.to_string(),
+        value: s.to_string(),
+    };
+    let civil = jiff::fmt::strtime::parse("%m/%d/%Y %H:%M:%S", s.trim())
+        .and_then(|b| b.to_datetime())
+        .map_err(|_| invalid())?;
+    TimeZone::system()
+        .to_ambiguous_zoned_datetime(civil)
+        .compatible()
+        .map_err(|_| invalid())
 }
 
 fn parse_spe_meas_time(
@@ -322,7 +322,7 @@ fn build_spe_spectrum(
     data: Vec<u64>,
     live_time: Option<f64>,
     real_time: Option<f64>,
-    meas_date: Option<DateTime<Local>>,
+    meas_date: Option<ZonedDateTime>,
     calib: Option<Vec<f64>>,
 ) -> Spectrum {
     let channels = data.len();
@@ -339,8 +339,7 @@ fn build_spe_spectrum(
         real_time,
         avg_dose_rate: None,
         avg_cps: None,
-        // SpectrumData currently stores UTC timestamps.
-        start_date: meas_date.map(|dt| dt.with_timezone(&Utc)),
+        start_date: meas_date,
         end_date: None,
         spectrum_name: Some(name.clone()),
         instrument: None,

@@ -354,7 +354,6 @@ impl InstrumentLibrary {
         e_points: &[f64],
         eff_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
-        use chrono::Utc;
         use luracs_domain::dimensionless;
         use luracs_numerics::EfficiencySignature;
         use physure_core::quantity::Quantity;
@@ -363,7 +362,7 @@ impl InstrumentLibrary {
             |(v, u): &(f64, f64)| Quantity::new_scalar(*v, *u, dimensionless(), None, None);
         let q_params: Vec<Quantity> = params.iter().map(to_qty).collect();
         let q_eff: Vec<Quantity> = eff_points.iter().map(to_qty).collect();
-        let now = Utc::now();
+        let now = luracs_domain::datetime::now();
 
         let instrument_clone: Instrument = {
             let instrument = self
@@ -406,8 +405,6 @@ impl InstrumentLibrary {
         ch_points: &[f64],
         e_points: &[f64],
     ) -> InstrumentLibraryResult<()> {
-        use chrono::Utc;
-
         let instrument_clone: Instrument = {
             let instrument = self
                 .registry
@@ -420,7 +417,7 @@ impl InstrumentLibrary {
                     u.calibration_coefficients = Some(coeffs.to_vec());
                     u.calibration_channel_points = Some(ch_points.to_vec());
                     u.calibration_energy_points = Some(e_points.to_vec());
-                    u.calibration_date = Some(Utc::now());
+                    u.calibration_date = Some(luracs_domain::datetime::now());
                 }
                 Instrument::Generic(_) => {
                     return Err(InstrumentLibraryError::WrongKind {
@@ -447,7 +444,6 @@ impl InstrumentLibrary {
         e_points: &[f64],
         fwhm_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
-        use chrono::Utc;
         use luracs_domain::dimensionless;
         use luracs_numerics::ResolutionSignature;
         use physure_core::quantity::Quantity;
@@ -456,7 +452,7 @@ impl InstrumentLibrary {
             .iter()
             .map(|(v, u)| Quantity::new_scalar(*v, *u, dimensionless(), None, None))
             .collect();
-        let now = Utc::now();
+        let now = luracs_domain::datetime::now();
 
         let instrument_clone: Instrument = {
             let instrument = self

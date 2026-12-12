@@ -49,8 +49,8 @@ pub enum ExportOutcome {
         db_path: PathBuf,
         spectrum_name: String,
         remark: String,
-        start_time: Option<chrono::DateTime<chrono::Utc>>,
-        stop_time: Option<chrono::DateTime<chrono::Utc>>,
+        start_time: Option<jiff::ZonedDateTime>,
+        stop_time: Option<jiff::ZonedDateTime>,
     },
     /// Export ROIs (already gathered by the caller) to `path`.
     Rois { rois: Vec<Roi>, path: PathBuf },

@@ -3,7 +3,6 @@
 //! Ported from the Python `luracs.containers.report_template` module. The
 //! shape is inferred from how the report writer accesses these fields.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -14,7 +13,8 @@ pub struct GroundMeasurement {
     /// `None` when the ground has not been measured. The report writer skips
     /// the XML section entirely in that case, but the text report still
     /// includes the block (with `None` for `Start`).
-    pub start_time: Option<DateTime<Utc>>,
+    #[serde(with = "crate::datetime::serde_zoned::optional")]
+    pub start_time: Option<jiff::ZonedDateTime>,
 
     pub measurement_time: f64,
     pub accumulated_counts: f64,
@@ -22,7 +22,8 @@ pub struct GroundMeasurement {
     pub mean_count_rate: f64,
     pub mean_dose_rate: f64,
 
-    pub stop_timestamps: Vec<DateTime<Utc>>,
+    #[serde(with = "crate::datetime::serde_zoned::vec")]
+    pub stop_timestamps: Vec<jiff::ZonedDateTime>,
     pub count_rate_data: Vec<f64>,
     pub dose_rate_data: Vec<f64>,
     pub rate_axis: Vec<f64>,
@@ -30,7 +31,8 @@ pub struct GroundMeasurement {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeasurementReport {
-    pub date: DateTime<Utc>,
+    #[serde(with = "crate::datetime::serde_zoned::required")]
+    pub date: jiff::ZonedDateTime,
     pub author_name: String,
     pub location: String,
     pub longitude: f64,
@@ -50,7 +52,7 @@ pub struct MeasurementReport {
 impl Default for MeasurementReport {
     fn default() -> Self {
         Self {
-            date: Utc::now(),
+            date: crate::datetime::now(),
             author_name: String::new(),
             location: String::new(),
             longitude: 0.0,
@@ -77,7 +79,7 @@ mod tests {
             ..Default::default()
         };
         rep.fg_measurement.detector_name = "Det-1".to_string();
-        rep.fg_measurement.start_time = Some(Utc::now());
+        rep.fg_measurement.start_time = Some(crate::datetime::now());
 
         let json = serde_json::to_string(&rep).unwrap();
         let decoded: MeasurementReport = serde_json::from_str(&json).unwrap();

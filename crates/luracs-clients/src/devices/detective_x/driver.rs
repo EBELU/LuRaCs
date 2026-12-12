@@ -35,7 +35,7 @@ pub struct HttpLink {
 impl HttpLink {
     #[must_use]
     pub fn new(base_url: &str) -> Self {
-        drop(rustls::crypto::ring::default_provider().install_default());
+        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let trimmed = base_url.trim_end_matches('/').to_string();
         let client = reqwest::Client::builder()
             .timeout(DEFAULT_TIMEOUT)
@@ -117,7 +117,7 @@ impl DetectiveXDriver {
         device_name: impl Into<String>,
         use_gps: bool,
     ) -> Result<Self, DeviceError> {
-        drop(rustls::crypto::ring::default_provider().install_default());
+        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let client = reqwest::Client::builder()
             .timeout(DEFAULT_TIMEOUT)
             .build()

@@ -4,37 +4,37 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chrono = { version = "=0.4.39", features = ["serde"] }
-eframe = { version = "0.37.0", features = ["persistence", "serde"] }
-egui_commonmark = "0.26"
-egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
-futures-util = { version = "0.3.34", default-features = false }
-luracs-clients = { path = "../../crates/luracs-clients" }
-luracs-core = { path = "../../crates/luracs-core" }
-luracs-domain = { path = "../../crates/luracs-domain" }
-luracs-headless = { path = "../luracs-headless" }
-luracs-io = { path = "../../crates/luracs-io" }
-luracs-numerics = { path = "../../crates/luracs-numerics" }
-ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
-ndarray-npy = "0.11.0"
-nucleide-nuclei = "0.20.0"
-nusb = "0.2.9"
-physure = "0.4.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
-rfd = "0.18.0"
-rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-serialport = "4.10.1"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-tracing = "0.1.44"
-walkdir = "2.5.1"
-walkers = { version = "0.66.0", default-features = false, features = ["mvt", "pmtiles"] }
+jiff = { workspace = true, features = ["serde"] }
+eframe = { workspace = true, features = ["default_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+egui_commonmark = { workspace = true }
+egui_histogram_lut = { workspace = true }
+futures-util = { workspace = true }
+luracs-clients = { workspace = true }
+luracs-core = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-headless = { workspace = true }
+luracs-io = { workspace = true }
+luracs-numerics = { workspace = true }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+ndarray-npy = { workspace = true }
+nucleide-nuclei = { workspace = true }
+nusb = { workspace = true }
+physure = { workspace = true }
+reqwest = { workspace = true, features = ["json"] }
+rfd = { workspace = true }
+rsplot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serialport = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = { workspace = true }
+walkdir = { workspace = true }
+walkers = { workspace = true, features = ["mvt", "pmtiles"] }
 
 [dev-dependencies]
-async-trait = "0.1.92"
-egui_kittest = "0.37.0"
+async-trait = { workspace = true }
+egui_kittest = { workspace = true }
 
 [lints]
 workspace = true

@@ -8,8 +8,9 @@
 //! Bug fix vs. Python: `get_spectrogram_rows` now includes `meta` in its
 //! SELECT (the Python omitted it but the row-unpack step expected it).
 
-use chrono::{DateTime, Local, TimeZone};
 use flate2::read::ZlibDecoder;
+use jiff::ZonedDateTime;
+use luracs_domain::datetime;
 use luracs_numerics::{CompressionError, decompress_spectrum};
 use ndarray::{Array1, Array2};
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
@@ -64,7 +65,7 @@ pub type DbResult<T> = std::result::Result<T, DbParseError>;
 
 #[derive(Debug, Clone)]
 pub struct DbHeader {
-    pub created: DateTime<Local>,
+    pub created: ZonedDateTime,
     pub device_id: String,
     pub channels: usize,
     pub concat: i64,
@@ -78,14 +79,14 @@ pub struct DbHeader {
 pub struct DbSummary {
     pub total_duration: f64,
     pub total_dose: f64,
-    pub last_update: DateTime<Local>,
+    pub last_update: ZonedDateTime,
     pub total_spectrum: Array1<f64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct DbDataColumns {
     pub timestamps: Array1<f64>,
-    pub timestamps_datetime: Vec<DateTime<Local>>,
+    pub timestamps_datetime: Vec<ZonedDateTime>,
     pub temperatures: Array1<f32>,
     pub avg_cps: Array1<f32>,
     pub avg_dr: Array1<f32>,
@@ -168,9 +169,7 @@ impl DbParser {
             _ => Vec::new(),
         };
 
-        let created = Local
-            .timestamp_opt(created_secs as i64, 0)
-            .single()
+        let created = datetime::from_unix_secs(created_secs as i64)
             .ok_or(DbParseError::InvalidTimestamp(created_secs as i64))?;
 
         Ok(DbHeader {
@@ -205,9 +204,7 @@ impl DbParser {
             _ => Array1::zeros(self.channels),
         };
 
-        let last_update = Local
-            .timestamp_opt(last_update_secs as i64, 0)
-            .single()
+        let last_update = datetime::from_unix_secs(last_update_secs as i64)
             .ok_or(DbParseError::InvalidTimestamp(last_update_secs as i64))?;
 
         Ok(DbSummary {
@@ -221,8 +218,8 @@ impl DbParser {
     /// oldest to newest. `start_date` / `end_date` are inclusive.
     pub fn get_spectrogram_by_date(
         &self,
-        start_date: Option<DateTime<Local>>,
-        end_date: Option<DateTime<Local>>,
+        start_date: Option<ZonedDateTime>,
+        end_date: Option<ZonedDateTime>,
     ) -> DbResult<DbDataColumns> {
         let mut query = String::from(
             "SELECT timestamp, avg_cps, avg_dr, temperature,
@@ -235,11 +232,11 @@ impl DbParser {
 
         if let Some(sd) = start_date {
             conditions.push("timestamp >= ?");
-            params.push(SqlValue::Integer(sd.timestamp()));
+            params.push(SqlValue::Integer(sd.timestamp().as_second()));
         }
         if let Some(ed) = end_date {
             conditions.push("timestamp <= ?");
-            params.push(SqlValue::Integer(ed.timestamp()));
+            params.push(SqlValue::Integer(ed.timestamp().as_second()));
         }
         if !conditions.is_empty() {
             query.push_str(" WHERE ");
@@ -298,9 +295,7 @@ impl DbParser {
         let mut meta = Vec::with_capacity(n);
 
         for r in rows {
-            let dt = Local
-                .timestamp_opt(r.timestamp as i64, 0)
-                .single()
+            let dt = datetime::from_unix_secs(r.timestamp as i64)
                 .ok_or(DbParseError::InvalidTimestamp(r.timestamp as i64))?;
 
             timestamps.push(r.timestamp);
@@ -462,8 +457,8 @@ pub mod tests {
         assert_eq!(cols.spectra.dim(), (2, 4));
         assert!(cols.temperatures[1].is_nan());
 
-        let t0 = Local.timestamp_opt(1_700_000_000, 0).unwrap();
-        let t1 = Local.timestamp_opt(1_700_000_008, 0).unwrap();
+        let t0 = datetime::from_unix_secs(1_700_000_000).unwrap();
+        let t1 = datetime::from_unix_secs(1_700_000_008).unwrap();
         let filtered = parser.get_spectrogram_by_date(Some(t0), Some(t1)).unwrap();
         assert_eq!(filtered.timestamps.len(), 1);
 

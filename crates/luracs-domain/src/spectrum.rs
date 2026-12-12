@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::Color;
-use chrono::{DateTime, Utc};
 use ndarray::Array1;
 
 use super::instrument::UniqueInstrument;
@@ -28,8 +27,8 @@ pub struct SpectrumData {
     pub real_time: Option<f64>,
     pub avg_dose_rate: Option<f64>,
     pub avg_cps: Option<f64>,
-    pub start_date: Option<DateTime<Utc>>,
-    pub end_date: Option<DateTime<Utc>>,
+    pub start_date: Option<jiff::ZonedDateTime>,
+    pub end_date: Option<jiff::ZonedDateTime>,
     pub spectrum_name: Option<String>,
     /// Shared instrument, so multiple spectra can point at the same one.
     pub instrument: Option<Arc<UniqueInstrument>>,

@@ -1,5 +1,4 @@
 use super::physure_helper::opt_vec_quantity_serde;
-use chrono::{DateTime, Utc};
 use ndarray::Array2;
 use physure_core::quantity::Quantity;
 use serde::{Deserialize, Serialize};
@@ -35,7 +34,8 @@ pub struct GenericInstrument {
     #[serde(with = "opt_vec_quantity_serde::dimensionless")]
     pub resolution_fwhm_points: Option<Vec<Quantity>>,
 
-    pub resolution_created: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::datetime::serde_zoned::optional")]
+    pub resolution_created: Option<jiff::ZonedDateTime>,
 
     // --- Efficiency ---
     pub int_efficiency_fn: Option<EfficiencySignature>,
@@ -50,7 +50,8 @@ pub struct GenericInstrument {
     #[serde(with = "opt_vec_quantity_serde::dimensionless")]
     pub int_efficiency_eff_points: Option<Vec<Quantity>>,
 
-    pub int_efficiency_created: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::datetime::serde_zoned::optional")]
+    pub int_efficiency_created: Option<jiff::ZonedDateTime>,
     pub int_efficiency_description: Option<String>,
 
     // --- Response Matrix ---
@@ -80,7 +81,8 @@ pub struct UniqueInstrument {
     pub calibration_coefficients: Option<Vec<f64>>,
     pub calibration_energy_points: Option<Vec<f64>>,
     pub calibration_channel_points: Option<Vec<f64>>,
-    pub calibration_date: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::datetime::serde_zoned::optional")]
+    pub calibration_date: Option<jiff::ZonedDateTime>,
 
     #[serde(flatten)]
     pub generic: GenericInstrument,

@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::theme_egui::ResolvedPlotColorsExt;
-use chrono::Local;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
@@ -160,7 +159,10 @@ pub struct StartDialogState {
 
 impl StartDialogState {
     fn new(devices: Vec<String>) -> Self {
-        let default_name = format!("Spectrogram_{}", Local::now().format("%Y-%m-%dT%H:%M:%S"));
+        let default_name = format!(
+            "Spectrogram_{}",
+            luracs_domain::datetime::now().strftime("%Y-%m-%dT%H:%M:%S")
+        );
         let device = devices.first().cloned().unwrap_or_default();
         Self {
             devices,

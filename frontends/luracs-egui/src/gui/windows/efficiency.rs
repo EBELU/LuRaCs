@@ -6,9 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{LN_2, PI};
 
 use crate::theme_egui::ResolvedPlotColorsExt;
-use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
+use jiff::{SignedDuration, ZonedDateTime};
+use luracs_domain::datetime;
 use nucleide_nuclei::NuclideId;
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
@@ -194,43 +195,33 @@ pub fn format_timedelta_hms(total_seconds: i64) -> String {
 // Python-compatible ISO-8601 DateTime Serde
 // ---------------------------------------------------------------------------
 
-fn parse_datetime_utc(s: &str) -> Option<DateTime<Utc>> {
-    let trimmed = s.trim();
-    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
-        return Some(dt.with_timezone(&Utc));
-    }
-    for fmt in [
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-    ] {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, fmt) {
-            return Some(ndt.and_utc());
-        }
-    }
-    None
+/// Parse a user-typed or serialized date-time. Explicit offsets/zones are preserved;
+/// zone-less text (`2026-01-02 03:04:05`) is interpreted in the system time zone.
+fn parse_datetime_local(s: &str) -> Option<ZonedDateTime> {
+    datetime::parse_local(s)
 }
 
 mod python_iso_datetime {
-    use chrono::{DateTime, Utc};
+    use jiff::ZonedDateTime;
+    use luracs_domain::datetime;
     use serde::{self, Deserialize, Deserializer, Serializer};
 
-    use super::parse_datetime_utc;
+    use super::parse_datetime_local;
 
-    pub fn serialize<S>(dt: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error>
+    /// Written as RFC 3339 with a numeric offset (Python `datetime.fromisoformat` compatible).
+    pub fn serialize<S>(dt: &ZonedDateTime, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.serialize_str(&dt.to_rfc3339())
+        serializer.serialize_str(&datetime::to_rfc3339(dt))
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<ZonedDateTime, D::Error>
     where
         D: Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        parse_datetime_utc(&s)
+        parse_datetime_local(&s)
             .ok_or_else(|| serde::de::Error::custom(format!("invalid ISO-8601 datetime: {s:?}")))
     }
 }
@@ -250,11 +241,11 @@ pub struct EfficiencySource {
     #[serde(rename = "ref_activity_uncert_Bq")]
     pub ref_activity_uncert_bq: f64,
     #[serde(with = "python_iso_datetime")]
-    pub calibration_time: DateTime<Utc>,
+    pub calibration_time: ZonedDateTime,
     #[serde(with = "python_iso_datetime")]
-    pub measurement_start: DateTime<Utc>,
+    pub measurement_start: ZonedDateTime,
     #[serde(with = "python_iso_datetime")]
-    pub measurement_end: DateTime<Utc>,
+    pub measurement_end: ZonedDateTime,
     pub distance_cm: f64,
     pub distance_uncert_cm: f64,
     pub solid_angle: f64,
@@ -265,7 +256,7 @@ pub struct EfficiencySource {
 
 impl Default for EfficiencySource {
     fn default() -> Self {
-        let now = Utc::now();
+        let now = datetime::now();
         Self {
             name: "Unused".to_string(),
             nuclide: "Other".to_string(),
@@ -273,8 +264,8 @@ impl Default for EfficiencySource {
             half_life_s: 0.0,
             ref_activity_bq: 0.0,
             ref_activity_uncert_bq: 0.0,
-            calibration_time: now,
-            measurement_start: now,
+            calibration_time: now.clone(),
+            measurement_start: now.clone(),
             measurement_end: now,
             distance_cm: 0.0,
             distance_uncert_cm: 0.0,
@@ -334,12 +325,9 @@ impl SourceUiDraft {
             activity_val: act_v,
             activity_uncert: act_s,
             activity_unit: act_u,
-            calibration_str: src.calibration_time.format("%Y-%m-%d %H:%M:%S").to_string(),
-            meas_start_str: src
-                .measurement_start
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string(),
-            meas_end_str: src.measurement_end.format("%Y-%m-%d %H:%M:%S").to_string(),
+            calibration_str: datetime::to_local_string(&src.calibration_time),
+            meas_start_str: datetime::to_local_string(&src.measurement_start),
+            meas_end_str: datetime::to_local_string(&src.measurement_end),
             distance_cm: src.distance_cm,
             distance_uncert_cm: src.distance_uncert_cm,
             solid_angle: src.solid_angle,
@@ -357,12 +345,12 @@ impl SourceUiDraft {
             half_life_s: self.half_life_val * self.half_life_unit.seconds(),
             ref_activity_bq: self.activity_val * self.activity_unit.bq(),
             ref_activity_uncert_bq: self.activity_uncert * self.activity_unit.bq(),
-            calibration_time: parse_datetime_utc(&self.calibration_str)
-                .unwrap_or(fallback.calibration_time),
-            measurement_start: parse_datetime_utc(&self.meas_start_str)
-                .unwrap_or(fallback.measurement_start),
-            measurement_end: parse_datetime_utc(&self.meas_end_str)
-                .unwrap_or(fallback.measurement_end),
+            calibration_time: parse_datetime_local(&self.calibration_str)
+                .unwrap_or_else(|| fallback.calibration_time.clone()),
+            measurement_start: parse_datetime_local(&self.meas_start_str)
+                .unwrap_or_else(|| fallback.measurement_start.clone()),
+            measurement_end: parse_datetime_local(&self.meas_end_str)
+                .unwrap_or_else(|| fallback.measurement_end.clone()),
             distance_cm: self.distance_cm,
             distance_uncert_cm: self.distance_uncert_cm,
             solid_angle: self.solid_angle,
@@ -387,15 +375,21 @@ impl SourceUiDraft {
             return;
         }
         let dur_ms = (duration * 1000.0).round() as i64;
-        let delta = ChronoDuration::milliseconds(dur_ms);
-        let (start, end) = match (fg.start_date, fg.end_date) {
+        let delta = SignedDuration::from_millis(dur_ms);
+        let (start, end) = match (&fg.start_date, &fg.end_date) {
             (None, None) => return,
-            (None, Some(e)) => (e - delta, e),
-            (Some(s), None) => (s, s + delta),
-            (Some(s), Some(e)) => (s, e),
+            (None, Some(e)) => (
+                e.checked_sub(delta).unwrap_or_else(|_| e.clone()),
+                e.clone(),
+            ),
+            (Some(s), None) => (
+                s.clone(),
+                s.checked_add(delta).unwrap_or_else(|_| s.clone()),
+            ),
+            (Some(s), Some(e)) => (s.clone(), e.clone()),
         };
-        self.meas_start_str = start.format("%Y-%m-%d %H:%M:%S").to_string();
-        self.meas_end_str = end.format("%Y-%m-%d %H:%M:%S").to_string();
+        self.meas_start_str = datetime::to_local_string(&start);
+        self.meas_end_str = datetime::to_local_string(&end);
     }
 
     fn recompute_auto_solid_angle(&mut self, detector_area_cm2: f64, detector_area_unc_cm2: f64) {
@@ -414,10 +408,10 @@ impl SourceUiDraft {
 
     fn measurement_duration_text(&self) -> String {
         match (
-            parse_datetime_utc(&self.meas_start_str),
-            parse_datetime_utc(&self.meas_end_str),
+            parse_datetime_local(&self.meas_start_str),
+            parse_datetime_local(&self.meas_end_str),
         ) {
-            (Some(s), Some(e)) => format_timedelta_hms((e - s).num_seconds()),
+            (Some(s), Some(e)) => format_timedelta_hms(e.duration_since(&s).as_secs()),
             _ => String::new(),
         }
     }
@@ -428,16 +422,16 @@ impl SourceUiDraft {
             return (String::new(), String::new());
         }
         let (Some(cal), Some(start), Some(end)) = (
-            parse_datetime_utc(&self.calibration_str),
-            parse_datetime_utc(&self.meas_start_str),
-            parse_datetime_utc(&self.meas_end_str),
+            parse_datetime_local(&self.calibration_str),
+            parse_datetime_local(&self.meas_start_str),
+            parse_datetime_local(&self.meas_end_str),
         ) else {
             return (String::new(), String::new());
         };
         let a0 = self.activity_val * self.activity_unit.bq();
         let a0_u = self.activity_uncert * self.activity_unit.bq();
-        let dt_calib_s = (start - cal).num_seconds() as f64;
-        let dt_meas_s = (end - start).num_seconds() as f64;
+        let dt_calib_s = start.duration_since(&cal).as_secs() as f64;
+        let dt_meas_s = end.duration_since(&start).as_secs() as f64;
 
         let (a_start, a_start_u) = decay_corrected_activity(a0, a0_u, hl, dt_calib_s);
         let (fs, fs_u, su) = format_activity_unit(a_start, a_start_u);
@@ -543,8 +537,10 @@ pub fn compute_point_efficiency(
         ));
     }
 
-    let elapsed_s =
-        (source.measurement_start - source.calibration_time).num_milliseconds() as f64 / 1000.0;
+    let elapsed_s = source
+        .measurement_start
+        .duration_since(&source.calibration_time)
+        .as_secs_f64();
     let (a_start, a_start_unc) = decay_corrected_activity(
         source.ref_activity_bq,
         source.ref_activity_uncert_bq,
@@ -552,8 +548,10 @@ pub fn compute_point_efficiency(
         elapsed_s,
     );
 
-    let duration_s =
-        (source.measurement_end - source.measurement_start).num_milliseconds() as f64 / 1000.0;
+    let duration_s = source
+        .measurement_end
+        .duration_since(&source.measurement_start)
+        .as_secs_f64();
     if duration_s <= 0.0 || !duration_s.is_finite() {
         return Err(format!(
             "Invalid value for Measurement Duration (value={duration_s}, source={})",
@@ -1869,8 +1867,8 @@ mod tests {
             )),
         )
         .unwrap();
-        let t0 = parse_datetime_utc("2026-01-01 12:00:00").unwrap();
-        let t1 = parse_datetime_utc("2026-01-01 12:02:00").unwrap();
+        let t0 = parse_datetime_local("2026-01-01 12:00:00").unwrap();
+        let t1 = parse_datetime_local("2026-01-01 12:02:00").unwrap();
         sm.create_spectrum("spec_a", 128, None, false).unwrap();
         sm.set_foreground_spectrum(
             "spec_a",
@@ -1934,10 +1932,10 @@ mod tests {
         assert_eq!(format_timedelta_hms(90_061), "1 day, 1:01:01");
         assert_eq!(format_timedelta_hms(-65), "-0:01:05");
 
-        assert!(parse_datetime_utc("2025-01-01T12:00:00Z").is_some());
-        assert!(parse_datetime_utc("2025-01-01T12:00:00.123456").is_some());
-        assert!(parse_datetime_utc("2025-01-01 12:00:00").is_some());
-        assert!(parse_datetime_utc("invalid").is_none());
+        assert!(parse_datetime_local("2025-01-01T12:00:00Z").is_some());
+        assert!(parse_datetime_local("2025-01-01T12:00:00.123456").is_some());
+        assert!(parse_datetime_local("2025-01-01 12:00:00").is_some());
+        assert!(parse_datetime_local("invalid").is_none());
     }
 
     #[test]
@@ -1960,15 +1958,15 @@ mod tests {
         assert!((om - 1.0).abs() < 1e-9);
         assert!(om_u.abs() < 1e-9);
 
-        let t0 = parse_datetime_utc("2026-01-01 12:00:00").unwrap();
-        let t1 = parse_datetime_utc("2026-01-01 12:01:40").unwrap(); // 100s
+        let t0 = parse_datetime_local("2026-01-01 12:00:00").unwrap();
+        let t1 = parse_datetime_local("2026-01-01 12:01:40").unwrap(); // 100s
         let src = EfficiencySource {
             name: "Source 0".into(),
             half_life_s: 1e12,
             ref_activity_bq: 1000.0,
             ref_activity_uncert_bq: 10.0,
-            calibration_time: t0,
-            measurement_start: t0,
+            calibration_time: t0.clone(),
+            measurement_start: t0.clone(),
             measurement_end: t1,
             distance_cm: 10.0,
             distance_uncert_cm: 0.0,
@@ -1984,7 +1982,7 @@ mod tests {
         // Validation errors match Python's ValueError checks
         assert!(compute_point_efficiency(&src, 1.0, 0.0, 50.0, 5.0, 0.0, 0.0).is_err());
         let zero_dur = EfficiencySource {
-            measurement_end: t0,
+            measurement_end: t0.clone(),
             ..src.clone()
         };
         assert!(
@@ -2145,16 +2143,16 @@ mod tests {
         );
 
         // Configure activity + distance on auto-assigned Source 0 and calculate -> 4-param fit runs.
-        let t0 = parse_datetime_utc("2026-01-01 12:00:00").unwrap();
-        let t1 = parse_datetime_utc("2026-01-01 12:02:00").unwrap();
+        let t0 = parse_datetime_local("2026-01-01 12:00:00").unwrap();
+        let t1 = parse_datetime_local("2026-01-01 12:02:00").unwrap();
         {
             let src = &mut harness.state_mut().win.sources[0];
             src.ref_activity_bq = 3.7e7;
             src.ref_activity_uncert_bq = 1.85e6;
             src.distance_cm = 10.0;
             src.distance_uncert_cm = 0.2;
-            src.calibration_time = t0;
-            src.measurement_start = t0;
+            src.calibration_time = t0.clone();
+            src.measurement_start = t0.clone();
             src.measurement_end = t1;
         }
         harness.state_mut().win.draft =

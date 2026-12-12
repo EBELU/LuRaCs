@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
-use chrono::{DateTime, Local, Utc};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
+use jiff::ZonedDateTime;
+use luracs_domain::datetime;
 use ndarray::Array1;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
@@ -35,7 +36,7 @@ pub enum MeasureKind {
 #[derive(Debug, Clone, Default)]
 pub struct Measurement {
     pub detector_name: String,
-    pub start_time: Option<DateTime<Utc>>,
+    pub start_time: Option<ZonedDateTime>,
     #[allow(dead_code)]
     pub duration_limit: u64,
     pub measurement_time: f64,
@@ -53,7 +54,7 @@ pub struct Measurement {
     pub rate_axis: Vec<f64>,
     pub x_axis: Option<Vec<f64>>,
     pub calibration_coefficients: Option<Vec<f64>>,
-    pub stop_timestamps: Vec<DateTime<Utc>>,
+    pub stop_timestamps: Vec<ZonedDateTime>,
 }
 
 impl Measurement {
@@ -140,7 +141,7 @@ impl Measurement {
     pub fn to_ground_measurement(&self) -> GroundMeasurement {
         GroundMeasurement {
             detector_name: self.detector_name.clone(),
-            start_time: self.start_time,
+            start_time: self.start_time.clone(),
             measurement_time: self.measurement_time,
             accumulated_counts: self.accumulated_counts,
             accumulated_dose: self.accumulated_dose,
@@ -483,7 +484,7 @@ impl MeasureScreen {
         let rt_buf = self.buffer_real_time.clone();
         let m = self.active_measurement_mut();
         if m.measurement_time == 0.0 && m.start_time.is_none() {
-            m.start_time = Some(Utc::now());
+            m.start_time = Some(datetime::now());
         }
         if let Some((coeffs, ch)) = calib_from_mgr {
             m.set_calibration(coeffs.as_deref(), ch);
@@ -518,7 +519,7 @@ impl MeasureScreen {
         let det = self.selected_detector.clone();
         let m = self.active_measurement_mut();
         if m.previous_spectrum.is_some() {
-            m.stop_timestamps.push(Utc::now());
+            m.stop_timestamps.push(datetime::now());
         }
         m.detector_name = det;
         m.previous_spectrum = None;
@@ -588,7 +589,7 @@ impl MeasureScreen {
                     real_time: None,
                     avg_dose_rate: Some(self.fg.mean_dose_rate),
                     avg_cps: Some(self.fg.mean_count_rate),
-                    start_date: self.fg.start_time,
+                    start_date: self.fg.start_time.clone(),
                     end_date: None,
                     spectrum_name: Some(stem.clone()),
                     instrument: None,
@@ -609,7 +610,7 @@ impl MeasureScreen {
                     real_time: None,
                     avg_dose_rate: Some(self.bg.mean_dose_rate),
                     avg_cps: Some(self.bg.mean_count_rate),
-                    start_date: self.bg.start_time,
+                    start_date: self.bg.start_time.clone(),
                     end_date: None,
                     spectrum_name: Some(stem),
                     instrument: None,
@@ -629,7 +630,7 @@ impl MeasureScreen {
 
         let form = &self.report_dialog;
         let report = MeasurementReport {
-            date: Utc::now(),
+            date: datetime::now(),
             author_name: form.author_name.clone(),
             location: form.location.clone(),
             longitude: form.longitude,
@@ -751,7 +752,7 @@ impl MeasureScreen {
         }
 
         if self.render_report_dialog(ui) {
-            let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
+            let timestamp = datetime::now().strftime("%Y-%m-%d_%H-%M-%S");
             let default_name = format!("MeasurementReport_{timestamp}.xml");
             let last_dir = settings.read_settings().paths.last_opened_dir.clone();
             let dialog = rfd::FileDialog::new()

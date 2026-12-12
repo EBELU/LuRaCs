@@ -789,8 +789,8 @@ fn export_spectrogram_to_spectrum(
             .unwrap_or(fallback_dt);
         let start_dt = timestamps
             .get(start)
-            .and_then(|&ts| epoch_secs_to_utc(ts - first_dt));
-        let end_dt = timestamps.get(end).and_then(|&ts| epoch_secs_to_utc(ts));
+            .and_then(|&ts| epoch_secs_to_zoned(ts - first_dt));
+        let end_dt = timestamps.get(end).and_then(|&ts| epoch_secs_to_zoned(ts));
 
         (acc, total_dt, start_dt, end_dt)
     } else if row_range.is_none()
@@ -958,13 +958,12 @@ fn export_spectrogram_to_spectrum(
     }
 }
 
-fn epoch_secs_to_utc(secs: f64) -> Option<chrono::DateTime<chrono::Utc>> {
+/// Unix epoch seconds as a time-zone aware instant in the system time zone.
+fn epoch_secs_to_zoned(secs: f64) -> Option<jiff::ZonedDateTime> {
     if !secs.is_finite() || secs < 0.0 {
         return None;
     }
-    let whole = secs.trunc() as i64;
-    let nanos = ((secs - secs.trunc()) * 1_000_000_000.0).round() as u32;
-    chrono::DateTime::from_timestamp(whole, nanos.min(999_999_999))
+    luracs_domain::datetime::from_unix_secs_f64(secs)
 }
 
 /// Remap ROI energy bounds (`old_keV -> channel -> new_keV`) when `spec_name`

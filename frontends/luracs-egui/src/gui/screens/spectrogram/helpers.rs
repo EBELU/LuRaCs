@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Local, TimeZone};
 use egui_histogram_lut::HistogramLutState;
+use luracs_domain::datetime;
 use ndarray::Array1;
 
 use luracs_core::SpectrogramRoi;
@@ -232,10 +232,8 @@ pub(super) fn compute_sg_roi_drag_bounds(
 }
 
 pub(super) fn epoch_to_local_string(ts: f64) -> String {
-    Local
-        .timestamp_opt(ts as i64, 0)
-        .single()
-        .map(|dt: DateTime<Local>| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+    datetime::from_unix_secs(ts as i64)
+        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
 }
 
@@ -248,10 +246,8 @@ pub(super) fn format_y_timestamp(ts: f64, show_date: bool) -> String {
     } else {
         "%H:%M:%S"
     };
-    Local
-        .timestamp_opt(ts as i64, 0)
-        .single()
-        .map(|dt: DateTime<Local>| dt.format(fmt).to_string())
+    datetime::from_unix_secs(ts as i64)
+        .map(|dt| dt.strftime(fmt).to_string())
         .unwrap_or_default()
 }
 

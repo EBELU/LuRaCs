@@ -8,7 +8,8 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
+use luracs_domain::datetime;
 use ndarray::{Array1, Axis};
 use rust_xlsxwriter::{Workbook, Worksheet, XlsxError};
 use thiserror::Error;
@@ -105,7 +106,7 @@ impl Sheet {
 
 fn header_to_sheet(h: &DbHeader) -> Sheet {
     let mut s = Sheet::new();
-    s.scalar("created", Cell::Str(h.created.to_rfc3339()));
+    s.scalar("created", Cell::Str(datetime::to_rfc3339(&h.created)));
     s.scalar("device_id", Cell::Str(h.device_id.clone()));
     s.scalar("channels", Cell::Int(h.channels as i64));
     s.scalar("concat", Cell::Int(h.concat));
@@ -122,7 +123,10 @@ fn summary_to_sheet(sum: &DbSummary) -> Sheet {
     let mut s = Sheet::new();
     s.scalar("total_duration", Cell::Float(sum.total_duration));
     s.scalar("total_dose", Cell::Float(sum.total_dose));
-    s.scalar("last_update", Cell::Str(sum.last_update.to_rfc3339()));
+    s.scalar(
+        "last_update",
+        Cell::Str(datetime::to_rfc3339(&sum.last_update)),
+    );
     s.push(
         "total_spectrum",
         sum.total_spectrum.iter().map(|v| Cell::Float(*v)).collect(),
@@ -141,7 +145,7 @@ fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
         "timestamps_datetime",
         d.timestamps_datetime
             .iter()
-            .map(|dt| Cell::Str(dt.to_rfc3339()))
+            .map(|dt| Cell::Str(datetime::to_rfc3339(dt)))
             .collect(),
     );
     s.push(
@@ -240,8 +244,8 @@ impl DbWriter {
     pub fn build_spectrum_from_db(
         parser: &DbParser,
         new_name: impl AsRef<Path>,
-        start_time: Option<DateTime<Local>>,
-        stop_time: Option<DateTime<Local>>,
+        start_time: Option<ZonedDateTime>,
+        stop_time: Option<ZonedDateTime>,
     ) -> DbWriterResult<Spectrum> {
         let new_path = new_name.as_ref();
         let stem = new_path
@@ -263,7 +267,7 @@ impl DbWriter {
                 (
                     summary.total_spectrum.clone(),
                     summary.total_duration,
-                    header.created,
+                    header.created.clone(),
                     summary.last_update,
                 )
             } else {
@@ -275,12 +279,12 @@ impl DbWriter {
                     .map_axis(Axis(0), |col| col.iter().map(|&v| v as f64).sum::<f64>());
 
                 if !data.timestamps_datetime.is_empty() {
-                    let sd = *data.timestamps_datetime.first().unwrap();
-                    let ed = *data.timestamps_datetime.last().unwrap();
+                    let sd = data.timestamps_datetime.first().unwrap().clone();
+                    let ed = data.timestamps_datetime.last().unwrap().clone();
                     let lt = *data.timestamps.last().unwrap() - *data.timestamps.first().unwrap();
                     (y_axis, lt, sd, ed)
                 } else {
-                    (y_axis, 0.0, header.created, header.created)
+                    (y_axis, 0.0, header.created.clone(), header.created.clone())
                 }
             };
 
@@ -294,8 +298,8 @@ impl DbWriter {
             real_time: Some(live_time),
             avg_dose_rate: None,
             avg_cps: None,
-            start_date: Some(start_date.into()),
-            end_date: Some(end_date.into()),
+            start_date: Some(start_date),
+            end_date: Some(end_date),
             spectrum_name: Some(stem),
             // Python tried to set this to `header.device_id` (a String) on a
             // field typed as `UniqueInstrument` — a bug; leave it empty.
@@ -323,7 +327,6 @@ impl DbWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn test_db_writer_export_xlsx_and_build_spectrum() {
@@ -342,8 +345,8 @@ mod tests {
         assert_eq!(spec_full.channels, 4);
         assert!(spec_full.calibrated);
 
-        let t0 = Local.timestamp_opt(1_700_000_000, 0).unwrap();
-        let t1 = Local.timestamp_opt(1_700_000_020, 0).unwrap();
+        let t0 = datetime::from_unix_secs(1_700_000_000).unwrap();
+        let t1 = datetime::from_unix_secs(1_700_000_020).unwrap();
         let spec_slice =
             DbWriter::build_spectrum_from_db(&parser, dir.join("slice.xml"), Some(t0), Some(t1))
                 .unwrap();

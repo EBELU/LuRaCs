@@ -23,8 +23,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
 use luracs_domain::Color;
+use luracs_domain::datetime;
 use thiserror::Error;
 
 use crate::core::events::{
@@ -85,9 +85,8 @@ pub fn spectrum_data_from_wrapped(
     let total: f64 = spectrum.y_axis.iter().sum();
     let channels = spectrum.y_axis.len();
     let live_time = spectrum.live_time;
-    let end = Utc::now();
-    let start =
-        end - Duration::milliseconds((spectrum.real_time.unwrap_or(live_time) * 1000.0) as i64);
+    let end = datetime::now();
+    let start = datetime::minus_secs(&end, spectrum.real_time.unwrap_or(live_time));
     SpectrumData {
         y_axis: spectrum.y_axis.clone(),
         channels,
@@ -326,8 +325,8 @@ impl SpectrumManager {
                 ..
             }) => {
                 let duration = real_time.unwrap_or(live_time);
-                let end = Utc::now();
-                let start = end - Duration::milliseconds((duration * 1000.0).round() as i64);
+                let end = datetime::now();
+                let start = datetime::minus_secs(&end, duration);
                 let total: f64 = y_axis.iter().sum();
                 let channels = y_axis.len();
                 let avg_cps = Some(total / live_time.max(1.0));

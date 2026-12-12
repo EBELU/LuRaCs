@@ -267,10 +267,9 @@ impl MapTrack {
                     ts
                 };
             }
-            if let Some(dt) = time_col
-                .and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok())
-            {
-                return dt.and_utc().timestamp() as f64;
+            // The zone-less `Time` column is interpreted as UTC (matches earlier behaviour).
+            if let Some(dt) = time_col.and_then(luracs_domain::datetime::parse_lenient) {
+                return dt.timestamp().as_second() as f64;
             }
             0.0
         }

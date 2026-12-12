@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use ndarray::Array1;
 use physure_core::quantity::Quantity;
 use roxmltree::Node;
@@ -115,20 +114,10 @@ pub(super) fn parse_iso8601_duration(text: Option<&str>) -> Option<f64> {
     }
 }
 
-/// Parse ISO-8601 timestamps with or without timezone offsets (`Z`, `+01:00`, or naive UTC).
-pub(super) fn safe_iso(text: Option<&str>) -> Option<DateTime<Utc>> {
-    let s = text?.trim();
-    if s.is_empty() {
-        return None;
-    }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-        return Some(dt.with_timezone(&Utc));
-    }
-    let s = s.strip_suffix('Z').unwrap_or(s);
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f"))
-        .ok()
-        .map(|ndt| Utc.from_utc_datetime(&ndt))
+/// Parse ISO-8601 timestamps, preserving explicit offsets (`Z`, `+01:00`) or IANA
+/// annotations. Zone-less timestamps are interpreted as UTC.
+pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
+    luracs_domain::datetime::parse_lenient(text?)
 }
 
 pub(super) fn str_to_bool(s: &str) -> Option<bool> {
@@ -165,8 +154,8 @@ pub(super) fn build_spectrum(
     live_time: Option<f64>,
     real_time: Option<f64>,
     avg_dose_rate: Option<f64>,
-    start_date: Option<DateTime<Utc>>,
-    end_date: Option<DateTime<Utc>>,
+    start_date: Option<jiff::ZonedDateTime>,
+    end_date: Option<jiff::ZonedDateTime>,
     spectrum_name: Option<String>,
 ) -> SpectrumData {
     let channels = y_axis.len();

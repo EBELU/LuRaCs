@@ -4,20 +4,20 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-base64 = "0.23.1"
-flate2 = "1.1.11"
-rslmfit = { git = "https://github.com/elongatedsquid/rslmfit", branch = "dev" }
-nalgebra = { version = "0.35.0", features = ["serde", "serde-serialize"] }
-ndarray = { version = "0.17.2", features = ["serde", "rayon"] }
-physure = "0.4.0"
-rayon = "1.12.0"
-serde = { version = "1.0.229", features = ["derive"] }
-thiserror = "2.0.21"
-tracing = "0.1.44"
-zip = { version = "9.9.0", default-features = false, features = ["deflate", "rayon"] }
+base64 = { workspace = true }
+flate2 = { workspace = true }
+rslmfit = { workspace = true }
+nalgebra = { workspace = true, features = ["serde", "serde-serialize"] }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+physure = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+zip = { workspace = true, features = ["deflate", "rayon"] }
 
 [dev-dependencies]
-serde_json = "1.0.154"
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

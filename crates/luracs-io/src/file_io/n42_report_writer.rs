@@ -6,7 +6,8 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::ZonedDateTime;
+use luracs_domain::datetime;
 
 use luracs_domain::Spectrum;
 use luracs_domain::{GroundMeasurement, MeasurementReport};
@@ -127,8 +128,8 @@ fn write_ground_measurement(branch: &mut XmlNode, name: &str, data: &GroundMeasu
     let mut sec = XmlNode::new(name);
 
     // Guarded by the caller, but keep the check here for direct callers.
-    if let Some(st) = data.start_time {
-        append_text(&mut sec, "Start", XmlValue::scalar(py_isoformat(&st)));
+    if let Some(st) = &data.start_time {
+        append_text(&mut sec, "Start", XmlValue::scalar(py_isoformat(st)));
     }
 
     append_text_attrs(
@@ -176,9 +177,9 @@ fn write_ground_measurement(branch: &mut XmlNode, name: &str, data: &GroundMeasu
 // Python-compatible formatting helpers
 // ---------------------------------------------------------------------------
 
-/// `datetime.isoformat()` for a UTC datetime: `"2024-01-01T00:00:00+00:00"`.
-fn py_isoformat(dt: &DateTime<Utc>) -> String {
-    dt.to_rfc3339_opts(SecondsFormat::AutoSi, false)
+/// `datetime.isoformat()` for an aware datetime: `"2024-01-01T00:00:00+01:00"` (offset preserved).
+fn py_isoformat(dt: &ZonedDateTime) -> String {
+    datetime::to_rfc3339(dt)
 }
 
 /// `str(round(v, n))` — round to `n` decimals then format without trailing
@@ -195,16 +196,16 @@ fn py_round_int(v: f64) -> String {
 }
 
 /// `str(datetime)` — `"2024-01-01 00:00:00+00:00"` (space instead of `T`).
-fn py_str_dt(dt: &DateTime<Utc>) -> String {
-    dt.format("%Y-%m-%d %H:%M:%S%:z").to_string()
+fn py_str_dt(dt: &ZonedDateTime) -> String {
+    dt.strftime("%Y-%m-%d %H:%M:%S%:z").to_string()
 }
 
-fn py_str_opt_dt(dt: &Option<DateTime<Utc>>) -> String {
-    dt.map(|d| py_str_dt(&d)).unwrap_or_else(|| "None".into())
+fn py_str_opt_dt(dt: &Option<ZonedDateTime>) -> String {
+    dt.as_ref().map(py_str_dt).unwrap_or_else(|| "None".into())
 }
 
 /// `str([...])` for a list of datetimes.
-fn py_list_dt(items: &[DateTime<Utc>]) -> String {
+fn py_list_dt(items: &[ZonedDateTime]) -> String {
     format!(
         "[{}]",
         items
@@ -315,9 +316,9 @@ mod tests {
             None,
         );
 
-        let now = Utc::now();
+        let now = datetime::now();
         let mut rep = MeasurementReport {
-            date: now,
+            date: now.clone(),
             author_name: "Alice".to_string(),
             location: "Lab".to_string(),
             longitude: 11.5,
@@ -330,7 +331,7 @@ mod tests {
             ..Default::default()
         };
         rep.fg_measurement.detector_name = "Det-A".to_string();
-        rep.fg_measurement.start_time = Some(now);
+        rep.fg_measurement.start_time = Some(now.clone());
         rep.fg_measurement.measurement_time = 5.0;
         rep.fg_measurement.accumulated_counts = 100.0;
         rep.fg_measurement.stop_timestamps = vec![now];

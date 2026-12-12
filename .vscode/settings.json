@@ -8,5 +8,6 @@
         "**/archetype-resources/**",
         "**/META-INF/maven/**",
         "**/frontends/luracs-mobile/**"
-    ]
+    ],
+    "rust-analyzer.check.invocationLocation": "workspace"
 }

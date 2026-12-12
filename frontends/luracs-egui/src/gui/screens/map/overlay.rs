@@ -1,4 +1,3 @@
-use chrono::{DateTime, Local, Utc};
 use eframe::egui::{self, Color32};
 use egui_histogram_lut::HistogramLutState;
 use walkers::{MapMemory, Plugin, Position, Projector, lat_lon};
@@ -73,13 +72,9 @@ impl Plugin for TrackOverlayPlugin<'_> {
         }
 
         if let Some((ts, val)) = hovered_info {
-            let dt_str = DateTime::<Utc>::from_timestamp(ts.round() as i64, 0).map_or_else(
+            let dt_str = luracs_domain::datetime::from_unix_secs(ts.round() as i64).map_or_else(
                 || format!("{ts:.0}"),
-                |dt| {
-                    dt.with_timezone(&Local)
-                        .format("%Y-%m-%d %H:%M:%S")
-                        .to_string()
-                },
+                |dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string(),
             );
             egui::Tooltip::always_open(
                 ui.ctx().clone(),

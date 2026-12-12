@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use chrono::{Datelike, Local, Timelike};
 use ndarray::Array1;
 
 use super::protocol::{self, Command, DecodedSpectrum, VirtualString};
@@ -240,7 +239,7 @@ impl DeviceDriver for RadiacodeDriver {
 
         // 2. Synchronize device clock
         let seq = self.next_seq();
-        let now = Local::now();
+        let now = jiff::ZonedDateTime::now();
         let year_offset = now.year().saturating_sub(2000).clamp(0, 255) as u8;
         let time_payload = [
             now.day() as u8,

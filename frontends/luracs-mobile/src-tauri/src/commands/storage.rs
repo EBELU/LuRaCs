@@ -236,10 +236,7 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
         .collect()
 }
 
-fn enrich_instrument_items(
-    items: &mut [LibraryItemDto],
-    lib: &luracs_core::InstrumentLibrary,
-) {
+fn enrich_instrument_items(items: &mut [LibraryItemDto], lib: &luracs_core::InstrumentLibrary) {
     for item in items.iter_mut() {
         let instr = lib
             .get(&item.path)
@@ -776,7 +773,7 @@ pub async fn export_full_library_zip(
 ) -> Result<ExportResultDto, String> {
     let appdata = state.with_core(|core| core.settings.read_settings().paths.appdata.clone())?;
     let export_dir = staging_export_dir(state.app_data_dir())?;
-    let ts = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let ts = luracs_domain::datetime::now().strftime("%Y-%m-%d_%H-%M-%S");
     let zip_path = export_dir.join(format!("luracs-library-{ts}.zip"));
 
     let zip_clone = zip_path.clone();
@@ -1052,10 +1049,9 @@ fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
                 ts
             };
         }
-        if let Some(dt) = time_col
-            .and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok())
-        {
-            return dt.and_utc().timestamp() as f64;
+        // The zone-less `Time` column is interpreted as UTC (matches earlier behaviour).
+        if let Some(dt) = time_col.and_then(luracs_domain::datetime::parse_lenient) {
+            return dt.timestamp().as_second() as f64;
         }
         0.0
     }

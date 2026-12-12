@@ -72,9 +72,9 @@ impl DataLibraryWindow {
                                 })
                                 .unwrap_or(stem);
 
-                            let date = fg.as_ref().and_then(|f| f.start_date).map_or_else(
+                            let date = fg.as_ref().and_then(|f| f.start_date.as_ref()).map_or_else(
                                 || "—".into(),
-                                |d| d.format("%Y-%m-%d %H:%M:%S").to_string(),
+                                luracs_domain::datetime::to_local_string,
                             );
                             let live_time = fg
                                 .as_ref()
@@ -174,11 +174,11 @@ impl DataLibraryWindow {
 
                             let start_date = header.as_ref().map_or_else(
                                 || "—".into(),
-                                |h| h.created.format("%Y-%m-%d %H:%M:%S").to_string(),
+                                |h| luracs_domain::datetime::to_local_string(&h.created),
                             );
                             let end_date = summary.as_ref().map_or_else(
                                 || "—".into(),
-                                |s| s.last_update.format("%Y-%m-%d %H:%M:%S").to_string(),
+                                |s| luracs_domain::datetime::to_local_string(&s.last_update),
                             );
                             let duration = summary
                                 .as_ref()
