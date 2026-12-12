@@ -395,6 +395,11 @@ mod tests {
         assert!((odr.coefficients[0] - 2.0).abs() < 1e-2);
         let band = odr.confidence_band.expect("95% band should be populated");
         assert_eq!(band.x.len(), 256);
-        assert!(band.lower.iter().zip(band.upper.iter()).all(|(l, u)| l <= u));
+        assert!(
+            band.lower
+                .iter()
+                .zip(band.upper.iter())
+                .all(|(l, u)| l <= u)
+        );
     }
 }

@@ -123,15 +123,17 @@ impl Nuclide {
             .emissions()
             .map(|em| {
                 let (kind, origin) = match em.kind {
-                    EmissionKind::Gamma => {
-                        (Some(EmissionType::Gamma), Some(EmissionOrigin::NuclearDecay))
-                    }
+                    EmissionKind::Gamma => (
+                        Some(EmissionType::Gamma),
+                        Some(EmissionOrigin::NuclearDecay),
+                    ),
                     EmissionKind::XRay => {
                         (Some(EmissionType::XRay), Some(EmissionOrigin::NuclearDecay))
                     }
-                    EmissionKind::Alpha => {
-                        (Some(EmissionType::Alpha), Some(EmissionOrigin::NuclearDecay))
-                    }
+                    EmissionKind::Alpha => (
+                        Some(EmissionType::Alpha),
+                        Some(EmissionOrigin::NuclearDecay),
+                    ),
                     EmissionKind::BetaMinus => (
                         Some(EmissionType::BetaMinus),
                         Some(EmissionOrigin::NuclearDecay),
@@ -155,11 +157,13 @@ impl Nuclide {
                     energy_kev: Some(Quantity::new(
                         em.energy_kev.value,
                         em.energy_kev.uncertainty.unwrap_or(0.0),
-                        kev())),
+                        kev(),
+                    )),
                     intensity_percent: Some(Quantity::new(
                         em.intensity_pct.value,
                         em.intensity_pct.uncertainty.unwrap_or(0.0),
-                        percent())),
+                        percent(),
+                    )),
                     r#type: kind,
                     origin,
                 }
@@ -171,10 +175,7 @@ impl Nuclide {
             element: id.element(),
             daughters,
             half_life_s: Quantity::new(hl_val, hl_err, seconds()),
-            specific_activity_bq_per_g: Quantity::new(
-                sa_val,
-                sa_err,
-                bq_per_g()),
+            specific_activity_bq_per_g: Quantity::new(sa_val, sa_err, bq_per_g()),
             citation_ref: rec.citation().to_owned(),
             emissions,
         }

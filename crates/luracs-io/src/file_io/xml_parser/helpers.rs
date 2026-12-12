@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use ndarray::Array1;
 use luracs_numerics::Quantity;
+use ndarray::Array1;
 use roxmltree::Node;
 use serde_json::{Map, Value};
 
@@ -242,8 +242,7 @@ pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
     Some(Emission {
         parent_nuclide,
         energy_kev: energy_pair.map(|(m, u)| Quantity::new(m, u, kev())),
-        intensity_percent: intensity_pair
-            .map(|(m, u)| Quantity::new(m, u, percent())),
+        intensity_percent: intensity_pair.map(|(m, u)| Quantity::new(m, u, percent())),
         r#type,
         origin,
     })

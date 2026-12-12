@@ -331,8 +331,18 @@ impl ResolutionWindow {
                 plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
                 if let Some(band) = &self.fit_band {
                     let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
-                    let lo: Vec<f64> = band.lower.iter().zip(band.x.iter()).map(|(r, e)| r * e).collect();
-                    let hi: Vec<f64> = band.upper.iter().zip(band.x.iter()).map(|(r, e)| r * e).collect();
+                    let lo: Vec<f64> = band
+                        .lower
+                        .iter()
+                        .zip(band.x.iter())
+                        .map(|(r, e)| r * e)
+                        .collect();
+                    let hi: Vec<f64> = band
+                        .upper
+                        .iter()
+                        .zip(band.x.iter())
+                        .map(|(r, e)| r * e)
+                        .collect();
                     plot.add_curve(&band.x, &lo, band_color);
                     plot.add_curve(&band.x, &hi, band_color);
                 }
@@ -509,9 +519,13 @@ mod tests {
         let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
         let k_true = 1.8_f64;
         let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
-        let fit =
-            luracs_core::fit_resolution_curve(ResolutionSignature::KOverSqrtE, &energies, &res_obs, None)
-            .unwrap();
+        let fit = luracs_core::fit_resolution_curve(
+            ResolutionSignature::KOverSqrtE,
+            &energies,
+            &res_obs,
+            None,
+        )
+        .unwrap();
         let k_fit = fit.params[0];
         assert!((k_fit - k_true).abs() < 1e-6);
         assert!((fit.r_squared - 1.0).abs() < 1e-9);

@@ -668,10 +668,21 @@ impl IsotopicsTab {
                     if toggle_resp.clicked() {
                         self.filter_menu_open = !self.filter_menu_open;
                     }
+
+                    // Add a clear selected button if a nuclide is selected and make the search bar smaller to fit it in without spilling over onto the info panel.
+                    if !spectrum_manager.nuclide_library.selected().is_empty() {
+                        let clear_resp = ui
+                            .add_sized([btn_w, ROW_HEIGHT], egui::Button::new("Clear Selected"))
+                            .on_hover_text("Clear selected nuclides");
+                        if clear_resp.clicked() {}
+                    }
                 });
 
                 if self.filter_menu_open {
-                    let anchor = egui::pos2(bar_resp.response.rect.left(), bar_resp.response.rect.bottom() + 4.0);
+                    let anchor = egui::pos2(
+                        bar_resp.response.rect.left(),
+                        bar_resp.response.rect.bottom() + 4.0,
+                    );
                     let popup_w = bar_resp.response.rect.width().max(230.0);
                     self.render_filter_overlay(ui.ctx(), anchor, popup_w);
                 }
@@ -809,11 +820,8 @@ impl IsotopicsTab {
 
                         ui.label(egui::RichText::new("Matching:").small().weak());
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{} entries",
-                                self.filtered_rows.len()
-                            ))
-                            .strong(),
+                            egui::RichText::new(format!("{} entries", self.filtered_rows.len()))
+                                .strong(),
                         );
 
                         ui.add_space(8.0);
@@ -1029,15 +1037,15 @@ impl IsotopicsTab {
                 if let Some(n) = spectrum_manager.nuclide_library.get_nuclide(id) {
                     let display = nuclide_display_name(n);
                     let display_lower = display.to_lowercase();
-                    let compact_lower: String =
-                        display_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
+                    let compact_lower: String = display_lower
+                        .chars()
+                        .filter(|&c| c != '-' && c != ' ')
+                        .collect();
                     let element_lower = id.element_name(Lang::En).to_lowercase();
                     let db_rec = db.get(id);
                     let source = db_rec.map_or(DataSource::Nubase, |r| r.source());
-                    let half_life_s = db_rec.map_or_else(
-                        || n.half_life_s.value.mean(),
-                        |r| r.half_life_s().value,
-                    );
+                    let half_life_s = db_rec
+                        .map_or_else(|| n.half_life_s.value.mean(), |r| r.half_life_s().value);
                     let mut has_gamma = false;
                     let mut has_xray = false;
                     let mut has_alpha = false;
@@ -1140,7 +1148,11 @@ impl IsotopicsTab {
                         .on_hover_text("Show details")
                         .clicked()
                     {
-                        self.selected_info = Some(id);
+                        if self.selected_info == Some(id) {
+                            self.selected_info = None;
+                        } else {
+                            self.selected_info = Some(id);
+                        }
                     }
 
                     if *emissions_count == 0 {
@@ -1424,8 +1436,7 @@ fn filter_and_rank_rows(
             } else {
                 0.6
             };
-            let score =
-                ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
+            let score = ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
             best_by_id
                 .entry(hit.nuclide)
                 .and_modify(|s| {
@@ -1536,25 +1547,26 @@ mod tests {
 
     #[test]
     fn test_row_item_filter() {
-        let mk_nuc = |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
-            let id = NuclideId::from_name(name).unwrap();
-            let display = id.to_name();
-            let compact_lower = display.to_lowercase().replace('-', "");
-            RowItem::Nuclide {
-                id,
-                display,
-                compact_lower,
-                element_lower: id.element_name(Lang::En).to_lowercase(),
-                source,
-                half_life_s: hl,
-                has_photons,
-                has_gamma: has_photons,
-                has_xray: false,
-                has_alpha,
-                has_beta: false,
-                emissions_count: usize::from(has_photons || has_alpha) * 5,
-            }
-        };
+        let mk_nuc =
+            |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
+                let id = NuclideId::from_name(name).unwrap();
+                let display = id.to_name();
+                let compact_lower = display.to_lowercase().replace('-', "");
+                RowItem::Nuclide {
+                    id,
+                    display,
+                    compact_lower,
+                    element_lower: id.element_name(Lang::En).to_lowercase(),
+                    source,
+                    half_life_s: hl,
+                    has_photons,
+                    has_gamma: has_photons,
+                    has_xray: false,
+                    has_alpha,
+                    has_beta: false,
+                    emissions_count: usize::from(has_photons || has_alpha) * 5,
+                }
+            };
         let rows = [
             mk_nuc("Am-241", DataSource::Ddep, 1.37e10, true, true), // 0
             mk_nuc("Cs-137", DataSource::Ddep, 9.47e8, true, false), // 1

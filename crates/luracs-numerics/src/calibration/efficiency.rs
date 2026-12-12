@@ -11,10 +11,7 @@ pub fn u_intrinsic_efficiency(
     detector_area_cm2: &Quantity,
     cps: &Quantity,
 ) -> Quantity {
-    let four_pi = Quantity::new(
-        4.0 * std::f64::consts::PI,
-        0.0,
-        Unit::ONE);
+    let four_pi = Quantity::new(4.0 * std::f64::consts::PI, 0.0, Unit::ONE);
 
     let d_squared = source_detector_distance_cm * source_detector_distance_cm;
     let solid_angle = detector_area_cm2 / (d_squared * four_pi);

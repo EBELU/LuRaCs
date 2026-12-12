@@ -1,6 +1,6 @@
 use super::quantity_helper::opt_vec_quantity_serde;
-use ndarray::Array2;
 use luracs_numerics::Quantity;
+use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
 
@@ -128,10 +128,7 @@ mod tests {
             manufacturer: "Acme".to_string(),
             detector_type: "Scintillator".to_string(),
             detector_dimensions_cm: Some(vec![Quantity::new(7.62, 0.1, cm())]),
-            resolution_fwhm_points: Some(vec![Quantity::new(
-                45.0,
-                1.0,
-                dimensionless())]),
+            resolution_fwhm_points: Some(vec![Quantity::new(45.0, 1.0, dimensionless())]),
             ..Default::default()
         };
         let copy = generic.get_copy();

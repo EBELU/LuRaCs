@@ -358,8 +358,7 @@ impl InstrumentLibrary {
         use luracs_numerics::EfficiencySignature;
         use luracs_numerics::Quantity;
 
-        let to_qty =
-            |(v, u): &(f64, f64)| Quantity::new(*v, *u, dimensionless());
+        let to_qty = |(v, u): &(f64, f64)| Quantity::new(*v, *u, dimensionless());
         let q_params: Vec<Quantity> = params.iter().map(to_qty).collect();
         let q_eff: Vec<Quantity> = eff_points.iter().map(to_qty).collect();
         let now = luracs_domain::datetime::now();
@@ -445,8 +444,8 @@ impl InstrumentLibrary {
         fwhm_points: &[(f64, f64)],
     ) -> InstrumentLibraryResult<()> {
         use luracs_domain::dimensionless;
-        use luracs_numerics::ResolutionSignature;
         use luracs_numerics::Quantity;
+        use luracs_numerics::ResolutionSignature;
 
         let q_fwhm: Vec<Quantity> = fwhm_points
             .iter()

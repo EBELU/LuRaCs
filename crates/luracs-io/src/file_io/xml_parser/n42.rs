@@ -1,5 +1,5 @@
-use ndarray::Array1;
 use luracs_numerics::Quantity;
+use ndarray::Array1;
 use roxmltree::Node;
 use serde_json::{Map, Value};
 

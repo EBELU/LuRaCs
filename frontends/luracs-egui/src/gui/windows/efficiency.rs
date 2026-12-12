@@ -8,9 +8,9 @@ use std::f64::consts::{LN_2, PI};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
+use iridium::NuclideId;
 use jiff::{SignedDuration, ZonedDateTime};
 use luracs_domain::datetime;
-use iridium::NuclideId;
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 
@@ -1807,8 +1807,8 @@ mod tests {
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use ndarray::Array1;
     use luracs_numerics::Quantity;
+    use ndarray::Array1;
 
     use super::*;
     use luracs_core::ForegroundInput;

@@ -269,7 +269,11 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         if !mean.is_finite() || mean <= 0.0 || !std.is_finite() || std <= 0.0 {
             return Vec::new();
         }
-        let limit = if shared_sigma { 1 } else { fit_spec.peaks.len() };
+        let limit = if shared_sigma {
+            1
+        } else {
+            fit_spec.peaks.len()
+        };
         fit_spec
             .peaks
             .iter()
@@ -1940,7 +1944,10 @@ mod tests {
         ))
         .expect("PoissonCash ROI fit should converge");
         assert!((out_cash.fits[0].mu() - 661.7).abs() < 0.05);
-        let kaastra_p = out_cash.fits[0].quality.p_value.expect("Kaastra GoF p_value");
+        let kaastra_p = out_cash.fits[0]
+            .quality
+            .p_value
+            .expect("Kaastra GoF p_value");
         assert!(
             kaastra_p.is_finite() && (0.0..=1.0).contains(&kaastra_p),
             "expected finite Kaastra p_value in [0, 1], got {kaastra_p}"

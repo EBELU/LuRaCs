@@ -300,10 +300,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
         // but the loader follows the JSON's explicit association.
         parent_nuclide: Some(parent),
         energy_kev: Some(Quantity::new(energy, energy_err, kev())),
-        intensity_percent: Some(Quantity::new(
-            intensity,
-            intensity_err,
-            percent())),
+        intensity_percent: Some(Quantity::new(intensity, intensity_err, percent())),
         r#type,
         origin: parse_emission_origin(raw_origin),
     })

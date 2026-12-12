@@ -246,7 +246,7 @@ fn dispatch_cli_args(
 // Process entry point: installs global logging/crypto and launches the GUI or headless loop.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    drop(rustls::crypto::ring::default_provider().install_default());
+    drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let cli = Cli::parse();
 
     // --- 1. Logging ---

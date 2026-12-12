@@ -447,5 +447,5 @@ fn test_square_pixel_waterfall_padding_and_y_limits() {
     );
     assert!((z_hi - z_lo - 128.0).abs() < 1e-9);
     // Preserves Y center (300.0) when not pinned to top.
-    assert!(((z_lo + z_hi) * 0.5 - 300.0).abs() < 1e-9);
+    assert!(f64::mul_add((z_lo + z_hi), 0.5, -300.0).abs() < 1e-9);
 }

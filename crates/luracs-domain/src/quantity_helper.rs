@@ -220,16 +220,10 @@ mod tests {
 
     #[test]
     fn test_bq_per_g_unit_and_opt_vec_dimensionless_serde() {
-        assert_eq!(
-            bq_per_g(),
-            Unit("Bq.g^-1")
-        );
+        assert_eq!(bq_per_g(), Unit("Bq.g^-1"));
 
         let some_vals = DimlessOptVec {
-            vals: Some(vec![Quantity::new(
-                1.5,
-                0.25,
-                dimensionless())]),
+            vals: Some(vec![Quantity::new(1.5, 0.25, dimensionless())]),
         };
         let json = serde_json::to_string(&some_vals).unwrap();
         let decoded: DimlessOptVec = serde_json::from_str(&json).unwrap();

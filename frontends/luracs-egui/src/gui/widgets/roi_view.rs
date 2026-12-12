@@ -109,8 +109,8 @@ fn emission_energy_kev(em: &Emission) -> Option<f64> {
 }
 
 fn format_emission_label(em: &Emission) -> String {
-    let energy = emission_energy_kev(em)
-        .map_or_else(|| "? keV".to_string(), |e| format!("{e:.2} keV"));
+    let energy =
+        emission_energy_kev(em).map_or_else(|| "? keV".to_string(), |e| format!("{e:.2} keV"));
     let intensity = em
         .intensity_percent
         .as_ref()
@@ -160,7 +160,10 @@ fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
     if name_lower.contains(query_lower) {
         return true;
     }
-    let compact: String = name_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
+    let compact: String = name_lower
+        .chars()
+        .filter(|&c| c != '-' && c != ' ')
+        .collect();
     let q_compact: String = query_lower
         .chars()
         .filter(|&c| c != '-' && c != ' ')
@@ -295,7 +298,8 @@ fn render_roi_edit_modal(
                             );
                             ui.separator();
 
-                            let none_selected = draft.selected_nuclide.is_none() && !is_annihilation;
+                            let none_selected =
+                                draft.selected_nuclide.is_none() && !is_annihilation;
                             if ui.selectable_label(none_selected, "None").clicked() {
                                 draft.selected_nuclide = None;
                                 draft.emission = None;
@@ -1824,11 +1828,7 @@ mod tests {
             nuclide: cs137,
             element: cs137.element(),
             daughters: Vec::new(),
-            half_life_s: luracs_numerics::Quantity::new(
-                9.47e8,
-                1e6,
-                luracs_numerics::Unit("s"),
-            ),
+            half_life_s: luracs_numerics::Quantity::new(9.47e8, 1e6, luracs_numerics::Unit("s")),
             specific_activity_bq_per_g: luracs_numerics::Quantity::new(
                 3.2e12,
                 0.0,

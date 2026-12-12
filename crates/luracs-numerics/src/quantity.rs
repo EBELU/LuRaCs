@@ -152,17 +152,17 @@ mod tests {
         // d * d: relative σ = 2 σ_d / d (fully correlated), not sqrt(2) σ_d / d.
         let d2 = &d * &d;
         assert!((d2.value.mean() - 100.0).abs() < 1e-12);
-        assert!((d2.value.std_dev() - 100.0 * 2.0 * 0.05).abs() < 1e-9);
+        assert!(f64::mul_add((100.0 * 2.0), -0.05, d2.value.std_dev()).abs() < 1e-9);
         // x - x cancels exactly.
         assert_eq!((&d - &d).value.std_dev(), 0.0);
         // Independent inputs combine in quadrature.
         let a = Quantity::new(10.0, 0.5, Unit::ONE);
         let b = Quantity::new(3.0, 0.2, Unit::ONE);
         let p = &a * &b;
-        let expected = 30.0 * ((0.5f64 / 10.0).powi(2) + (0.2f64 / 3.0).powi(2)).sqrt();
+        let expected = 30.0 * (0.5f64 / 10.0).hypot(0.2f64 / 3.0);
         assert!((p.value.std_dev() - expected).abs() < 1e-9);
         // Owned / mixed operand forms compile and agree.
-        let q = a.clone() / b.clone();
+        let q = a / b;
         assert!((q.value.mean() - 10.0 / 3.0).abs() < 1e-12);
     }
 }
