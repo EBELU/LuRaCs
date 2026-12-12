@@ -257,6 +257,7 @@ pub fn render(
         &response.response,
         transform.area,
         roi_manager,
+        &spectrum_manager.nuclide_library,
         state.owned_spectrum.as_deref(),
         &mut state.roi_view,
         |x| transform.data_to_pixel(x, 0.0).x,

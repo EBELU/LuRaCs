@@ -1,5 +1,7 @@
 // src/roi_view_state.rs
 
+use iridium::NuclideId;
+
 use crate::{nuclide::Emission, roi::Roi};
 use luracs_numerics::{BkgType, FitType, RoiWeighting};
 
@@ -52,11 +54,14 @@ pub struct RoiEditDraft {
     pub bkg_est_channels: i32,
     pub merge: bool,
     pub weighting: RoiWeighting,
+    pub selected_nuclide: Option<NuclideId>,
+    pub nuclide_filter: String,
     pub emission: Option<Emission>,
 }
 
 impl RoiEditDraft {
     pub fn from_roi(r: &Roi) -> Self {
+        let selected_nuclide = r.emission.as_ref().and_then(|e| e.parent_nuclide);
         Self {
             tag: r.tag.clone(),
             alias: r.alias.clone(),
@@ -66,6 +71,8 @@ impl RoiEditDraft {
             bkg_est_channels: r.bkg_est_channels,
             merge: r.merge,
             weighting: r.weighting,
+            selected_nuclide,
+            nuclide_filter: String::new(),
             emission: r.emission.clone(),
         }
     }

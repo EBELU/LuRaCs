@@ -3,9 +3,13 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
+use iridium::NuclideId;
 
-use luracs_core::{RoiManager, RoiSettingsPatch};
-use luracs_domain::{Edge, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState};
+use luracs_core::{NuclideLibrary, RoiManager, RoiSettingsPatch};
+use luracs_domain::{
+    Edge, Emission, EmissionType, Nuclide, Roi, RoiEditDraft, RoiEvent, RoiInteraction,
+    RoiViewState,
+};
 use luracs_numerics::{BkgType, FitType};
 
 const GRAB_PX: f32 = 6.0;
@@ -18,6 +22,7 @@ pub fn draw_rois(
     plot_response: &egui::Response,
     plot_area: Rect,
     roi_manager: &RoiManager,
+    nuclide_library: &NuclideLibrary,
     owned_spectrum: Option<&str>,
     view: &mut RoiViewState,
     x_to_px: impl Fn(f64) -> f32,
@@ -74,15 +79,111 @@ pub fn draw_rois(
     }
 
     if editable {
-        render_roi_edit_modal(ui.ctx(), roi_manager, view, &mut events, commands);
+        render_roi_edit_modal(
+            ui.ctx(),
+            roi_manager,
+            nuclide_library,
+            view,
+            &mut events,
+            commands,
+        );
     }
 
     events
 }
 
+const MAX_NUCLIDE_COMBO_ITEMS: usize = 200;
+
+const fn is_photon_emission(em: &Emission) -> bool {
+    matches!(
+        em.r#type,
+        Some(EmissionType::Gamma | EmissionType::XRay | EmissionType::Annihilation)
+    )
+}
+
+fn emission_energy_kev(em: &Emission) -> Option<f64> {
+    em.energy_kev
+        .as_ref()
+        .map(|q| q.value.mean())
+        .filter(|e| e.is_finite())
+}
+
+fn format_emission_label(em: &Emission) -> String {
+    let energy = emission_energy_kev(em)
+        .map_or_else(|| "? keV".to_string(), |e| format!("{e:.2} keV"));
+    let intensity = em
+        .intensity_percent
+        .as_ref()
+        .map(|q| q.value.mean())
+        .filter(|v| v.is_finite());
+    let kind = em.r#type.map(|t| match t {
+        EmissionType::Gamma => "γ",
+        EmissionType::XRay => "X",
+        EmissionType::Annihilation => "Annihilation",
+        EmissionType::Alpha => "α",
+        EmissionType::BetaMinus => "β⁻",
+        EmissionType::BetaPlus => "β⁺",
+        EmissionType::ConversionElectron => "CE",
+    });
+
+    match (intensity, kind) {
+        (Some(i), Some(k)) => format!("{energy} ({i:.2}%, {k})"),
+        (Some(i), None) => format!("{energy} ({i:.2}%)"),
+        (None, Some(k)) => format!("{energy} ({k})"),
+        (None, None) => energy,
+    }
+}
+
+fn best_emission_for_roi(nuclide: &Nuclide, target_energy: f64) -> Option<Emission> {
+    let pick_closest = |photon_only: bool| -> Option<Emission> {
+        nuclide
+            .emissions
+            .iter()
+            .filter(|e| !photon_only || is_photon_emission(e))
+            .filter_map(|e| {
+                let en = emission_energy_kev(e)?;
+                Some((e, (en - target_energy).abs()))
+            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(e, _)| e.clone())
+    };
+    pick_closest(true)
+        .or_else(|| pick_closest(false))
+        .or_else(|| nuclide.emissions.first().cloned())
+}
+
+fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    let name_lower = id.to_name().to_lowercase();
+    if name_lower.contains(query_lower) {
+        return true;
+    }
+    let compact: String = name_lower.chars().filter(|&c| c != '-' && c != ' ').collect();
+    let q_compact: String = query_lower
+        .chars()
+        .filter(|&c| c != '-' && c != ' ')
+        .collect();
+    compact.contains(&q_compact)
+}
+
+fn sorted_emissions_for_nuclide(nuclide: &Nuclide) -> Vec<&Emission> {
+    let mut list: Vec<&Emission> = nuclide.emissions.iter().collect();
+    list.sort_by(|a, b| {
+        let pa = usize::from(!is_photon_emission(a));
+        let pb = usize::from(!is_photon_emission(b));
+        let ea = emission_energy_kev(a).unwrap_or(f64::INFINITY);
+        let eb = emission_energy_kev(b).unwrap_or(f64::INFINITY);
+        pa.cmp(&pb).then_with(|| ea.total_cmp(&eb))
+    });
+    list
+}
+
 fn render_roi_edit_modal(
     ctx: &egui::Context,
     roi_manager: &RoiManager,
+    nuclide_library: &NuclideLibrary,
     view: &mut RoiViewState,
     events: &mut Vec<RoiEvent>,
     commands: &mut Vec<luracs_core::AppCommand>,
@@ -96,8 +197,13 @@ fn render_roi_edit_modal(
     let mut delete = false;
     let mut cancel = false;
 
-    let mut movable = roi_manager.get_roi(&draft.tag).is_none_or(|r| r.movable);
+    let original_roi = roi_manager.get_roi(&draft.tag);
+    let mut movable = original_roi.is_none_or(|r| r.movable);
     let mut movable_changed = false;
+    let target_energy = original_roi
+        .and_then(|r| r.fit.as_ref().map(luracs_numerics::Fit::mu))
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.5 * (draft.roi_bound.0 + draft.roi_bound.1));
 
     egui::Window::new("Edit ROI")
         .open(&mut open)
@@ -161,6 +267,140 @@ fn render_roi_edit_modal(
 
                     ui.label("Bkg channels:");
                     ui.add(egui::DragValue::new(&mut draft.bkg_est_channels).range(1..=64));
+                    ui.end_row();
+
+                    ui.label("Nuclide:");
+                    let is_annihilation = draft
+                        .emission
+                        .as_ref()
+                        .is_some_and(|e| e.r#type == Some(EmissionType::Annihilation));
+                    let nuclide_label = draft.selected_nuclide.map_or_else(
+                        || {
+                            if is_annihilation {
+                                "Annihilation (511 keV)".to_string()
+                            } else {
+                                "None".to_string()
+                            }
+                        },
+                        NuclideId::to_name,
+                    );
+                    egui::ComboBox::from_id_salt("roi_edit_nuclide")
+                        .selected_text(nuclide_label)
+                        .show_ui(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.nuclide_filter)
+                                    .hint_text("Filter nuclides...")
+                                    .desired_width(160.0),
+                            );
+                            ui.separator();
+
+                            let none_selected = draft.selected_nuclide.is_none() && !is_annihilation;
+                            if ui.selectable_label(none_selected, "None").clicked() {
+                                draft.selected_nuclide = None;
+                                draft.emission = None;
+                            }
+                            if ui
+                                .selectable_label(is_annihilation, "Annihilation (511 keV)")
+                                .clicked()
+                            {
+                                draft.selected_nuclide = None;
+                                draft.emission = Some(Emission::annihilation());
+                            }
+
+                            let query_lower = draft.nuclide_filter.trim().to_lowercase();
+
+                            // Show Isotopics-selected nuclides first when present.
+                            let mut prioritized: Vec<NuclideId> = nuclide_library
+                                .selected()
+                                .iter()
+                                .copied()
+                                .filter(|&id| nuclide_matches_filter(id, &query_lower))
+                                .collect();
+                            prioritized.sort_by_key(|id| (id.a(), id.z()));
+                            if !prioritized.is_empty() {
+                                ui.separator();
+                                for id in &prioritized {
+                                    let selected = draft.selected_nuclide == Some(*id);
+                                    if ui.selectable_label(selected, id.to_name()).clicked() {
+                                        draft.selected_nuclide = Some(*id);
+                                        draft.emission = nuclide_library
+                                            .get_nuclide(*id)
+                                            .and_then(|n| best_emission_for_roi(n, target_energy));
+                                    }
+                                }
+                            }
+
+                            let all_ids = nuclide_library.sorted_nuclide_ids(true);
+                            let mut shown = 0usize;
+                            let mut truncated = false;
+                            let mut added_sep = false;
+                            for id in all_ids {
+                                if prioritized.contains(&id)
+                                    || !nuclide_matches_filter(id, &query_lower)
+                                {
+                                    continue;
+                                }
+                                if shown >= MAX_NUCLIDE_COMBO_ITEMS {
+                                    truncated = true;
+                                    break;
+                                }
+                                if !added_sep {
+                                    ui.separator();
+                                    added_sep = true;
+                                }
+                                let selected = draft.selected_nuclide == Some(id);
+                                if ui.selectable_label(selected, id.to_name()).clicked() {
+                                    draft.selected_nuclide = Some(id);
+                                    draft.emission = nuclide_library
+                                        .get_nuclide(id)
+                                        .and_then(|n| best_emission_for_roi(n, target_energy));
+                                }
+                                shown += 1;
+                            }
+                            if truncated {
+                                ui.separator();
+                                ui.weak("Type above to narrow results...");
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Emission:");
+                    let selected_nuclide_rec = draft
+                        .selected_nuclide
+                        .and_then(|id| nuclide_library.get_nuclide(id));
+                    let emission_label = draft.emission.as_ref().map_or_else(
+                        || {
+                            if selected_nuclide_rec.is_some() {
+                                "None".to_string()
+                            } else {
+                                "—".to_string()
+                            }
+                        },
+                        format_emission_label,
+                    );
+                    ui.add_enabled_ui(selected_nuclide_rec.is_some(), |ui| {
+                        egui::ComboBox::from_id_salt("roi_edit_emission")
+                            .selected_text(emission_label)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(draft.emission.is_none(), "None")
+                                    .clicked()
+                                {
+                                    draft.emission = None;
+                                }
+                                if let Some(nuc) = selected_nuclide_rec {
+                                    for em in sorted_emissions_for_nuclide(nuc) {
+                                        let is_sel = draft.emission.as_ref() == Some(em);
+                                        if ui
+                                            .selectable_label(is_sel, format_emission_label(em))
+                                            .clicked()
+                                        {
+                                            draft.emission = Some(em.clone());
+                                        }
+                                    }
+                                }
+                            });
+                    });
                     ui.end_row();
 
                     ui.label("Weighting:");
@@ -227,6 +467,9 @@ fn render_roi_edit_modal(
     }
 
     if apply {
+        let original_emission = roi_manager
+            .get_roi(&draft.tag)
+            .and_then(|r| r.emission.clone());
         if let Some(draft) = view.edit_draft.take() {
             let lo = draft.roi_bound.0.min(draft.roi_bound.1 - MIN_ROI_WIDTH);
             let hi = draft.roi_bound.1.max(lo + MIN_ROI_WIDTH);
@@ -247,6 +490,12 @@ fn render_roi_edit_modal(
                     weighting: Some(draft.weighting),
                 },
             });
+            if draft.emission != original_emission {
+                commands.push(luracs_core::AppCommand::SetRoiEmission {
+                    tag: draft.tag.clone(),
+                    emission: draft.emission,
+                });
+            }
             events.push(RoiEvent::SettingsUpdated(draft.tag));
         }
         view.interaction = RoiInteraction::Idle;
@@ -697,7 +946,6 @@ fn apply_drag(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luracs_domain::Emission;
 
     fn make_roi(tag: &str, lo: f64, hi: f64, movable: bool, owner: Option<&str>) -> Roi {
         Roi {
@@ -839,6 +1087,7 @@ mod tests {
     ) -> (Vec<RoiEvent>, egui::FullOutput) {
         let mut events = Vec::new();
         let mut commands = Vec::new();
+        let nuclide_lib = NuclideLibrary::empty();
         let mut out = ctx.run_ui(raw_input, |ui| {
             let plot_area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
             let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
@@ -847,6 +1096,7 @@ mod tests {
                 &resp,
                 plot_area,
                 mgr,
+                &nuclide_lib,
                 owned,
                 view,
                 |x| x as f32,
@@ -1525,5 +1775,72 @@ mod tests {
             ev_shift.as_slice(),
             [RoiEvent::CreateRequested { lo, hi }] if (*lo - 120.0).abs() < 1e-6 && (*hi - 180.0).abs() < 1e-6
         ));
+    }
+
+    #[test]
+    fn test_nuclide_and_emission_selector_helpers() {
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+        assert!(nuclide_matches_filter(cs137, ""));
+        assert!(nuclide_matches_filter(cs137, "cs-137"));
+        assert!(nuclide_matches_filter(cs137, "cs137"));
+        assert!(!nuclide_matches_filter(cs137, "co60"));
+
+        let em_lo = Emission {
+            parent_nuclide: Some(cs137),
+            energy_kev: Some(luracs_numerics::Quantity::new(
+                32.19,
+                0.01,
+                luracs_numerics::Unit("keV"),
+            )),
+            intensity_percent: Some(luracs_numerics::Quantity::new(
+                5.6,
+                0.1,
+                luracs_numerics::Unit("%"),
+            )),
+            r#type: Some(EmissionType::XRay),
+            origin: None,
+        };
+        let em_hi = Emission {
+            parent_nuclide: Some(cs137),
+            energy_kev: Some(luracs_numerics::Quantity::new(
+                661.66,
+                0.01,
+                luracs_numerics::Unit("keV"),
+            )),
+            intensity_percent: Some(luracs_numerics::Quantity::new(
+                85.1,
+                0.2,
+                luracs_numerics::Unit("%"),
+            )),
+            r#type: Some(EmissionType::Gamma),
+            origin: None,
+        };
+        let nuc = Nuclide {
+            nuclide: cs137,
+            element: cs137.element(),
+            daughters: Vec::new(),
+            half_life_s: luracs_numerics::Quantity::new(
+                9.47e8,
+                1e6,
+                luracs_numerics::Unit("s"),
+            ),
+            specific_activity_bq_per_g: luracs_numerics::Quantity::new(
+                3.2e12,
+                0.0,
+                luracs_numerics::Unit("Bq.g^-1"),
+            ),
+            citation_ref: String::new(),
+            emissions: vec![em_hi.clone(), em_lo.clone()],
+        };
+
+        let sorted = sorted_emissions_for_nuclide(&nuc);
+        assert_eq!(sorted[0], &em_lo);
+        assert_eq!(sorted[1], &em_hi);
+
+        let best = best_emission_for_roi(&nuc, 660.0).unwrap();
+        assert_eq!(best, em_hi);
+
+        let label = format_emission_label(&em_hi);
+        assert!(label.contains("661.66 keV") && label.contains("85.10%") && label.contains('γ'));
     }
 }
