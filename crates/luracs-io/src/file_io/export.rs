@@ -320,6 +320,28 @@ pub mod csv_export {
         tracing::info!(path = %out_path.display(), count, "Exported ROIs to CSV");
         Ok(())
     }
+
+    /// Export ROIs from several spectra into one table, prefixing each row with the
+    /// owning spectrum's name (`Spectrum` column) followed by the standard ROI columns.
+    pub fn rois_with_spectrum<'a, S: AsRef<str> + 'a>(
+        rows: impl IntoIterator<Item = (S, &'a Roi)>,
+        path: impl AsRef<Path>,
+    ) -> CsvXlsxResult<()> {
+        let out_path = with_extension(path, "csv");
+        let mut wtr = csv::Writer::from_path(&out_path)?;
+        wtr.write_record(std::iter::once("Spectrum").chain(ROI_HEADERS))?;
+        let mut count = 0usize;
+        for (spectrum, roi) in rows {
+            wtr.write_record(
+                std::iter::once(spectrum.as_ref().to_owned())
+                    .chain(roi_row(roi).iter().map(Cell::to_csv_field)),
+            )?;
+            count += 1;
+        }
+        wtr.flush()?;
+        tracing::info!(path = %out_path.display(), count, "Exported spectrum ROI table to CSV");
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -540,6 +562,23 @@ mod tests {
         csv_export::rois(spec.rois.values(), &csv_rois).unwrap();
         assert!(csv_spec.exists());
         assert!(csv_rois.exists());
+
+        // Multi-spectrum ROI table: leading `Spectrum` column + standard ROI columns.
+        let csv_table = dir.join("roi_table.csv");
+        csv_export::rois_with_spectrum(
+            spec.rois.values().map(|r| (spec.name.as_str(), r)),
+            &csv_table,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&csv_table).unwrap();
+        let mut lines = text.lines();
+        let header = lines.next().unwrap();
+        assert!(header.starts_with("Spectrum,Alias,Lower Bound [keV]"));
+        assert_eq!(header.split(',').count(), ROI_COLS + 1);
+        let row = lines.next().unwrap();
+        assert!(row.starts_with("ExpSpec,Peak1,"));
+        assert_eq!(row.split(',').count(), ROI_COLS + 1);
+        assert!(lines.next().is_none());
 
         // XLSX
         let xlsx_spec = dir.join("spec.xlsx");

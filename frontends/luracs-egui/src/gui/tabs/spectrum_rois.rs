@@ -5,7 +5,7 @@
 
 use eframe::egui;
 
-use crate::gui::{ConfirmAction, ConfirmModal, Modal, ModalKind};
+use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::SpectrumManager;
 use luracs_domain::CountField;
 
@@ -13,6 +13,7 @@ pub struct SpectrumRoisTab {
     cps: bool,
     info_open: bool,
     info_selected_tag: String,
+    export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -28,6 +29,7 @@ impl SpectrumRoisTab {
             cps: false,
             info_open: false,
             info_selected_tag: String::new(),
+            export_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
@@ -41,7 +43,8 @@ impl SpectrumRoisTab {
         use_chi2_weight: bool,
     ) {
         let _ = use_chi2_weight;
-        self.render_toolbar(ui, roi_manager, modal_stack);
+        self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
+        self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
         ui.separator();
         self.render_roi_table(ui, spectrum_manager, roi_manager);
 
@@ -50,17 +53,45 @@ impl SpectrumRoisTab {
         }
     }
 
+    /// Write the ROI table to the CSV path chosen in the save dialog (if one has completed).
+    fn finish_csv_export(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        let Some(Some(path)) = self.export_slot.take_ready() else {
+            return;
+        };
+        let rows = roi_rows(spectrum_manager, roi_manager);
+        let result = luracs_io::csv_export::rois_with_spectrum(
+            rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
+            &path,
+        );
+        let path = path.with_extension("csv");
+        match result {
+            Ok(()) => modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                "ROIs Exported",
+                format!("Saved {} ROI rows to {}", rows.len(), path.display()),
+            )))),
+            Err(e) => {
+                tracing::error!(path = %path.display(), error = %e, "Failed to export ROI table");
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "ROI Export Failed",
+                    e.to_string(),
+                ))));
+            }
+        }
+    }
+
     fn render_toolbar(
         &mut self,
         ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut self.cps, "CPS").changed() {
-                self.gui_actions
-                    .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
-            }
             if ui.button("Clear ROIs").clicked() {
                 modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
                     "Clear ROIs",
@@ -76,6 +107,20 @@ impl SpectrumRoisTab {
                     self.info_selected_tag = first.clone();
                 }
             }
+            if ui.checkbox(&mut self.cps, "CPS").changed() {
+                self.gui_actions
+                    .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
+            }
+            let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
+            if ui
+                .add_enabled(has_rows, egui::Button::new("Export to CSV"))
+                .clicked()
+            {
+                let dlg = rfd::FileDialog::new()
+                    .add_filter("CSV", &["csv"])
+                    .set_file_name("spectrum_rois.csv");
+                self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+            }
         });
     }
 
@@ -85,14 +130,8 @@ impl SpectrumRoisTab {
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
     ) {
-        let mut spec_names: Vec<String> =
-            spectrum_manager.spectrum_registry.keys().cloned().collect();
-        spec_names.sort();
-
-        let mut roi_tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
-        roi_tags.sort();
-
-        if roi_tags.is_empty() || spec_names.is_empty() {
+        let rows = roi_rows(spectrum_manager, roi_manager);
+        if rows.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label("No ROIs.");
             });
@@ -127,25 +166,8 @@ impl SpectrumRoisTab {
                         }
                         ui.end_row();
 
-                        for tag in &roi_tags {
-                            let Some(base_roi) = roi_manager.get_roi(tag) else {
-                                continue;
-                            };
-                            for spec_name in &spec_names {
-                                if let Some(owner) = &base_roi.owner_spectrum
-                                    && owner != spec_name
-                                {
-                                    continue;
-                                }
-                                let Some(spec) = spectrum_manager.spectrum_registry.get(spec_name)
-                                else {
-                                    continue;
-                                };
-                                let Some(roi) = spec.rois.get(tag) else {
-                                    continue;
-                                };
-                                render_roi_row(ui, spec_name, spec.show_in_plot, roi, self.cps);
-                            }
+                        for (spec_name, show_in_plot, roi) in &rows {
+                            render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps);
                         }
                     });
             });
@@ -196,6 +218,40 @@ impl SpectrumRoisTab {
             });
         self.info_open = open;
     }
+}
+
+/// One `(spectrum name, shown in plot, ROI)` entry per table row, ordered by ROI tag then
+/// spectrum name, honouring ROI ownership. Shared by the table and the CSV export.
+fn roi_rows<'a>(
+    spectrum_manager: &'a SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
+) -> Vec<(&'a str, bool, &'a luracs_domain::Roi)> {
+    let mut spec_names: Vec<&String> = spectrum_manager.spectrum_registry.keys().collect();
+    spec_names.sort();
+    let mut roi_tags: Vec<&String> = roi_manager.registry().keys().collect();
+    roi_tags.sort();
+
+    let mut rows = Vec::new();
+    for tag in roi_tags {
+        let Some(base_roi) = roi_manager.get_roi(tag) else {
+            continue;
+        };
+        for spec_name in &spec_names {
+            if let Some(owner) = &base_roi.owner_spectrum
+                && owner != *spec_name
+            {
+                continue;
+            }
+            let Some(spec) = spectrum_manager.spectrum_registry.get(*spec_name) else {
+                continue;
+            };
+            let Some(roi) = spec.rois.get(tag) else {
+                continue;
+            };
+            rows.push((spec_name.as_str(), spec.show_in_plot, roi));
+        }
+    }
+    rows
 }
 
 fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String {
@@ -534,6 +590,25 @@ mod tests {
         harness.run();
         assert!(harness.state().0.info_open);
         assert!(harness.query_by_label("ROI Info Viewer").is_some());
+
+        // 6. CSV export: the "Export to CSV" button is enabled and a chosen path is written.
+        assert!(harness.query_by_label("Export to CSV").is_some());
+        let csv_path = dir.join("roi_table.csv");
+        harness
+            .state_mut()
+            .0
+            .export_slot
+            .set_ready_for_test(Some(csv_path.clone()));
+        harness.run();
+        let text = std::fs::read_to_string(&csv_path).unwrap();
+        let mut lines = text.lines();
+        assert!(lines.next().unwrap().starts_with("Spectrum,Alias,"));
+        let body: Vec<&str> = lines.collect();
+        // 2 ROIs x 2 spectra (both visible and hidden spectra are listed in the table)
+        assert_eq!(body.len(), 4);
+        assert!(body.iter().any(|l| l.starts_with("VisSpec,Gauss50,")));
+        assert!(body.iter().any(|l| l.starts_with("HiddenSpec,Plain15,")));
+        assert_eq!(harness.state().3.len(), 2, "success modal pushed");
 
         drop(std::fs::remove_dir_all(&dir));
     }
