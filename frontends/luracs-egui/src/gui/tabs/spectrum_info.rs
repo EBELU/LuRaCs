@@ -3,12 +3,25 @@
 //!
 //! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
 
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpectrumInfoCol {
+    Spectrum,
+    Type,
+    Counts,
+    LiveTime,
+    RealTime,
+    Calibrated,
+    Instrument,
+}
+
 pub struct SpectrumInfoTab {
+    sort: SortState<SpectrumInfoCol>,
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -21,6 +34,7 @@ impl Default for SpectrumInfoTab {
 impl SpectrumInfoTab {
     pub const fn new() -> Self {
         Self {
+            sort: SortState::new(SpectrumInfoCol::Spectrum, SortDir::Asc),
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
@@ -32,7 +46,70 @@ impl SpectrumInfoTab {
         _run_manager: &RunManager,
     ) {
         let mut names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
-        names.sort();
+        let sort = self.sort;
+        names.sort_by(|a, b| {
+            let sa = spectrum_manager.spectrum_registry.get(a);
+            let sb = spectrum_manager.spectrum_registry.get(b);
+            let ord = match (sa, sb) {
+                (Some(sa), Some(sb)) => match sort.column {
+                    SpectrumInfoCol::Spectrum => cmp_str_ci(a, b, sort.dir),
+                    SpectrumInfoCol::Type => {
+                        let ta = if sa.foreground.is_some() {
+                            "Foreground"
+                        } else {
+                            "Background"
+                        };
+                        let tb = if sb.foreground.is_some() {
+                            "Foreground"
+                        } else {
+                            "Background"
+                        };
+                        cmp_str_ci(ta, tb, sort.dir)
+                    }
+                    SpectrumInfoCol::Counts => cmp_opt_f64(
+                        sa.foreground
+                            .as_ref()
+                            .or(sa.background.as_ref())
+                            .map(|f| f.y_axis.iter().sum::<f64>()),
+                        sb.foreground
+                            .as_ref()
+                            .or(sb.background.as_ref())
+                            .map(|f| f.y_axis.iter().sum::<f64>()),
+                        sort.dir,
+                    ),
+                    SpectrumInfoCol::LiveTime => cmp_opt_f64(
+                        sa.foreground
+                            .as_ref()
+                            .or(sa.background.as_ref())
+                            .map(|f| f.live_time),
+                        sb.foreground
+                            .as_ref()
+                            .or(sb.background.as_ref())
+                            .map(|f| f.live_time),
+                        sort.dir,
+                    ),
+                    SpectrumInfoCol::RealTime => cmp_opt_f64(
+                        sa.foreground
+                            .as_ref()
+                            .or(sa.background.as_ref())
+                            .and_then(|f| f.real_time),
+                        sb.foreground
+                            .as_ref()
+                            .or(sb.background.as_ref())
+                            .and_then(|f| f.real_time),
+                        sort.dir,
+                    ),
+                    SpectrumInfoCol::Calibrated => cmp_bool(sa.calibrated, sb.calibrated, sort.dir),
+                    SpectrumInfoCol::Instrument => cmp_str_ci(
+                        sa.instrument.as_ref().map_or("None", |i| i.name.as_str()),
+                        sb.instrument.as_ref().map_or("None", |i| i.name.as_str()),
+                        sort.dir,
+                    ),
+                },
+                _ => cmp_str_ci(a, b, sort.dir),
+            };
+            ord.then_with(|| a.cmp(b))
+        });
 
         if names.is_empty() {
             ui.centered_and_justified(|ui| {
@@ -58,13 +135,15 @@ impl SpectrumInfoTab {
                     .striped(true)
                     .show(ui, |ui| {
                         ui.strong("");
-                        ui.strong("Spectrum");
-                        ui.strong("Type");
-                        ui.strong("Counts");
-                        ui.strong("Live Time");
-                        ui.strong("Real Time");
-                        ui.strong("Calibrated");
-                        ui.strong("Instrument");
+                        self.sort.header(ui, SpectrumInfoCol::Spectrum, "Spectrum");
+                        self.sort.header(ui, SpectrumInfoCol::Type, "Type");
+                        self.sort.header(ui, SpectrumInfoCol::Counts, "Counts");
+                        self.sort.header(ui, SpectrumInfoCol::LiveTime, "Live Time");
+                        self.sort.header(ui, SpectrumInfoCol::RealTime, "Real Time");
+                        self.sort
+                            .header(ui, SpectrumInfoCol::Calibrated, "Calibrated");
+                        self.sort
+                            .header(ui, SpectrumInfoCol::Instrument, "Instrument");
                         ui.end_row();
 
                         for name in &names {

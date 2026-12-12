@@ -4,6 +4,7 @@ pub mod modals;
 mod plot_lines;
 pub mod roi_view;
 pub mod spectrum_plot;
+pub mod table_sort;
 
 pub use file_dialog::{
     PendingFileSlot, build_export_library_dialog, build_import_library_dialog,

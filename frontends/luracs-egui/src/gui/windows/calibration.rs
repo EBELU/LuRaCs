@@ -2,6 +2,7 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -23,8 +24,18 @@ pub struct CalibrationRow {
     last_emission_ref: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CalRowCol {
+    Roi,
+    Nuclide,
+    Measured,
+    Reference,
+    Difference,
+}
+
 pub struct CalibrationWindow {
     pub open: bool,
+    sort: SortState<CalRowCol>,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
     poly_degree: usize,
@@ -48,6 +59,7 @@ impl CalibrationWindow {
         });
         Self {
             open: false,
+            sort: SortState::new(CalRowCol::Measured, SortDir::Asc),
             selected_spectrum: String::new(),
             rows: Vec::new(),
             poly_degree: 2,
@@ -437,6 +449,7 @@ impl CalibrationWindow {
         });
     }
     fn render_points_table(&mut self, ui: &mut egui::Ui) {
+        let mut sort_changed = false;
         egui::ScrollArea::vertical()
             .id_salt("cal_roi_scroll")
             .max_height(150.0)
@@ -446,9 +459,12 @@ impl CalibrationWindow {
                     .num_columns(6)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        for h in ["", "ROI", "Nuclide", "Measured", "Reference", "Difference"] {
-                            ui.strong(h);
-                        }
+                        ui.strong("");
+                        sort_changed |= self.sort.header(ui, CalRowCol::Roi, "ROI");
+                        sort_changed |= self.sort.header(ui, CalRowCol::Nuclide, "Nuclide");
+                        sort_changed |= self.sort.header(ui, CalRowCol::Measured, "Measured");
+                        sort_changed |= self.sort.header(ui, CalRowCol::Reference, "Reference");
+                        sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
                         ui.end_row();
                         for row in &mut self.rows {
                             ui.checkbox(&mut row.checked, "");
@@ -469,6 +485,27 @@ impl CalibrationWindow {
                         }
                     });
             });
+        if sort_changed {
+            let sort = self.sort;
+            self.rows.sort_by(|a, b| {
+                let ord = match sort.column {
+                    CalRowCol::Roi => cmp_str_ci(&a.roi_name, &b.roi_name, sort.dir),
+                    CalRowCol::Nuclide => cmp_str_ci(&a.nuclide, &b.nuclide, sort.dir),
+                    CalRowCol::Measured => {
+                        cmp_opt_f64(Some(a.measured), Some(b.measured), sort.dir)
+                    }
+                    CalRowCol::Reference => {
+                        cmp_opt_f64(Some(a.reference), Some(b.reference), sort.dir)
+                    }
+                    CalRowCol::Difference => cmp_opt_f64(
+                        Some(a.reference - a.measured),
+                        Some(b.reference - b.measured),
+                        sort.dir,
+                    ),
+                };
+                ord.then_with(|| a.tag.cmp(&b.tag))
+            });
+        }
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {

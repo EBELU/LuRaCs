@@ -7,8 +7,23 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
+use crate::gui::widgets::table_sort::{
+    SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci,
+};
 use luracs_clients::{DeviceState, WrappedStatusPackage};
 use luracs_core::RunManager;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetectorCol {
+    Detector,
+    Temperature,
+    Battery,
+    Charging,
+    Voltage,
+    Status,
+    Type,
+    Connection,
+}
 
 #[derive(Debug, Clone, Default)]
 struct DetectorRowState {
@@ -18,6 +33,7 @@ struct DetectorRowState {
 
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
+    sort: SortState<DetectorCol>,
 }
 
 impl Default for DetectorsTab {
@@ -30,6 +46,7 @@ impl DetectorsTab {
     pub fn new() -> Self {
         Self {
             rows: HashMap::new(),
+            sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
         }
     }
 
@@ -57,9 +74,8 @@ impl DetectorsTab {
         entry.status = Some(status.clone());
     }
 
-    pub fn render(&self, ui: &mut egui::Ui, run_manager: &RunManager) {
+    pub fn render(&mut self, ui: &mut egui::Ui, run_manager: &RunManager) {
         let mut names = run_manager.list_devices();
-        names.sort();
 
         if names.is_empty() {
             ui.centered_and_justified(|ui| {
@@ -67,6 +83,63 @@ impl DetectorsTab {
             });
             return;
         }
+
+        let sort = self.sort;
+        names.sort_by(|a, b| {
+            let da = run_manager.get_device(a);
+            let db = run_manager.get_device(b);
+            let ra = self.rows.get(a);
+            let rb = self.rows.get(b);
+            let sa = ra.and_then(|r| r.status.as_ref());
+            let sb = rb.and_then(|r| r.status.as_ref());
+
+            let ord = match sort.column {
+                DetectorCol::Detector => cmp_str_ci(a, b, sort.dir),
+                DetectorCol::Temperature => cmp_opt_f64(
+                    sa.map(|s| s.temperature),
+                    sb.map(|s| s.temperature),
+                    sort.dir,
+                ),
+                DetectorCol::Battery => cmp_opt_f64(
+                    sa.and_then(|s| s.battery).map(f64::from),
+                    sb.and_then(|s| s.battery).map(f64::from),
+                    sort.dir,
+                ),
+                DetectorCol::Charging => match (sa.map(|s| s.charging), sb.map(|s| s.charging)) {
+                    (Some(ca), Some(cb)) => cmp_bool(ca, cb, sort.dir),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                },
+                DetectorCol::Voltage => cmp_opt_f64(
+                    sa.map(|s| s.voltage),
+                    sb.map(|s| s.voltage),
+                    sort.dir,
+                ),
+                DetectorCol::Status => {
+                    let sta = format!(
+                        "{:?}",
+                        ra.and_then(|r| r.state).unwrap_or(DeviceState::Connecting)
+                    );
+                    let stb = format!(
+                        "{:?}",
+                        rb.and_then(|r| r.state).unwrap_or(DeviceState::Connecting)
+                    );
+                    cmp_str_ci(&sta, &stb, sort.dir)
+                }
+                DetectorCol::Type => cmp_str_ci(
+                    da.as_ref().map_or("", |d| d.model.as_str()),
+                    db.as_ref().map_or("", |d| d.model.as_str()),
+                    sort.dir,
+                ),
+                DetectorCol::Connection => {
+                    let ca = da.map_or_else(String::new, |d| format!("{:?}", d.connection_type));
+                    let cb = db.map_or_else(String::new, |d| format!("{:?}", d.connection_type));
+                    cmp_str_ci(&ca, &cb, sort.dir)
+                }
+            };
+            ord.then_with(|| a.cmp(b))
+        });
 
         let mut disconnect_target: Option<String> = None;
 
@@ -79,19 +152,16 @@ impl DetectorsTab {
                     .spacing([12.0, 4.0])
                     .striped(true)
                     .show(ui, |ui| {
-                        for h in [
-                            "",
-                            "Detector",
-                            "Temperature",
-                            "Battery",
-                            "Charging",
-                            "Voltage",
-                            "Status",
-                            "Type",
-                            "Connection",
-                        ] {
-                            ui.strong(h);
-                        }
+                        ui.strong("");
+                        self.sort.header(ui, DetectorCol::Detector, "Detector");
+                        self.sort
+                            .header(ui, DetectorCol::Temperature, "Temperature");
+                        self.sort.header(ui, DetectorCol::Battery, "Battery");
+                        self.sort.header(ui, DetectorCol::Charging, "Charging");
+                        self.sort.header(ui, DetectorCol::Voltage, "Voltage");
+                        self.sort.header(ui, DetectorCol::Status, "Status");
+                        self.sort.header(ui, DetectorCol::Type, "Type");
+                        self.sort.header(ui, DetectorCol::Connection, "Connection");
                         ui.end_row();
 
                         for name in &names {

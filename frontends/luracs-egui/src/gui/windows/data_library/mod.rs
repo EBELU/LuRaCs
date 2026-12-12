@@ -23,6 +23,8 @@ mod tests;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::gui::widgets::table_sort::{SortDir, SortState};
+
 use eframe::egui::{self, Color32};
 
 use crate::gui::events::DataLibraryTab;
@@ -112,10 +114,59 @@ struct EditInstrumentState {
 // DataLibraryWindow
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SpectrumLibCol {
+    Name,
+    Date,
+    LiveTime,
+    Background,
+    Rois,
+    Instrument,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SpectrogramLibCol {
+    Name,
+    StartDate,
+    EndDate,
+    Duration,
+    Instrument,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoiLibCol {
+    Name,
+    Rois,
+    Regions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UniqueInstrCol {
+    Name,
+    Model,
+    Calibration,
+    Resolution,
+    Efficiency,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GenericInstrCol {
+    Model,
+    Resolution,
+    Efficiency,
+}
+
 pub struct DataLibraryWindow {
     pub open: bool,
     pub active_tab: DataLibraryTab,
     pub needs_refresh: bool,
+
+    // Sort state per tab
+    pub(super) spectrum_sort: SortState<SpectrumLibCol>,
+    pub(super) spectrogram_sort: SortState<SpectrogramLibCol>,
+    pub(super) roi_sort: SortState<RoiLibCol>,
+    pub(super) unique_instr_sort: SortState<UniqueInstrCol>,
+    pub(super) generic_instr_sort: SortState<GenericInstrCol>,
 
     // Selections per tab
     pub selected_spectrums: BTreeSet<PathBuf>,
@@ -155,6 +206,11 @@ impl DataLibraryWindow {
             open: false,
             active_tab: DataLibraryTab::Spectrum,
             needs_refresh: true,
+            spectrum_sort: SortState::new(SpectrumLibCol::Date, SortDir::Desc),
+            spectrogram_sort: SortState::new(SpectrogramLibCol::StartDate, SortDir::Desc),
+            roi_sort: SortState::new(RoiLibCol::Name, SortDir::Asc),
+            unique_instr_sort: SortState::new(UniqueInstrCol::Name, SortDir::Asc),
+            generic_instr_sort: SortState::new(GenericInstrCol::Model, SortDir::Asc),
             selected_spectrums: BTreeSet::new(),
             selected_spectrograms: BTreeSet::new(),
             selected_rois: BTreeSet::new(),

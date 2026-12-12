@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{LN_2, PI};
 
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -631,8 +632,20 @@ impl PeakRow {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EffPeakCol {
+    Source,
+    Roi,
+    Spectrum,
+    Counts,
+    Yield,
+    Energy,
+    Nuclide,
+}
+
 pub struct EfficiencyWindow {
     pub open: bool,
+    sort: SortState<EffPeakCol>,
     needs_init: bool,
     source_num: usize,
     sources: Vec<EfficiencySource>,
@@ -787,6 +800,7 @@ impl EfficiencyWindow {
     fn with_plot(plot: Option<Plot1D>) -> Self {
         Self {
             open: false,
+            sort: SortState::new(EffPeakCol::Energy, SortDir::Asc),
             needs_init: true,
             source_num: 0,
             sources: Vec::new(),
@@ -1340,6 +1354,34 @@ impl EfficiencyWindow {
             .map(EfficiencySource::display_label)
             .collect();
 
+        let mut sorted: Vec<&PeakRow> = peaks.iter().collect();
+        let sort = self.sort;
+        let src_label_for = |row: &PeakRow| -> &str {
+            let idx = self
+                .peak_sources
+                .get(&row.tag)
+                .copied()
+                .or_else(|| (!source_labels.is_empty()).then_some(0));
+            idx.and_then(|i| source_labels.get(i))
+                .map_or("", String::as_str)
+        };
+        sorted.sort_by(|a, b| {
+            let ord = match sort.column {
+                EffPeakCol::Source => cmp_str_ci(src_label_for(a), src_label_for(b), sort.dir),
+                EffPeakCol::Roi => cmp_str_ci(&a.roi_alias, &b.roi_alias, sort.dir),
+                EffPeakCol::Spectrum => cmp_str_ci(&a.spectrum, &b.spectrum, sort.dir),
+                EffPeakCol::Counts => cmp_opt_f64(a.display_cps, b.display_cps, sort.dir),
+                EffPeakCol::Yield => {
+                    cmp_opt_f64(Some(a.yield_frac), Some(b.yield_frac), sort.dir)
+                }
+                EffPeakCol::Energy => {
+                    cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir)
+                }
+                EffPeakCol::Nuclide => cmp_str_ci(&a.nuclide, &b.nuclide, sort.dir),
+            };
+            ord.then_with(|| a.tag.cmp(&b.tag))
+        });
+
         egui::ScrollArea::vertical()
             .id_salt("eff_peaks_scroll")
             .max_height(140.0)
@@ -1349,13 +1391,16 @@ impl EfficiencyWindow {
                     .num_columns(8)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        for h in [
-                            "", "Source", "ROI", "Spectrum", "Counts", "Yield", "Energy", "Nuclide",
-                        ] {
-                            ui.strong(h);
-                        }
+                        ui.strong("");
+                        self.sort.header(ui, EffPeakCol::Source, "Source");
+                        self.sort.header(ui, EffPeakCol::Roi, "ROI");
+                        self.sort.header(ui, EffPeakCol::Spectrum, "Spectrum");
+                        self.sort.header(ui, EffPeakCol::Counts, "Counts");
+                        self.sort.header(ui, EffPeakCol::Yield, "Yield");
+                        self.sort.header(ui, EffPeakCol::Energy, "Energy");
+                        self.sort.header(ui, EffPeakCol::Nuclide, "Nuclide");
                         ui.end_row();
-                        for (row_idx, row) in peaks.iter().enumerate() {
+                        for row in sorted {
                             let selectable = row.is_selectable();
                             let mut checked = selectable && self.selected_peaks.contains(&row.tag);
                             ui.add_enabled_ui(selectable, |ui| {
@@ -1378,7 +1423,7 @@ impl EfficiencyWindow {
                             let selected_text = current_src_idx
                                 .and_then(|i| source_labels.get(i))
                                 .map_or("—", String::as_str);
-                            egui::ComboBox::from_id_salt(("eff_peak_src", row_idx, &row.tag))
+                            egui::ComboBox::from_id_salt(("eff_peak_src", &row.tag))
                                 .selected_text(selected_text)
                                 .show_ui(ui, |ui| {
                                     for (si, label) in source_labels.iter().enumerate() {

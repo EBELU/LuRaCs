@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -34,8 +35,19 @@ struct ResolutionPeakRow {
     resolution: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResPeakCol {
+    Roi,
+    Spectrum,
+    Nuclide,
+    Energy,
+    Fwhm,
+    Resolution,
+}
+
 pub struct ResolutionWindow {
     pub open: bool,
+    sort: SortState<ResPeakCol>,
     selected_peaks: HashSet<String>,
     selected_instrument: String,
     plot_mode: ResolutionPlotMode,
@@ -61,6 +73,7 @@ impl ResolutionWindow {
         });
         Self {
             open: false,
+            sort: SortState::new(ResPeakCol::Energy, SortDir::Asc),
             selected_peaks: HashSet::new(),
             selected_instrument: String::new(),
             plot_mode: ResolutionPlotMode::FwhmVsE,
@@ -409,6 +422,24 @@ impl ResolutionWindow {
     }
     fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[ResolutionPeakRow]) {
         ui.label("Peaks:");
+        let mut sorted: Vec<&ResolutionPeakRow> = peaks.iter().collect();
+        let sort = self.sort;
+        sorted.sort_by(|a, b| {
+            let ord = match sort.column {
+                ResPeakCol::Roi => cmp_str_ci(&a.roi_alias, &b.roi_alias, sort.dir),
+                ResPeakCol::Spectrum => cmp_str_ci(&a.spectrum, &b.spectrum, sort.dir),
+                ResPeakCol::Nuclide => cmp_str_ci(&a.nuclide, &b.nuclide, sort.dir),
+                ResPeakCol::Energy => {
+                    cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir)
+                }
+                ResPeakCol::Fwhm => cmp_opt_f64(Some(a.fwhm_kev), Some(b.fwhm_kev), sort.dir),
+                ResPeakCol::Resolution => {
+                    cmp_opt_f64(Some(a.resolution), Some(b.resolution), sort.dir)
+                }
+            };
+            ord.then_with(|| a.tag.cmp(&b.tag))
+        });
+
         egui::ScrollArea::vertical()
             .id_salt("res_peaks_scroll")
             .max_height(150.0)
@@ -418,19 +449,15 @@ impl ResolutionWindow {
                     .num_columns(7)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        for h in [
-                            "",
-                            "ROI",
-                            "Spectrum",
-                            "Nuclide",
-                            "Energy",
-                            "FWHM",
-                            "Resolution",
-                        ] {
-                            ui.strong(h);
-                        }
+                        ui.strong("");
+                        self.sort.header(ui, ResPeakCol::Roi, "ROI");
+                        self.sort.header(ui, ResPeakCol::Spectrum, "Spectrum");
+                        self.sort.header(ui, ResPeakCol::Nuclide, "Nuclide");
+                        self.sort.header(ui, ResPeakCol::Energy, "Energy");
+                        self.sort.header(ui, ResPeakCol::Fwhm, "FWHM");
+                        self.sort.header(ui, ResPeakCol::Resolution, "Resolution");
                         ui.end_row();
-                        for row in peaks {
+                        for row in sorted {
                             let mut checked = self.selected_peaks.contains(&row.tag);
                             if ui.checkbox(&mut checked, "").changed() {
                                 if checked {

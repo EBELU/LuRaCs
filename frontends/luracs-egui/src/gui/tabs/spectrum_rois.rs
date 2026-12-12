@@ -5,12 +5,31 @@
 
 use eframe::egui;
 
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::SpectrumManager;
 use luracs_domain::CountField;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoiTableCol {
+    Roi,
+    Spectrum,
+    Lower,
+    Upper,
+    PeakCenter,
+    Fwhm,
+    PeakArea,
+    RoiCounts,
+    NCounts,
+    BCounts,
+    Nuclide,
+    PhotoPeak,
+    PeakDiff,
+}
+
 pub struct SpectrumRoisTab {
     cps: bool,
+    sort: SortState<RoiTableCol>,
     info_open: bool,
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
@@ -27,6 +46,7 @@ impl SpectrumRoisTab {
     pub const fn new() -> Self {
         Self {
             cps: false,
+            sort: SortState::new(RoiTableCol::Lower, SortDir::Asc),
             info_open: false,
             info_selected_tag: String::new(),
             export_slot: PendingFileSlot::new(),
@@ -63,7 +83,8 @@ impl SpectrumRoisTab {
         let Some(Some(path)) = self.export_slot.take_ready() else {
             return;
         };
-        let rows = roi_rows(spectrum_manager, roi_manager);
+        let mut rows = roi_rows(spectrum_manager, roi_manager);
+        sort_roi_rows(&mut rows, self.sort, self.cps);
         let result = luracs_io::csv_export::rois_with_spectrum(
             rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
             &path,
@@ -125,18 +146,19 @@ impl SpectrumRoisTab {
     }
 
     fn render_roi_table(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
     ) {
-        let rows = roi_rows(spectrum_manager, roi_manager);
+        let mut rows = roi_rows(spectrum_manager, roi_manager);
         if rows.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label("No ROIs.");
             });
             return;
         }
+        sort_roi_rows(&mut rows, self.sort, self.cps);
 
         egui::ScrollArea::both()
             .id_salt("spectrum_rois_scroll")
@@ -147,22 +169,22 @@ impl SpectrumRoisTab {
                     .spacing([10.0, 4.0])
                     .striped(true)
                     .show(ui, |ui| {
-                        for h in [
-                            "ROI",
-                            "Spectrum",
-                            "Lower",
-                            "Upper",
-                            "Peak Center",
-                            "FWHM",
-                            "Peak Area",
-                            "ROI Counts",
-                            "N Counts",
-                            "B Counts",
-                            "Nuclide",
-                            "Photo Peak",
-                            "Peak Difference",
+                        for (col, label) in [
+                            (RoiTableCol::Roi, "ROI"),
+                            (RoiTableCol::Spectrum, "Spectrum"),
+                            (RoiTableCol::Lower, "Lower"),
+                            (RoiTableCol::Upper, "Upper"),
+                            (RoiTableCol::PeakCenter, "Peak Center"),
+                            (RoiTableCol::Fwhm, "FWHM"),
+                            (RoiTableCol::PeakArea, "Peak Area"),
+                            (RoiTableCol::RoiCounts, "ROI Counts"),
+                            (RoiTableCol::NCounts, "N Counts"),
+                            (RoiTableCol::BCounts, "B Counts"),
+                            (RoiTableCol::Nuclide, "Nuclide"),
+                            (RoiTableCol::PhotoPeak, "Photo Peak"),
+                            (RoiTableCol::PeakDiff, "Peak Difference"),
                         ] {
-                            ui.strong(h);
+                            self.sort.header(ui, col, label);
                         }
                         ui.end_row();
 
@@ -252,6 +274,81 @@ fn roi_rows<'a>(
         }
     }
     rows
+}
+
+fn sort_roi_rows(
+    rows: &mut [(&str, bool, &luracs_domain::Roi)],
+    sort: SortState<RoiTableCol>,
+    cps: bool,
+) {
+    let scale = |roi: &luracs_domain::Roi, v: Option<f64>| -> Option<f64> {
+        if cps && roi.live_time > 0.0 {
+            v.map(|x| x / roi.live_time)
+        } else {
+            v
+        }
+    };
+    let photo_peak = |roi: &luracs_domain::Roi| -> Option<f64> {
+        roi.emission
+            .as_ref()
+            .and_then(|e| e.energy_kev.as_ref())
+            .map(|q| q.value.mean())
+    };
+    let peak_diff = |roi: &luracs_domain::Roi| -> Option<f64> {
+        let mu = roi.get_count_data(CountField::Mu, false)?;
+        let e = photo_peak(roi)?;
+        Some(mu - e)
+    };
+    let nuclide_name = |roi: &luracs_domain::Roi| -> String {
+        roi.emission
+            .as_ref()
+            .and_then(|e| e.parent_nuclide.as_ref())
+            .map_or_else(String::new, ToString::to_string)
+    };
+
+    rows.sort_by(|(sa, _, ra), (sb, _, rb)| {
+        let ord = match sort.column {
+            RoiTableCol::Roi => cmp_str_ci(&ra.alias, &rb.alias, sort.dir),
+            RoiTableCol::Spectrum => cmp_str_ci(sa, sb, sort.dir),
+            RoiTableCol::Lower => cmp_opt_f64(Some(ra.roi_bound.0), Some(rb.roi_bound.0), sort.dir),
+            RoiTableCol::Upper => cmp_opt_f64(Some(ra.roi_bound.1), Some(rb.roi_bound.1), sort.dir),
+            RoiTableCol::PeakCenter => cmp_opt_f64(
+                ra.get_count_data(CountField::Mu, false),
+                rb.get_count_data(CountField::Mu, false),
+                sort.dir,
+            ),
+            RoiTableCol::Fwhm => cmp_opt_f64(
+                ra.get_count_data(CountField::Fwhm, false),
+                rb.get_count_data(CountField::Fwhm, false),
+                sort.dir,
+            ),
+            RoiTableCol::PeakArea => cmp_opt_f64(
+                scale(ra, ra.get_count_data(CountField::PeakArea, false)),
+                scale(rb, rb.get_count_data(CountField::PeakArea, false)),
+                sort.dir,
+            ),
+            RoiTableCol::RoiCounts => cmp_opt_f64(
+                scale(ra, Some(ra.roi_counts)),
+                scale(rb, Some(rb.roi_counts)),
+                sort.dir,
+            ),
+            RoiTableCol::NCounts => cmp_opt_f64(
+                scale(ra, ra.get_count_data(CountField::N, false)),
+                scale(rb, rb.get_count_data(CountField::N, false)),
+                sort.dir,
+            ),
+            RoiTableCol::BCounts => cmp_opt_f64(
+                scale(ra, ra.get_count_data(CountField::B, false)),
+                scale(rb, rb.get_count_data(CountField::B, false)),
+                sort.dir,
+            ),
+            RoiTableCol::Nuclide => cmp_str_ci(&nuclide_name(ra), &nuclide_name(rb), sort.dir),
+            RoiTableCol::PhotoPeak => cmp_opt_f64(photo_peak(ra), photo_peak(rb), sort.dir),
+            RoiTableCol::PeakDiff => cmp_opt_f64(peak_diff(ra), peak_diff(rb), sort.dir),
+        };
+        ord.then_with(|| ra.tag.cmp(&rb.tag))
+            .then_with(|| sa.cmp(sb))
+    });
 }
 
 fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String {
