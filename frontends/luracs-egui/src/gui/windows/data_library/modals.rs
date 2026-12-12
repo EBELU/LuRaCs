@@ -1,10 +1,12 @@
 use std::path::Path;
 
-use eframe::egui::{self, Align2, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
 use luracs_core::{AppCommand, Instrument, IoManager, SpectrogramManager};
 use luracs_domain::{GenericInstrument, UniqueInstrument};
 use luracs_io::XmlParser;
+use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
+use luracs_numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
 
 use super::{
     DataLibraryWindow, EditInstrumentState, EditRoiState, EditSpectrogramState, EditSpectrumState,
@@ -398,6 +400,31 @@ impl DataLibraryWindow {
                         ui.end_row();
                     });
 
+                let preview_generic: Option<&GenericInstrument> = if state.is_unique {
+                    state
+                        .key
+                        .as_deref()
+                        .and_then(|k| io_manager.unique_instrument_library.get(k))
+                        .and_then(|i| i.as_unique())
+                        .map(|u| &u.generic)
+                        .or_else(|| {
+                            state
+                                .selected_generic_template
+                                .as_deref()
+                                .and_then(|k| io_manager.generic_instrument_library.get(k))
+                                .and_then(|i| i.as_generic())
+                        })
+                } else {
+                    state
+                        .key
+                        .as_deref()
+                        .and_then(|k| io_manager.generic_instrument_library.get(k))
+                        .and_then(|i| i.as_generic())
+                };
+                if let Some(generic) = preview_generic {
+                    render_instrument_calibration_plots(ui, generic);
+                }
+
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("Save").clicked() {
@@ -466,5 +493,241 @@ impl DataLibraryWindow {
             self.needs_refresh = true;
             self.status_message = Some(("Generic instrument saved".into(), false));
         }
+    }
+}
+
+fn render_instrument_calibration_plots(ui: &mut egui::Ui, generic: &GenericInstrument) {
+    let res_plot = build_resolution_plot_data(generic);
+    let eff_plot = build_efficiency_plot_data(generic);
+    if res_plot.is_none() && eff_plot.is_none() {
+        return;
+    }
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.strong("Saved Calibration Curves");
+    ui.add_space(4.0);
+
+    ui.horizontal(|ui| {
+        if let Some(data) = &res_plot {
+            paint_mini_curve_plot(ui, "Energy Resolution", "E [keV]", "FWHM [keV]", data);
+        }
+        if let Some(data) = &eff_plot {
+            paint_mini_curve_plot(ui, "Intrinsic Efficiency", "E [keV]", "Eff.", data);
+        }
+    });
+}
+
+struct MiniPlotData {
+    curve: Vec<(f64, f64)>,
+    points: Vec<(f64, f64)>,
+}
+
+fn build_resolution_plot_data(generic: &GenericInstrument) -> Option<MiniPlotData> {
+    let sig = generic.resolution_fn?;
+    let params = generic.resolution_params.as_deref()?;
+    let eval_fn = lookup_resolution(sig);
+
+    let points: Vec<(f64, f64)> = generic
+        .resolution_e_points
+        .as_deref()
+        .zip(generic.resolution_fwhm_points.as_deref())
+        .map_or_else(Vec::new, |(es, fwhms)| {
+            es.iter()
+                .zip(fwhms.iter())
+                .filter_map(|(&e, q)| {
+                    let y = q.value.mean();
+                    (e.is_finite() && e > 0.0 && y.is_finite() && y >= 0.0).then_some((e, y))
+                })
+                .collect()
+        });
+
+    let max_e = points
+        .iter()
+        .map(|(e, _)| *e)
+        .fold(1500.0_f64, f64::max)
+        + 150.0;
+    let n = 120usize;
+    let curve: Vec<(f64, f64)> = (0..n)
+        .filter_map(|i| {
+            let e = 25.0 + (i as f64) * (max_e - 25.0) / ((n - 1) as f64);
+            let r = eval_fn(e, params).ok()?;
+            let fwhm = r * e;
+            (fwhm.is_finite() && fwhm >= 0.0).then_some((e, fwhm))
+        })
+        .collect();
+
+    (!curve.is_empty() || !points.is_empty()).then_some(MiniPlotData { curve, points })
+}
+
+fn build_efficiency_plot_data(generic: &GenericInstrument) -> Option<MiniPlotData> {
+    let sig = generic.int_efficiency_fn?;
+    let param_means: Vec<f64> = generic
+        .int_efficiency_params
+        .as_deref()?
+        .iter()
+        .map(|q| q.value.mean())
+        .collect();
+    let eval_fn = lookup_efficiency(sig);
+
+    let points: Vec<(f64, f64)> = generic
+        .int_efficiency_e_points
+        .as_deref()
+        .zip(generic.int_efficiency_eff_points.as_deref())
+        .map_or_else(Vec::new, |(es, effs)| {
+            es.iter()
+                .zip(effs.iter())
+                .filter_map(|(&e, q)| {
+                    let y = q.value.mean();
+                    (e.is_finite() && e > 0.0 && y.is_finite() && y >= 0.0).then_some((e, y))
+                })
+                .collect()
+        });
+
+    let max_e = points
+        .iter()
+        .map(|(e, _)| *e)
+        .fold(1500.0_f64, f64::max)
+        + 150.0;
+    let n = 120usize;
+    let curve: Vec<(f64, f64)> = (0..n)
+        .filter_map(|i| {
+            let e = 25.0 + (i as f64) * (max_e - 25.0) / ((n - 1) as f64);
+            let eff = eval_fn(e, &param_means).ok()?;
+            (eff.is_finite() && eff >= 0.0).then_some((e, eff))
+        })
+        .collect();
+
+    (!curve.is_empty() || !points.is_empty()).then_some(MiniPlotData { curve, points })
+}
+
+fn paint_mini_curve_plot(
+    ui: &mut egui::Ui,
+    title: &str,
+    x_label: &str,
+    y_label: &str,
+    data: &MiniPlotData,
+) {
+    ui.vertical(|ui| {
+        ui.label(egui::RichText::new(title).small().strong());
+        let size = Vec2::new(220.0, 125.0);
+        let (outer, _resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let painter = ui.painter_at(outer);
+
+        let bg = ui.visuals().extreme_bg_color;
+        let border = ui.visuals().widgets.noninteractive.bg_stroke;
+        painter.rect(outer, 4.0, bg, border, egui::StrokeKind::Inside);
+
+        let pad_left = 40.0;
+        let pad_bottom = 18.0;
+        let pad_top = 8.0;
+        let pad_right = 8.0;
+        let plot = Rect::from_min_max(
+            Pos2::new(outer.left() + pad_left, outer.top() + pad_top),
+            Pos2::new(outer.right() - pad_right, outer.bottom() - pad_bottom),
+        );
+        if plot.width() <= 4.0 || plot.height() <= 4.0 {
+            return;
+        }
+
+        let mut x_min = f64::INFINITY;
+        let mut x_max = f64::NEG_INFINITY;
+        let mut y_min = 0.0_f64;
+        let mut y_max = f64::NEG_INFINITY;
+        for &(x, y) in data.curve.iter().chain(data.points.iter()) {
+            x_min = x_min.min(x);
+            x_max = x_max.max(x);
+            y_min = y_min.min(y);
+            y_max = y_max.max(y);
+        }
+        if !x_min.is_finite() || !x_max.is_finite() || !y_max.is_finite() {
+            return;
+        }
+        let x_span = (x_max - x_min).max(1e-9);
+        let y_hi = if y_max > y_min {
+            y_max * 1.08
+        } else {
+            y_min + 1.0
+        };
+        let y_span = (y_hi - y_min).max(1e-9);
+
+        let to_px = |x: f64, y: f64| -> Pos2 {
+            let nx = ((x - x_min) / x_span).clamp(0.0, 1.0) as f32;
+            let ny = ((y - y_min) / y_span).clamp(0.0, 1.0) as f32;
+            Pos2::new(
+                nx.mul_add(plot.width(), plot.left()),
+                ny.mul_add(-plot.height(), plot.bottom()),
+            )
+        };
+
+        // Subtle axes
+        let axis_color = ui.visuals().weak_text_color().gamma_multiply(0.45);
+        painter.line_segment(
+            [plot.left_bottom(), plot.right_bottom()],
+            Stroke::new(1.0, axis_color),
+        );
+        painter.line_segment(
+            [plot.left_bottom(), plot.left_top()],
+            Stroke::new(1.0, axis_color),
+        );
+
+        // Curve
+        if data.curve.len() >= 2 {
+            let pts: Vec<Pos2> = data.curve.iter().map(|&(x, y)| to_px(x, y)).collect();
+            painter.add(egui::Shape::line(
+                pts,
+                Stroke::new(1.5, Color32::from_rgb(255, 200, 60)),
+            ));
+        }
+
+        // Measured points
+        for &(x, y) in &data.points {
+            painter.circle_filled(to_px(x, y), 2.5, Color32::from_rgb(80, 200, 255));
+        }
+
+        // Compact axis labels
+        let font = FontId::proportional(9.5);
+        let label_color = ui.visuals().weak_text_color();
+        painter.text(
+            Pos2::new(plot.left() - 3.0, plot.top()),
+            Align2::RIGHT_TOP,
+            format_compact_axis(y_hi),
+            font.clone(),
+            label_color,
+        );
+        painter.text(
+            Pos2::new(plot.left() - 3.0, plot.bottom()),
+            Align2::RIGHT_BOTTOM,
+            format_compact_axis(y_min),
+            font.clone(),
+            label_color,
+        );
+        painter.text(
+            Pos2::new(plot.center().x, outer.bottom() - 2.0),
+            Align2::CENTER_BOTTOM,
+            format!("{x_label} ({x_min:.0}-{x_max:.0})"),
+            font.clone(),
+            label_color,
+        );
+        painter.text(
+            Pos2::new(outer.left() + 3.0, plot.center().y),
+            Align2::LEFT_CENTER,
+            y_label,
+            font,
+            label_color.gamma_multiply(0.8),
+        );
+    });
+}
+
+fn format_compact_axis(v: f64) -> String {
+    let av = v.abs();
+    if av == 0.0 {
+        "0".to_string()
+    } else if av < 1e-2 || av >= 1e4 {
+        format!("{v:.1e}")
+    } else if av < 1.0 {
+        format!("{v:.3}")
+    } else {
+        format!("{v:.1}")
     }
 }
