@@ -1378,10 +1378,7 @@ fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
                 }
             }
             let min_hl = opts.min_half_life.min_seconds();
-            if min_hl > 0.0 && (!half_life_s.is_finite() && !half_life_s.is_infinite() || *half_life_s < min_hl) {
-                return false;
-            }
-            true
+            !(min_hl > 0.0 && (half_life_s.is_nan() || *half_life_s < min_hl))
         }
     }
 }
@@ -1427,7 +1424,8 @@ fn filter_and_rank_rows(
             } else {
                 0.6
             };
-            let score = ((dist_norm - 0.55 * inten_bonus + ddep_bonus) * 10_000.0) as i64;
+            let score =
+                ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
             best_by_id
                 .entry(hit.nuclide)
                 .and_modify(|s| {
