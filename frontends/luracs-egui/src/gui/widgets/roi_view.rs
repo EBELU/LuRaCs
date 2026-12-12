@@ -286,6 +286,7 @@ fn render_roi_edit_modal(
                     );
                     egui::ComboBox::from_id_salt("roi_edit_nuclide")
                         .selected_text(nuclide_label)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show_ui(ui, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut draft.nuclide_filter)
@@ -298,6 +299,7 @@ fn render_roi_edit_modal(
                             if ui.selectable_label(none_selected, "None").clicked() {
                                 draft.selected_nuclide = None;
                                 draft.emission = None;
+                                ui.close();
                             }
                             if ui
                                 .selectable_label(is_annihilation, "Annihilation (511 keV)")
@@ -305,6 +307,7 @@ fn render_roi_edit_modal(
                             {
                                 draft.selected_nuclide = None;
                                 draft.emission = Some(Emission::annihilation());
+                                ui.close();
                             }
 
                             let query_lower = draft.nuclide_filter.trim().to_lowercase();
@@ -326,6 +329,7 @@ fn render_roi_edit_modal(
                                         draft.emission = nuclide_library
                                             .get_nuclide(*id)
                                             .and_then(|n| best_emission_for_roi(n, target_energy));
+                                        ui.close();
                                     }
                                 }
                             }
@@ -354,6 +358,7 @@ fn render_roi_edit_modal(
                                     draft.emission = nuclide_library
                                         .get_nuclide(id)
                                         .and_then(|n| best_emission_for_roi(n, target_energy));
+                                    ui.close();
                                 }
                                 shown += 1;
                             }
