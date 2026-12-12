@@ -434,9 +434,11 @@ mod tests {
                     info: DeviceInfo {
                         name: "cmd_dev_0".into(),
                         model: "AppCoreCmdDev".into(),
+                        kind: luracs_clients::DeviceKind::Mock,
                         channels: 8,
                         connection_type: conn,
                         supported_settings: Vec::new(),
+                        settings_schema: Vec::new(),
                     },
                     tx: tx.clone(),
                 }),

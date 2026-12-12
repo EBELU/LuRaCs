@@ -84,6 +84,11 @@ struct DeviceEntry {
     handle: DeviceHandle,
     cps_buffer: BoundedDeque<f64>,
     dr_buffer: BoundedDeque<f64>,
+    latest_status: Option<luracs_clients::WrappedStatusPackage>,
+    latest_state: Option<DeviceState>,
+    settings_values: HashMap<String, luracs_clients::SettingValue>,
+    settings_version: u64,
+    last_setting_feedback: Option<(String, std::result::Result<(), String>)>,
 }
 
 pub struct RunManagerShared {
@@ -208,6 +213,36 @@ impl RunManager {
     }
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
         self.shared.lock_devices().get(name).map(|e| e.info.clone())
+    }
+    pub fn device_status(&self, name: &str) -> Option<luracs_clients::WrappedStatusPackage> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .and_then(|e| e.latest_status.clone())
+    }
+    pub fn device_state(&self, name: &str) -> Option<DeviceState> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .and_then(|e| e.latest_state)
+    }
+    pub fn device_settings(
+        &self,
+        name: &str,
+    ) -> Option<(u64, HashMap<String, luracs_clients::SettingValue>)> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .map(|e| (e.settings_version, e.settings_values.clone()))
+    }
+    pub fn device_setting_feedback(
+        &self,
+        name: &str,
+    ) -> Option<(String, std::result::Result<(), String>)> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .and_then(|e| e.last_setting_feedback.clone())
     }
     pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
         let send_err = {
@@ -567,6 +602,12 @@ impl RunManager {
                 );
             }
             DeviceEvent::StatusUpdated { name, data } => {
+                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+                    if let Some(st) = data.device_state {
+                        entry.latest_state = Some(st);
+                    }
+                    entry.latest_status = Some(data.clone());
+                }
                 drop(
                     self.shared
                         .event_tx
@@ -581,6 +622,9 @@ impl RunManager {
                 );
             }
             DeviceEvent::DeviceStateUpdated { name, state } => {
+                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+                    entry.latest_state = Some(state);
+                }
                 drop(
                     self.shared
                         .event_tx
@@ -618,6 +662,17 @@ impl RunManager {
                     name,
                     error: reason,
                 }));
+            }
+            DeviceEvent::SettingsSnapshot { name, values } => {
+                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+                    entry.settings_values = values;
+                    entry.settings_version = entry.settings_version.wrapping_add(1);
+                }
+            }
+            DeviceEvent::SettingApplyResult { name, id, result } => {
+                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+                    entry.last_setting_feedback = Some((id, result));
+                }
             }
             DeviceEvent::TaskPanicked { name, reason } => {
                 tracing::error!(device = %name, reason = %reason, "Device runner task panicked");
@@ -708,6 +763,11 @@ async fn add_device_async(
                     handle,
                     cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
                     dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
+                    latest_status: None,
+                    latest_state: Some(DeviceState::Connecting),
+                    settings_values: HashMap::new(),
+                    settings_version: 0,
+                    last_setting_feedback: None,
                 },
             );
             None
@@ -781,9 +841,11 @@ mod tests {
                 info: DeviceInfo {
                     name,
                     model: model.to_string(),
+                    kind: DeviceKind::Mock,
                     channels: 16,
                     connection_type: conn,
                     supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
                 },
             }
         }
