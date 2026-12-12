@@ -19,7 +19,6 @@ ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
 nucleide-nuclei = { workspace = true }
 nusb = { workspace = true }
-physure = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 rfd = { workspace = true }
 rsplot = { workspace = true }

@@ -356,10 +356,10 @@ impl InstrumentLibrary {
     ) -> InstrumentLibraryResult<()> {
         use luracs_domain::dimensionless;
         use luracs_numerics::EfficiencySignature;
-        use physure_core::quantity::Quantity;
+        use luracs_numerics::Quantity;
 
         let to_qty =
-            |(v, u): &(f64, f64)| Quantity::new_scalar(*v, *u, dimensionless(), None, None);
+            |(v, u): &(f64, f64)| Quantity::new(*v, *u, dimensionless());
         let q_params: Vec<Quantity> = params.iter().map(to_qty).collect();
         let q_eff: Vec<Quantity> = eff_points.iter().map(to_qty).collect();
         let now = luracs_domain::datetime::now();
@@ -446,11 +446,11 @@ impl InstrumentLibrary {
     ) -> InstrumentLibraryResult<()> {
         use luracs_domain::dimensionless;
         use luracs_numerics::ResolutionSignature;
-        use physure_core::quantity::Quantity;
+        use luracs_numerics::Quantity;
 
         let q_fwhm: Vec<Quantity> = fwhm_points
             .iter()
-            .map(|(v, u)| Quantity::new_scalar(*v, *u, dimensionless(), None, None))
+            .map(|(v, u)| Quantity::new(*v, *u, dimensionless()))
             .collect();
         let now = luracs_domain::datetime::now();
 

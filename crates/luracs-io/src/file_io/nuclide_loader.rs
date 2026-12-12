@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use mendeleev::Element;
 use nucleide_nuclei::NuclideId;
-use physure_core::quantity::Quantity;
+use luracs_numerics::Quantity;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -199,10 +199,10 @@ pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<Nuclide
     let citation_ref = get_str(data, "citation_ref", path)?.to_string();
 
     let (hl_mean, hl_err) = get_pair(data, "Half-life (s)", path)?;
-    let half_life_s = Quantity::new_scalar(hl_mean, hl_err, seconds(), None, None);
+    let half_life_s = Quantity::new(hl_mean, hl_err, seconds());
 
     let (sa_mean, sa_err) = get_pair(data, "Specific activity (Bq/g)", path)?;
-    let specific_activity_bq_per_g = Quantity::new_scalar(sa_mean, sa_err, bq_per_g(), None, None);
+    let specific_activity_bq_per_g = Quantity::new(sa_mean, sa_err, bq_per_g());
 
     // Daughters: each entry is [decay_mode, daughter_name, branching].
     let daughters_arr = data
@@ -303,14 +303,11 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
         // 511-keV emission. `Emission::annihilation()` uses `None` instead,
         // but the loader follows the JSON's explicit association.
         parent_nuclide: Some(parent),
-        energy_kev: Some(Quantity::new_scalar(energy, energy_err, kev(), None, None)),
-        intensity_percent: Some(Quantity::new_scalar(
+        energy_kev: Some(Quantity::new(energy, energy_err, kev())),
+        intensity_percent: Some(Quantity::new(
             intensity,
             intensity_err,
-            percent(),
-            None,
-            None,
-        )),
+            percent())),
         r#type,
         origin: parse_emission_origin(raw_origin),
     })

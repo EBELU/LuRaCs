@@ -12,7 +12,6 @@ luracs-numerics = { workspace = true }
 mendeleev = { workspace = true, features = ["serde"] }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 nucleide-nuclei = { workspace = true }
-physure = { workspace = true }
 quick-xml = { workspace = true, features = ["serde", "serialize"] }
 roxmltree = { workspace = true }
 rusqlite = { workspace = true }

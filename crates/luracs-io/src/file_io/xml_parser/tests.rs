@@ -5,7 +5,7 @@ use luracs_domain::{Emission, cm, dimensionless};
 use luracs_numerics::{BkgType, EfficiencySignature, Fit, FitType, ResolutionSignature};
 use ndarray::Array1;
 use ndarray::Array2;
-use physure_core::quantity::Quantity;
+use luracs_numerics::Quantity;
 use serde_json::Map;
 
 #[test]
@@ -43,31 +43,25 @@ fn test_n42_write_and_xml_parser_roundtrip() {
         detector_type: "Scintillator".to_string(),
         detector_material: Some("NaI(Tl)".to_string()),
         detector_shape: Some("Cylindrical".to_string()),
-        detector_dimensions_cm: Some(vec![Quantity::new_scalar(7.62, 0.1, cm(), None, None)]),
+        detector_dimensions_cm: Some(vec![Quantity::new(7.62, 0.1, cm())]),
         resolution_fn: Some(ResolutionSignature::KOverSqrtE),
         resolution_params: Some(vec![70.0]),
         resolution_e_points: Some(vec![662.0]),
-        resolution_fwhm_points: Some(vec![Quantity::new_scalar(
+        resolution_fwhm_points: Some(vec![Quantity::new(
             45.0,
             1.0,
-            dimensionless(),
-            None,
-            None,
-        )]),
+            dimensionless())]),
         resolution_created: Some(now.clone()),
         int_efficiency_fn: Some(EfficiencySignature::ExpAtten),
         int_efficiency_params: Some(vec![
-            Quantity::new_scalar(1.0, 0.05, dimensionless(), None, None),
-            Quantity::new_scalar(0.001, 0.0001, dimensionless(), None, None),
+            Quantity::new(1.0, 0.05, dimensionless()),
+            Quantity::new(0.001, 0.0001, dimensionless()),
         ]),
         int_efficiency_e_points: Some(vec![662.0]),
-        int_efficiency_eff_points: Some(vec![Quantity::new_scalar(
+        int_efficiency_eff_points: Some(vec![Quantity::new(
             0.5,
             0.02,
-            dimensionless(),
-            None,
-            None,
-        )]),
+            dimensionless())]),
         int_efficiency_created: Some(now.clone()),
         int_efficiency_description: Some("test eff".to_string()),
         response_matrix: Some(Array2::eye(2)),

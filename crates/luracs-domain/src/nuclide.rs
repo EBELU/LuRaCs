@@ -1,9 +1,9 @@
 use mendeleev::Element;
 use nucleide_nuclei::NuclideId;
-use physure_core::quantity::Quantity;
+use luracs_numerics::Quantity;
 use serde::{Deserialize, Serialize};
 
-use super::physure_helper::{kev, opt_quantity_serde, percent, quantity_serde};
+use super::quantity_helper::{kev, opt_quantity_serde, percent, quantity_serde};
 
 // ---------------------------------------------------------------------------
 // NuclideId serde bridges
@@ -149,8 +149,8 @@ impl Emission {
     pub fn annihilation() -> Self {
         Self {
             parent_nuclide: None,
-            energy_kev: Some(Quantity::new_scalar(511.0, 1.0, kev(), None, None)),
-            intensity_percent: Some(Quantity::new_scalar(100.0, 1.0, percent(), None, None)),
+            energy_kev: Some(Quantity::new(511.0, 1.0, kev())),
+            intensity_percent: Some(Quantity::new(100.0, 1.0, percent())),
             r#type: Some(EmissionType::Annihilation),
             origin: Some(EmissionOrigin::Annihilation),
         }
@@ -206,8 +206,8 @@ mod tests {
         let ba137m = NuclideId::from_name("Ba-137m").unwrap();
         let em = Emission {
             parent_nuclide: Some(cs137),
-            energy_kev: Some(Quantity::new_scalar(661.657, 0.003, kev(), None, None)),
-            intensity_percent: Some(Quantity::new_scalar(85.1, 0.2, percent(), None, None)),
+            energy_kev: Some(Quantity::new(661.657, 0.003, kev())),
+            intensity_percent: Some(Quantity::new(85.1, 0.2, percent())),
             r#type: Some(EmissionType::Gamma),
             origin: Some(EmissionOrigin::NuclearDecay),
         };
@@ -216,8 +216,8 @@ mod tests {
             nuclide: cs137,
             element: Element::Cs,
             daughters: vec![(ba137m, "IT".to_string(), 0.946)],
-            half_life_s: Quantity::new_scalar(9.49e8, 1e6, seconds(), None, None),
-            specific_activity_bq_per_g: Quantity::new_scalar(3.21e12, 1e10, bq_per_g(), None, None),
+            half_life_s: Quantity::new(9.49e8, 1e6, seconds()),
+            specific_activity_bq_per_g: Quantity::new(3.21e12, 1e10, bq_per_g()),
             citation_ref: "ENSDF".to_string(),
             emissions: vec![em, empty, ann],
         };

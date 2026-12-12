@@ -1,35 +1,35 @@
-//! Helpers for working with `physure_core::Quantity`: unit constructors and
-//! serde bridges (physure ships no serde impls, so a `Quantity` is serialised
-//! as `{ "mean": …, "std_dev": … }`).
+//! Helpers for working with [`luracs_numerics::Quantity`]: unit label constructors and
+//! serde bridges (a `Quantity` is serialised as `{ "mean": …, "std_dev": … }`; correlations
+//! are not persisted).
 
-use physure_core::RationalUnit;
+use luracs_numerics::Unit;
 
 // ---------------------------------------------------------------------------
 // Unit constructors
 // ---------------------------------------------------------------------------
 
-pub fn dimensionless() -> RationalUnit {
-    RationalUnit::new_from_dimensions([])
+pub const fn dimensionless() -> Unit {
+    Unit::ONE
 }
 
-pub fn cm() -> RationalUnit {
-    RationalUnit::new_from_dimensions([("cm".to_string(), (1, 1))])
+pub const fn cm() -> Unit {
+    Unit("cm")
 }
 
-pub fn kev() -> RationalUnit {
-    RationalUnit::new_from_dimensions([("keV".to_string(), (1, 1))])
+pub const fn kev() -> Unit {
+    Unit("keV")
 }
 
-pub fn percent() -> RationalUnit {
-    RationalUnit::new_from_dimensions([("%".to_string(), (1, 1))])
+pub const fn percent() -> Unit {
+    Unit("%")
 }
 
-pub fn seconds() -> RationalUnit {
-    RationalUnit::new_from_dimensions([("s".to_string(), (1, 1))])
+pub const fn seconds() -> Unit {
+    Unit("s")
 }
 
-pub fn bq_per_g() -> RationalUnit {
-    RationalUnit::new_from_dimensions([("Bq".to_string(), (1, 1)), ("g".to_string(), (-1, 1))])
+pub const fn bq_per_g() -> Unit {
+    Unit("Bq.g^-1")
 }
 
 // ---------------------------------------------------------------------------
@@ -37,7 +37,7 @@ pub fn bq_per_g() -> RationalUnit {
 // ---------------------------------------------------------------------------
 
 pub mod quantity_repr {
-    use physure_core::quantity::Quantity;
+    use luracs_numerics::Quantity;
     use serde::{Deserialize, Serialize};
 
     #[derive(Serialize, Deserialize)]
@@ -54,8 +54,8 @@ pub mod quantity_repr {
             }
         }
 
-        pub fn into_quantity(self, unit: physure_core::units::rational::RationalUnit) -> Quantity {
-            Quantity::new_scalar(self.mean, self.std_dev, unit, None, None)
+        pub fn into_quantity(self, unit: luracs_numerics::Unit) -> Quantity {
+            Quantity::new(self.mean, self.std_dev, unit)
         }
     }
 }
@@ -68,7 +68,7 @@ pub mod quantity_serde {
     macro_rules! module_for_unit {
         ($name:ident, $unit_fn:path) => {
             pub mod $name {
-                use physure_core::quantity::Quantity;
+                use luracs_numerics::Quantity;
                 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
                 pub fn serialize<S>(v: &Quantity, s: S) -> Result<S::Ok, S::Error>
@@ -101,7 +101,7 @@ pub mod opt_quantity_serde {
     macro_rules! module_for_unit {
         ($name:ident, $unit_fn:path) => {
             pub mod $name {
-                use physure_core::quantity::Quantity;
+                use luracs_numerics::Quantity;
                 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
                 pub fn serialize<S>(v: &Option<Quantity>, s: S) -> Result<S::Ok, S::Error>
@@ -134,7 +134,7 @@ pub mod opt_quantity_serde {
 // ---------------------------------------------------------------------------
 
 pub mod opt_vec_quantity_serde {
-    use physure_core::quantity::Quantity;
+    use luracs_numerics::Quantity;
     use serde::{Deserializer, Serializer};
 
     pub mod cm {
@@ -170,8 +170,8 @@ pub mod opt_vec_quantity_serde {
     }
 
     pub mod inner {
-        use physure_core::quantity::Quantity;
-        use physure_core::units::rational::RationalUnit;
+        use luracs_numerics::Quantity;
+        use luracs_numerics::Unit;
         use serde::{Deserialize, Deserializer, Serializer};
 
         pub fn serialize<S>(v: &Option<Vec<Quantity>>, s: S) -> Result<S::Ok, S::Error>
@@ -192,7 +192,7 @@ pub mod opt_vec_quantity_serde {
 
         pub fn deserialize<'de, D>(
             d: D,
-            unit_fn: fn() -> RationalUnit,
+            unit_fn: fn() -> Unit,
         ) -> Result<Option<Vec<Quantity>>, D::Error>
         where
             D: Deserializer<'de>,
@@ -200,7 +200,7 @@ pub mod opt_vec_quantity_serde {
             let opt: Option<Vec<super::super::quantity_repr::Repr>> = Option::deserialize(d)?;
             Ok(opt.map(|v| {
                 let u = unit_fn();
-                v.into_iter().map(|r| r.into_quantity(u.clone())).collect()
+                v.into_iter().map(|r| r.into_quantity(u)).collect()
             }))
         }
     }
@@ -209,7 +209,7 @@ pub mod opt_vec_quantity_serde {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use physure_core::quantity::Quantity;
+    use luracs_numerics::Quantity;
     use serde::{Deserialize, Serialize};
 
     #[derive(Serialize, Deserialize)]
@@ -222,20 +222,14 @@ mod tests {
     fn test_bq_per_g_unit_and_opt_vec_dimensionless_serde() {
         assert_eq!(
             bq_per_g(),
-            RationalUnit::new_from_dimensions([
-                ("Bq".to_string(), (1, 1)),
-                ("g".to_string(), (-1, 1)),
-            ])
+            Unit("Bq.g^-1")
         );
 
         let some_vals = DimlessOptVec {
-            vals: Some(vec![Quantity::new_scalar(
+            vals: Some(vec![Quantity::new(
                 1.5,
                 0.25,
-                dimensionless(),
-                None,
-                None,
-            )]),
+                dimensionless())]),
         };
         let json = serde_json::to_string(&some_vals).unwrap();
         let decoded: DimlessOptVec = serde_json::from_str(&json).unwrap();

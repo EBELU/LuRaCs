@@ -1,5 +1,5 @@
 use ndarray::Array1;
-use physure_core::quantity::Quantity;
+use luracs_numerics::Quantity;
 use roxmltree::Node;
 use serde_json::{Map, Value};
 
@@ -372,7 +372,7 @@ fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
         let f = get_float(dp, Some(N42), "FWHM");
         let fu = get_float(dp, Some(N42), "FWHMUncertainty");
         let e = get_float(dp, Some(N42), "Energy");
-        fwhm.push(Quantity::new_scalar(f, fu, kev(), None, None));
+        fwhm.push(Quantity::new(f, fu, kev()));
         e_pts.push(e);
     }
     (
@@ -413,7 +413,7 @@ fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
         let v = get_float(dp, Some(N42), "Efficiency");
         let vu = get_float(dp, Some(N42), "EfficiencyUncertainty");
         let e = get_float(dp, Some(N42), "Energy");
-        eff_pts.push(Quantity::new_scalar(v, vu, dimensionless(), None, None));
+        eff_pts.push(Quantity::new(v, vu, dimensionless()));
         e_pts.push(e);
     }
     (

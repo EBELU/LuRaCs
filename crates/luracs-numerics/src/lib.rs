@@ -13,6 +13,7 @@ pub mod filters;
 pub mod fitting;
 pub mod helpers;
 pub mod peak_detection;
+pub mod quantity;
 
 pub use rslmfit as fit;
 
@@ -22,6 +23,7 @@ pub use filters::savgol;
 #[allow(unused_imports)]
 pub use fitting::polyfit;
 pub use helpers::*;
+pub use quantity::{Quantity, Unit};
 
 // Top-level re-exports for convenience and backward compatibility
 pub use calibration::*;

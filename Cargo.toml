@@ -98,12 +98,12 @@ ndarray = "0.17.2"
 ndarray-npy = "0.11.0"
 nucleide-nuclei = "0.20.0"
 nusb = "0.2.9"
-physure = "0.5.0"
 quick-xml = "0.42.0"
 rayon = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false }
 rfd = "0.18.0"
 rgb = "0.8.53"
+ricemath-uncertain = "0.1.1"
 roxmltree = "0.21.3"
 rslmfit = { git = "https://github.com/elongatedsquid/rslmfit", branch = "dev" }
 rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }

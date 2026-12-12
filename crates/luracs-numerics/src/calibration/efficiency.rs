@@ -1,5 +1,4 @@
-use physure_core::RationalUnit;
-use physure_core::quantity::Quantity;
+use crate::quantity::{Quantity, Unit};
 
 /// Intrinsic peak efficiency of a detector.
 ///
@@ -12,13 +11,10 @@ pub fn u_intrinsic_efficiency(
     detector_area_cm2: &Quantity,
     cps: &Quantity,
 ) -> Quantity {
-    let four_pi = Quantity::new_scalar(
+    let four_pi = Quantity::new(
         4.0 * std::f64::consts::PI,
         0.0,
-        RationalUnit::new_from_dimensions([]),
-        None,
-        None,
-    );
+        Unit::ONE);
 
     let d_squared = source_detector_distance_cm * source_detector_distance_cm;
     let solid_angle = detector_area_cm2 / (d_squared * four_pi);
@@ -30,7 +26,7 @@ mod tests {
     use super::*;
 
     fn scalar(val: f64, unc: f64) -> Quantity {
-        Quantity::new_scalar(val, unc, RationalUnit::new_from_dimensions([]), None, None)
+        Quantity::new(val, unc, Unit::ONE)
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use ndarray::Array1;
-use physure_core::quantity::Quantity;
+use luracs_numerics::Quantity;
 use roxmltree::Node;
 use serde_json::{Map, Value};
 
@@ -201,7 +201,7 @@ pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Op
 pub(super) fn combine_dims(
     means: Option<Array1<f64>>,
     uncerts: Option<Array1<f64>>,
-    unit_fn: fn() -> physure_core::units::rational::RationalUnit,
+    unit_fn: fn() -> luracs_numerics::Unit,
 ) -> Option<Vec<Quantity>> {
     combine_quantity_pairs(means, uncerts, unit_fn)
 }
@@ -209,7 +209,7 @@ pub(super) fn combine_dims(
 pub(super) fn combine_quantity_pairs(
     means: Option<Array1<f64>>,
     uncerts: Option<Array1<f64>>,
-    unit_fn: fn() -> physure_core::units::rational::RationalUnit,
+    unit_fn: fn() -> luracs_numerics::Unit,
 ) -> Option<Vec<Quantity>> {
     let means = means?;
     match uncerts {
@@ -217,13 +217,13 @@ pub(super) fn combine_quantity_pairs(
             means
                 .iter()
                 .zip(u.iter())
-                .map(|(m, s)| Quantity::new_scalar(*m, *s, unit_fn(), None, None))
+                .map(|(m, s)| Quantity::new(*m, *s, unit_fn()))
                 .collect(),
         ),
         _ => Some(
             means
                 .iter()
-                .map(|m| Quantity::new_scalar(*m, 0.0, unit_fn(), None, None))
+                .map(|m| Quantity::new(*m, 0.0, unit_fn()))
                 .collect(),
         ),
     }
@@ -241,9 +241,9 @@ pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
 
     Some(Emission {
         parent_nuclide,
-        energy_kev: energy_pair.map(|(m, u)| Quantity::new_scalar(m, u, kev(), None, None)),
+        energy_kev: energy_pair.map(|(m, u)| Quantity::new(m, u, kev())),
         intensity_percent: intensity_pair
-            .map(|(m, u)| Quantity::new_scalar(m, u, percent(), None, None)),
+            .map(|(m, u)| Quantity::new(m, u, percent())),
         r#type,
         origin,
     })

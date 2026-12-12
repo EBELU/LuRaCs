@@ -373,7 +373,7 @@ struct EmissionKey {
 
 impl From<&Emission> for EmissionKey {
     fn from(e: &Emission) -> Self {
-        let round_micro = |q: Option<&physure_core::quantity::Quantity>| {
+        let round_micro = |q: Option<&luracs_numerics::Quantity>| {
             q.map(|v| (v.value.mean() * 1e6).round() as i64)
                 .unwrap_or(i64::MIN)
         };
@@ -390,7 +390,7 @@ mod tests {
     use super::*;
     use luracs_domain::{kev, percent};
     use luracs_numerics::Fit;
-    use physure_core::quantity::Quantity;
+    use luracs_numerics::Quantity;
 
     #[test]
     fn test_nuclide_library_load_query_chains_and_matching() {
@@ -430,8 +430,8 @@ mod tests {
         ann_nuclide.nuclide = NuclideId::from_name("Na-22").unwrap();
         ann_nuclide.emissions.push(Emission {
             parent_nuclide: Some(ann_nuclide.nuclide),
-            energy_kev: Some(Quantity::new_scalar(511.0, 0.0, kev(), None, None)),
-            intensity_percent: Some(Quantity::new_scalar(180.0, 0.0, percent(), None, None)),
+            energy_kev: Some(Quantity::new(511.0, 0.0, kev())),
+            intensity_percent: Some(Quantity::new(180.0, 0.0, percent())),
             r#type: None,
             origin: None,
         });

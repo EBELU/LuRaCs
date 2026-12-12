@@ -9,7 +9,6 @@ luracs-numerics = { workspace = true }
 mendeleev = { workspace = true, features = ["serde"] }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 nucleide-nuclei = { workspace = true }
-physure = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

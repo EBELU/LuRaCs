@@ -9,7 +9,7 @@ flate2 = { workspace = true }
 rslmfit = { workspace = true }
 nalgebra = { workspace = true, features = ["serde", "serde-serialize"] }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
-physure = { workspace = true }
+ricemath-uncertain = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }

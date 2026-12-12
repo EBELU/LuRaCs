@@ -1791,7 +1791,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use ndarray::Array1;
-    use physure_core::quantity::Quantity;
+    use luracs_numerics::Quantity;
 
     use super::*;
     use luracs_core::ForegroundInput;
@@ -1800,8 +1800,8 @@ mod tests {
     use luracs_numerics::{BkgType, Fit, FitType};
 
     fn make_nuclide_roi(tag: &str, alias: &str, energy_kev: f64, counts: f64) -> Roi {
-        let q_e = Quantity::new_scalar(energy_kev, 0.5, dimensionless(), None, None);
-        let q_i = Quantity::new_scalar(85.0, 1.0, dimensionless(), None, None);
+        let q_e = Quantity::new(energy_kev, 0.5, dimensionless());
+        let q_i = Quantity::new(85.0, 1.0, dimensionless());
         let em = Emission {
             parent_nuclide: Some("Cs-137".parse().unwrap()),
             energy_kev: Some(q_e),

@@ -1,0 +1,168 @@
+//! A measured value with a first-order propagated uncertainty and a descriptive unit label.
+//!
+//! Arithmetic (`+ - * /`) is backed by [`ricemath_uncertain::Uncertain`], so it follows
+//! GUM first-order propagation **with correlation tracking**: cloning a [`Quantity`]
+//! keeps its identity, hence `d * d` has a relative uncertainty of `2 σ_d / d` and
+//! `x - x` has none. Independent measurements are created with [`Quantity::new`].
+//!
+//! Units are descriptive labels only (no dimensional analysis or conversion); the
+//! result of arithmetic is labelled [`Unit::ONE`].
+
+use ricemath_uncertain::Uncertain;
+
+/// Descriptive unit label attached to a [`Quantity`] (e.g. `"keV"`, `"cm"`, `"Bq.g^-1"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Unit(pub &'static str);
+
+impl Unit {
+    /// Dimensionless / unlabelled.
+    pub const ONE: Self = Self("");
+
+    /// The label text (empty for dimensionless).
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        self.0
+    }
+}
+
+/// Nominal value and standard uncertainty of a [`Quantity`].
+#[derive(Debug, Clone)]
+pub struct Value(Uncertain);
+
+impl Value {
+    /// Best estimate.
+    #[must_use]
+    pub fn mean(&self) -> f64 {
+        self.0.nominal()
+    }
+
+    /// 1σ standard uncertainty.
+    #[must_use]
+    pub fn std_dev(&self) -> f64 {
+        self.0.std_dev()
+    }
+
+    /// The underlying correlation-tracking value.
+    #[must_use]
+    pub const fn uncertain(&self) -> &Uncertain {
+        &self.0
+    }
+}
+
+/// Value ± 1σ uncertainty with a unit label.
+#[derive(Debug, Clone)]
+pub struct Quantity {
+    /// Nominal value and propagated uncertainty.
+    pub value: Value,
+    /// Descriptive unit label.
+    pub unit: Unit,
+}
+
+impl Quantity {
+    /// An independent measurement `mean ± std_dev`.
+    ///
+    /// A negative `std_dev` is taken as its magnitude and a `NaN` one as `0.0`.
+    #[must_use]
+    pub fn new(mean: f64, std_dev: f64, unit: Unit) -> Self {
+        let sigma = if std_dev.is_nan() { 0.0 } else { std_dev.abs() };
+        let value = Uncertain::new(mean, sigma).unwrap_or_else(|_| Uncertain::exact(mean));
+        Self {
+            value: Value(value),
+            unit,
+        }
+    }
+
+    /// A constant with no uncertainty.
+    #[must_use]
+    pub fn exact(mean: f64, unit: Unit) -> Self {
+        Self {
+            value: Value(Uncertain::exact(mean)),
+            unit,
+        }
+    }
+
+    const fn from_uncertain(value: Uncertain) -> Self {
+        Self {
+            value: Value(value),
+            unit: Unit::ONE,
+        }
+    }
+}
+
+impl PartialEq for Quantity {
+    fn eq(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.value.mean() == other.value.mean()
+            && self.value.std_dev() == other.value.std_dev()
+    }
+}
+
+macro_rules! impl_op {
+    ($trait:ident, $method:ident, $op:tt) => {
+        impl std::ops::$trait<&Quantity> for &Quantity {
+            type Output = Quantity;
+            fn $method(self, rhs: &Quantity) -> Quantity {
+                Quantity::from_uncertain(&self.value.0 $op &rhs.value.0)
+            }
+        }
+        impl std::ops::$trait<Quantity> for &Quantity {
+            type Output = Quantity;
+            fn $method(self, rhs: Quantity) -> Quantity {
+                self $op &rhs
+            }
+        }
+        impl std::ops::$trait<&Quantity> for Quantity {
+            type Output = Quantity;
+            fn $method(self, rhs: &Quantity) -> Quantity {
+                &self $op rhs
+            }
+        }
+        impl std::ops::$trait<Quantity> for Quantity {
+            type Output = Quantity;
+            fn $method(self, rhs: Quantity) -> Quantity {
+                &self $op &rhs
+            }
+        }
+    };
+}
+
+impl_op!(Add, add, +);
+impl_op!(Sub, sub, -);
+impl_op!(Mul, mul, *);
+impl_op!(Div, div, /);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_and_accessors() {
+        let q = Quantity::new(661.657, 0.003, Unit("keV"));
+        assert_eq!(q.value.mean(), 661.657);
+        assert_eq!(q.value.std_dev(), 0.003);
+        assert_eq!(q.unit.label(), "keV");
+        assert_eq!(Quantity::new(1.0, -0.5, Unit::ONE).value.std_dev(), 0.5);
+        assert_eq!(Quantity::new(1.0, f64::NAN, Unit::ONE).value.std_dev(), 0.0);
+        assert_eq!(Quantity::exact(2.0, Unit::ONE).value.std_dev(), 0.0);
+    }
+
+    #[test]
+    fn arithmetic_tracks_correlation() {
+        let d = Quantity::new(10.0, 0.5, Unit("cm"));
+        // d * d: relative σ = 2 σ_d / d (fully correlated), not sqrt(2) σ_d / d.
+        let d2 = &d * &d;
+        assert!((d2.value.mean() - 100.0).abs() < 1e-12);
+        assert!((d2.value.std_dev() - 100.0 * 2.0 * 0.05).abs() < 1e-9);
+        // x - x cancels exactly.
+        assert_eq!((&d - &d).value.std_dev(), 0.0);
+        // Independent inputs combine in quadrature.
+        let a = Quantity::new(10.0, 0.5, Unit::ONE);
+        let b = Quantity::new(3.0, 0.2, Unit::ONE);
+        let p = &a * &b;
+        let expected = 30.0 * ((0.5f64 / 10.0).powi(2) + (0.2f64 / 3.0).powi(2)).sqrt();
+        assert!((p.value.std_dev() - expected).abs() < 1e-9);
+        // Owned / mixed operand forms compile and agree.
+        let q = a.clone() / b.clone();
+        assert!((q.value.mean() - 10.0 / 3.0).abs() < 1e-12);
+    }
+}
