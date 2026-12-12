@@ -4549,8 +4549,8 @@ dependencies = [
 
 [[package]]
 name = "rslmfit"
-version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/rslmfit?branch=dev#c47b0dfdc063a23a4ca6655ba29ed2c24303bca9"
+version = "0.2.0"
+source = "git+https://github.com/elongatedsquid/rslmfit?branch=dev#7844abc8f178fa7269ea639dc78f331e35a113af"
 dependencies = [
  "libm",
  "nalgebra",
