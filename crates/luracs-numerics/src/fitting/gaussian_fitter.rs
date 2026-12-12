@@ -12,7 +12,7 @@
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
 use rslmfit::{
-    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie,
+    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie, Trf,
     TrustRegionLm, Weights,
 };
 use thiserror::Error;
@@ -186,7 +186,35 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         &y_net_region
     };
 
-    let use_cash = opts.weighting == RoiWeighting::PoissonCash
+    let pg_bg = if opts.weighting == RoiWeighting::PoissonCash
+        && (use_joint_continuum || opts.bkg_type == BkgType::None)
+    {
+        match (bg_y_axis, bg_live_time) {
+            (Some(bg_full), Some(bg_lt)) if fg_live_time > 0.0 && bg_lt > 0.0 => {
+                let fg_reg = &fg_y_axis[i_region_lo..i_region_hi];
+                let bg_reg = &bg_full[i_region_lo..i_region_hi];
+                if fg_reg.iter().all(|&v| v.is_finite() && v >= 0.0)
+                    && bg_reg.iter().all(|&v| v.is_finite() && v >= 0.0)
+                {
+                    let scale = fg_live_time / bg_lt;
+                    let bg_scaled: Vec<f64> = bg_reg.iter().map(|&b| scale * b).collect();
+                    let bg_sigma: Vec<f64> = bg_reg
+                        .iter()
+                        .map(|&b| (scale * b.max(1.0).sqrt()).max(1e-6))
+                        .collect();
+                    Some((fg_reg, bg_scaled, bg_sigma))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let use_cash = pg_bg.is_none()
+        && opts.weighting == RoiWeighting::PoissonCash
         && (use_joint_continuum || opts.bkg_type == BkgType::None)
         && y_fit_target.iter().all(|&v| v.is_finite() && v >= 0.0);
 
@@ -230,8 +258,48 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         DEFAULT_FIT_TOLERANCE
     };
 
-    let run_solver = |params: &Parameters| -> rslmfit::Result<FitReport<f64>> {
-        if use_cash {
+    let run_wls = |params: &Parameters, use_trf: bool| -> rslmfit::Result<FitReport<f64>> {
+        let builder = fit_spec
+            .model
+            .fit(params, &x_region, y_fit_target)
+            .weights(weights.clone())
+            .scale_covar(opts.scale_covar_chi2);
+        if use_trf {
+            builder
+                .solver(
+                    Trf::default()
+                        .with_max_iter(max_iter)
+                        .with_tolerances(tol, tol, tol),
+                )
+                .run()
+        } else {
+            builder
+                .solver(
+                    TrustRegionLm::default()
+                        .with_max_iter(max_iter)
+                        .with_tolerances(tol, tol, tol),
+                )
+                .run()
+        }
+    };
+
+    let run_solver = |params: &Parameters, use_trf: bool| -> rslmfit::Result<FitReport<f64>> {
+        if let Some((fg_reg, ref bg_scaled, ref bg_sigma)) = pg_bg {
+            fit_spec
+                .model
+                .fit(params, &x_region, fg_reg)
+                .objective(Objective::PoissonGaussianBg {
+                    bg: bg_scaled.clone(),
+                    bg_sigma: bg_sigma.clone(),
+                })
+                .solver(
+                    Trf::default()
+                        .with_max_iter(max_iter)
+                        .with_tolerances(tol, tol, tol),
+                )
+                .run()
+                .or_else(|_| run_wls(params, use_trf))
+        } else if use_cash {
             fit_spec
                 .model
                 .fit(params, &x_region, y_fit_target)
@@ -245,41 +313,21 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 .or_else(|_| {
                     // Fallback to PoissonSigma WLS if an extreme flank slope drives
                     // initial continuum bins <= 0 where Cash log-likelihood is undefined.
-                    fit_spec
-                        .model
-                        .fit(params, &x_region, y_fit_target)
-                        .weights(weights.clone())
-                        .scale_covar(opts.scale_covar_chi2)
-                        .solver(
-                            TrustRegionLm::default()
-                                .with_max_iter(max_iter)
-                                .with_tolerances(tol, tol, tol),
-                        )
-                        .run()
+                    run_wls(params, use_trf)
                 })
         } else {
-            fit_spec
-                .model
-                .fit(params, &x_region, y_fit_target)
-                .weights(weights.clone())
-                .scale_covar(opts.scale_covar_chi2)
-                .solver(
-                    TrustRegionLm::default()
-                        .with_max_iter(max_iter)
-                        .with_tolerances(tol, tol, tol),
-                )
-                .run()
+            run_wls(params, use_trf)
         }
     };
 
-    let primary_report = run_solver(&primary_params).ok().filter(|rep| {
+    let primary_report = run_solver(&primary_params, false).ok().filter(|rep| {
         validate_report(&fit_spec, rep, &x_region, region_bounds, &active_bounds).is_ok()
     });
 
     let report = match primary_report {
         Some(rep) => rep,
         None => {
-            // Retry with box-bounded amplitudes/centroids and shared sigma across peaks.
+            // Retry with Coleman–Li reflective box bounds (`Trf`) and shared sigma across peaks.
             let retry_params = fit_spec.make_params(
                 &guesses,
                 &active_bounds,
@@ -287,7 +335,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 dx_reg,
                 true,
             )?;
-            let rep = run_solver(&retry_params)
+            let rep = run_solver(&retry_params, true)
                 .map_err(|_| FitError::NonPhysical("rslmfit solver failed"))?;
             validate_report(&fit_spec, &rep, &x_region, region_bounds, &active_bounds)?;
             rep
@@ -311,9 +359,16 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         bkg_poly_order,
     )?;
 
+    let p_value = report
+        .kaastra_gof(&x_region)
+        .ok()
+        .map(|k| k.p_value)
+        .filter(|p| p.is_finite())
+        .or(report.p_value);
+
     let quality = FitQuality {
         reduced_chisq: report.reduced_chisq,
-        p_value: report.p_value,
+        p_value,
         dof: report.dof,
     };
 
@@ -1850,6 +1905,56 @@ mod tests {
         ))
         .expect("PoissonCash ROI fit should converge");
         assert!((out_cash.fits[0].mu() - 661.7).abs() < 0.05);
-        assert!(out_cash.fits[0].quality.p_value.is_some());
+        let kaastra_p = out_cash.fits[0].quality.p_value.expect("Kaastra GoF p_value");
+        assert!(
+            kaastra_p.is_finite() && (0.0..=1.0).contains(&kaastra_p),
+            "expected finite Kaastra p_value in [0, 1], got {kaastra_p}"
+        );
+    }
+
+    #[test]
+    fn test_poisson_cash_with_background_uses_pg_stat() {
+        let x: Vec<f64> = (620..=700).map(|i| i as f64).collect();
+        // Background measured for 2x live time (scale = 0.5), with some flank bins
+        // slightly exceeding foreground so naive subtraction produces negative bins.
+        let bg: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, _)| if i % 5 == 0 { 16.0 } else { 10.0 })
+            .collect();
+        let fg: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 661.7) / 2.1;
+                let source = 80.0f64.mul_add((-0.5 * z * z).exp(), 2.0);
+                source + 5.0
+            })
+            .collect();
+
+        let out = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            100.0,
+            Some((&bg, 200.0)),
+            &[(648.0, 676.0)],
+            PeakFitOptions {
+                fit_type: FitType::Gaussian,
+                weighting: RoiWeighting::PoissonCash,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 4,
+                continuum_mode: ContinuumMode::Joint,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .expect("PG-stat ROI fit with background spectrum should converge");
+
+        assert!(out.converged);
+        assert_eq!(out.fits.len(), 1);
+        let fit = &out.fits[0];
+        assert!((fit.mu() - 661.7).abs() < 0.15, "mu={}", fit.mu());
+        assert!((fit.sigma() - 2.1).abs() < 0.15, "sigma={}", fit.sigma());
+        assert!(fit.mu_err().is_finite() && fit.mu_err() > 0.0);
+        assert!(fit.quality.reduced_chisq.is_some());
     }
 }

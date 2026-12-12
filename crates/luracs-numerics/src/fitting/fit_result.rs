@@ -56,8 +56,10 @@ pub enum RoiWeighting {
     Unweighted,
     /// Inverse-variance $\chi^2$ weighting ($\sigma_i = \sqrt{y_i}$ or foreground+background propagated $\sigma_i$).
     PoissonSigma,
-    /// Exact Poisson Cash deviance ($C$-statistic via `PoissonFisher`), unbiased down to 0-count bins.
-    /// Automatically falls back to [`Self::PoissonSigma`] if background subtraction yields negative counts.
+    /// Exact Poisson Cash deviance ($C$-statistic via `PoissonFisher` with Kaastra 2017
+    /// low-count goodness-of-fit), or Arnaud PG-stat (`PoissonGaussianBg` via `Trf`) when a
+    /// background spectrum is subtracted. Unbiased down to 0-count bins; falls back to
+    /// [`Self::PoissonSigma`] only if model evaluation fails.
     PoissonCash,
 }
 
