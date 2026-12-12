@@ -343,6 +343,13 @@ pub struct FitQuality {
     pub reduced_chisq: Option<f64>,
     pub p_value: Option<f64>,
     pub dof: usize,
+    /// Durbin–Watson residual autocorrelation statistic ($\approx 2$ for uncorrelated residuals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub durbin_watson: Option<f64>,
+    /// Two-sided Wald–Wolfowitz runs-test $p$-value on residual signs (low values flag
+    /// systematic structure such as an unresolved doublet or mis-specified continuum).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_p_value: Option<f64>,
 }
 
 /// Fitted peak parameters, continuum model, fit quality, and net-count accounting for an ROI.
@@ -479,6 +486,7 @@ mod tests {
                 reduced_chisq: Some(1.05),
                 p_value: Some(0.42),
                 dof: 24,
+                ..FitQuality::default()
             },
             bkg_est_channels: 3,
             g: 500.0,

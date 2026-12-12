@@ -1041,6 +1041,7 @@ impl RoiManager {
             continuum_mode: ContinuumMode::Joint,
             max_iter: self.optimizer_max_iter,
             tolerance: self.optimizer_tolerance,
+            sigma_prior: None,
         };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
             let req = RoiFitRequest {

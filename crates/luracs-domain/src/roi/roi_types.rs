@@ -206,6 +206,7 @@ mod tests {
                 reduced_chisq: Some(1.1),
                 p_value: Some(0.35),
                 dof: 16,
+                ..FitQuality::default()
             },
             bkg_est_channels: 3,
             g: 200.0,

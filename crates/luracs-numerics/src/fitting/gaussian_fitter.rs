@@ -12,8 +12,8 @@
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
 use rslmfit::{
-    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Tie, Trf,
-    TrustRegionLm, Weights,
+    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Prior, Tie,
+    Trf, TrustRegionLm, Weights,
 };
 use thiserror::Error;
 
@@ -67,6 +67,9 @@ pub struct PeakFitOptions {
     pub continuum_mode: ContinuumMode,
     pub max_iter: usize,
     pub tolerance: f64,
+    /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak $\sigma$
+    /// (e.g. from a detector's FWHM/resolution calibration curve) for low-count or blended peaks.
+    pub sigma_prior: Option<(f64, f64)>,
 }
 
 impl Default for PeakFitOptions {
@@ -80,6 +83,7 @@ impl Default for PeakFitOptions {
             continuum_mode: ContinuumMode::Joint,
             max_iter: FIT_MAX_ITERATIONS,
             tolerance: DEFAULT_FIT_TOLERANCE,
+            sigma_prior: None,
         }
     }
 }
@@ -258,32 +262,51 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         DEFAULT_FIT_TOLERANCE
     };
 
-    let run_wls = |params: &Parameters, use_trf: bool| -> rslmfit::Result<FitReport<f64>> {
-        let builder = fit_spec
-            .model
-            .fit(params, &x_region, y_fit_target)
-            .weights(weights.clone())
-            .scale_covar(opts.scale_covar_chi2);
-        if use_trf {
-            builder
-                .solver(
-                    Trf::default()
-                        .with_max_iter(max_iter)
-                        .with_tolerances(tol, tol, tol),
-                )
-                .run()
-        } else {
-            builder
-                .solver(
-                    TrustRegionLm::default()
-                        .with_max_iter(max_iter)
-                        .with_tolerances(tol, tol, tol),
-                )
-                .run()
+    let make_priors = |shared_sigma: bool| -> Vec<Prior> {
+        let Some((mean, std)) = opts.sigma_prior else {
+            return Vec::new();
+        };
+        if !mean.is_finite() || mean <= 0.0 || !std.is_finite() || std <= 0.0 {
+            return Vec::new();
         }
+        let limit = if shared_sigma { 1 } else { fit_spec.peaks.len() };
+        fit_spec
+            .peaks
+            .iter()
+            .take(limit)
+            .map(|h| Prior::gaussian(h.sigma_name(), mean, std))
+            .collect()
     };
 
+    let run_wls =
+        |params: &Parameters, use_trf: bool, priors: &[Prior]| -> rslmfit::Result<FitReport<f64>> {
+            let builder = fit_spec
+                .model
+                .fit(params, &x_region, y_fit_target)
+                .weights(weights.clone())
+                .priors(priors.to_vec())
+                .scale_covar(opts.scale_covar_chi2);
+            if use_trf {
+                builder
+                    .solver(
+                        Trf::default()
+                            .with_max_iter(max_iter)
+                            .with_tolerances(tol, tol, tol),
+                    )
+                    .run()
+            } else {
+                builder
+                    .solver(
+                        TrustRegionLm::default()
+                            .with_max_iter(max_iter)
+                            .with_tolerances(tol, tol, tol),
+                    )
+                    .run()
+            }
+        };
+
     let run_solver = |params: &Parameters, use_trf: bool| -> rslmfit::Result<FitReport<f64>> {
+        let priors = make_priors(use_trf);
         if let Some((fg_reg, ref bg_scaled, ref bg_sigma)) = pg_bg {
             fit_spec
                 .model
@@ -292,18 +315,20 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                     bg: bg_scaled.clone(),
                     bg_sigma: bg_sigma.clone(),
                 })
+                .priors(priors.clone())
                 .solver(
                     Trf::default()
                         .with_max_iter(max_iter)
                         .with_tolerances(tol, tol, tol),
                 )
                 .run()
-                .or_else(|_| run_wls(params, use_trf))
+                .or_else(|_| run_wls(params, use_trf, &priors))
         } else if use_cash {
             fit_spec
                 .model
                 .fit(params, &x_region, y_fit_target)
                 .objective(Objective::PoissonCash)
+                .priors(priors.clone())
                 .solver(
                     PoissonFisher::default()
                         .with_max_iter(max_iter)
@@ -313,10 +338,10 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 .or_else(|_| {
                     // Fallback to PoissonSigma WLS if an extreme flank slope drives
                     // initial continuum bins <= 0 where Cash log-likelihood is undefined.
-                    run_wls(params, use_trf)
+                    run_wls(params, use_trf, &priors)
                 })
         } else {
-            run_wls(params, use_trf)
+            run_wls(params, use_trf, &priors)
         }
     };
 
@@ -366,10 +391,20 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         .filter(|p| p.is_finite())
         .or(report.p_value);
 
+    let diag = report.diagnostics(&x_region, y_fit_target, &weights).ok();
+
     let quality = FitQuality {
         reduced_chisq: report.reduced_chisq,
         p_value,
         dof: report.dof,
+        durbin_watson: diag
+            .as_ref()
+            .map(|d| d.durbin_watson)
+            .filter(|v| v.is_finite()),
+        runs_p_value: diag
+            .as_ref()
+            .map(|d| d.runs_p_value)
+            .filter(|v| v.is_finite()),
     };
 
     let results = evaluate_fitted_peaks(
@@ -1956,5 +1991,50 @@ mod tests {
         assert!((fit.sigma() - 2.1).abs() < 0.15, "sigma={}", fit.sigma());
         assert!(fit.mu_err().is_finite() && fit.mu_err() > 0.0);
         assert!(fit.quality.reduced_chisq.is_some());
+        assert!(fit.quality.durbin_watson.is_some());
+        assert!(fit.quality.runs_p_value.is_some());
+    }
+
+    #[test]
+    fn test_sigma_map_prior_regularizes_peak_width() {
+        let x: Vec<f64> = (630..=690).map(|i| i as f64).collect();
+        let fg: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 661.7) / 2.6;
+                60.0f64.mul_add((-0.5 * z * z).exp(), 5.0)
+            })
+            .collect();
+
+        let out_unregularized = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            10.0,
+            None,
+            &[(650.0, 674.0)],
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .unwrap();
+
+        let out_prior = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            10.0,
+            None,
+            &[(650.0, 674.0)],
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                sigma_prior: Some((2.0, 0.15)),
+                ..PeakFitOptions::default()
+            },
+        ))
+        .unwrap();
+
+        // Tight Gaussian MAP prior centered at 2.0 pulls fitted sigma toward 2.0.
+        assert!(out_prior.fits[0].sigma() < out_unregularized.fits[0].sigma() - 0.1);
+        assert!(out_prior.fits[0].quality.durbin_watson.is_some());
     }
 }
