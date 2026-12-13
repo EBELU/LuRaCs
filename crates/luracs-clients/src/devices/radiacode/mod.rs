@@ -21,6 +21,7 @@ use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{BleLink, DeviceLink, UsbLink};
 
 /// Connect to a RadiaCode device over native async USB.
+// Todo: small name change to `open_usb` to match `open_ble` and `connect_ble`.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(serial: Option<&str>) -> Result<RadiacodeDriver, DeviceError> {
     let link = UsbLink::open(
