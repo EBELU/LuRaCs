@@ -235,12 +235,12 @@ pub struct SpectrogramScreen {
     active_lut_spectrogram: Option<String>,
     lut_states: HashMap<String, SavedLutState>,
     pub gui_actions: GuiActionQueue,
-    #[cfg(test)]
-    pub(super) last_bar_rect: egui::Rect,
-    #[cfg(test)]
-    pub(super) last_waterfall_rect: egui::Rect,
-    #[cfg(test)]
-    pub(super) last_lut_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_bar_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_waterfall_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_lut_rect: egui::Rect,
 }
 
 impl SpectrogramScreen {
@@ -307,11 +307,8 @@ impl SpectrogramScreen {
             active_lut_spectrogram: None,
             lut_states: HashMap::new(),
             gui_actions: GuiActionQueue::new(),
-            #[cfg(test)]
             last_bar_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             last_waterfall_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             last_lut_rect: egui::Rect::NOTHING,
         }
     }
@@ -479,19 +476,13 @@ impl SpectrogramScreen {
                         ScrollMode::None,
                         |ui| {
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
-                            #[cfg(test)]
-                            {
-                                screen.last_bar_rect = ui.max_rect();
-                            }
+                            screen.last_bar_rect = ui.max_rect();
                             screen.draw_bar_plot(spectrogram_manager, spectrogram_data, cmds, ui);
                         },
                     )
                     .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
                         let (screen, cmds) = &mut *state_cell.borrow_mut();
-                        #[cfg(test)]
-                        {
-                            screen.last_waterfall_rect = ui.max_rect();
-                        }
+                        screen.last_waterfall_rect = ui.max_rect();
                         screen.draw_waterfall_plot(
                             spectrogram_manager,
                             spectrogram_data,
@@ -512,10 +503,7 @@ impl SpectrogramScreen {
 
                 right_split
                     .pane(SizeSpec::Fixed(lut_h), ScrollMode::None, |ui| {
-                        #[cfg(test)]
-                        {
-                            state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
-                        }
+                        state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
                         Split::horizontal("spectrogram_lut_strip")
                             .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
                                 let (screen, _) = &mut *state_cell.borrow_mut();

@@ -118,8 +118,8 @@ impl EguiApp {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_headless(
+    #[doc(hidden)]
+    pub fn new_headless(
         settings: SharedSettings,
         run_manager: RunManager,
         spectrum_manager: SpectrumManager,
@@ -252,12 +252,12 @@ pub struct Gui {
     pub bottom_tab: BottomTab,
     pub bottom_dock_collapsed: bool,
     pub si_mode: bool,
-    #[cfg(test)]
-    pub(crate) last_central_rect: egui::Rect,
-    #[cfg(test)]
-    pub(crate) last_top_pane_rect: egui::Rect,
-    #[cfg(test)]
-    pub(crate) last_bottom_pane_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_central_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_top_pane_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_bottom_pane_rect: egui::Rect,
 
     /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
     /// re-themed whenever `theme_manager.version()` changes.
@@ -361,11 +361,8 @@ impl Gui {
             bottom_tab: BottomTab::SpectrumInfo,
             bottom_dock_collapsed: false,
             si_mode: false,
-            #[cfg(test)]
             last_central_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             last_top_pane_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             last_bottom_pane_rect: egui::Rect::NOTHING,
             last_theme_version: initial_theme_version,
 
@@ -460,16 +457,10 @@ impl Gui {
 
         // --- Top / bottom areas ---
         egui::CentralPanel::default().show(ui, |ui| {
-            #[cfg(test)]
-            {
-                self.last_central_rect = ui.available_rect_before_wrap();
-            }
+            self.last_central_rect = ui.available_rect_before_wrap();
             if self.si_mode {
-                #[cfg(test)]
-                {
-                    self.last_top_pane_rect = self.last_central_rect;
-                    self.last_bottom_pane_rect = egui::Rect::NOTHING;
-                }
+                self.last_top_pane_rect = self.last_central_rect;
+                self.last_bottom_pane_rect = egui::Rect::NOTHING;
                 self.render_top_area(ui, core);
             } else {
                 let metrics = UiMetrics::from_ui(ui);
@@ -486,18 +477,12 @@ impl Gui {
                 Split::vertical("main_shell_split")
                     .pane(SizeSpec::Fill { min: 260.0 }, ScrollMode::None, |ui| {
                         let mut gui = gui_cell.borrow_mut();
-                        #[cfg(test)]
-                        {
-                            gui.last_top_pane_rect = ui.max_rect();
-                        }
+                        gui.last_top_pane_rect = ui.max_rect();
                         gui.render_top_area(ui, core);
                     })
                     .pane(bottom_spec, ScrollMode::None, |ui| {
                         let mut gui = gui_cell.borrow_mut();
-                        #[cfg(test)]
-                        {
-                            gui.last_bottom_pane_rect = ui.max_rect();
-                        }
+                        gui.last_bottom_pane_rect = ui.max_rect();
                         gui.render_bottom_area(ui, core);
                     })
                     .show(ui);
