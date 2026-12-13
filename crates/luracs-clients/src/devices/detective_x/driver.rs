@@ -3,7 +3,7 @@
 //! Communicates with the Detective X REST API (`/remote/v1/...`) using `reqwest`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -88,6 +88,18 @@ impl HttpLink {
     #[must_use]
     pub fn probe_url(&self) -> &str {
         &self.probe_url
+    }
+
+    /// Underlying `reqwest::Client` shared by HTTP drivers.
+    #[must_use]
+    pub const fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
+    /// Cancellation token tripped when [`DeviceLink::close`] is called.
+    #[must_use]
+    pub(crate) const fn close_token(&self) -> &CancelToken {
+        &self.close_token
     }
 
     fn set_status(&self, new_status: LinkStatus) {
@@ -248,14 +260,22 @@ impl DeviceLink for HttpLink {
     }
 }
 
-/// ORTEC Detective X protocol driver backed by `reqwest::Client`.
+fn compute_dead_time_pct(live_time: f64, real_time: f64) -> f64 {
+    if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
+        ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
+    } else {
+        f64::NAN
+    }
+}
+
+/// ORTEC Detective X protocol driver backed by a shared [`HttpLink`].
 pub struct DetectiveXDriver {
-    client: reqwest::Client,
-    base_url: String,
+    link: Arc<HttpLink>,
     device_name: String,
     use_gps: bool,
     calib_coeff: Mutex<Option<Vec<f64>>>,
     latest_gps: Mutex<Option<GpsData>>,
+    latest_dead_time: Mutex<f64>,
 }
 
 impl DetectiveXDriver {
@@ -265,29 +285,42 @@ impl DetectiveXDriver {
         device_name: impl Into<String>,
         use_gps: bool,
     ) -> Result<Self, DeviceError> {
-        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
-        let client = reqwest::Client::builder()
-            .timeout(DEFAULT_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                DeviceError::Link(LinkError::Fatal(format!(
-                    "failed to build HTTP client: {e}"
-                )))
-            })?;
+        let base_url = base_url.into();
+        let link = Arc::new(HttpLink::new_with_probe(
+            &base_url,
+            endpoints::INSTRUMENT_STATUS,
+            ReconnectPolicy::network_default(),
+        )?);
+        Ok(Self::with_link(link, device_name, use_gps))
+    }
 
-        Ok(Self {
-            client,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+    /// Construct a new Detective X driver backed by an existing shared [`HttpLink`].
+    #[must_use]
+    pub fn with_link(
+        link: Arc<HttpLink>,
+        device_name: impl Into<String>,
+        use_gps: bool,
+    ) -> Self {
+        Self {
+            link,
             device_name: device_name.into(),
             use_gps,
             calib_coeff: Mutex::new(None),
             latest_gps: Mutex::new(None),
-        })
+            latest_dead_time: Mutex::new(f64::NAN),
+        }
     }
+
+    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
+    #[must_use]
+    pub const fn link(&self) -> &Arc<HttpLink> {
+        &self.link
+    }
+
     /// Base URL of the instrument REST API.
     #[must_use]
     pub fn base_url(&self) -> &str {
-        &self.base_url
+        self.link.base_url()
     }
     /// Query and cache polynomial energy calibration coefficients (reversed to descending order).
     pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
@@ -303,7 +336,10 @@ impl DetectiveXDriver {
         // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
         coeffs.reverse();
 
-        *self.calib_coeff.lock().unwrap() = Some(coeffs.clone());
+        *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(coeffs.clone());
 
         Ok(coeffs)
     }
@@ -331,9 +367,10 @@ impl DetectiveXDriver {
         }
     }
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.link.base_url(), path);
         let resp = self
-            .client
+            .link
+            .client()
             .get(&url)
             .send()
             .await
@@ -344,9 +381,10 @@ impl DetectiveXDriver {
         resp.json::<T>().await.map_err(Self::map_reqwest_err)
     }
     async fn put(&self, path: &str) -> Result<(), DeviceError> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.link.base_url(), path);
         let _resp = self
-            .client
+            .link
+            .client()
             .put(&url)
             .send()
             .await
@@ -374,10 +412,15 @@ impl DeviceDriver for DetectiveXDriver {
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
         let resp: DoseCountRateResponse = self.get_json(endpoints::DOSE_COUNT_RATE).await?;
         let (cps, dr) = protocol::extract_gamma_current(&resp)?;
+        let dead_time = *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
 
         Ok(WrappedRealTimePackage {
             cps,
             dr,
+            dead_time,
             timestamp: Self::current_timestamp(),
             ..Default::default()
         })
@@ -390,11 +433,17 @@ impl DeviceDriver for DetectiveXDriver {
 
         if self.use_gps {
             let coords = &status.coordinates;
-            let gps = if coords.len() >= 2 && coords[0] != 0.0 && coords[1] != 0.0 {
+            let gps = if let (Some(&lat), Some(&lon)) = (coords.first(), coords.get(1))
+                && lat.is_finite()
+                && lon.is_finite()
+                && (-90.0..=90.0).contains(&lat)
+                && (-180.0..=180.0).contains(&lon)
+                && !(lat == 0.0 && lon == 0.0)
+            {
                 GpsData {
                     source: "DetectiveX".into(),
-                    latitude: Some(coords[0]),
-                    longitude: Some(coords[1]),
+                    latitude: Some(lat),
+                    longitude: Some(lon),
                     valid: true,
                     timestamp: now as u64,
                     ..Default::default()
@@ -410,11 +459,14 @@ impl DeviceDriver for DetectiveXDriver {
                 }
             };
 
-            *self.latest_gps.lock().unwrap() = Some(gps);
+            *self
+                .latest_gps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(gps);
         }
 
         let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
-        let temp_c = status.crystal_temperature - 273.0;
+        let temp_c = status.crystal_temperature - 273.15;
 
         Ok(WrappedStatusPackage {
             battery: Some(battery_pct),
@@ -431,7 +483,15 @@ impl DeviceDriver for DetectiveXDriver {
 
         let live_time = protocol::parse_iso_duration(&spec.live_time)?;
         let real_time = protocol::parse_iso_duration(&spec.real_time)?;
-        let calib_coeff = self.calib_coeff.lock().unwrap().clone();
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = compute_dead_time_pct(live_time, real_time);
+        let calib_coeff = self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
 
         Ok(WrappedSpectrumPackage {
             y_axis: Array1::from_vec(spec.channel_data),
@@ -446,10 +506,17 @@ impl DeviceDriver for DetectiveXDriver {
         if !self.use_gps {
             return None;
         }
-        self.latest_gps.lock().unwrap().clone()
+        self.latest_gps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
         // Verify connectivity, fetch calibration, and start acquisition
         let _ = self.read_status().await?;
         drop(self.fetch_calibration().await?);
@@ -466,6 +533,11 @@ impl DeviceDriver for DetectiveXDriver {
     }
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        self.put(endpoints::ACQ_CLEAR).await
+        self.put(endpoints::ACQ_CLEAR).await?;
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
+        Ok(())
     }
 }

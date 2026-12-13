@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
 use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, MockLink, ReconnectPolicy};
+use crate::link::{DeviceLink, MockLink};
 use crate::mock_client::MockDevice;
 
 /// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
@@ -186,13 +186,8 @@ pub async fn connect_device_with_options(
                 ));
             }
             let addr_str = address_string(&address);
-            let base_url = detective_x::normalize_base_url(&addr_str);
-            let link = detective_x::HttpLink::new_with_probe(
-                &base_url,
-                detective_x::protocol::endpoints::INSTRUMENT_STATUS,
-                ReconnectPolicy::network_default(),
-            )?;
             let driver = detective_x::connect_network(&addr_str, options.use_gps).await?;
+            let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
                 link: Box::new(link),
@@ -205,13 +200,8 @@ pub async fn connect_device_with_options(
                 ));
             }
             let addr_str = address_string(&address);
-            let base_url = detective_x::normalize_base_url(&addr_str);
-            let link = detective_x::HttpLink::new_with_probe(
-                &base_url,
-                identifinder::protocol::endpoints::API,
-                ReconnectPolicy::network_default(),
-            )?;
             let driver = identifinder::connect_network(&addr_str).await?;
+            let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
                 link: Box::new(link),

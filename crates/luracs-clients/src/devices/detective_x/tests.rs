@@ -116,7 +116,7 @@ async fn test_detective_x_status_and_gps() {
 
     let status = driver.read_status().await.unwrap();
     assert_eq!(status.battery, Some(88));
-    assert!((status.temperature - 25.15).abs() < 1e-4);
+    assert!((status.temperature - 25.0).abs() < 1e-4);
 
     let gps = driver.read_gps().await.expect("expected GPS data");
     assert!(gps.valid);
@@ -369,4 +369,89 @@ async fn test_http_link_probe_retries_503_and_respects_cancel() {
         .await
         .expect("HTTP reconnect should abort promptly on cancel");
     assert!(matches!(res, Err(LinkError::Disconnected(_))));
+}
+
+#[test]
+fn test_detective_x_extract_gamma_current_si_units_and_case_insensitive_cps() {
+    let make = |dose_unit: &str, dose_val: f64, cps_unit: &str, cps_val: f64| {
+        let json = format!(
+            r#"{{"Measurement":{{"CountDoseData":[{{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{{"unit":"{dose_unit}","value":{dose_val}}}],"CountRate":{{"unit":"{cps_unit}","value":{cps_val}}}}}]}}}}"#
+        );
+        let resp: super::protocol::DoseCountRateResponse = serde_json::from_str(&json).unwrap();
+        super::protocol::extract_gamma_current(&resp).unwrap()
+    };
+
+    let (cps_n, dr_n) = make("nSv/h", 450.0, "CPS", 12.0);
+    assert!((cps_n - 12.0).abs() < 1e-6);
+    assert!((dr_n - 0.45).abs() < 1e-6);
+
+    let (cps_m, dr_m) = make("mSv/h", 1.2, "Cps", 34.0);
+    assert!((cps_m - 34.0).abs() < 1e-6);
+    assert!((dr_m - 1200.0).abs() < 1e-6);
+
+    let (cps_s, dr_s) = make("Sv/h", 0.002, "cps", 56.0);
+    assert!((cps_s - 56.0).abs() < 1e-6);
+    assert!((dr_s - 2000.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_parse_iso_duration_days_and_rejects_invalid() {
+    let d = parse_iso_duration("P1DT2H3M4.5S").unwrap();
+    assert!((d - 93_784.5).abs() < 1e-6, "expected 93784.5, got {d}");
+
+    let d2 = parse_iso_duration("P2D").unwrap();
+    assert!((d2 - 172_800.0).abs() < 1e-6);
+
+    assert!(parse_iso_duration("-PT5S").is_err(), "negative duration must fail");
+    assert!(parse_iso_duration("PT1H2H").is_err(), "duplicate designator must fail");
+    assert!(parse_iso_duration("PT1M2H").is_err(), "out-of-order designator must fail");
+    assert!(parse_iso_duration("P1DT").is_err(), "empty time part must fail");
+    let huge = format!("P{}D", "9".repeat(310));
+    assert!(parse_iso_duration(&huge).is_err(), "overflow duration must fail");
+}
+
+#[tokio::test]
+async fn test_detective_x_gps_equator_prime_meridian_and_dead_time() {
+    let status_equator = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,-0.1]}}"#.to_string();
+    let status_meridian = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[51.5,0.0]}}"#.to_string();
+    let status_zero = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,0.0]}}"#.to_string();
+    let spec_json = r#"{"Measurement":{"Spectrum":{"ChannelData":[1.0,2.0],"LiveTime":"PT9.0s","RealTime":"PT10.0s"}}}"#.to_string();
+    let rt_json = r#"{"Measurement":{"CountDoseData":[{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{"unit":"uSv/h","value":0.5}],"CountRate":{"unit":"cps","value":10.0}}]}}"#.to_string();
+
+    let server = MockHttpServer::start(vec![
+        ("200 OK", status_equator),
+        ("200 OK", status_meridian),
+        ("200 OK", status_zero),
+        ("200 OK", spec_json),
+        ("200 OK", rt_json),
+    ])
+    .await;
+
+    let driver = DetectiveXDriver::new(&server.base_url, "DX_gps", true).unwrap();
+    assert!(driver.link().probe_url().ends_with(endpoints::INSTRUMENT_STATUS));
+
+    let s1 = driver.read_status().await.unwrap();
+    assert!((s1.temperature - 25.0).abs() < 1e-4);
+    let g1 = driver.read_gps().await.unwrap();
+    assert!(g1.valid, "equator fix (0.0, -0.1) must be valid");
+    assert_eq!(g1.latitude, Some(0.0));
+    assert_eq!(g1.longitude, Some(-0.1));
+
+    let _ = driver.read_status().await.unwrap();
+    let g2 = driver.read_gps().await.unwrap();
+    assert!(g2.valid, "prime meridian fix (51.5, 0.0) must be valid");
+    assert_eq!(g2.latitude, Some(51.5));
+    assert_eq!(g2.longitude, Some(0.0));
+
+    let _ = driver.read_status().await.unwrap();
+    let g3 = driver.read_gps().await.unwrap();
+    assert!(!g3.valid, "(0.0, 0.0) must remain invalid");
+
+    drop(driver.read_spectrum().await.unwrap());
+    let rt = driver.read_realtime().await.unwrap();
+    assert!(
+        (rt.dead_time - 10.0).abs() < 1e-4,
+        "expected 10% dead time, got {}",
+        rt.dead_time
+    );
 }
