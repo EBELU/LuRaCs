@@ -431,7 +431,7 @@
   }
 
   function updatePointMeasured(id: number, value: number): void {
-    points = points.map((p) => (p.id === id ? { ...p, measured: value } : p));
+    points = points.map((p) => (p.id === id ? { ...p, measured: value, measuredErr: null } : p));
     focusedPointId = id;
     calcError = null;
   }

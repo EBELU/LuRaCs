@@ -310,8 +310,7 @@ fn build_resolution_curve(
         .iter()
         .copied()
         .fold(f64::INFINITY, f64::min)
-        .min(20.0)
-        .max(5.0);
+        .clamp(5.0, 20.0);
     let n = 80usize;
     let mut x_kev = Vec::with_capacity(n);
     let mut y = Vec::with_capacity(n);
@@ -373,8 +372,7 @@ fn build_efficiency_curve(
         .iter()
         .copied()
         .fold(f64::INFINITY, f64::min)
-        .min(30.0)
-        .max(10.0);
+        .clamp(10.0, 30.0);
     let n = 80usize;
     let mut x_kev = Vec::with_capacity(n);
     let mut y = Vec::with_capacity(n);
