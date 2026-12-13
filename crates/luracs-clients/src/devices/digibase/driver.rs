@@ -14,38 +14,14 @@ use crate::device_wrapper_base::{
 };
 use crate::devices::DeviceKind;
 use crate::driver::{
-    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, hv_and_amp_schema,
+    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
+    compute_dead_time_pct, hv_and_amp_schema,
 };
 use crate::link::DeviceLink;
 use std::collections::HashMap;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_CHANNEL: f64 = (NUM_CHANNELS - 1) as f64;
-
-/// RAII guard that sets `hv_ramping` to `true` on construction and resets it to
-/// `false` on drop (including early returns, errors, or future cancellation).
-struct HvRampingGuard<'a>(&'a AtomicBool);
-
-impl<'a> HvRampingGuard<'a> {
-    fn new(flag: &'a AtomicBool) -> Self {
-        flag.store(true, Ordering::Release);
-        Self(flag)
-    }
-}
-
-impl Drop for HvRampingGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
-fn compute_dead_time_pct(live_time: f64, real_time: f64) -> f64 {
-    if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
-        ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
-    } else {
-        f64::NAN
-    }
-}
 
 /// ORTEC/AMETEK digiBase protocol driver.
 pub struct DigiBaseDriver {

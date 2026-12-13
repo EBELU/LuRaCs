@@ -16,7 +16,7 @@ use super::protocol::{
 use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct};
 use crate::gps::GpsData;
 use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
@@ -257,14 +257,6 @@ impl DeviceLink for HttpLink {
         self.set_status(LinkStatus::Disconnected);
         tracing::debug!(name = %self.name, "Closed HTTP link");
         Ok(())
-    }
-}
-
-fn compute_dead_time_pct(live_time: f64, real_time: f64) -> f64 {
-    if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
-        ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
-    } else {
-        f64::NAN
     }
 }
 

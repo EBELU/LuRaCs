@@ -204,7 +204,7 @@ fn test_raysid_decode_spectrum_packet_variants_and_errors() {
     assert!(decode_spectrum_packet(&[6, 0x30, 0xFF, 0x1F, 1, 0, 0]).is_none());
 
     // point_type=1 (8-bit), point_type=2 (12-bit), point_type=3 (16-bit), header=0 (24-bit)
-    // Pad trailing 4 bytes since loop checks `pos + 4 < pkt.len()`
+    // Pad trailing 3 checksum bytes (loop stops at `pkt.len().saturating_sub(3)`)
     let mut pkt = vec![0u8, 0x31, 0x00, 0x00, 10, 0, 0];
     pkt.push((1 << 6) | 1); // type 1, 1 val
     pkt.push(0xFE); // -2

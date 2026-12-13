@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use crate::driver::DeviceError;
+use crate::driver::{DeviceError, scale_dose_rate_to_micro_sv_per_hour};
 
 /// Default HTTP port for Detective X REST API.
 pub const DEFAULT_PORT: u16 = 80;
@@ -244,11 +244,7 @@ pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64),
     let dose_rate_usv_h = gamma_current
         .dose_rate
         .iter()
-        .find_map(|entry| {
-            let factor = dose_rate_unit_to_usv_h_factor(&entry.unit)?;
-            let scaled = entry.value * factor;
-            scaled.is_finite().then_some(scaled)
-        })
+        .find_map(|entry| scale_dose_rate_to_micro_sv_per_hour(entry.value, &entry.unit))
         .ok_or_else(|| {
             DeviceError::Protocol(
                 "missing supported Sv/h dose rate entry in doseCountRate response".into(),
@@ -256,15 +252,4 @@ pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64),
         })?;
 
     Ok((cps, dose_rate_usv_h))
-}
-
-fn dose_rate_unit_to_usv_h_factor(unit: &str) -> Option<f64> {
-    let cleaned = unit.trim().replace('Â', "");
-    match cleaned.as_str() {
-        "nSv/h" | "nsv/h" => Some(1e-3),
-        "µSv/h" | "μSv/h" | "uSv/h" | "µsv/h" | "μsv/h" | "usv/h" => Some(1.0),
-        "mSv/h" | "msv/h" => Some(1e3),
-        "Sv/h" | "sv/h" => Some(1e6),
-        _ => None,
-    }
 }

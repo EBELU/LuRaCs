@@ -220,6 +220,7 @@ pub struct RunManager {
 
     has_gps: bool,
     gps: Option<Gps>,
+    gps_port: Option<String>,
 }
 
 impl RunManager {
@@ -263,6 +264,7 @@ impl RunManager {
             poll_start_time: Instant::now(),
             has_gps: false,
             gps: None,
+            gps_port: None,
         })
     }
     pub const fn shared(&self) -> &Arc<RunManagerShared> {
@@ -374,6 +376,7 @@ impl RunManager {
             if let Some(mut gps) = self.gps.take() {
                 gps.close();
             }
+            self.gps_port = None;
             self.has_gps = false;
             self.shared.emit(RunManagerEvent::GpsConnection(false));
             self.shared.emit(RunManagerEvent::GpsError {
@@ -522,7 +525,11 @@ impl RunManager {
             self.remove_device(name, false);
         }
     }
-    fn send_command_to_all(&self, cmd_fn: impl Fn() -> DeviceCommand, label: &str) {
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "matches &mut self convention of RunManager command dispatchers"
+    )]
+    fn send_command_to_all(&mut self, cmd_fn: impl Fn() -> DeviceCommand, label: &str) {
         let failures: Vec<(String, String)> = {
             let devices = self.shared.lock_devices();
             devices
@@ -551,11 +558,27 @@ impl RunManager {
         self.send_command_to_all(|| DeviceCommand::StopAcquisition, "StopAcquisition");
     }
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
+        let is_same_port = self.gps.is_some() && self.gps_port.as_deref() == Some(port);
+        if is_same_port {
+            if let Some(mut old_gps) = self.gps.take() {
+                old_gps.close();
+            }
+            self.gps_port = None;
+        }
+
         let mut new_gps = Gps::new();
-        new_gps.open(port, baud_rate)?;
+        if let Err(err) = new_gps.open(port, baud_rate) {
+            if is_same_port {
+                self.has_gps = false;
+                self.shared.emit(RunManagerEvent::GpsConnection(false));
+            }
+            return Err(err.into());
+        }
+
         if let Some(mut old_gps) = self.gps.replace(new_gps) {
             old_gps.close();
         }
+        self.gps_port = Some(port.to_string());
         self.has_gps = true;
         tracing::info!(port = %port, baud_rate, "Connected GPS");
         drop(
@@ -575,6 +598,7 @@ impl RunManager {
         if let Some(mut gps) = self.gps.take() {
             gps.close();
         }
+        self.gps_port = None;
         self.has_gps = false;
         drop(
             self.shared
@@ -645,7 +669,7 @@ impl RunManager {
                             Arc::clone(&shared),
                             DeviceAddress::Ble {
                                 name: dev_name.to_string(),
-                                address: Some(dev.address.clone()),
+                                address: (!dev.address.is_empty()).then(|| dev.address.clone()),
                             },
                             kind,
                             ConnectionType::Ble,
@@ -704,6 +728,7 @@ impl RunManager {
         if let Some(mut gps) = self.gps.take() {
             gps.close();
         }
+        self.gps_port = None;
 
         drop(self.shared.event_tx.send(RunManagerEvent::ShutdownFinished));
     }
@@ -907,7 +932,7 @@ impl RunManager {
 // Async device connection & polling
 // ---------------------------------------------------------------------------
 
-async fn shutdown_device_entry(entry: DeviceEntry) {
+async fn shutdown_device_entry(entry: DeviceEntry) -> bool {
     entry.cancel.cancel();
     drop(entry.handle.try_send_command(DeviceCommand::Shutdown));
 
@@ -920,11 +945,12 @@ async fn shutdown_device_entry(entry: DeviceEntry) {
                 "Device runner did not exit within shutdown timeout; aborting"
             );
             entry.handle.abort();
-            return;
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     entry.handle.shutdown().await;
+    false
 }
 
 #[expect(
@@ -969,7 +995,7 @@ async fn add_device_async(
     let mut pending_guard = PendingAddGuard::new(Arc::clone(&shared), addr_key.clone());
 
     if let Some(old) = zombie_entry {
-        shutdown_device_entry(old).await;
+        let _ = shutdown_device_entry(old).await;
     }
 
     let connect_res = tokio::select! {
@@ -1049,7 +1075,7 @@ async fn add_device_async(
     };
 
     if let Some(old) = displaced_zombie {
-        shutdown_device_entry(old).await;
+        let _ = shutdown_device_entry(old).await;
     }
     if let Some(link) = dup_link {
         drop(link.close().await);
@@ -1068,7 +1094,13 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
         state: DeviceState::Stopping,
     });
 
-    shutdown_device_entry(entry).await;
+    let aborted = shutdown_device_entry(entry).await;
+    if aborted {
+        shared.emit(RunManagerEvent::DeviceStateUpdated {
+            name: name.clone(),
+            state: DeviceState::Stopped,
+        });
+    }
 
     shared.emit(RunManagerEvent::DeviceRemoved { name: name.clone() });
 
@@ -1296,7 +1328,7 @@ mod tests {
         assert!(rm.has_gps());
         drop(rm.poll());
 
-        // Attempting to open a non-existent serial port must fail WITHOUT
+        // Attempting to open a different non-existent serial port must fail WITHOUT
         // closing the active GPS or clearing `has_gps`.
         let err = rm.connect_serial_gps("/dev/nonexistent_tty_luracs_task7_xyz", 9600);
         assert!(err.is_err());
@@ -1306,6 +1338,25 @@ mod tests {
             "existing GPS handle must remain open when replacement open fails"
         );
 
+        // Reconnecting the SAME port closes the existing handle first; if reopening fails,
+        // `has_gps` must be cleared and `GpsConnection(false)` emitted.
+        rm.gps_port = Some("/dev/nonexistent_same_port_luracs".into());
+        let same_err = rm.connect_serial_gps("/dev/nonexistent_same_port_luracs", 9600);
+        assert!(same_err.is_err());
+        assert!(!rm.has_gps());
+        assert!(rm.gps.is_none());
+        assert!(rm.gps_port.is_none());
+        let evs = rm.poll();
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::GpsConnection(false))),
+            "same-port reopen failure must emit GpsConnection(false)"
+        );
+
+        // Reconnect mock GPS and verify explicit disconnect still emits GpsConnection(false).
+        rm.connect_mock_gps().unwrap();
+        assert!(rm.has_gps());
+        drop(rm.poll());
         rm.disconnect_gps();
         assert!(!rm.has_gps());
         let evs = rm.poll();
@@ -1785,15 +1836,32 @@ mod tests {
             let start = Instant::now();
             rm.shutdown();
             let elapsed = start.elapsed();
-            let _ = done_tx.send(elapsed);
+            let evs = rm.poll();
+            drop(done_tx.send((elapsed, evs)));
         });
 
-        let elapsed = done_rx
+        let (elapsed, evs) = done_rx
             .recv_timeout(Duration::from_secs(8))
             .expect("RunManager::shutdown() must not hang on a stalled device link");
         assert!(
             elapsed < Duration::from_secs(7),
             "shutdown should complete within bounded timeout, took {elapsed:?}"
+        );
+        let stopped_idx = evs.iter().position(|e| {
+            matches!(
+                e,
+                RunManagerEvent::DeviceStateUpdated {
+                    name,
+                    state: DeviceState::Stopped,
+                } if name == "hang_dev"
+            )
+        });
+        let removed_idx = evs
+            .iter()
+            .position(|e| matches!(e, RunManagerEvent::DeviceRemoved { name } if name == "hang_dev"));
+        assert!(
+            matches!((stopped_idx, removed_idx), (Some(s), Some(r)) if s < r),
+            "force-aborted runner must emit DeviceState::Stopped before DeviceRemoved, got {evs:?}"
         );
     }
 }

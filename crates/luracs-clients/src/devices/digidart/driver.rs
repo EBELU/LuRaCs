@@ -15,7 +15,8 @@ use crate::device_wrapper_base::{
 };
 use crate::devices::DeviceKind;
 use crate::driver::{
-    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, hv_and_amp_schema,
+    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
+    compute_dead_time_pct, hv_and_amp_schema,
 };
 use crate::link::DeviceLink;
 
@@ -24,36 +25,11 @@ const MAX_HV_VOLTS: f64 = 5000.0;
 const HV_ENABLED_FLAG_BIT: u32 = 0b100;
 const SPECTRUM_CACHE_TTL: Duration = Duration::from_millis(500);
 
-/// RAII guard that sets `hv_ramping` to `true` on construction and resets it to
-/// `false` on drop (including early returns, errors, or future cancellation).
-struct HvRampingGuard<'a>(&'a AtomicBool);
-
-impl<'a> HvRampingGuard<'a> {
-    fn new(flag: &'a AtomicBool) -> Self {
-        flag.store(true, Ordering::Release);
-        Self(flag)
-    }
-}
-
-impl Drop for HvRampingGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
 struct CachedSpectrum {
     counts: Vec<f64>,
     live_time: f64,
     real_time: f64,
     fetched_at: Instant,
-}
-
-fn compute_dead_time_pct(live_time: f64, real_time: f64) -> f64 {
-    if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
-        ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
-    } else {
-        f64::NAN
-    }
 }
 
 /// ORTEC digiDART protocol driver.
@@ -447,6 +423,7 @@ impl HvControl for DigiDartDriver {
     async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
+        self.clear_cached_spectrum();
         if enabled {
             protocol::cmd_checked(
                 &*self.link,
@@ -477,6 +454,7 @@ impl HvControl for DigiDartDriver {
         }
         let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
+        self.clear_cached_spectrum();
         protocol::cmd_checked(
             &*self.link,
             "SET_HV",

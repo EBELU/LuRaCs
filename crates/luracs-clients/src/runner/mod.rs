@@ -1506,13 +1506,27 @@ mod tests {
         let link = Box::new(MockLink::ble_mock("BLE:FailOnReconnect"));
         let handle = DeviceRunner::spawn(Box::new(FailOnReconnectDriver), link, tx, config);
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        assert!(
-            handle.is_finished(),
-            "runner should terminate when on_reconnect fails permanently"
-        );
-
         let mut events = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(ev) = rx.recv().await {
+                let is_poll_failed = matches!(ev, DeviceEvent::PollFailed { .. });
+                events.push(ev);
+                if is_poll_failed {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for PollFailed when on_reconnect fails");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !handle.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("runner should terminate when on_reconnect fails permanently");
+
         while let Ok(ev) = rx.try_recv() {
             events.push(ev);
         }

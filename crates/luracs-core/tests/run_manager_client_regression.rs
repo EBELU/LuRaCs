@@ -141,16 +141,19 @@ fn regression_zombie_device_replaced_on_reconnect_after_fatal_poll_failed() {
         "expected fatal PollFailed error, got {evs1:?}"
     );
 
-    // Give runner teardown a brief moment to finish its task so entry becomes a zombie.
-    std::thread::sleep(Duration::from_millis(60));
-
-    // Re-adding the same address must replace the zombie entry instead of ignoring it.
-    let h2 = rm.add_device(
-        addr,
-        DeviceKind::Custom("RegZombie".into()),
-        ConnectionType::Network,
-    );
-    rm.runtime_handle().block_on(h2).unwrap();
+    // Re-adding the same address once runner teardown finishes must replace the zombie entry.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while attempts.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        let h2 = rm.add_device(
+            addr.clone(),
+            DeviceKind::Custom("RegZombie".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(h2).unwrap();
+        if attempts.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
 
     let evs2 = poll_until(&mut rm, Duration::from_secs(2), |evs| {
@@ -301,12 +304,20 @@ fn regression_device_connected_and_spectrum_requested_before_first_spectrum_upda
 
 #[test]
 fn regression_live_scanning_poll_config_propagation() {
-    let dir = std::env::temp_dir().join(format!(
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    let dir_guard = TempDirGuard(std::env::temp_dir().join(format!(
         "luracs_reg_scan_cfg_{}",
         std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
+    )));
+    let dir = &dir_guard.0;
+    drop(std::fs::remove_dir_all(dir));
+    std::fs::create_dir_all(dir).unwrap();
     let paths = Paths::with_overrides(
         PathOverrides::new()
             .base(dir.clone())
@@ -337,7 +348,7 @@ fn regression_live_scanning_poll_config_propagation() {
     let mut roi_mgr = RoiManager::new();
     let mut sg_mgr = SpectrogramManager::new();
     let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
-    let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+    let mut io_mgr = IoManager::new(dir, dir.clone(), false, noop(), noop(), noop(), noop());
     let mut dispatcher = EventDispatcher::new();
 
     {
@@ -371,7 +382,6 @@ fn regression_live_scanning_poll_config_propagation() {
     assert!((cfg.spectrum_update_delay - 0.45).abs() < 1e-9);
 
     run_mgr.shutdown();
-    drop(std::fs::remove_dir_all(&dir));
 }
 
 // ---------------------------------------------------------------------------

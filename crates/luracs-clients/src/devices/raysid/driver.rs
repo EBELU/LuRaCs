@@ -189,14 +189,20 @@ impl RaysidDriver {
     }
     pub fn stop_workers(&self) {
         self.worker_gen.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = self.rx_task.lock()
-            && let Some(h) = guard.take()
-        {
+        let rx = self
+            .rx_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(h) = rx {
             h.abort();
         }
-        if let Ok(mut guard) = self.ping_task.lock()
-            && let Some(h) = guard.take()
-        {
+        let ping = self
+            .ping_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(h) = ping {
             h.abort();
         }
     }

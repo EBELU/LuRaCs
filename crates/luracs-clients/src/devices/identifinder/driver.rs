@@ -16,7 +16,7 @@ use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::detective_x::HttpLink;
-use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
+use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct};
 use crate::link::{LinkError, ReconnectPolicy};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -350,11 +350,7 @@ fn apply_payload(
         let real_time = protocol::parse_seconds(m.real_time.as_ref());
         let dr = protocol::parse_leading_number(m.dose_rate.as_ref());
         let cps = protocol::parse_leading_number(m.gamma_rate.as_ref());
-        let dead_time = if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
-            ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
-        } else {
-            f64::NAN
-        };
+        let dead_time = compute_dead_time_pct(live_time, real_time);
 
         *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
             cps,

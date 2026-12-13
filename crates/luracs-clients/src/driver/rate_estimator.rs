@@ -30,8 +30,10 @@ impl CpsEstimator {
     ///
     /// Returns:
     /// - `None` on non-finite inputs, the first observation (establishing baseline),
-    ///   or if `delta_live < 1e-3` (without advancing or poisoning the baseline).
-    /// - `Some(cps)` on subsequent updates where `delta_live >= 1e-3`.
+    ///   an external hardware counter reset (`delta_live < 0.0 || delta_counts < 0.0`,
+    ///   which re-anchors the baseline to the new reading), or if `delta_live < 1e-3`
+    ///   (without advancing or poisoning the baseline).
+    /// - `Some(cps)` on subsequent updates where `delta_live >= 1e-3` and `delta_counts >= 0.0`.
     pub fn update(&mut self, total_counts: f64, livetime_secs: f64) -> Option<f64> {
         if !total_counts.is_finite() || !livetime_secs.is_finite() {
             return None;
@@ -47,13 +49,23 @@ impl CpsEstimator {
         };
 
         let delta_live = livetime_secs - prev_live;
-        if !delta_live.is_finite() || delta_live < 1e-3 {
+        let delta_counts = total_counts - prev_counts;
+        if !delta_live.is_finite() || !delta_counts.is_finite() {
+            return None;
+        }
+        if delta_live < 0.0 || delta_counts < 0.0 {
+            // Hardware counters reset externally without calling `reset()`:
+            // re-anchor baseline so the very next observation produces a valid CPS.
+            self.last_total_counts = Some(total_counts);
+            self.last_livetime_secs = Some(livetime_secs);
+            return None;
+        }
+        if delta_live < 1e-3 {
             // Sub-millisecond or non-advancing livetime (paused, duplicate, or jitter):
             // do not advance baseline so subsequent valid samples use the last good baseline.
             return None;
         }
 
-        let delta_counts = (total_counts - prev_counts).max(0.0);
         let cps = delta_counts / delta_live;
         if !cps.is_finite() {
             return None;
@@ -135,5 +147,24 @@ mod tests {
         // Subsequent valid sample computes against the original (100.0, 10.0) baseline.
         let cps = est.update(150.0, 11.0).expect("valid sample after ignored inputs");
         assert!((cps - 50.0).abs() < 1e-6, "expected 50.0 CPS, got {cps}");
+    }
+
+    #[test]
+    fn test_cps_estimator_external_counter_reset_reanchors() {
+        let mut est = CpsEstimator::new();
+        assert_eq!(est.update(1000.0, 20.0), None);
+        let cps = est.update(1100.0, 22.0).unwrap();
+        assert!((cps - 50.0).abs() < 1e-6);
+
+        // Hardware resets both counters externally (delta_live < 0 && delta_counts < 0).
+        assert_eq!(est.update(40.0, 1.0), None);
+        // Very next reading computes CPS cleanly against the re-anchored (40.0, 1.0) baseline.
+        let cps_after_reset = est.update(100.0, 2.5).expect("valid CPS after re-anchor");
+        assert!((cps_after_reset - 40.0).abs() < 1e-6);
+
+        // Counts drop while livetime advances (delta_counts < 0) also re-anchors cleanly.
+        assert_eq!(est.update(10.0, 3.5), None);
+        let cps_after_count_drop = est.update(60.0, 4.5).expect("valid CPS after count drop");
+        assert!((cps_after_count_drop - 50.0).abs() < 1e-6);
     }
 }

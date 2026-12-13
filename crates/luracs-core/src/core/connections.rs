@@ -75,7 +75,9 @@ impl UsbDeviceKind {
             Self::Auto => match identify_usb_device(vendor_id, product_id, product_name)? {
                 DeviceKind::Radiacode => Some(Self::Radiacode),
                 DeviceKind::DigiBase => {
-                    if product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH {
+                    if vendor_id == luracs_clients::devices::digibase::VENDOR_ID
+                        && product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH
+                    {
                         Some(Self::DigiBaseRh)
                     } else {
                         Some(Self::DigiBase)
@@ -338,6 +340,11 @@ mod tests {
         );
         assert_eq!(
             UsbDeviceKind::Auto.resolve(0x0A2D, 0x9999, ""),
+            Some(UsbDeviceKind::DigiBase)
+        );
+        // Non-ORTEC VID with RH PID must not misclassify as DigiBaseRh
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x1234, 0x001F, "digiBase"),
             Some(UsbDeviceKind::DigiBase)
         );
         assert_eq!(

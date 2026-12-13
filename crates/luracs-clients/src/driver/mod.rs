@@ -3,6 +3,7 @@
 //! Drivers only handle packet encoding/decoding and device-specific state.
 //! Transport I/O, timers, reconnection, and polling are owned by the Link and Runner.
 
+pub mod helpers;
 pub mod rate_estimator;
 
 use std::collections::HashMap;
@@ -18,6 +19,9 @@ use crate::device_wrapper_base::{
 use crate::devices::DeviceKind;
 use crate::gps::GpsData;
 use crate::link::LinkError;
+pub use helpers::{
+    HvRampingGuard, compute_dead_time_pct, scale_dose_rate_to_micro_sv_per_hour,
+};
 pub use rate_estimator::CpsEstimator;
 
 /// Errors arising during protocol parsing or command processing.

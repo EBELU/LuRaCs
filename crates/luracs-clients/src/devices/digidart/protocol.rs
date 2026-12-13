@@ -98,13 +98,6 @@ pub async fn send_recv(
         buf.extend_from_slice(&chunk);
     }
 
-    if buf.len() < reply_len {
-        return Err(DeviceError::Protocol(format!(
-            "digiDART truncated USB reply: expected {reply_len} bytes, got {}",
-            buf.len()
-        )));
-    }
-
     if buf.len() > reply_len {
         tracing::warn!(
             expected = reply_len,

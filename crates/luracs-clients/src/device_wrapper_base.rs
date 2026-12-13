@@ -212,10 +212,11 @@ impl DeviceAddress {
                 || format!("USB:{vendor_id:04x}:{product_id:04x}"),
                 |s| format!("USB:{vendor_id:04x}:{product_id:04x}:{s}"),
             ),
-            Self::Ble { name, address } => address.as_ref().map_or_else(
-                || format!("BLE:{name}"),
-                |addr| format!("BLE:{name}:{addr}"),
-            ),
+            Self::Ble { name, address } => match address.as_deref().filter(|a| !a.is_empty()) {
+                Some(addr) if name.is_empty() => format!("BLE:{addr}"),
+                Some(addr) => format!("BLE:{name}:{addr}"),
+                None => format!("BLE:{name}"),
+            },
             Self::Network { host, port } => {
                 if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
                     format!("NET:[{host}]:{port}")
@@ -340,6 +341,12 @@ mod tests {
             address: Some("AA:BB:CC:DD:EE:FF".to_string()),
         };
         assert_eq!(ble_addr.display_name(), "BLE:RadiaCode-102:AA:BB:CC:DD:EE:FF");
+
+        let ble_empty_name = DeviceAddress::Ble {
+            name: String::new(),
+            address: Some("AA:BB".to_string()),
+        };
+        assert_eq!(ble_empty_name.display_name(), "BLE:AA:BB");
 
         let net = DeviceAddress::Network {
             host: "127.0.0.1".to_string(),

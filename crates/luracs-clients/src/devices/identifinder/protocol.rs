@@ -163,18 +163,15 @@ pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
             let Some((num, unit)) = extract_float_and_unit(s) else {
                 return 0.0;
             };
+            if let Some(scaled) = crate::driver::scale_dose_rate_to_micro_sv_per_hour(num, unit) {
+                return scaled;
+            }
             let cleaned = unit.replace('Â', "");
-            let factor = match cleaned.as_str() {
-                "nSv/h" | "nsv/h" => 1e-3,
-                "µSv/h" | "μSv/h" | "uSv/h" | "µsv/h" | "μsv/h" | "usv/h" => 1.0,
-                "mSv/h" | "msv/h" => 1e3,
-                "Sv/h" | "sv/h" => 1e6,
-                _ => match cleaned.to_ascii_lowercase().as_str() {
-                    "kcps" => 1e3,
-                    "mcps" => 1e6,
-                    "cpm" => 1.0 / 60.0,
-                    _ => 1.0,
-                },
+            let factor = match cleaned.to_ascii_lowercase().as_str() {
+                "kcps" => 1e3,
+                "mcps" => 1e6,
+                "cpm" => 1.0 / 60.0,
+                _ => 1.0,
             };
             let result = num * factor;
             if result.is_finite() { result } else { 0.0 }
