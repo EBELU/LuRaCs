@@ -11,14 +11,25 @@ use luracs_domain::{Emission, SpectrumData, kev, percent};
 use super::{DHS, N42};
 
 pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
+    let mut extra = String::new();
     if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {
+        extra.push_str("xmlns:DHS=\"");
+        extra.push_str(DHS);
+        extra.push_str("\" ");
+    }
+    if xml.contains("<n42:") && !xml.contains("xmlns:n42") {
+        extra.push_str("xmlns:n42=\"");
+        extra.push_str(N42);
+        extra.push_str("\" ");
+    }
+    if extra.is_empty() {
+        Cow::Borrowed(xml)
+    } else {
         Cow::Owned(xml.replacen(
             "<RadInstrumentData ",
-            &format!("<RadInstrumentData xmlns:DHS=\"{DHS}\" "),
+            &format!("<RadInstrumentData {extra}"),
             1,
         ))
-    } else {
-        Cow::Borrowed(xml)
     }
 }
 

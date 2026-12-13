@@ -236,3 +236,39 @@ fn test_xml_parser_n42_2012_namespace() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn test_xml_parser_sanitizes_undeclared_n42_prefix_in_report() {
+    let dir = std::env::temp_dir().join(format!("luracs_undeclared_n42_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let xml_path = dir.join("legacy_report.xml");
+    std::fs::write(
+        &xml_path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<RadInstrumentData xmlns="http://physics.nist.gov/N42/2011/N42" xmlns:LRC="https://example.com/n42/extensions">
+  <RadInstrumentInformation>
+    <RadInstrumentIdentifier>MockClient</RadInstrumentIdentifier>
+    <RadInstrumentModelName>Unknown</RadInstrumentModelName>
+  </RadInstrumentInformation>
+  <RadMeasurement id="fg">
+    <MeasurementClassCode>foreground</MeasurementClassCode>
+    <Spectrum id="fg">
+      <LiveTimeDuration>PT10S</LiveTimeDuration>
+      <ChannelData compressionCode="None">1 2 3 4</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+  <LRC:LuRaCs version="1">
+    <MeasurementReport>
+      <n42:Date>2026-12-13T12:30:34+01:00</n42:Date>
+    </MeasurementReport>
+  </LRC:LuRaCs>
+</RadInstrumentData>"#,
+    )
+    .unwrap();
+
+    let parser = XmlParser::open(&xml_path, false).expect("open legacy report with undeclared n42:");
+    let spec = parser.get_spectrum().expect("parse foreground spectrum");
+    assert_eq!(spec.channels, 4);
+
+    drop(std::fs::remove_dir_all(&dir));
+}

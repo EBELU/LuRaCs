@@ -56,10 +56,11 @@ impl<'a> N42ReportWriter<'a> {
     fn write_measurement_report(&self, ext: &mut XmlNode) {
         let mut branch = XmlNode::new("MeasurementReport");
 
-        // <n42:Date> inside an LRC section is what Python produces; preserved.
+        // Unprefixed <Date> inherits the root default N42 namespace (matching
+        // what Python's `n42("Date")` serializes under `nsmap={None: N42}`).
         append_text(
             &mut branch,
-            "n42:Date",
+            "Date",
             XmlValue::scalar(py_isoformat(&self.report.date)),
         );
 
@@ -347,6 +348,10 @@ mod tests {
         assert!(xml.contains("MeasurementReport"));
         assert!(xml.contains("Alice"));
         assert!(xml.contains("Foreground Summary"));
+        assert!(xml.contains("<Date>"));
+        assert!(!xml.contains("<n42:Date>"));
+        // Written report must be strictly valid XML (no undeclared namespace prefixes).
+        roxmltree::Document::parse(&xml).expect("N42 report XML must be valid XML");
 
         drop(std::fs::remove_dir_all(&dir));
     }
