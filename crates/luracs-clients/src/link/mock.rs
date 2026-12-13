@@ -7,6 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+use crate::runner::CancelToken;
 
 /// Deterministic mock link for unit tests.
 #[derive(Debug, Clone)]
@@ -143,7 +144,10 @@ impl DeviceLink for MockLink {
         res
     }
 
-    async fn reconnect(&self) -> Result<(), LinkError> {
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
+        if cancel.is_cancelled() {
+            return Err(LinkError::Disconnected("mock reconnect cancelled".into()));
+        }
         let mut st = self.state.lock().unwrap();
         st.reconnect_count += 1;
 
@@ -198,7 +202,7 @@ mod tests {
         assert_eq!(link.status(), LinkStatus::Disconnected);
 
         // Reconnect
-        link.reconnect().await.unwrap();
+        link.reconnect(&CancelToken::new()).await.unwrap();
         assert_eq!(link.status(), LinkStatus::Connected);
         assert_eq!(link.reconnect_count(), 1);
     }
@@ -226,13 +230,13 @@ mod tests {
         // Fail next reconnect
         link.set_fail_next_reconnect(Some(LinkError::Disconnected("reconn fail".into())));
         assert!(matches!(
-            link.reconnect().await,
+            link.reconnect(&CancelToken::new()).await,
             Err(LinkError::Disconnected(_))
         ));
         assert_eq!(link.status(), LinkStatus::Disconnected);
 
         // Recover and close
-        link.reconnect().await.unwrap();
+        link.reconnect(&CancelToken::new()).await.unwrap();
         assert_eq!(link.status(), LinkStatus::Connected);
         link.close().await.unwrap();
         assert_eq!(link.status(), LinkStatus::Disconnected);

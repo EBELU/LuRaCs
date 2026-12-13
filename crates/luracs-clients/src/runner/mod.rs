@@ -4,6 +4,7 @@
 //! guaranteeing that a panic, disconnection, or failure in one detector cannot
 //! spill over to any other detector.
 
+pub mod cancel;
 pub mod events;
 
 use std::sync::{Arc, RwLock};
@@ -16,6 +17,7 @@ use tokio::task::JoinHandle;
 use crate::device_wrapper_base::{DeviceState, PollConfig};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::DeviceLink;
+pub use cancel::CancelToken;
 pub use events::{DeviceCommand, DeviceEvent};
 
 /// Public handle to an active, supervised detector task.
@@ -395,7 +397,7 @@ impl DeviceRunner {
                 state: DeviceState::Connecting,
             }));
 
-            match self.link.reconnect().await {
+            match self.link.reconnect(&CancelToken::new()).await {
                 Ok(()) => {
                     tracing::info!(device = %name, "Link reconnected successfully, restoring driver state");
                     if let Err(e) = self.driver.on_reconnect().await {

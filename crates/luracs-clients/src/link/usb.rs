@@ -17,6 +17,36 @@ use nusb::transfer::{Bulk, In, Out};
 use nusb::{Device, Interface};
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+use crate::runner::CancelToken;
+
+const DEFAULT_USB_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn check_usb_write_len(actual_len: usize, expected_len: usize) -> Result<(), LinkError> {
+    if actual_len != expected_len {
+        tracing::warn!(
+            actual_len,
+            expected_len,
+            "USB bulk OUT short write detected"
+        );
+        return Err(LinkError::Disconnected(format!(
+            "USB short write: wrote {actual_len} of {expected_len} bytes"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn map_usb_open_error_kind(kind: nusb::ErrorKind, name: &str, detail: &str) -> LinkError {
+    match kind {
+        nusb::ErrorKind::PermissionDenied => {
+            LinkError::PermissionDenied(format!("permission denied opening USB device {name}: {detail}"))
+        }
+        nusb::ErrorKind::NotFound => {
+            LinkError::NotFound(format!("USB device {name} not found: {detail}"))
+        }
+        _ => LinkError::Fatal(format!("failed to open USB device {name}: {detail}")),
+    }
+}
 
 #[async_trait]
 trait UsbInterfaceHandle: Send + Sync {
@@ -96,12 +126,21 @@ impl UsbInterfaceHandle for NusbInterfaceHandle {
         buf.extend_from_slice(data);
         ep.submit(buf);
 
-        let completion = ep.next_complete().await;
+        let completion = tokio::time::timeout(DEFAULT_USB_WRITE_TIMEOUT, ep.next_complete())
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    endpoint = format_args!("{endpoint:#04x}"),
+                    timeout_ms = DEFAULT_USB_WRITE_TIMEOUT.as_millis() as u64,
+                    "USB bulk OUT write timed out"
+                );
+                LinkError::Timeout(DEFAULT_USB_WRITE_TIMEOUT)
+            })?;
         completion
             .status
             .map_err(|e| LinkError::Disconnected(format!("USB write transfer failed: {e}")))?;
 
-        Ok(())
+        check_usb_write_len(completion.actual_len, data.len())
     }
 
     async fn bulk_in(
@@ -175,10 +214,10 @@ impl UsbBackend for NusbBackend {
         #[cfg(not(target_os = "android"))]
         {
             let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
-            let device = dev_info
-                .open()
-                .await
-                .map_err(|e| LinkError::Fatal(format!("failed to open USB device {name}: {e}")))?;
+            let device = dev_info.open().await.map_err(|e| {
+                tracing::warn!(device = %name, error = %e, "Failed to open USB device");
+                map_usb_open_error_kind(e.kind(), name, &e.to_string())
+            })?;
 
             let interface = device
                 .detach_and_claim_interface(interface_number)
@@ -316,6 +355,12 @@ impl UsbLink {
             "USB device {vendor_id:04x}:{product_id:04x} not found"
         )))
     }
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn UsbInterfaceHandle>>> {
+        self.inner.lock().unwrap_or_else(|e| {
+            tracing::error!(device = %self.name, "USB link mutex poisoned, recovering");
+            e.into_inner()
+        })
+    }
 }
 
 #[async_trait]
@@ -325,7 +370,7 @@ impl DeviceLink for UsbLink {
     }
 
     fn status(&self) -> LinkStatus {
-        if self.inner.lock().unwrap().is_some() {
+        if self.lock_inner().is_some() {
             LinkStatus::Connected
         } else {
             LinkStatus::Disconnected
@@ -338,9 +383,7 @@ impl DeviceLink for UsbLink {
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
         let interface = self
-            .inner
-            .lock()
-            .unwrap()
+            .lock_inner()
             .as_ref()
             .map(Arc::clone)
             .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
@@ -350,9 +393,7 @@ impl DeviceLink for UsbLink {
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
         let interface = self
-            .inner
-            .lock()
-            .unwrap()
+            .lock_inner()
             .as_ref()
             .map(Arc::clone)
             .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
@@ -360,15 +401,17 @@ impl DeviceLink for UsbLink {
         interface.bulk_in(self.in_endpoint, 4096, timeout).await
     }
 
-    async fn reconnect(&self) -> Result<(), LinkError> {
+    async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
         // USB is fail-fast by design (reconnection policy is for BT/wireless)
+        tracing::debug!(device = %self.name, "Rejecting reconnect on fail-fast USB link");
         Err(LinkError::Fatal(
             "USB link does not support auto-reconnection".into(),
         ))
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        *self.inner.lock().unwrap() = None;
+        *self.lock_inner() = None;
+        tracing::debug!(device = %self.name, "Closed USB link");
         Ok(())
     }
 }
@@ -552,7 +595,10 @@ mod tests {
         ));
 
         // Reconnect is fail-fast Fatal
-        assert!(matches!(link.reconnect().await, Err(LinkError::Fatal(_))));
+        assert!(matches!(
+            link.reconnect(&CancelToken::new()).await,
+            Err(LinkError::Fatal(_))
+        ));
 
         // Close transitions to Disconnected and rejects send/recv
         link.close().await.unwrap();
@@ -578,5 +624,40 @@ mod tests {
             panic!("expected PermissionDenied");
         };
         assert!(matches!(link_err, LinkError::PermissionDenied(_)));
+    }
+
+    #[test]
+    fn usb_link_checks_short_write_and_maps_permission_denied() {
+        assert!(check_usb_write_len(16, 16).is_ok());
+        assert!(check_usb_write_len(0, 0).is_ok());
+        let short_err = check_usb_write_len(4, 16).unwrap_err();
+        assert!(
+            matches!(short_err, LinkError::Disconnected(_)),
+            "short write should return Disconnected, got {short_err:?}"
+        );
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let perm = map_usb_open_error_kind(
+                nusb::ErrorKind::PermissionDenied,
+                "USB:0483:f123",
+                "EACCES",
+            );
+            assert!(matches!(perm, LinkError::PermissionDenied(_)));
+
+            let not_found = map_usb_open_error_kind(
+                nusb::ErrorKind::NotFound,
+                "USB:0483:f123",
+                "ENODEV",
+            );
+            assert!(matches!(not_found, LinkError::NotFound(_)));
+
+            let fatal = map_usb_open_error_kind(
+                nusb::ErrorKind::Other,
+                "USB:0483:f123",
+                "EIO",
+            );
+            assert!(matches!(fatal, LinkError::Fatal(_)));
+        }
     }
 }

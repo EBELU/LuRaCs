@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
+use crate::runner::CancelToken;
+
 pub use ble::BleLink;
 pub use mock::MockLink;
 #[allow(unused_imports)]
@@ -93,8 +95,8 @@ pub trait DeviceLink: Send + Sync {
         self.recv(timeout).await
     }
 
-    /// Explicitly reconnect the link according to policy.
-    async fn reconnect(&self) -> Result<(), LinkError>;
+    /// Explicitly reconnect the link according to policy, observing `cancel`.
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError>;
 
     /// Close and release the underlying device resources.
     async fn close(&self) -> Result<(), LinkError>;
@@ -126,8 +128,8 @@ impl<T: DeviceLink + ?Sized> DeviceLink for Arc<T> {
         (**self).transaction(request, timeout).await
     }
 
-    async fn reconnect(&self) -> Result<(), LinkError> {
-        (**self).reconnect().await
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
+        (**self).reconnect(cancel).await
     }
 
     async fn close(&self) -> Result<(), LinkError> {
@@ -163,7 +165,7 @@ mod tests {
         async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
             Ok(b"pong".to_vec())
         }
-        async fn reconnect(&self) -> Result<(), LinkError> {
+        async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
             Ok(())
         }
         async fn close(&self) -> Result<(), LinkError> {

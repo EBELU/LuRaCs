@@ -30,15 +30,23 @@ impl BackoffStrategy {
             Self::Constant(d) => *d,
             Self::Linear { initial, step, max } => {
                 let added = step.saturating_mul(attempt);
-                (*initial + added).min(*max)
+                initial.saturating_add(added).min(*max)
             }
             Self::Exponential {
                 initial,
                 multiplier,
                 max,
             } => {
-                let factor = multiplier.powi(attempt as i32);
-                initial.mul_f64(factor).min(*max)
+                let factor = multiplier.powf(f64::from(attempt));
+                let secs = initial.as_secs_f64() * factor;
+                if secs.is_nan() || secs < 0.0 {
+                    return Duration::ZERO;
+                }
+                let max_secs = max.as_secs_f64();
+                if !secs.is_finite() || secs >= max_secs {
+                    return *max;
+                }
+                Duration::from_secs_f64(secs)
             }
         }
     }
@@ -59,7 +67,7 @@ impl ReconnectLimit {
     pub const fn is_exceeded(&self, attempt: u32, elapsed: Duration) -> bool {
         match self {
             Self::MaxAttempts(max) => attempt >= *max,
-            Self::MaxElapsed(max) => elapsed.as_millis() >= max.as_millis(),
+            Self::MaxElapsed(max) => elapsed.as_nanos() >= max.as_nanos(),
         }
     }
 }
@@ -69,6 +77,7 @@ impl ReconnectLimit {
 pub struct ReconnectPolicy {
     pub strategy: BackoffStrategy,
     pub limits: Vec<ReconnectLimit>,
+    enabled: bool,
 }
 
 impl ReconnectPolicy {
@@ -78,22 +87,24 @@ impl ReconnectPolicy {
         Self {
             strategy: BackoffStrategy::Constant(Duration::ZERO),
             limits: Vec::new(),
+            enabled: false,
         }
     }
 
     /// Whether this policy allows any reconnection at all.
     #[must_use]
     pub fn is_reconnectable(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
         for limit in &self.limits {
-            if let ReconnectLimit::MaxAttempts(max) = limit
-                && *max == 0
-            {
-                return false;
+            match limit {
+                ReconnectLimit::MaxAttempts(0) => return false,
+                ReconnectLimit::MaxElapsed(max) if max.is_zero() => return false,
+                _ => {}
             }
         }
-        // If strategy is zero delay and has 0 attempts
-        !(matches!(self.strategy, BackoffStrategy::Constant(d) if d.is_zero())
-            && self.limits.is_empty())
+        true
     }
 
     /// Default policy recommended for Bluetooth BLE detectors:
@@ -101,6 +112,15 @@ impl ReconnectPolicy {
     #[must_use]
     pub fn ble_default() -> Self {
         Self::exponential(Duration::from_millis(500), 1.5, Duration::from_secs(10))
+            .with_max_attempts(10)
+            .with_max_elapsed(Duration::from_secs(120))
+    }
+
+    /// Default policy recommended for network (TCP/HTTP) detectors:
+    /// Initial 500ms, 2.0x backoff, capped at 10s, up to 10 attempts or 2 minutes.
+    #[must_use]
+    pub fn network_default() -> Self {
+        Self::exponential(Duration::from_millis(500), 2.0, Duration::from_secs(10))
             .with_max_attempts(10)
             .with_max_elapsed(Duration::from_secs(120))
     }
@@ -115,6 +135,7 @@ impl ReconnectPolicy {
                 max,
             },
             limits: Vec::new(),
+            enabled: true,
         }
     }
 
@@ -124,6 +145,7 @@ impl ReconnectPolicy {
         Self {
             strategy: BackoffStrategy::Linear { initial, step, max },
             limits: Vec::new(),
+            enabled: true,
         }
     }
 
@@ -133,6 +155,7 @@ impl ReconnectPolicy {
         Self {
             strategy: BackoffStrategy::Constant(delay),
             limits: Vec::new(),
+            enabled: true,
         }
     }
 
@@ -266,5 +289,65 @@ mod tests {
             policy.next_attempt(3, Duration::ZERO),
             Some(Duration::from_millis(200))
         );
+    }
+
+    #[test]
+    fn backoff_exponential_and_linear_never_panic_on_huge_attempt() {
+        let exp = BackoffStrategy::Exponential {
+            initial: Duration::from_millis(500),
+            multiplier: 2.0,
+            max: Duration::from_secs(10),
+        };
+        assert_eq!(exp.delay_for_attempt(1000), Duration::from_secs(10));
+        assert_eq!(exp.delay_for_attempt(u32::MAX), Duration::from_secs(10));
+
+        let exp_zero = BackoffStrategy::Exponential {
+            initial: Duration::ZERO,
+            multiplier: 2.0,
+            max: Duration::from_secs(10),
+        };
+        assert_eq!(exp_zero.delay_for_attempt(2000), Duration::ZERO);
+
+        let exp_nan = BackoffStrategy::Exponential {
+            initial: Duration::from_millis(100),
+            multiplier: f64::NAN,
+            max: Duration::from_secs(5),
+        };
+        assert_eq!(exp_nan.delay_for_attempt(1), Duration::ZERO);
+
+        let lin = BackoffStrategy::Linear {
+            initial: Duration::MAX - Duration::from_secs(1),
+            step: Duration::from_secs(10),
+            max: Duration::MAX,
+        };
+        assert_eq!(lin.delay_for_attempt(1), Duration::MAX);
+        assert_eq!(lin.delay_for_attempt(1000), Duration::MAX);
+    }
+
+    #[test]
+    fn reconnect_policy_sub_ms_and_constant_zero_not_misidentified_as_never() {
+        let zero_const = ReconnectPolicy::constant(Duration::ZERO);
+        assert!(zero_const.is_reconnectable());
+        assert_eq!(zero_const.next_attempt(0, Duration::ZERO), Some(Duration::ZERO));
+
+        let never = ReconnectPolicy::never();
+        assert!(!never.is_reconnectable());
+        assert_eq!(never.next_attempt(0, Duration::ZERO), None);
+
+        // Sub-millisecond MaxElapsed must not truncate to 0ms.
+        let sub_ms = ReconnectPolicy::constant(Duration::from_millis(1))
+            .with_max_elapsed(Duration::from_micros(500));
+        assert!(sub_ms.is_reconnectable());
+        assert_eq!(
+            sub_ms.next_attempt(0, Duration::from_micros(100)),
+            Some(Duration::from_millis(1))
+        );
+        assert_eq!(sub_ms.next_attempt(0, Duration::from_micros(500)), None);
+
+        // MaxElapsed(ZERO) is not reconnectable.
+        let zero_elapsed = ReconnectPolicy::constant(Duration::from_millis(1))
+            .with_max_elapsed(Duration::ZERO);
+        assert!(!zero_elapsed.is_reconnectable());
+        assert_eq!(zero_elapsed.next_attempt(0, Duration::ZERO), None);
     }
 }
