@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use iridium::NuclideId;
+use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
@@ -52,7 +52,7 @@ use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
 use luracs_core::theme::ThemeDefinition;
 use luracs_domain::RoiEvent;
-use luracs_domain::{EmissionType, RoiViewState};
+use luracs_domain::RoiViewState;
 
 // ===========================================================================
 // Mode
@@ -870,13 +870,6 @@ struct MarkerData {
 /// Filters out sub-pixel (`< 0.5%` height) weak lines on heavy decay chains.
 const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
 
-const fn is_photon_emission(em: &luracs_domain::Emission) -> bool {
-    matches!(
-        em.r#type,
-        Some(EmissionType::Gamma | EmissionType::XRay | EmissionType::Annihilation)
-    )
-}
-
 fn collect_markers(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -889,25 +882,19 @@ fn collect_markers(
         let Some(nuclide) = spectrum_manager.nuclide_library.get_nuclide(*nuclide_id) else {
             continue;
         };
-        for em in &nuclide.emissions {
-            if !is_photon_emission(em) {
+        for em in nuclide.emissions() {
+            if !em.is_photon() {
                 continue;
             }
-            let intensity = em
-                .intensity_percent
-                .as_ref()
-                .map(|q| q.value.mean())
-                .unwrap_or(0.0);
-            if intensity < MIN_MARKER_INTENSITY_PERCENT {
+            let intensity = em.intensity_pct.value;
+            if !intensity.is_finite() || intensity < MIN_MARKER_INTENSITY_PERCENT {
                 continue;
             }
-            let Some(energy) = em.energy_kev.as_ref().map(|q| q.value.mean()) else {
-                continue;
-            };
-            if cull_x && (energy < xmin || energy > xmax) {
+            let energy = em.energy_kev.value;
+            if !energy.is_finite() || (cull_x && (energy < xmin || energy > xmax)) {
                 continue;
             }
-            let dashed = matches!(em.r#type, Some(EmissionType::XRay));
+            let dashed = matches!(em.kind, Some(EmissionKind::XRay));
             let line_height = Some((intensity as f32 / 100.0).clamp(0.0, 1.0));
             markers.push(MarkerData {
                 x: energy,
@@ -972,7 +959,7 @@ fn update_cursor(
     settings: &Settings,
 ) {
     use luracs_core::MatchOptions;
-    use luracs_domain::{Emission, EmissionOrigin};
+    use luracs_domain::EmissionSummary;
 
     let x = state.cursor_x;
     let matched = spectrum_manager.nuclide_library.match_energy_with(
@@ -1052,42 +1039,45 @@ fn update_cursor(
         return;
     };
 
-    let is_annihilation = matches!(m.origin, Some(EmissionOrigin::Annihilation));
-
     // Python: annihilation → just the 511 keV line; otherwise every emission
     // of the matched nuclide.
-    let emissions: Vec<&Emission> = if is_annihilation {
-        vec![m]
+    let emissions: Vec<EmissionSummary> = if m.is_annihilation() {
+        m.energy_kev
+            .as_ref()
+            .map(|e| EmissionSummary {
+                energy_kev: iridium::Uncertain::new(e.value.mean(), e.value.std_dev()),
+                intensity_pct: m.intensity_percent.as_ref().map_or(
+                    iridium::Uncertain::exact(100.0),
+                    |i| iridium::Uncertain::new(i.value.mean(), i.value.std_dev()),
+                ),
+                kind: m.r#type,
+            })
+            .into_iter()
+            .collect()
     } else if let Some(id) = m.parent_nuclide {
         spectrum_manager
             .nuclide_library
             .get_nuclide(id)
-            .map(|n| n.emissions.iter().collect())
+            .map(|n| n.emissions())
             .unwrap_or_default()
     } else {
         Vec::new()
     };
 
     for em in emissions {
-        if !is_photon_emission(em) {
+        if !em.is_photon() {
             continue;
         }
-        let intensity = em
-            .intensity_percent
-            .as_ref()
-            .map(|q| q.value.mean())
-            .unwrap_or(0.0);
-        if intensity < 9.5 {
+        let intensity = em.intensity_pct.value;
+        if !intensity.is_finite() || intensity < 9.5 {
             continue;
         }
-        let Some(energy) = em.energy_kev.as_ref().map(|q| q.value.mean()) else {
+        let energy = em.energy_kev.value;
+        if !energy.is_finite() {
             continue;
-        };
-        let is_xray = matches!(em.r#type, Some(EmissionType::XRay));
-        let line_height = em
-            .intensity_percent
-            .as_ref()
-            .map(|q| (q.value.mean() as f32 / 100.0).clamp(0.0, 1.0));
+        }
+        let is_xray = matches!(em.kind, Some(EmissionKind::XRay));
+        let line_height = Some((intensity as f32 / 100.0).clamp(0.0, 1.0));
         state
             .cursor_emission_lines
             .push((energy, is_xray, line_height));

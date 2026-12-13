@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
-use iridium::NuclideId;
+use iridium::{EmissionKind, NuclideId};
 
 use luracs_core::{NuclideLibrary, RoiManager, RoiSettingsPatch};
 use luracs_domain::{
-    Edge, Emission, EmissionType, Nuclide, Roi, RoiEditDraft, RoiEvent, RoiInteraction,
-    RoiViewState,
+    Edge, Emission, NuclideView, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState,
 };
 use luracs_numerics::{BkgType, FitType};
 
@@ -94,13 +93,6 @@ pub fn draw_rois(
 
 const MAX_NUCLIDE_COMBO_ITEMS: usize = 200;
 
-const fn is_photon_emission(em: &Emission) -> bool {
-    matches!(
-        em.r#type,
-        Some(EmissionType::Gamma | EmissionType::XRay | EmissionType::Annihilation)
-    )
-}
-
 fn emission_energy_kev(em: &Emission) -> Option<f64> {
     em.energy_kev
         .as_ref()
@@ -116,15 +108,7 @@ fn format_emission_label(em: &Emission) -> String {
         .as_ref()
         .map(|q| q.value.mean())
         .filter(|v| v.is_finite());
-    let kind = em.r#type.map(|t| match t {
-        EmissionType::Gamma => "γ",
-        EmissionType::XRay => "X",
-        EmissionType::Annihilation => "Annihilation",
-        EmissionType::Alpha => "α",
-        EmissionType::BetaMinus => "β⁻",
-        EmissionType::BetaPlus => "β⁺",
-        EmissionType::ConversionElectron => "CE",
-    });
+    let kind = em.r#type.map(EmissionKind::symbol);
 
     match (intensity, kind) {
         (Some(i), Some(k)) => format!("{energy} ({i:.2}%, {k})"),
@@ -134,22 +118,25 @@ fn format_emission_label(em: &Emission) -> String {
     }
 }
 
-fn best_emission_for_roi(nuclide: &Nuclide, target_energy: f64) -> Option<Emission> {
+fn best_emission_for_roi(nuclide: NuclideView<'_>, target_energy: f64) -> Option<Emission> {
+    let id = nuclide.id();
+    let emissions = nuclide.emissions();
     let pick_closest = |photon_only: bool| -> Option<Emission> {
-        nuclide
-            .emissions
+        emissions
             .iter()
-            .filter(|e| !photon_only || is_photon_emission(e))
-            .filter_map(|e| {
-                let en = emission_energy_kev(e)?;
-                Some((e, (en - target_energy).abs()))
+            .copied()
+            .filter(|e| !photon_only || e.is_photon())
+            .filter(|e| e.energy_kev.value.is_finite())
+            .min_by(|a, b| {
+                (a.energy_kev.value - target_energy)
+                    .abs()
+                    .total_cmp(&(b.energy_kev.value - target_energy).abs())
             })
-            .min_by(|(_, a), (_, b)| a.total_cmp(b))
-            .map(|(e, _)| e.clone())
+            .map(|e| e.to_emission(id))
     };
     pick_closest(true)
         .or_else(|| pick_closest(false))
-        .or_else(|| nuclide.emissions.first().cloned())
+        .or_else(|| emissions.first().map(|e| e.to_emission(id)))
 }
 
 fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
@@ -171,11 +158,16 @@ fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
     compact.contains(&q_compact)
 }
 
-fn sorted_emissions_for_nuclide(nuclide: &Nuclide) -> Vec<&Emission> {
-    let mut list: Vec<&Emission> = nuclide.emissions.iter().collect();
+fn sorted_emissions_for_nuclide(nuclide: NuclideView<'_>) -> Vec<Emission> {
+    let id = nuclide.id();
+    let mut list: Vec<Emission> = nuclide
+        .emissions()
+        .into_iter()
+        .map(|e| e.to_emission(id))
+        .collect();
     list.sort_by(|a, b| {
-        let pa = usize::from(!is_photon_emission(a));
-        let pb = usize::from(!is_photon_emission(b));
+        let pa = usize::from(!a.is_photon());
+        let pb = usize::from(!b.is_photon());
         let ea = emission_energy_kev(a).unwrap_or(f64::INFINITY);
         let eb = emission_energy_kev(b).unwrap_or(f64::INFINITY);
         pa.cmp(&pb).then_with(|| ea.total_cmp(&eb))
@@ -276,7 +268,7 @@ fn render_roi_edit_modal(
                     let is_annihilation = draft
                         .emission
                         .as_ref()
-                        .is_some_and(|e| e.r#type == Some(EmissionType::Annihilation));
+                        .is_some_and(Emission::is_annihilation);
                     let nuclide_label = draft.selected_nuclide.map_or_else(
                         || {
                             if is_annihilation {
@@ -399,12 +391,12 @@ fn render_roi_edit_modal(
                                 }
                                 if let Some(nuc) = selected_nuclide_rec {
                                     for em in sorted_emissions_for_nuclide(nuc) {
-                                        let is_sel = draft.emission.as_ref() == Some(em);
+                                        let is_sel = draft.emission.as_ref() == Some(&em);
                                         if ui
-                                            .selectable_label(is_sel, format_emission_label(em))
+                                            .selectable_label(is_sel, format_emission_label(&em))
                                             .clicked()
                                         {
-                                            draft.emission = Some(em.clone());
+                                            draft.emission = Some(em);
                                         }
                                     }
                                 }
@@ -1806,8 +1798,7 @@ mod tests {
                 0.1,
                 luracs_numerics::Unit("%"),
             )),
-            r#type: Some(EmissionType::XRay),
-            origin: None,
+            r#type: Some(EmissionKind::XRay),
         };
         let em_hi = Emission {
             parent_nuclide: Some(cs137),
@@ -1821,28 +1812,24 @@ mod tests {
                 0.2,
                 luracs_numerics::Unit("%"),
             )),
-            r#type: Some(EmissionType::Gamma),
-            origin: None,
+            r#type: Some(EmissionKind::Gamma),
         };
-        let nuc = Nuclide {
+        let nuc = luracs_domain::CustomNuclide {
             nuclide: cs137,
             element: cs137.element(),
             daughters: Vec::new(),
-            half_life_s: luracs_numerics::Quantity::new(9.47e8, 1e6, luracs_numerics::Unit("s")),
-            specific_activity_bq_per_g: luracs_numerics::Quantity::new(
-                3.2e12,
-                0.0,
-                luracs_numerics::Unit("Bq.g^-1"),
-            ),
+            half_life_s: iridium::Uncertain::new(9.47e8, 1e6),
+            specific_activity_bq_per_g: iridium::Uncertain::new(3.2e12, 0.0),
             citation_ref: String::new(),
             emissions: vec![em_hi.clone(), em_lo.clone()],
         };
+        let view = NuclideView::Custom(&nuc);
 
-        let sorted = sorted_emissions_for_nuclide(&nuc);
-        assert_eq!(sorted[0], &em_lo);
-        assert_eq!(sorted[1], &em_hi);
+        let sorted = sorted_emissions_for_nuclide(view);
+        assert_eq!(sorted[0], em_lo);
+        assert_eq!(sorted[1], em_hi);
 
-        let best = best_emission_for_roi(&nuc, 660.0).unwrap();
+        let best = best_emission_for_roi(view, 660.0).unwrap();
         assert_eq!(best, em_hi);
 
         let label = format_emission_label(&em_hi);

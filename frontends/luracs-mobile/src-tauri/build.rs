@@ -30,9 +30,13 @@ fn emit_bundled_resources() {
         .expect("canonicalize ../../../resources");
 
     let mut files = Vec::new();
-    for subdir in ["nuclide_data", "themes", "docs"] {
+    for subdir in ["themes", "docs"] {
         let dir = resources_root.join(subdir);
         collect_files_recursive(&dir, &mut files);
+    }
+    let nuclide_override_dir = resources_root.join("nuclide_data");
+    if nuclide_override_dir.is_dir() {
+        collect_files_recursive(&nuclide_override_dir, &mut files);
     }
 
     let mut pairs: Vec<(String, PathBuf)> = files

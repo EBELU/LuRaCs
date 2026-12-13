@@ -22,13 +22,12 @@
 
 use std::path::{Path, PathBuf};
 
-use iridium::{Element, NuclideId};
+use iridium::{Element, EmissionKind, NuclideId, Uncertain};
 use luracs_numerics::Quantity;
 use serde_json::Value;
 use thiserror::Error;
 
-use luracs_domain::{Emission, EmissionOrigin, EmissionType, Nuclide};
-use luracs_domain::{bq_per_g, kev, percent, seconds};
+use luracs_domain::{CustomNuclide, Emission, kev, percent};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -156,7 +155,8 @@ fn wildcard_match(pat: &str, text: &str) -> bool {
 }
 
 /// Load every JSON file matching `pattern` as a `Nuclide`.
-pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<Nuclide>> {
+/// Load every JSON nuclide override matching `pattern`.
+pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<CustomNuclide>> {
     let paths = match_glob_paths(pattern).map_err(NuclideLoadError::Glob)?;
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
@@ -165,7 +165,7 @@ pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<Nuclide>> {
     Ok(out)
 }
 
-pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<Nuclide> {
+pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<CustomNuclide> {
     let text = std::fs::read_to_string(path).map_err(|source| NuclideLoadError::Io {
         path: path.to_path_buf(),
         source,
@@ -177,7 +177,7 @@ pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<Nuclide> {
     nuclide_from_json(&value, path)
 }
 
-pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<Nuclide> {
+pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<CustomNuclide> {
     let nuclide_name = get_str(data, "Nuclide", path)?;
     let nuclide_id =
         NuclideId::from_name(nuclide_name).map_err(|_| NuclideLoadError::InvalidNuclide {
@@ -195,10 +195,10 @@ pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<Nuclide
     let citation_ref = get_str(data, "citation_ref", path)?.to_string();
 
     let (hl_mean, hl_err) = get_pair(data, "Half-life (s)", path)?;
-    let half_life_s = Quantity::new(hl_mean, hl_err, seconds());
+    let half_life_s = Uncertain::new(hl_mean, hl_err);
 
     let (sa_mean, sa_err) = get_pair(data, "Specific activity (Bq/g)", path)?;
-    let specific_activity_bq_per_g = Quantity::new(sa_mean, sa_err, bq_per_g());
+    let specific_activity_bq_per_g = Uncertain::new(sa_mean, sa_err);
 
     // Daughters: each entry is [decay_mode, daughter_name, branching].
     let daughters_arr = data
@@ -267,7 +267,7 @@ pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<Nuclide
         None => Vec::new(),
     };
 
-    Ok(Nuclide {
+    Ok(CustomNuclide {
         nuclide: nuclide_id,
         element,
         daughters,
@@ -284,14 +284,14 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     let intensity = get_f64(e, "I (%)", path)?;
     let intensity_err = get_f64(e, "I error (%)", path)?;
     let raw_type = get_str(e, "Type", path)?;
-    let raw_origin = get_str(e, "Origin", path)?;
+    let _raw_origin = get_str(e, "Origin", path)?;
 
     // Replicates `not np.isclose(energy, 511)`: if close, force Annihilation
     // type regardless of the declared one.
     let r#type = if is_annihilation_energy(energy) {
-        Some(EmissionType::Annihilation)
+        Some(EmissionKind::Annihilation)
     } else {
-        parse_emission_type(raw_type)
+        EmissionKind::parse(raw_type)
     };
 
     Ok(Emission {
@@ -302,7 +302,6 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
         energy_kev: Some(Quantity::new(energy, energy_err, kev())),
         intensity_percent: Some(Quantity::new(intensity, intensity_err, percent())),
         r#type,
-        origin: parse_emission_origin(raw_origin),
     })
 }
 
@@ -311,30 +310,6 @@ fn is_annihilation_energy(e: f64) -> bool {
     const RTOL: f64 = 1e-05;
     const ATOL: f64 = 1e-08;
     (e - 511.0).abs() <= RTOL.mul_add(511.0, ATOL)
-}
-
-fn parse_emission_type(s: &str) -> Option<EmissionType> {
-    let lower = s.trim().to_ascii_lowercase();
-    match lower.as_str() {
-        "gamma" | "g" => Some(EmissionType::Gamma),
-        "beta-" | "beta minus" | "b-" | "β-" | "negatron" => Some(EmissionType::BetaMinus),
-        "beta+" | "beta plus" | "b+" | "β+" | "positron" => Some(EmissionType::BetaPlus),
-        "alpha" | "a" | "α" => Some(EmissionType::Alpha),
-        "x-ray" | "xray" | "x" => Some(EmissionType::XRay),
-        "ce" | "conversion electron" => Some(EmissionType::ConversionElectron),
-        "annih." | "annih" | "annihilation" => Some(EmissionType::Annihilation),
-        // Unknown types map to `None`; extend this match as new labels appear.
-        _ => None,
-    }
-}
-
-fn parse_emission_origin(s: &str) -> Option<EmissionOrigin> {
-    let lower = s.trim().to_ascii_lowercase();
-    match lower.as_str() {
-        "annih." | "annih" | "annihilation" => Some(EmissionOrigin::Annihilation),
-        "decay" | "nuclear decay" => Some(EmissionOrigin::NuclearDecay),
-        _ => None,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -532,21 +507,20 @@ mod tests {
         let p = Path::new("test.json");
         let nuc = nuclide_from_json(&valid_nuclide_json(), p).unwrap();
         assert_eq!(nuc.emissions.len(), 9);
-        assert_eq!(nuc.emissions[1].r#type, Some(EmissionType::Annihilation));
+        assert_eq!(nuc.emissions[1].r#type, Some(EmissionKind::Annihilation));
         assert_eq!(nuc.emissions[8].r#type, None);
-        assert_eq!(nuc.emissions[2].origin, None);
 
         // Missing Emissions -> empty vec
         let mut no_em = valid_nuclide_json();
         no_em.as_object_mut().unwrap().remove("Emissions");
         assert!(nuclide_from_json(&no_em, p).unwrap().emissions.is_empty());
 
-        // Real nuclide_data directory + glob error
-        let all = load_nuclide_data(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/nuclide_data/Cs-137.json"
-        ))
-        .unwrap();
+        // Temp JSON file load + glob error
+        let dir = std::env::temp_dir().join("luracs_test_nuclide_loader");
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid_file = dir.join("Cs-137.json");
+        std::fs::write(&valid_file, valid_nuclide_json().to_string()).unwrap();
+        let all = load_nuclide_data(valid_file.to_str().unwrap()).unwrap();
         assert_eq!(all.len(), 1);
         assert!(matches!(
             load_nuclide_data("[invalid"),
@@ -560,8 +534,6 @@ mod tests {
             Err(NuclideLoadError::Io { .. })
         ));
 
-        let dir = std::env::temp_dir().join("luracs_test_nuclide_loader");
-        std::fs::create_dir_all(&dir).unwrap();
         let bad_json = dir.join("bad.json");
         std::fs::write(&bad_json, "{bad json").unwrap();
         assert!(matches!(

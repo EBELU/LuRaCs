@@ -243,18 +243,16 @@ mod tests {
 
         let mut settings = build_mobile_settings(&dir).expect("build_mobile_settings");
 
-        // 1. NuclideLibrary loads all 44 bundled nuclides (41 photon-emitting) via std::fs.
-        let nuclide_lib = NuclideLibrary::load_from_dir(&settings.paths.nuclide_data)
-            .expect("load NuclideLibrary from extracted resources");
-        assert_eq!(
-            nuclide_lib.sorted_nuclide_ids(false).len(),
-            44,
-            "expected all 44 bundled nuclide JSON records"
+        // 1. NuclideLibrary backs lazily on embedded DecayDb + optional overrides.
+        let nuclide_lib = NuclideLibrary::from_embedded_with_dir(&settings.paths.nuclide_data)
+            .expect("load NuclideLibrary from embedded DB + optional overrides");
+        assert!(
+            nuclide_lib.sorted_nuclide_ids(false).len() > 3000,
+            "expected full embedded nuclide catalog"
         );
-        assert_eq!(
-            nuclide_lib.sorted_nuclide_ids(true).len(),
-            41,
-            "expected all 41 photon-emitting nuclides"
+        assert!(
+            nuclide_lib.sorted_nuclide_ids(true).len() > 1000,
+            "expected photon-emitting nuclides from embedded DB"
         );
         assert!(nuclide_lib.get_nuclide_by_name("Cs-137").is_some());
         assert!(nuclide_lib.get_nuclide_by_name("Co-60").is_some());

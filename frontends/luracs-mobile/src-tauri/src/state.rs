@@ -1458,8 +1458,19 @@ pub fn map_emission_dto(em: &Emission) -> EmissionDto {
             .as_ref()
             .and_then(|q| finite_opt(q.value.mean())),
         emission_type: em.r#type.map(|t| format!("{t:?}")),
-        origin: em.origin.map(|o| format!("{o:?}")),
+        origin: em.r#type.map(|_| {
+            if em.is_annihilation() {
+                "Annihilation".to_string()
+            } else {
+                "NuclearDecay".to_string()
+            }
+        }),
     }
+}
+
+pub fn map_emission_summary_dto(parent: NuclideId, em: luracs_domain::EmissionSummary) -> EmissionDto {
+    let owned = em.to_emission(parent);
+    map_emission_dto(&owned)
 }
 
 pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
@@ -1698,7 +1709,11 @@ fn build_spectra_snapshot_inner(
             Some(TrackedNuclideDto {
                 name: id.to_name(),
                 color,
-                emissions: nuc.emissions.iter().map(map_emission_dto).collect(),
+                emissions: nuc
+                    .emissions()
+                    .into_iter()
+                    .map(|em| map_emission_summary_dto(id, em))
+                    .collect(),
             })
         })
         .collect();

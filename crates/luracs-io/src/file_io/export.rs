@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 // Errors
 // ---------------------------------------------------------------------------
 
-use luracs_domain::{Emission, EmissionOrigin, Roi, Spectrum};
+use luracs_domain::{Emission, Roi, Spectrum};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -174,9 +174,10 @@ fn emission_nuclide_name(em: &Emission) -> String {
     if let Some(n) = &em.parent_nuclide {
         return n.to_name();
     }
-    match em.origin {
-        Some(EmissionOrigin::Annihilation) => "Annihilation".into(),
-        _ => String::new(),
+    if em.is_annihilation() {
+        "Annihilation".into()
+    } else {
+        String::new()
     }
 }
 

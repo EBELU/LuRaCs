@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, MatchOptions, NewRoi, RoiSettingsPatch};
-use luracs_domain::{Nuclide, Spectrum, SpectrumData};
+use luracs_domain::{NuclideView, Spectrum, SpectrumData};
 use luracs_io::{
     SpeParser, SpectrumParser, TkaParser, XmlParser, csv_export, write_n42_file, xlsx_export,
 };
@@ -582,19 +582,22 @@ pub fn update_roi_settings(
             let nuc = lib
                 .get_nuclide_by_name(nuc_name)
                 .ok_or_else(|| format!("unknown nuclide: {nuc_name}"))?;
+            let id = nuc.id();
+            let emissions = nuc.emissions();
             if let Some(target_e) = patch.emission_energy_kev.filter(|v| v.is_finite()) {
                 Ok::<_, String>(
-                    nuc.emissions
-                        .iter()
-                        .filter_map(|e| {
-                            let ek = e.energy_kev.as_ref()?.value.mean();
-                            Some((e, (ek - target_e).abs()))
+                    emissions
+                        .into_iter()
+                        .filter(|e| e.energy_kev.value.is_finite())
+                        .min_by(|a, b| {
+                            (a.energy_kev.value - target_e)
+                                .abs()
+                                .total_cmp(&(b.energy_kev.value - target_e).abs())
                         })
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                        .map(|(e, _)| e.clone()),
+                        .map(|e| e.to_emission(id)),
                 )
             } else {
-                Ok(nuc.emissions.first().cloned())
+                Ok(emissions.first().map(|e| e.to_emission(id)))
             }
         })??;
         cmds.push(AppCommand::SetRoiEmission {
@@ -690,18 +693,18 @@ fn format_duration_human(seconds: f64) -> String {
     format!("{seconds:.2} s")
 }
 
-fn format_nuclide_summary(n: &Nuclide) -> String {
+fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     let mut out = String::new();
-    let title = format!("| {} | {} |", n.element.symbol(), n.nuclide.to_name());
+    let title = format!("| {} | {} |", n.element().symbol(), n.id().to_name());
     let sep = "=".repeat(title.chars().count());
     let _ = writeln!(out, "{sep}\n{title}\n{sep}");
     let _ = writeln!(
         out,
         "Half-Life = {}",
-        format_duration_human(n.half_life_s.value.mean())
+        format_duration_human(n.half_life_s().value)
     );
-    let _ = writeln!(out, "Z = {}\n", n.element.atomic_number());
-    let _ = writeln!(out, "Source: {}", n.citation_ref);
+    let _ = writeln!(out, "Z = {}\n", n.element().atomic_number());
+    let _ = writeln!(out, "Source: {}", n.citation());
     out
 }
 
@@ -720,17 +723,17 @@ pub fn list_nuclides_and_chains(
             .into_iter()
             .filter_map(|id| {
                 let n = lib.get_nuclide(id)?;
-                let hl = n.half_life_s.value.mean();
+                let hl = n.half_life_s().value;
                 let tracked = selected.contains(&id);
                 Some(NuclideSummaryDto {
                     id: id.to_name(),
-                    display_name: format!("{}-{}", n.element.symbol(), id.a()),
-                    symbol: n.element.symbol().to_string(),
-                    atomic_number: u32::from(n.element.atomic_number()),
+                    display_name: id.to_name(),
+                    symbol: n.element().symbol().to_string(),
+                    atomic_number: u32::from(n.element().atomic_number()),
                     mass_number: u32::from(id.a()),
                     half_life_s: finite_opt(hl),
                     half_life_display: format_duration_human(hl),
-                    emission_count: n.emissions.len(),
+                    emission_count: n.emission_count(),
                     tracked,
                     color: tracked.then(|| state.tracked_nuclide_color(id)).flatten(),
                 })
@@ -765,28 +768,32 @@ pub fn get_nuclide_detail(
         let n = lib
             .get_nuclide_by_name(name.trim())
             .ok_or_else(|| format!("unknown nuclide: {name}"))?;
-        let id = n.nuclide;
-        let hl = n.half_life_s.value.mean();
+        let id = n.id();
+        let hl = n.half_life_s().value;
         let tracked = lib.selected().contains(&id);
 
         Ok(NuclideDetailDto {
             id: id.to_name(),
-            display_name: format!("{}-{}", n.element.symbol(), id.a()),
-            symbol: n.element.symbol().to_string(),
-            atomic_number: u32::from(n.element.atomic_number()),
+            display_name: id.to_name(),
+            symbol: n.element().symbol().to_string(),
+            atomic_number: u32::from(n.element().atomic_number()),
             mass_number: u32::from(id.a()),
             half_life_s: finite_opt(hl),
             half_life_display: format_duration_human(hl),
-            citation_ref: n.citation_ref.clone(),
+            citation_ref: n.citation().to_string(),
             formatted_summary: format_nuclide_summary(n),
-            emissions: n.emissions.iter().map(map_emission_dto).collect(),
+            emissions: n
+                .emissions()
+                .into_iter()
+                .map(|em| map_emission_dto(&em.to_emission(id)))
+                .collect(),
             daughters: n
-                .daughters
-                .iter()
+                .daughters()
+                .into_iter()
                 .map(|(d_id, mode, br)| DaughterProductDto {
                     nuclide: d_id.to_name(),
-                    decay_mode: mode.clone(),
-                    branching_percent: finite_opt(*br),
+                    decay_mode: mode.to_string(),
+                    branching_percent: finite_opt(br),
                 })
                 .collect(),
             tracked,

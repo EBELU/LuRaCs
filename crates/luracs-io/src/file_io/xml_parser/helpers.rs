@@ -5,7 +5,8 @@ use ndarray::Array1;
 use roxmltree::Node;
 use serde_json::{Map, Value};
 
-use luracs_domain::{Emission, EmissionOrigin, EmissionType, SpectrumData, kev, percent};
+use iridium::EmissionKind;
+use luracs_domain::{Emission, SpectrumData, kev, percent};
 
 use super::{DHS, N42};
 
@@ -128,25 +129,11 @@ pub(super) fn str_to_bool(s: &str) -> Option<bool> {
     }
 }
 
-pub(super) fn parse_emission_type(s: &str) -> Option<EmissionType> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "gamma" | "g" => Some(EmissionType::Gamma),
-        "beta-" | "beta minus" | "b-" | "β-" | "negatron" => Some(EmissionType::BetaMinus),
-        "beta+" | "beta plus" | "b+" | "β+" | "positron" => Some(EmissionType::BetaPlus),
-        "alpha" | "a" | "α" => Some(EmissionType::Alpha),
-        "x-ray" | "xray" | "x" => Some(EmissionType::XRay),
-        "ce" | "conversion electron" => Some(EmissionType::ConversionElectron),
-        "annih." | "annih" | "annihilation" => Some(EmissionType::Annihilation),
-        _ => None,
-    }
-}
-
-pub(super) fn parse_emission_origin(s: &str) -> Option<EmissionOrigin> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "annih." | "annih" | "annihilation" => Some(EmissionOrigin::Annihilation),
-        "decay" | "nuclear decay" => Some(EmissionOrigin::NuclearDecay),
-        _ => None,
-    }
+pub(super) fn is_annihilation_origin(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "annih." | "annih" | "annihilation"
+    )
 }
 
 pub(super) fn build_spectrum(
@@ -235,16 +222,19 @@ pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
 
     let energy_pair = parse_pair_at(nuclide, Some(N42), "Energy");
     let intensity_pair = parse_pair_at(nuclide, Some(N42), "Intensity");
-    let r#type = get_text(nuclide, Some(N42), "Type").and_then(|t| parse_emission_type(&t));
-    let origin =
-        get_text(nuclide, Some(N42), "EmissionOrigin").and_then(|t| parse_emission_origin(&t));
+    let r#type = get_text(nuclide, Some(N42), "Type")
+        .and_then(|t| EmissionKind::parse(&t))
+        .or_else(|| {
+            get_text(nuclide, Some(N42), "EmissionOrigin")
+                .is_some_and(|t| is_annihilation_origin(&t))
+                .then_some(EmissionKind::Annihilation)
+        });
 
     Some(Emission {
         parent_nuclide,
         energy_kev: energy_pair.map(|(m, u)| Quantity::new(m, u, kev())),
         intensity_percent: intensity_pair.map(|(m, u)| Quantity::new(m, u, percent())),
         r#type,
-        origin,
     })
 }
 

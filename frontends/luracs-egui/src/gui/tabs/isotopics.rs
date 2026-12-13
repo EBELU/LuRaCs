@@ -33,7 +33,7 @@ use crate::gui::{VLine, add_vline};
 
 use luracs_core::settings::Settings;
 use luracs_core::{NewRoi, SpectrumManager};
-use luracs_domain::{Emission, EmissionType, Nuclide};
+use luracs_domain::{EmissionSummary, NuclideView};
 use luracs_numerics::{PeakFinderConfig, PeakSearchDiagnostics, find_peaks_with_config};
 
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
@@ -43,8 +43,8 @@ const ROW_HEIGHT: f32 = 22.0;
 // Helpers
 // ===========================================================================
 
-fn nuclide_display_name(nuclide: &Nuclide) -> String {
-    nuclide.nuclide.to_name()
+fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
+    nuclide.id().to_name()
 }
 
 fn format_duration(seconds: f64) -> String {
@@ -88,57 +88,37 @@ fn format_duration(seconds: f64) -> String {
     format!("{:.2} s", seconds)
 }
 
-fn format_emissions(emissions: &[Emission]) -> String {
+fn format_emissions(emissions: &[EmissionSummary]) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "{:>12} | {:>14} | {:>6} | Origin\n",
+        "{:>12} | {:>14} | {:>6}\n",
         "Energy (keV)", "Intensity (%)", "Type"
     ));
-    out.push_str(&"-".repeat(64));
+    out.push_str(&"-".repeat(40));
     out.push('\n');
     for e in emissions {
-        let energy = e
-            .energy_kev
-            .as_ref()
-            .map(|q| q.value.mean())
-            .unwrap_or(f64::NAN);
-        let intensity = e
-            .intensity_percent
-            .as_ref()
-            .map(|q| q.value.mean())
-            .unwrap_or(f64::NAN);
-        let ty = e.r#type.map(|t| format!("{t:?}")).unwrap_or_default();
-        let origin = e.origin.map(|o| format!("{o:?}")).unwrap_or_default();
-        out.push_str(&format!(
-            "{:12.4} | {:14.2} | {:>6} | {}\n",
-            energy, intensity, ty, origin
-        ));
+        let energy = e.energy_kev.value;
+        let intensity = e.intensity_pct.value;
+        let ty = e.kind.map_or("", EmissionKind::symbol);
+        out.push_str(&format!("{energy:12.4} | {intensity:14.2} | {ty:>6}\n"));
     }
     out
 }
 
-fn format_nuclide_info(n: &Nuclide) -> String {
+fn format_nuclide_info(n: NuclideView<'_>) -> String {
+    let id = n.id();
     let mut out = String::new();
-    let title = format!("| {} | {} |", n.element.symbol(), n.nuclide.to_name());
+    let title = format!("| {} | {} |", n.element().symbol(), id.to_name());
     let sep = "=".repeat(title.chars().count());
     out.push_str(&format!("{sep}\n{title}\n{sep}\n"));
     out.push_str(&format!(
         "Half-Life = {}\n",
-        format_duration(n.half_life_s.value.mean())
+        format_duration(n.half_life_s().value)
     ));
-    out.push_str(&format!(
-        "Z = {}, N = {}, A = {}\n",
-        n.nuclide.z(),
-        n.nuclide.n(),
-        n.nuclide.a()
-    ));
+    out.push_str(&format!("Z = {}, N = {}, A = {}\n", id.z(), id.n(), id.a()));
 
-    if let Some(rec) = DecayDb::all().get(n.nuclide) {
-        let jp = rec.spin_parity();
-        if !jp.is_empty() {
-            out.push_str(&format!("Spin-Parity (Jπ) = {jp}\n"));
-        }
-        if !n.nuclide.is_ground_state() {
+    if let Some(rec) = n.as_embedded() {
+        if !id.is_ground_state() {
             let ex = rec.excitation_kev();
             if ex.value.is_finite() && ex.value > 0.0 {
                 out.push_str(&format!("Excitation Energy = {:.2} keV\n", ex.value));
@@ -182,10 +162,9 @@ fn format_nuclide_info(n: &Nuclide) -> String {
     }
 
     out.push_str("\nEmissions:\n");
-    out.push_str(&format_emissions(&n.emissions));
+    out.push_str(&format_emissions(&n.emissions()));
     out.push_str("\n\nDaughter Products:\n");
-    // Assumes `Nuclide.daughters: Vec<(NuclideId, String, f64)>` — see port note.
-    for (daughter, decay_mode, branching) in &n.daughters {
+    for (daughter, decay_mode, branching) in n.daughters() {
         let mode = decay_mode.replace("alpha", "α").replace("B", "β");
         out.push_str(&format!(
             "{mode} {} {:.4}%\n",
@@ -195,7 +174,7 @@ fn format_nuclide_info(n: &Nuclide) -> String {
     }
     out.push_str(&format!(
         "\n\nSource: {}\n(see bibliography)\n",
-        n.citation_ref
+        n.citation()
     ));
     out
 }
@@ -1031,7 +1010,6 @@ impl IsotopicsTab {
 
     fn ensure_rows(&mut self, spectrum_manager: &SpectrumManager) {
         if self.all_rows.is_empty() {
-            let db = DecayDb::all();
             let mut rows: Vec<(u32, RowItem)> = Vec::new();
             for id in spectrum_manager.nuclide_library.sorted_nuclide_ids(false) {
                 if let Some(n) = spectrum_manager.nuclide_library.get_nuclide(id) {
@@ -1042,28 +1020,14 @@ impl IsotopicsTab {
                         .filter(|&c| c != '-' && c != ' ')
                         .collect();
                     let element_lower = id.element_name(Lang::En).to_lowercase();
-                    let db_rec = db.get(id);
-                    let source = db_rec.map_or(DataSource::Nubase, |r| r.source());
-                    let half_life_s = db_rec
-                        .map_or_else(|| n.half_life_s.value.mean(), |r| r.half_life_s().value);
-                    let mut has_gamma = false;
-                    let mut has_xray = false;
-                    let mut has_alpha = false;
-                    let mut has_beta = false;
-                    let mut has_annih = false;
-                    for e in &n.emissions {
-                        match e.r#type {
-                            Some(EmissionType::Gamma) => has_gamma = true,
-                            Some(EmissionType::XRay) => has_xray = true,
-                            Some(EmissionType::Annihilation) => has_annih = true,
-                            Some(EmissionType::Alpha) => has_alpha = true,
-                            Some(EmissionType::BetaMinus | EmissionType::BetaPlus) => {
-                                has_beta = true;
-                            }
-                            _ => {}
-                        }
-                    }
-                    let has_photons = has_gamma || has_xray || has_annih;
+                    let source = n.source();
+                    let half_life_s = n.half_life_s().value;
+                    let has_gamma = n.has_emission_kind(EmissionKind::Gamma);
+                    let has_xray = n.has_emission_kind(EmissionKind::XRay);
+                    let has_alpha = n.has_emission_kind(EmissionKind::Alpha);
+                    let has_beta = n.has_emission_kind(EmissionKind::BetaMinus)
+                        || n.has_emission_kind(EmissionKind::BetaPlus);
+                    let has_photons = n.has_photons();
                     rows.push((
                         u32::from(id.a()),
                         RowItem::Nuclide {
@@ -1078,7 +1042,7 @@ impl IsotopicsTab {
                             has_xray,
                             has_alpha,
                             has_beta,
-                            emissions_count: n.emissions.len(),
+                            emissions_count: n.emission_count(),
                         },
                     ));
                 }

@@ -24,14 +24,6 @@ pub const fn percent() -> Unit {
     Unit("%")
 }
 
-pub const fn seconds() -> Unit {
-    Unit("s")
-}
-
-pub const fn bq_per_g() -> Unit {
-    Unit("Bq.g^-1")
-}
-
 // ---------------------------------------------------------------------------
 // Serde representation
 // ---------------------------------------------------------------------------
@@ -58,39 +50,6 @@ pub mod quantity_repr {
             Quantity::new(self.mean, self.std_dev, unit)
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Serde bridges: bare `Quantity` (non-optional field)
-// ---------------------------------------------------------------------------
-
-pub mod quantity_serde {
-    macro_rules! module_for_unit {
-        ($name:ident, $unit_fn:path) => {
-            pub mod $name {
-                use luracs_numerics::Quantity;
-                use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-                pub fn serialize<S>(v: &Quantity, s: S) -> Result<S::Ok, S::Error>
-                where
-                    S: Serializer,
-                {
-                    super::super::quantity_repr::Repr::from_quantity(v).serialize(s)
-                }
-
-                pub fn deserialize<'de, D>(d: D) -> Result<Quantity, D::Error>
-                where
-                    D: Deserializer<'de>,
-                {
-                    let r = super::super::quantity_repr::Repr::deserialize(d)?;
-                    Ok(r.into_quantity($unit_fn()))
-                }
-            }
-        };
-    }
-
-    module_for_unit!(seconds, super::super::seconds);
-    module_for_unit!(bq_per_g, super::super::bq_per_g);
 }
 
 // ---------------------------------------------------------------------------
@@ -219,9 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn test_bq_per_g_unit_and_opt_vec_dimensionless_serde() {
-        assert_eq!(bq_per_g(), Unit("Bq.g^-1"));
-
+    fn test_opt_vec_dimensionless_serde() {
         let some_vals = DimlessOptVec {
             vals: Some(vec![Quantity::new(1.5, 0.25, dimensionless())]),
         };

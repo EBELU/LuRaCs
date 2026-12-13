@@ -3,13 +3,14 @@
 //! Ported from `luracs/gui/windows/calc_efficiency_window/`.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::{LN_2, PI};
+use std::f64::consts::PI;
 
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use iridium::NuclideId;
+use iridium::kinetics::{decay_activity_uncertain, integrated_decays_uncertain};
+use iridium::{ActivityUnit, NuclideId, Uncertain};
 use jiff::{SignedDuration, ZonedDateTime};
 use luracs_domain::datetime;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -73,63 +74,6 @@ impl TimeUnit {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActivityUnit {
-    Bq,
-    KBq,
-    MBq,
-    GBq,
-    TBq,
-    Ci,
-    MCi,
-    UCi,
-    NCi,
-}
-
-impl ActivityUnit {
-    pub const ALL: [Self; 9] = [
-        Self::Bq,
-        Self::KBq,
-        Self::MBq,
-        Self::GBq,
-        Self::TBq,
-        Self::Ci,
-        Self::MCi,
-        Self::UCi,
-        Self::NCi,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Bq => "Bq",
-            Self::KBq => "kBq",
-            Self::MBq => "MBq",
-            Self::GBq => "GBq",
-            Self::TBq => "TBq",
-            Self::Ci => "Ci",
-            Self::MCi => "mCi",
-            Self::UCi => "uCi",
-            Self::NCi => "nCi",
-        }
-    }
-
-    #[must_use]
-    pub const fn bq(self) -> f64 {
-        match self {
-            Self::Bq => 1.0,
-            Self::KBq => 1e3,
-            Self::MBq => 1e6,
-            Self::GBq => 1e9,
-            Self::TBq => 1e12,
-            Self::Ci => 3.7e10,
-            Self::MCi => 3.7e7,
-            Self::UCi => 3.7e4,
-            Self::NCi => 3.7e1,
-        }
-    }
-}
-
 #[must_use]
 pub fn format_duration_unit(seconds: f64) -> (f64, TimeUnit) {
     if seconds == 0.0 {
@@ -154,22 +98,8 @@ pub fn format_duration_unit(seconds: f64) -> (f64, TimeUnit) {
 
 #[must_use]
 pub fn format_activity_unit(activity_bq: f64, uncert_bq: f64) -> (f64, f64, ActivityUnit) {
-    if activity_bq == 0.0 {
-        return (0.0, 0.0, ActivityUnit::Bq);
-    }
-    let abs_a = activity_bq.abs();
-    for unit in [
-        ActivityUnit::TBq,
-        ActivityUnit::GBq,
-        ActivityUnit::MBq,
-        ActivityUnit::KBq,
-        ActivityUnit::Bq,
-    ] {
-        if abs_a >= unit.bq() {
-            return (activity_bq / unit.bq(), uncert_bq / unit.bq(), unit);
-        }
-    }
-    (activity_bq, uncert_bq, ActivityUnit::Bq)
+    let (scaled, unit) = ActivityUnit::scale_si_uncertain(Uncertain::new(activity_bq, uncert_bq));
+    (scaled.value, scaled.uncertainty.unwrap_or(0.0), unit)
 }
 
 /// Format a duration in seconds like Python's `str(timedelta(seconds=...))`.
@@ -344,8 +274,8 @@ impl SourceUiDraft {
             nuclide: self.nuclide.clone(),
             spectrum: self.spectrum.clone(),
             half_life_s: self.half_life_val * self.half_life_unit.seconds(),
-            ref_activity_bq: self.activity_val * self.activity_unit.bq(),
-            ref_activity_uncert_bq: self.activity_uncert * self.activity_unit.bq(),
+            ref_activity_bq: self.activity_unit.to_bq(self.activity_val),
+            ref_activity_uncert_bq: self.activity_unit.to_bq(self.activity_uncert),
             calibration_time: parse_datetime_local(&self.calibration_str)
                 .unwrap_or_else(|| fallback.calibration_time.clone()),
             measurement_start: parse_datetime_local(&self.meas_start_str)
@@ -429,55 +359,26 @@ impl SourceUiDraft {
         ) else {
             return (String::new(), String::new());
         };
-        let a0 = self.activity_val * self.activity_unit.bq();
-        let a0_u = self.activity_uncert * self.activity_unit.bq();
+        let a0 = Uncertain::new(
+            self.activity_unit.to_bq(self.activity_val),
+            self.activity_unit.to_bq(self.activity_uncert),
+        );
         let dt_calib_s = start.duration_since(&cal).as_secs() as f64;
         let dt_meas_s = end.duration_since(&start).as_secs() as f64;
 
-        let (a_start, a_start_u) = decay_corrected_activity(a0, a0_u, hl, dt_calib_s);
-        let (fs, fs_u, su) = format_activity_unit(a_start, a_start_u);
-        let start_txt = format!("{fs:.4}±{fs_u:.4} {}", su.label());
+        let a_start = decay_activity_uncertain(a0, hl, dt_calib_s);
+        let (fs, su) = ActivityUnit::scale_si_uncertain(a_start);
+        let start_txt = format!("{:.4}±{:.4} {su}", fs.value, fs.uncertainty.unwrap_or(0.0));
 
         let end_txt = if self.measurement_decay_compensate {
-            let (a_end, a_end_u) = decay_corrected_activity(a_start, a_start_u, hl, dt_meas_s);
-            let (fe, fe_u, eu) = format_activity_unit(a_end, a_end_u);
-            format!("{fe:.4}±{fe_u:.4} {}", eu.label())
+            let a_end = decay_activity_uncertain(a_start, hl, dt_meas_s);
+            let (fe, eu) = ActivityUnit::scale_si_uncertain(a_end);
+            format!("{:.4}±{:.4} {eu}", fe.value, fe.uncertainty.unwrap_or(0.0))
         } else {
             start_txt.clone()
         };
         (start_txt, end_txt)
     }
-}
-
-#[must_use]
-pub fn decay_corrected_activity(
-    a0_bq: f64,
-    a0_uncert_bq: f64,
-    half_life_s: f64,
-    elapsed_s: f64,
-) -> (f64, f64) {
-    if half_life_s <= 0.0 || !half_life_s.is_finite() {
-        return (a0_bq, a0_uncert_bq);
-    }
-    let factor = (-elapsed_s / half_life_s).exp2();
-    (a0_bq * factor, a0_uncert_bq * factor)
-}
-
-#[must_use]
-pub fn number_of_decays(
-    a_start_bq: f64,
-    a_start_unc_bq: f64,
-    half_life_s: f64,
-    duration_s: f64,
-) -> (f64, f64) {
-    if duration_s <= 0.0 {
-        return (0.0, 0.0);
-    }
-    if half_life_s <= 0.0 || !half_life_s.is_finite() {
-        return (a_start_bq * duration_s, a_start_unc_bq * duration_s);
-    }
-    let factor = (half_life_s / LN_2) * (1.0 - (-duration_s / half_life_s).exp2());
-    (a_start_bq * factor, a_start_unc_bq * factor)
 }
 
 #[must_use]
@@ -542,9 +443,8 @@ pub fn compute_point_efficiency(
         .measurement_start
         .duration_since(&source.calibration_time)
         .as_secs_f64();
-    let (a_start, a_start_unc) = decay_corrected_activity(
-        source.ref_activity_bq,
-        source.ref_activity_uncert_bq,
+    let a_start = decay_activity_uncertain(
+        Uncertain::new(source.ref_activity_bq, source.ref_activity_uncert_bq),
         source.half_life_s,
         elapsed_s,
     );
@@ -561,9 +461,13 @@ pub fn compute_point_efficiency(
     }
 
     let (decays, decays_unc) = if source.measurement_decay_compensate {
-        number_of_decays(a_start, a_start_unc, source.half_life_s, duration_s)
+        let n = integrated_decays_uncertain(a_start, source.half_life_s, duration_s);
+        (n.value, n.uncertainty.unwrap_or(0.0))
     } else {
-        (a_start * duration_s, a_start_unc * duration_s)
+        (
+            a_start.value * duration_s,
+            a_start.uncertainty.unwrap_or(0.0) * duration_s,
+        )
     };
     if decays <= 0.0 || !decays.is_finite() {
         return Err("Expected decays <= 0".into());
@@ -907,7 +811,7 @@ impl EfficiencyWindow {
                     let mut src = EfficiencySource {
                         nuclide: nuc_name.clone(),
                         spectrum: spect_name.clone(),
-                        half_life_s: nuclide.half_life_s.value.mean(),
+                        half_life_s: nuclide.half_life_s().value,
                         ..EfficiencySource::default()
                     };
                     let mut draft = SourceUiDraft::from_source(&src);
@@ -954,7 +858,7 @@ impl EfficiencyWindow {
                 .nuclide_library
                 .get_nuclide_by_name(&new_source.nuclide)
         {
-            let hl = nuc.half_life_s.value.mean();
+            let hl = nuc.half_life_s().value;
             if hl.is_finite() && hl > 0.0 {
                 new_source.half_life_s = hl;
             }
@@ -1591,7 +1495,7 @@ impl EfficiencyWindow {
                         .nuclide_library
                         .get_nuclide_by_name(&d.nuclide)
                     {
-                        let hl = nuc.half_life_s.value.mean();
+                        let hl = nuc.half_life_s().value;
                         if hl.is_finite() && hl > 0.0 {
                             let (v, u) = format_duration_unit(hl);
                             d.half_life_val = v;
@@ -1633,10 +1537,10 @@ impl EfficiencyWindow {
                 });
                 egui::ComboBox::from_id_salt("eff_act_u")
                     .width(60.0)
-                    .selected_text(d.activity_unit.label())
+                    .selected_text(d.activity_unit.symbol())
                     .show_ui(ui, |ui| {
-                        for u in ActivityUnit::ALL {
-                            ui.selectable_value(&mut d.activity_unit, u, u.label());
+                        for &u in ActivityUnit::ALL {
+                            ui.selectable_value(&mut d.activity_unit, u, u.symbol());
                         }
                     });
                 ui.label("");
@@ -1869,7 +1773,6 @@ mod tests {
             energy_kev: Some(q_e),
             intensity_percent: Some(q_i),
             r#type: None,
-            origin: None,
         };
         let fit = Fit {
             region_lower: None,
@@ -1972,9 +1875,9 @@ mod tests {
         assert_eq!(TimeUnit::ALL.len(), 7);
         assert_eq!(TimeUnit::Min.label(), "min");
         assert!((TimeUnit::H.seconds() - 3600.0).abs() < 1e-9);
-        assert_eq!(ActivityUnit::ALL.len(), 9);
-        assert_eq!(ActivityUnit::KBq.label(), "kBq");
-        assert!((ActivityUnit::Ci.bq() - 3.7e10).abs() < 1e-6);
+        assert_eq!(ActivityUnit::ALL.len(), 11);
+        assert_eq!(ActivityUnit::KBq.symbol(), "kBq");
+        assert!((ActivityUnit::Ci.bq_factor() - 3.7e10).abs() < 1e-6);
 
         assert_eq!(format_duration_unit(0.0), (0.0, TimeUnit::S));
         assert_eq!(format_duration_unit(120.0), (2.0, TimeUnit::Min));
@@ -2002,18 +1905,18 @@ mod tests {
 
     #[test]
     fn test_decay_and_efficiency_math_matches_python() {
-        let (a_half, _) = decay_corrected_activity(1000.0, 50.0, 100.0, 100.0);
-        assert!((a_half - 500.0).abs() < 1e-6);
-        assert_eq!(
-            decay_corrected_activity(1000.0, 50.0, 0.0, 100.0),
-            (1000.0, 50.0)
-        );
+        let a_half = decay_activity_uncertain(Uncertain::new(1000.0, 50.0), 100.0, 100.0);
+        assert!((a_half.value - 500.0).abs() < 1e-6);
+        let a_stable = decay_activity_uncertain(Uncertain::new(1000.0, 50.0), 0.0, 100.0);
+        assert_eq!((a_stable.value, a_stable.uncertainty), (1000.0, Some(50.0)));
 
-        let (decays, _) = number_of_decays(1000.0, 10.0, 100.0, 100.0);
-        let expected = 1000.0 * (100.0 / LN_2) * 0.5;
-        assert!((decays - expected).abs() < 1e-6);
-        assert_eq!(number_of_decays(1000.0, 10.0, 100.0, 0.0), (0.0, 0.0));
-        assert_eq!(number_of_decays(1000.0, 10.0, -1.0, 5.0), (5000.0, 50.0));
+        let decays = integrated_decays_uncertain(Uncertain::new(1000.0, 10.0), 100.0, 100.0);
+        let expected = 1000.0 * (100.0 / std::f64::consts::LN_2) * 0.5;
+        assert!((decays.value - expected).abs() < 1e-6);
+        let decays_zero = integrated_decays_uncertain(Uncertain::new(1000.0, 10.0), 100.0, 0.0);
+        assert_eq!((decays_zero.value, decays_zero.uncertainty), (0.0, Some(0.0)));
+        let decays_neg = integrated_decays_uncertain(Uncertain::new(1000.0, 10.0), -1.0, 5.0);
+        assert_eq!((decays_neg.value, decays_neg.uncertainty), (5000.0, Some(50.0)));
 
         assert_eq!(compute_solid_angle(1.0, 0.1, 0.0, 0.1), (0.0, 0.0));
         let (om, om_u) = compute_solid_angle(4.0 * PI * 100.0, 0.0, 10.0, 0.0);

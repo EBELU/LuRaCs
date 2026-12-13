@@ -20,7 +20,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use luracs_domain::{
-    EmissionOrigin, EmissionType, GenericInstrument, Roi, Spectrum, SpectrumData, UniqueInstrument,
+    GenericInstrument, Roi, Spectrum, SpectrumData, UniqueInstrument,
 };
 use luracs_numerics::{BkgType, FitType, compress_spectrum, encode_base64};
 
@@ -566,14 +566,13 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
             );
         }
         if let Some(t) = em.r#type {
-            append_text(&mut nuclide, "Type", XmlValue::scalar(emission_type_str(t)));
-        }
-        if let Some(o) = em.origin {
-            append_text(
-                &mut nuclide,
-                "EmissionOrigin",
-                XmlValue::scalar(emission_origin_str(o)),
-            );
+            append_text(&mut nuclide, "Type", XmlValue::scalar(t.as_str()));
+            let origin_str = if em.is_annihilation() {
+                "annih."
+            } else {
+                "decay"
+            };
+            append_text(&mut nuclide, "EmissionOrigin", XmlValue::scalar(origin_str));
         }
         peak.push(nuclide);
     }
@@ -914,25 +913,6 @@ fn bkg_type_str(t: BkgType) -> String {
     }
 }
 
-fn emission_type_str(t: EmissionType) -> String {
-    match t {
-        EmissionType::Gamma => "gamma".into(),
-        EmissionType::Annihilation => "annih.".into(),
-        EmissionType::BetaMinus => "beta-".into(),
-        EmissionType::BetaPlus => "beta+".into(),
-        EmissionType::Alpha => "alpha".into(),
-        EmissionType::XRay => "x-ray".into(),
-        EmissionType::ConversionElectron => "ce".into(),
-    }
-}
-
-fn emission_origin_str(o: EmissionOrigin) -> String {
-    match o {
-        EmissionOrigin::Annihilation => "annih.".into(),
-        EmissionOrigin::NuclearDecay => "decay".into(),
-    }
-}
-
 /// Python `str(bool)` → "True"/"False". Preserved for XML-attribute fidelity.
 const fn bool_py(b: bool) -> &'static str {
     if b { "True" } else { "False" }
@@ -953,15 +933,6 @@ mod tests {
         assert_eq!(bkg_type_str(BkgType::None), "None");
         assert_eq!(bkg_type_str(BkgType::Linear), "Linear");
         assert_eq!(bkg_type_str(BkgType::Quadratic), "Quadratic");
-        assert_eq!(emission_type_str(EmissionType::Gamma), "gamma");
-        assert_eq!(emission_type_str(EmissionType::Annihilation), "annih.");
-        assert_eq!(emission_type_str(EmissionType::BetaMinus), "beta-");
-        assert_eq!(emission_type_str(EmissionType::BetaPlus), "beta+");
-        assert_eq!(emission_type_str(EmissionType::Alpha), "alpha");
-        assert_eq!(emission_type_str(EmissionType::XRay), "x-ray");
-        assert_eq!(emission_type_str(EmissionType::ConversionElectron), "ce");
-        assert_eq!(emission_origin_str(EmissionOrigin::Annihilation), "annih.");
-        assert_eq!(emission_origin_str(EmissionOrigin::NuclearDecay), "decay");
         assert_eq!(bool_py(true), "True");
         assert_eq!(bool_py(false), "False");
     }
