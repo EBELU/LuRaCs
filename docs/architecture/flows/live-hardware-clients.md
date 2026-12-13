@@ -20,8 +20,8 @@ sequenceDiagram
     ED->>RM: add_device_with_options(&mut self, ...)
     RM->>RM: Guard addr_key in pending_adds + devices (evicts finished zombie)
     RM->>CD: spawn async connect (select! with root CancelToken)
-    CD->>DRV: Open transport (BLE addr->name->substr, USB, TCP, Arc<HttpLink>)
-    CD-->>RM: (Box<dyn DeviceDriver>, Box<dyn DeviceLink>)
+    CD->>DRV: Open transport (BLE addr/name/substr, USB, TCP, Arc of HttpLink)
+    CD-->>RM: (Box dyn DeviceDriver, Box dyn DeviceLink)
     RM->>UI: Emit DeviceWrapped, DeviceConnected, DeviceSpectrumRequested
     RM->>DR: DeviceRunner::spawn_with_cancel(driver, link, poll_cfg, tx, child_cancel)
     RM->>RM: Insert DeviceEntry (latest_state = Connected), release pending_adds
@@ -34,7 +34,7 @@ sequenceDiagram
     end
     UI->>RM: RunManager::poll(&mut self)
     RM->>RM: Coalesce queued SpectrumUpdated & StatusUpdated per device
-    RM->>RM: Drop non-terminal events for removed devices; poll_checked() GPS
+    RM->>RM: Drop non-terminal events for removed devices · poll_checked() GPS
     RM-->>UI: RunManagerEvent -> SpectrumManager / SpectrogramManager / UI
 
     Note over UI,DRV: 3. Device Commands & Settings
@@ -79,7 +79,7 @@ stateDiagram-v2
         HandleCommand --> SleepOrCommand: Ok or CommandFailed emitted
     }
 
-    Connected --> TransientCheck: Poll returns Err(Timeout | Protocol)
+    Connected --> TransientCheck: Poll returns Err(Timeout or Protocol)
     TransientCheck --> Connected: consecutive_errors < 3 (warn & retry next tick)
     TransientCheck --> Reconnecting: consecutive_errors >= 3 AND policy.is_reconnectable()
     TransientCheck --> FatalExit: consecutive_errors >= 3 AND !policy.is_reconnectable()
@@ -97,7 +97,7 @@ stateDiagram-v2
     }
 
     Reconnecting --> Connected: link.reconnect + driver.on_reconnect Ok (emit Reconnected + Connected)
-    Reconnecting --> FatalExit: ReconnectExhausted (emit PollFailed -> ConnectionLost)
+    Reconnecting --> FatalExit: ReconnectExhausted (emit PollFailed as ConnectionLost)
 
     Connected --> Cleanup: Shutdown cmd / CancelToken / handle dropped / events_tx closed
     Reconnecting --> Cleanup: CancelToken tripped (BleLink runs stop_scan)
@@ -109,5 +109,5 @@ stateDiagram-v2
         CloseLink --> [*]
     }
 
-    Cleanup --> [*]: Emit Stopped (if graceful); entry replaceable on next connect
+    Cleanup --> [*]: Emit Stopped (if graceful) · entry replaceable on next connect
 ```

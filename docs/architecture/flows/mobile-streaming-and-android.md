@@ -27,7 +27,7 @@ sequenceDiagram
             TR->>CORE: AppCommand::PushExternalGpsData
         end
         TR->>CORE: AppCore::step_with_commands()
-        CORE-->>TR: Vec<AppEvent>
+        CORE-->>TR: Vec of AppEvent
         TR-->>BR: Tier-1: Binary LE frames (frames.rs -> codec.ts -> Canvas plots)
         TR-->>BR: Tier-2: Coalesced CoreEventBatchDto -> update Svelte stores
         opt Every 1000 ms while acquiring
@@ -37,7 +37,7 @@ sequenceDiagram
 
     Note over SV,KT: 3. Android BLE / USB Hardware I/O
     CORE->>KT: KotlinBleBackend (scanBleDevices · connectBleGatt · write · readBleNotification)
-    CORE->>KT: UsbFdOpener (openUsbDeviceFd -> dup raw fd -> Rust nusb; KotlinUsbCloseGuard on drop)
+    CORE->>KT: UsbFdOpener (openUsbDeviceFd to dup raw fd to Rust nusb · KotlinUsbCloseGuard on drop)
 
     Note over SV,KT: 4. SAF File Import / Export / Share
     SV->>TR: Import / Export / Share command

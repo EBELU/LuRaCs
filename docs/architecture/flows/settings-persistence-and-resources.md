@@ -13,7 +13,7 @@ flowchart TD
 
     subgraph PATHS["Unified Base Directory (luracs-core :: settings.rs)"]
         BASE["Base dir: ~/.config/luracs (Linux) / platform config dir"]
-        P_SET["settings.json (SharedSettings = Arc<RwLock<Settings>>)"]
+        P_SET["settings.json (SharedSettings = Arc RwLock Settings)"]
         P_PERS["egui persistence_file (OS window geometry only)"]
         P_LIB["library/ (spectra · spectrograms · rois · unique_instruments · generic_instruments)"]
     end

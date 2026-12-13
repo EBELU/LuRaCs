@@ -203,7 +203,7 @@ flowchart TD
         BLE["BleLink (BtleplugBackend / KotlinBleBackend · addr->name->substr)"]
         USB["UsbLink (nusb bulk_in / bulk_out + timeouts)"]
         TCP["TcpLink (policy backoff + write timeout)"]
-        HTTP["Arc<HttpLink> (network_default + health probe)"]
+        HTTP["Arc(HttpLink) (network_default + health probe)"]
         MOCKL["MockLink"]
     end
 
@@ -220,7 +220,7 @@ flowchart TD
     end
 
     subgraph RUN["Async Execution"]
-        CAN["CancelToken (zero-dep watch<bool> tree)"]
+        CAN["CancelToken (zero-dep watch(bool) tree)"]
         RUNNER["DeviceRunner (poll loop · 3-strike transient · reconnect · cleanup)"]
         HANDLE["DeviceHandle (command_tx · cancel · JoinHandle)"]
     end

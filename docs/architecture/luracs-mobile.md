@@ -18,7 +18,7 @@ flowchart TD
 
     subgraph TAURI["Tauri 2 Rust Backend (src-tauri/src/)"]
         LIB["lib.rs (setup · rustls · pmtiles-local:// URI scheme · MobileState mount · RunEvent::Exit shutdown)"]
-        STATE["state.rs (MobileState: Mutex<AppCore> · 20 Hz ticker · Tier-1 binary frames · Tier-2 coalesced CoreEventBatchDto · FGS throttle)"]
+        STATE["state.rs (MobileState: Mutex(AppCore) · 20 Hz ticker · Tier-1 binary frames · Tier-2 coalesced CoreEventBatchDto · FGS throttle)"]
         DTO["dto.rs + frames.rs (JSON DTOs · binary LE spectrum/waterfall frames)"]
         PMT["pmtiles.rs + resources.rs (offline map tiles · bundled resources)"]
         CMDS["IPC Commands (commands/): system · devices · service · stream · spectra · spectrogram · storage"]

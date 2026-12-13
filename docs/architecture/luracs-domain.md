@@ -5,7 +5,7 @@ Pure domain models shared by `luracs-io`, `luracs-clients`, `luracs-core`, and a
 ```mermaid
 flowchart TD
     subgraph SPEC_SUB["Spectrum Subsystem (spectrum.rs · converters.rs)"]
-        SPEC["Spectrum (counts · live/real time · calibration · metadata · Vec<Roi>)"]
+        SPEC["Spectrum (counts · live/real time · calibration · metadata · ROIs)"]
         SPECD["SpectrumData (raw channels · energies)"]
         CONV["converters.rs (convert_background_to_spectrum)"]
     end

@@ -30,7 +30,7 @@ sequenceDiagram
     RM->>NUM: peak_detection::find_peaks (Anscombe -> multiscale -> Cash solver -> doublets)
     RM->>NUM: fitting::fit_roi_peaks (Gaussian / continuum via rslmfit)
     RM->>NLIB: Match peak energies against Iridium emissions & decay chains
-    NUM-->>RM: Vec<PeakRoi> / RoiFitOutcome (Fit + FitQuality)
+    NUM-->>RM: Vec of PeakRoi / RoiFitOutcome (Fit + FitQuality)
     RM-->>ED: RoiEvent::Updated / Fitted
     ED-->>UI: SpectrumScreen overlays fits + Spectrum ROIs / Isotopics tables update
 

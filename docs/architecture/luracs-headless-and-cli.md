@@ -26,7 +26,7 @@ flowchart TD
     DISP -- "default (GUI)" --> EGUI_GUI["luracs_egui::run_gui"]
 
     RUNH --> STDIN --> HUI --> ENG
-    ENG -- "reads &AppCore -> emits ScriptOutput { lines, Vec<AppCommand> }" --> HUI
+    ENG -- "reads &AppCore -> emits ScriptOutput (lines + AppCommands)" --> HUI
     HUI <--> CORE
     EGUI_CON --> ENG
 ```

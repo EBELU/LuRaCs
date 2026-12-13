@@ -16,7 +16,7 @@ flowchart TD
         BLE["link/ble.rs (BleLink · BleBackend · BtleplugBackend · target_address matching)"]
         USB["link/usb.rs (UsbLink · nusb bulk_in/out + write timeout · UsbFdOpener hook)"]
         TCP["link/tcp.rs (TcpLink · policy backoff + write timeout)"]
-        HTTP["detective_x/driver.rs (Arc<HttpLink> · network_default + health probe)"]
+        HTTP["detective_x/driver.rs (Arc(HttpLink) · network_default + health probe)"]
         MOCKL["link/mock.rs (MockLink)"]
     end
 
@@ -35,7 +35,7 @@ flowchart TD
     end
 
     subgraph RUN_SUB["Async Runner Layer (runner/)"]
-        CAN["runner/cancel.rs (CancelToken · watch<bool> parent/child tree)"]
+        CAN["runner/cancel.rs (CancelToken · watch(bool) parent/child tree)"]
         EV["runner/events.rs (DeviceCommand · DeviceEvent · CommandFailed)"]
         RUN["runner/mod.rs (DeviceRunner · DeviceHandle · 3-strike tolerance · cleanup)"]
     end
