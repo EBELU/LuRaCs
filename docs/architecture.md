@@ -13,7 +13,18 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `Settings`, `Theme`, `Logging` |
 | `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — `gui::layout`, `gui::chrome`, 4 Screens, 8 Tabs, 15 Secondary Viewports |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
+| `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
 | `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
+
+## End-to-End Runtime Execution Flows
+
+| Workflow | Flow Diagram |
+|---|---|
+| **Live Hardware Clients** | [live-hardware-clients.md](architecture/flows/live-hardware-clients.md) — Connect, Poll/Push, Commands, 3-Strike Tolerance, Reconnect & Bounded Shutdown |
+| **File Import → Analysis → Export** | [file-import-analysis-export.md](architecture/flows/file-import-analysis-export.md) — Parsers, Indexing, Peak Search, ROI Fitting (`rslmfit`), Calibration, Deconvolution & Export |
+| **Spectrogram & Offline Map** | [spectrogram-and-map.md](architecture/flows/spectrogram-and-map.md) — Live Telemetry + GPS → SQLite & Rolling Deque → Waterfall/LUT & PMTiles Map → ROI Extraction |
+| **Mobile 20 Hz Streaming & Android** | [mobile-streaming-and-android.md](architecture/flows/mobile-streaming-and-android.md) — Bootstrap, 20 Hz Ticker, Tier-1 Binary Frames, Tier-2 Coalesced Events, Kotlin BLE/USB/FGS/SAF |
+| **Unified Paths, Settings & Resources** | [settings-persistence-and-resources.md](architecture/flows/settings-persistence-and-resources.md) — `.config/luracs`, Bundled `resources/` & `scripts/`, Startup Indexing, Live `PollConfig` & Font Sync |
 
 ---
 
