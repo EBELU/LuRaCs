@@ -2,6 +2,7 @@
   import {
     Activity,
     Check,
+    Cpu,
     Database,
     FileInput,
     History,
@@ -20,14 +21,16 @@
     X,
   } from '@lucide/svelte';
   import type { JsonObject, SettingsDto, SettingsPatchEntryDto } from '$lib/bridge';
-  import { appStore } from '$lib/stores';
+  import { appStore, devicesStore } from '$lib/stores';
   import { NumericStepper } from '$lib/ui';
+  import DeviceSettingsPanel from './DeviceSettingsPanel.svelte';
 
   interface Props {
     onClose?: () => void;
   }
 
   let { onClose }: Props = $props();
+  let selectedDeviceName = $state<string | null>(null);
 
   type SettingsCategoryKey = keyof SettingsDto;
 
@@ -1133,13 +1136,16 @@
     class="flex shrink-0 gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface)]/70 px-3 py-2 sm:px-4"
   >
     {#each CATEGORIES as cat (cat.key)}
-      {@const isSelected = activeCategory === cat.key}
+      {@const isSelected = selectedDeviceName === null && activeCategory === cat.key}
       {@const hasChanges = dirtyCategories.has(cat.key)}
       <button
         type="button"
         role="tab"
         aria-selected={isSelected}
-        onclick={() => (activeCategory = cat.key)}
+        onclick={() => {
+          selectedDeviceName = null;
+          activeCategory = cat.key;
+        }}
         class="relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors {isSelected
           ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--accent)]/40 hover:text-[var(--text)]'}"
@@ -1176,12 +1182,29 @@
         {/if}
       </button>
     {/each}
+    {#each devicesStore.detectors as det (det.name)}
+      {@const isDevSelected = selectedDeviceName === det.name}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={isDevSelected}
+        onclick={() => (selectedDeviceName = det.name)}
+        class="relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors {isDevSelected
+          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--accent)]/40 hover:text-[var(--text)]'}"
+      >
+        <Cpu class="h-3.5 w-3.5" />
+        <span>{det.name}</span>
+      </button>
+    {/each}
   </div>
 
   <!-- Content Body -->
   <div class="scroll-smooth-touch safe-bottom min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
     <div class="mx-auto flex w-full max-w-2xl flex-col gap-4">
-      {#if loadError}
+      {#if selectedDeviceName !== null}
+        <DeviceSettingsPanel deviceName={selectedDeviceName} />
+      {:else if loadError}
         <div
           class="rounded-2xl border border-[var(--error)]/50 bg-[var(--error)]/10 p-4 text-xs text-[var(--error)]"
         >

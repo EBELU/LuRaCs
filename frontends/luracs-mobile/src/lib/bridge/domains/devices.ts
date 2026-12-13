@@ -5,6 +5,8 @@ import type {
   ConnectNetworkRequestDto,
   ConnectUsbRequestDto,
   DeviceCommandRequestDto,
+  DeviceSettingsSnapshotDto,
+  DeviceSettingValueDto,
   UsbDeviceSummary,
 } from '../types';
 
@@ -25,6 +27,12 @@ export interface DevicesBridge {
   readonly stopAcquisitionAll: () => Promise<void>;
   readonly resetAllSpectra: () => Promise<void>;
   readonly sendDeviceCommand: (name: string, command: DeviceCommandRequestDto) => Promise<void>;
+  readonly getDeviceSettings: (device: string, refresh?: boolean) => Promise<DeviceSettingsSnapshotDto>;
+  readonly setDeviceSetting: (
+    device: string,
+    id: string,
+    value: DeviceSettingValueDto,
+  ) => Promise<void>;
 }
 
 export const tauriDevicesBridge: DevicesBridge = {
@@ -48,4 +56,8 @@ export const tauriDevicesBridge: DevicesBridge = {
   resetAllSpectra: () => invoke<void>('reset_all_spectra'),
   sendDeviceCommand: (name: string, command: DeviceCommandRequestDto) =>
     invoke<void>('send_device_command', { name, command }),
+  getDeviceSettings: (device: string, refresh = false) =>
+    invoke<DeviceSettingsSnapshotDto>('get_device_settings', { device, refresh }),
+  setDeviceSetting: (device: string, id: string, value: DeviceSettingValueDto) =>
+    invoke<void>('set_device_setting', { device, id, value }),
 };

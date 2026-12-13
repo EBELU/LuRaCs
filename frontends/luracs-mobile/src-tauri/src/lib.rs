@@ -104,6 +104,8 @@ pub fn run() {
             commands::devices::stop_acquisition_all,
             commands::devices::reset_all_spectra,
             commands::devices::send_device_command,
+            commands::devices::get_device_settings,
+            commands::devices::set_device_setting,
             commands::devices::connect_mock_gps,
             commands::devices::connect_usb_serial_gps,
             // Tier 3: Spectra, 1D ROIs & Nuclides

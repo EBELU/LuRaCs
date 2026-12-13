@@ -18,4 +18,13 @@ export const mockDevicesBridge: DevicesBridge = {
   stopAcquisitionAll: async () => mockEngine.stopAcquisitionAll(),
   resetAllSpectra: async () => mockEngine.resetAllSpectra(),
   sendDeviceCommand: async (name, command) => mockEngine.sendDeviceCommand(name, command),
+  getDeviceSettings: async (device) => ({
+    device,
+    model: 'Mock Detector',
+    version: 1,
+    schema: [],
+    values: {},
+    lastFeedback: null,
+  }),
+  setDeviceSetting: async () => {},
 };

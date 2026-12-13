@@ -523,6 +523,43 @@ export type DeviceCommandRequestDto =
   | { action: 'setUld'; value: number }
   | { action: 'setFineGain'; value: number };
 
+export type DeviceSettingKindDto =
+  | { kind: 'bool' }
+  | { kind: 'float'; min: number; max: number; step: number; unit: string }
+  | { kind: 'int'; min: number; max: number; unit: string }
+  | { kind: 'choice'; options: string[] }
+  | { kind: 'calibrationPoly'; degree: number };
+
+export type DeviceSettingValueDto =
+  | { type: 'bool'; value: boolean }
+  | { type: 'float'; value: number }
+  | { type: 'int'; value: number }
+  | { type: 'choice'; value: string }
+  | { type: 'calibrationPoly'; value: number[] };
+
+export interface DeviceSettingDescriptorDto {
+  id: string;
+  group: string;
+  label: string;
+  kind: DeviceSettingKindDto;
+  defaultValue: DeviceSettingValueDto;
+}
+
+export interface DeviceSettingFeedbackDto {
+  id: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface DeviceSettingsSnapshotDto {
+  device: string;
+  model: string;
+  version: number;
+  schema: DeviceSettingDescriptorDto[];
+  values: Record<string, DeviceSettingValueDto>;
+  lastFeedback: DeviceSettingFeedbackDto | null;
+}
+
 export type ExportModeDto = 'saf' | 'share';
 
 export type SpectrumExportFormatDto = 'n42' | 'spe' | 'csv' | 'xlsx';

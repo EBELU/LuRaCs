@@ -578,6 +578,68 @@ pub enum DeviceCommandRequestDto {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DeviceSettingKindDto {
+    Bool,
+    Float {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: String,
+    },
+    Int {
+        min: i64,
+        max: i64,
+        unit: String,
+    },
+    Choice {
+        options: Vec<String>,
+    },
+    CalibrationPoly {
+        degree: usize,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum DeviceSettingValueDto {
+    Bool(bool),
+    Float(f64),
+    Int(i64),
+    Choice(String),
+    CalibrationPoly(Vec<f64>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettingDescriptorDto {
+    pub id: String,
+    pub group: String,
+    pub label: String,
+    pub kind: DeviceSettingKindDto,
+    pub default_value: DeviceSettingValueDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettingFeedbackDto {
+    pub id: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettingsSnapshotDto {
+    pub device: String,
+    pub model: String,
+    pub version: u64,
+    pub schema: Vec<DeviceSettingDescriptorDto>,
+    pub values: std::collections::HashMap<String, DeviceSettingValueDto>,
+    pub last_feedback: Option<DeviceSettingFeedbackDto>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportModeDto {

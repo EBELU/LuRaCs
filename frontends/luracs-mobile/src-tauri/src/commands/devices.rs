@@ -1,4 +1,4 @@
-use luracs_clients::DeviceCommand;
+use luracs_clients::{DeviceCommand, SettingKind, SettingValue};
 use luracs_core::{
     AppCommand, BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind,
     resolve_connection_command,
@@ -10,6 +10,8 @@ use tauri_plugin_luracs_android::{
 
 use crate::dto::{
     ConnectBleRequestDto, ConnectNetworkRequestDto, ConnectUsbRequestDto, DeviceCommandRequestDto,
+    DeviceSettingDescriptorDto, DeviceSettingFeedbackDto, DeviceSettingKindDto,
+    DeviceSettingValueDto, DeviceSettingsSnapshotDto,
 };
 use crate::state::MobileState;
 
@@ -338,5 +340,134 @@ pub fn connect_usb_serial_gps(
     state.execute_commands_now([AppCommand::ConnectSerialGps {
         port: port.trim().to_string(),
         baud_rate: baud_rate.unwrap_or(9600),
+    }])
+}
+
+fn map_setting_value_to_dto(v: &SettingValue) -> DeviceSettingValueDto {
+    match v {
+        SettingValue::Bool(b) => DeviceSettingValueDto::Bool(*b),
+        SettingValue::Float(f) => DeviceSettingValueDto::Float(if f.is_finite() { *f } else { 0.0 }),
+        SettingValue::Int(i) => DeviceSettingValueDto::Int(*i),
+        SettingValue::Choice(s) => DeviceSettingValueDto::Choice(s.clone()),
+        SettingValue::CalibrationPoly(c) => DeviceSettingValueDto::CalibrationPoly(
+            c.iter().map(|&x| if x.is_finite() { x } else { 0.0 }).collect(),
+        ),
+    }
+}
+
+fn map_setting_value_from_dto(v: DeviceSettingValueDto) -> Result<SettingValue, String> {
+    match v {
+        DeviceSettingValueDto::Bool(b) => Ok(SettingValue::Bool(b)),
+        DeviceSettingValueDto::Float(f) => {
+            if !f.is_finite() {
+                return Err("setting value must be finite".to_string());
+            }
+            Ok(SettingValue::Float(f))
+        }
+        DeviceSettingValueDto::Int(i) => Ok(SettingValue::Int(i)),
+        DeviceSettingValueDto::Choice(s) => Ok(SettingValue::Choice(s)),
+        DeviceSettingValueDto::CalibrationPoly(c) => {
+            if c.iter().any(|x| !x.is_finite()) {
+                return Err("calibration coefficients must be finite".to_string());
+            }
+            Ok(SettingValue::CalibrationPoly(c))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_device_settings(
+    state: State<'_, MobileState>,
+    device: String,
+    refresh: Option<bool>,
+) -> Result<DeviceSettingsSnapshotDto, String> {
+    if refresh.unwrap_or(false) {
+        let _ = state.execute_commands_now([AppCommand::SendDeviceCommand {
+            name: device.clone(),
+            command: DeviceCommand::RefreshSettings,
+        }]);
+    }
+    state.with_core(|core| {
+        let rm = core.run_manager();
+        let info = rm
+            .get_device(&device)
+            .ok_or_else(|| format!("device '{device}' is not connected"))?;
+        let (version, raw_values) = rm.device_settings(&device).unwrap_or_default();
+        let schema: Vec<DeviceSettingDescriptorDto> = info
+            .settings_schema
+            .iter()
+            .map(|d| DeviceSettingDescriptorDto {
+                id: d.id.to_string(),
+                group: d.group.to_string(),
+                label: d.label.to_string(),
+                kind: match &d.kind {
+                    SettingKind::Bool => DeviceSettingKindDto::Bool,
+                    SettingKind::Float {
+                        min,
+                        max,
+                        step,
+                        unit,
+                    } => DeviceSettingKindDto::Float {
+                        min: *min,
+                        max: *max,
+                        step: *step,
+                        unit: (*unit).to_string(),
+                    },
+                    SettingKind::Int { min, max, unit } => DeviceSettingKindDto::Int {
+                        min: *min,
+                        max: *max,
+                        unit: (*unit).to_string(),
+                    },
+                    SettingKind::Choice { options } => DeviceSettingKindDto::Choice {
+                        options: options.clone(),
+                    },
+                    SettingKind::CalibrationPoly { degree } => {
+                        DeviceSettingKindDto::CalibrationPoly { degree: *degree }
+                    }
+                },
+                default_value: map_setting_value_to_dto(&d.default_value),
+            })
+            .collect();
+        let values = raw_values
+            .iter()
+            .map(|(k, v)| (k.clone(), map_setting_value_to_dto(v)))
+            .collect();
+        let last_feedback = rm.device_setting_feedback(&device).map(|(id, res)| match res {
+            Ok(()) => DeviceSettingFeedbackDto {
+                id,
+                ok: true,
+                error: None,
+            },
+            Err(e) => DeviceSettingFeedbackDto {
+                id,
+                ok: false,
+                error: Some(e),
+            },
+        });
+        Ok(DeviceSettingsSnapshotDto {
+            device: info.name,
+            model: info.model,
+            version,
+            schema,
+            values,
+            last_feedback,
+        })
+    })?
+}
+
+#[tauri::command]
+pub fn set_device_setting(
+    state: State<'_, MobileState>,
+    device: String,
+    id: String,
+    value: DeviceSettingValueDto,
+) -> Result<(), String> {
+    if device.trim().is_empty() || id.trim().is_empty() {
+        return Err("device name and setting id must not be empty".to_string());
+    }
+    let mapped = map_setting_value_from_dto(value)?;
+    state.execute_commands_now([AppCommand::SendDeviceCommand {
+        name: device,
+        command: DeviceCommand::SetSetting { id, value: mapped },
     }])
 }
