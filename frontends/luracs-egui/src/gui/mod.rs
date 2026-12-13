@@ -1,3 +1,4 @@
+pub mod chrome;
 mod events;
 pub mod layout;
 pub mod screens;
