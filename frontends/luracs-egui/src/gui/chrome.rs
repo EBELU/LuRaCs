@@ -206,7 +206,7 @@ pub fn render_footer_bar(
         egui::UiBuilder::new()
             .id_salt("footer_left")
             .max_rect(avail_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)),
+            .layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)),
         left,
     );
     let left_rect = left_resp.response.rect;
@@ -239,8 +239,8 @@ pub fn render_footer_bar(
     };
 
     let aligned_min_x = cached_right_w.map_or(right_min_x, |rw| {
-        if rw < right_avail_w {
-            (avail_rect.max.x - rw).max(right_min_x)
+        if rw + 1.0 < right_avail_w {
+            (avail_rect.max.x - rw - 1.0).max(right_min_x)
         } else {
             right_min_x
         }
@@ -255,7 +255,7 @@ pub fn render_footer_bar(
         egui::UiBuilder::new()
             .id_salt("footer_right")
             .max_rect(right_max_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)),
+            .layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)),
         right,
     );
     let right_rect = right_resp.response.rect;
@@ -263,17 +263,25 @@ pub fn render_footer_bar(
     let right_wrapped = has_right && right_rect.height() > metrics.row_h * 1.6;
 
     if has_right {
-        let measured_w = if right_wrapped && same_row && has_left {
-            // Right wrapped inside the cramped remaining width: mark it wider than
-            // `remaining_w` so the next frame promotes it to its own row.
-            remaining_w + metrics.em(4.0)
-        } else {
-            right_rect.width()
-        };
-        let changed = cached_right_w.is_none_or(|prev| (prev - measured_w).abs() > 0.5);
-        ui.data_mut(|d| d.insert_temp(right_w_id, measured_w));
-        if changed {
+        if right_wrapped && aligned_min_x > right_min_x {
+            // Right wrapped inside a narrowed rect based on a stale cached width;
+            // clear the cache so the next frame measures its unwrapped width across
+            // the full `right_avail_w`.
+            ui.data_mut(|d| d.remove_temp::<f32>(right_w_id));
             ui.ctx().request_repaint();
+        } else {
+            let measured_w = if right_wrapped && same_row && has_left {
+                // Right wrapped inside the cramped remaining width: mark it wider than
+                // `remaining_w` so the next frame promotes it to its own row.
+                remaining_w + metrics.em(4.0)
+            } else {
+                right_rect.width()
+            };
+            let changed = cached_right_w.is_none_or(|prev| (prev - measured_w).abs() > 0.5);
+            ui.data_mut(|d| d.insert_temp(right_w_id, measured_w));
+            if changed {
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -396,13 +404,6 @@ impl<'a> ViewportShell<'a> {
                     outcome.close_requested = true;
                 }
 
-                if !self.modal_open
-                    && !self.dirty
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                {
-                    outcome.close_requested = true;
-                }
-
                 egui::Panel::bottom((self.id, "footer_panel"))
                     .resizable(false)
                     .show(ui, |ui| {
@@ -428,6 +429,13 @@ impl<'a> ViewportShell<'a> {
                         body(ui);
                     }
                 });
+
+                if !self.modal_open
+                    && !self.dirty
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                {
+                    outcome.close_requested = true;
+                }
             });
 
         outcome
@@ -515,19 +523,26 @@ impl<'a> ModalShell<'a> {
         let metrics = UiMetrics::from_ui(ui);
 
         // 1. Dimmed click-blocking backdrop covering the entire viewport.
-        egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
+        let mut backdrop_interacted = false;
+        let backdrop_resp = egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
             .order(egui::Order::Foreground)
             .fixed_pos(viewport_rect.min)
             .interactable(true)
             .show(ctx, |ui| {
-                let (rect, _) =
+                let (rect, response) =
                     ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
+                backdrop_interacted = response.clicked()
+                    || response.drag_started()
+                    || response.is_pointer_button_down_on();
                 ui.painter().rect_filled(
                     rect,
                     0.0,
                     egui::Color32::from_black_alpha(BACKDROP_ALPHA),
                 );
             });
+        backdrop_interacted |= backdrop_resp.response.clicked()
+            || backdrop_resp.response.drag_started()
+            || backdrop_resp.response.is_pointer_button_down_on();
 
         // 2. Centered, non-movable, non-resizable modal window clamped to viewport bounds.
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
@@ -539,7 +554,7 @@ impl<'a> ModalShell<'a> {
 
         let mut outcome = ModalOutcome::None;
 
-        egui::Window::new(self.title)
+        let window_resp = egui::Window::new(self.title)
             .id(egui::Id::unique((self.id, "modal_window")))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -581,6 +596,16 @@ impl<'a> ModalShell<'a> {
                     },
                 );
             });
+
+        // Clicking an interactable Area in the same Order promotes it above the Window;
+        // keep the modal window above the backdrop whenever the backdrop is interacted with
+        // or currently sits on top.
+        if let Some(resp) = window_resp
+            && (backdrop_interacted
+                || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id))
+        {
+            ctx.move_to_top(resp.response.layer_id);
+        }
 
         // 3. Keyboard shortcuts: Escape always cancels; Enter confirms only non-destructive modals.
         if outcome == ModalOutcome::None
@@ -829,5 +854,184 @@ mod tests {
                 b.container
             );
         }
+    }
+
+    #[test]
+    fn modal_shell_backdrop_click_keeps_modal_buttons_clickable() {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, outcome: &mut ModalOutcome| {
+                    let res = ModalShell::new("test_backdrop_modal", "Backdrop Guard")
+                        .primary_label("Confirm")
+                        .cancel_label(Some("Cancel"))
+                        .show(ui, |ui| {
+                            ui.label("Click outside then confirm.");
+                        });
+                    if res != ModalOutcome::None {
+                        *outcome = res;
+                    }
+                },
+                ModalOutcome::None,
+            );
+
+        harness.run();
+        assert_eq!(*harness.state(), ModalOutcome::None);
+
+        // Click on the dimmed backdrop corner outside the centered modal.
+        let corner = egui::pos2(10.0, 10.0);
+        harness.event(egui::Event::PointerMoved(corner));
+        harness.event(egui::Event::PointerButton {
+            pos: corner,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: corner,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(*harness.state(), ModalOutcome::None);
+
+        // Modal button must remain on top of the backdrop and clickable.
+        harness.get_by_label("Confirm").click();
+        harness.step();
+        assert_eq!(
+            *harness.state(),
+            ModalOutcome::Confirmed,
+            "modal button must remain clickable after clicking the backdrop"
+        );
+    }
+
+    #[test]
+    fn viewport_shell_escape_yields_to_inner_body_consumer() {
+        struct State {
+            popup_open: bool,
+            close_requested: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    let res = ViewportShell::new(
+                        "test_escape_order",
+                        "Escape Order",
+                        WindowPolicy::Resizable {
+                            default: [600.0, 400.0],
+                            min: [400.0, 300.0],
+                        },
+                    )
+                    .show(
+                        ui,
+                        |ui| {
+                            ui.label("Body");
+                            if state.popup_open
+                                && ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                                })
+                            {
+                                state.popup_open = false;
+                            }
+                        },
+                        |_| {},
+                        |ui| {
+                            drop(ui.button("Close"));
+                        },
+                    );
+                    if res.close_requested {
+                        state.close_requested = true;
+                    }
+                },
+                State {
+                    popup_open: true,
+                    close_requested: false,
+                },
+            );
+
+        harness.run();
+
+        // First Escape is consumed by the inner body popup, not the viewport shell.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(!harness.state().popup_open, "inner popup should consume Escape");
+        assert!(
+            !harness.state().close_requested,
+            "viewport must not close when body already consumed Escape"
+        );
+
+        // Second Escape is not consumed by body, so the viewport shell closes.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().close_requested,
+            "viewport should close on Escape once inner body no longer consumes it"
+        );
+    }
+
+    #[test]
+    fn footer_bar_unwraps_when_right_content_widens() {
+        struct State {
+            wide_labels: bool,
+            container: egui::Rect,
+            cancel_btn: egui::Rect,
+            confirm_btn: egui::Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(480.0, 140.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        state.container = ui.available_rect_before_wrap();
+                        let (cancel_lbl, confirm_lbl) = if state.wide_labels {
+                            ("Cancel Changes", "Confirm Action")
+                        } else {
+                            ("No", "OK")
+                        };
+                        render_footer_bar(
+                            ui,
+                            |_| {},
+                            |ui| {
+                                state.cancel_btn = ui.button(cancel_lbl).rect;
+                                state.confirm_btn = ui.button(confirm_lbl).rect;
+                            },
+                        );
+                    });
+                },
+                State {
+                    wide_labels: false,
+                    container: egui::Rect::NOTHING,
+                    cancel_btn: egui::Rect::NOTHING,
+                    confirm_btn: egui::Rect::NOTHING,
+                },
+            );
+
+        // Converge cache on narrow labels first.
+        harness.run();
+
+        // Widen the right-side labels and verify they recover onto a single row.
+        harness.state_mut().wide_labels = true;
+        harness.run();
+
+        let s = harness.state();
+        assert!(
+            (s.cancel_btn.center().y - s.confirm_btn.center().y).abs() < 2.0,
+            "widened right-side footer buttons remained wrapped across rows: cancel={:?}, confirm={:?}",
+            s.cancel_btn,
+            s.confirm_btn
+        );
+        assert!(
+            s.cancel_btn.min.x >= s.container.min.x - 1.0
+                && s.confirm_btn.max.x <= s.container.max.x + 1.0,
+            "widened buttons overflowed container {:?}",
+            s.container
+        );
     }
 }
