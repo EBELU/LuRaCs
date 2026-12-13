@@ -321,6 +321,10 @@ mod tests {
         output.textures_delta.clear();
 
         assert!(
+            active_width > 0.0,
+            "active header width must be positive, got {active_width}"
+        );
+        assert!(
             (active_width - inactive_width).abs() < 0.5,
             "active header width ({active_width}) differed from inactive ({inactive_width})"
         );

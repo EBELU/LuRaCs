@@ -1913,18 +1913,30 @@ mod tests {
             "Edit ROI modal must be non-movable: before={before_rect:?}, after={after_rect:?}"
         );
 
-        // Mutate draft fields then press Escape.
+        // Mutate draft fields (including Movable checkbox) then press Escape.
         if let Some(draft) = harness.state_mut().view.edit_draft.as_mut() {
             draft.alias = "MutatedAlias".into();
             draft.roi_bound = (120.0, 220.0);
         }
+        let movable_id = egui::Id::unique(("edit_roi_draft_movable", &tag));
+        harness.get_by_label("Movable").click();
         harness.step();
+        assert_eq!(
+            harness.ctx.data(|d| d.get_temp::<bool>(movable_id)),
+            Some(false),
+            "clicking Movable must stage the toggled value in temp data"
+        );
         harness.key_press(egui::Key::Escape);
         harness.step();
 
         assert!(
             harness.state().view.edit_draft.is_none(),
             "Escape should close Edit ROI modal"
+        );
+        assert_eq!(
+            harness.ctx.data(|d| d.get_temp::<bool>(movable_id)),
+            None,
+            "Escape must clear staged movable temp data"
         );
         assert!(
             harness.state().commands.is_empty(),
@@ -1943,6 +1955,10 @@ mod tests {
         assert_eq!(
             harness.state().mgr.get_roi(&tag).unwrap().roi_bound,
             (100.0, 200.0)
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().movable,
+            original_roi.movable
         );
     }
 }

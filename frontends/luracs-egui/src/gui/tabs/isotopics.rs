@@ -796,8 +796,8 @@ impl IsotopicsTab {
         let mut force_apply = false;
         let mut close_menu = false;
 
-        let viewport_height = ctx.input(egui::InputState::viewport_rect).height();
-        let max_popover_height = (viewport_height - anchor.y - 16.0).max(120.0);
+        let viewport_bottom = ctx.input(egui::InputState::viewport_rect).max.y;
+        let max_popover_height = (viewport_bottom - anchor.y - 16.0).max(120.0);
         let frame_margin: i8 = 10;
         let frame_inset = f32::from(frame_margin) * 2.0;
         let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);

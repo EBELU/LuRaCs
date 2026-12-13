@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy, render_footer_bar};
+use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
@@ -497,6 +497,7 @@ pub struct EfficiencyWindow {
     fit_params: Vec<f64>,
     fit_uncerts: Vec<f64>,
     fit_band: Option<ConfidenceBand>,
+    status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
@@ -546,7 +547,10 @@ impl EfficiencyWindow {
         let mut do_assign_model = false;
 
         let status_text = self.status_msg.clone();
-        let status = efficiency_status_message(&status_text);
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
 
         let outcome = ViewportShell::new(
             "efficiency_window",
@@ -700,6 +704,7 @@ impl EfficiencyWindow {
             fit_params: Vec::new(),
             fit_uncerts: Vec::new(),
             fit_band: None,
+            status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,
             import_slot: crate::gui::PendingFileSlot::default(),
@@ -1003,6 +1008,11 @@ impl EfficiencyWindow {
         })
     }
 
+    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
+        self.status_level = level;
+        self.status_msg = msg.into();
+    }
+
     fn calculate(&mut self, peaks: &[PeakRow]) {
         self.sync_draft_to_selected();
         self.recompute_all_auto_solid_angles();
@@ -1051,7 +1061,7 @@ impl EfficiencyWindow {
         }
 
         if self.efficiencies.len() < 4 {
-            self.status_msg = first_skip.map_or_else(
+            let msg = first_skip.map_or_else(
                 || {
                     format!(
                         "Calculated {} points (need >= 4 points to fit exp_polynomial).",
@@ -1065,6 +1075,7 @@ impl EfficiencyWindow {
                     )
                 },
             );
+            self.set_status(StatusLevel::Warning, msg);
             self.rebuild_plot();
             return;
         }
@@ -1090,10 +1101,13 @@ impl EfficiencyWindow {
                 self.fit_params = res.params;
                 self.fit_uncerts = res.param_errs;
                 self.fit_band = res.confidence_band;
-                self.status_msg = format!(
-                    "Fitted {} points (chi2 = {:.4}).",
-                    self.efficiencies.len(),
-                    res.chisq
+                self.set_status(
+                    StatusLevel::Info,
+                    format!(
+                        "Fitted {} points (chi2 = {:.4}).",
+                        self.efficiencies.len(),
+                        res.chisq
+                    ),
                 );
                 tracing::info!(
                     points = self.efficiencies.len(),
@@ -1107,7 +1121,7 @@ impl EfficiencyWindow {
             Err(e) => {
                 self.fit_band = None;
                 tracing::warn!(error = ?e, points = self.efficiencies.len(), "Efficiency fit failed");
-                self.status_msg = format!("Efficiency fit failed: {e:?}");
+                self.set_status(StatusLevel::Error, format!("Efficiency fit failed: {e:?}"));
             }
         }
         self.rebuild_plot();
@@ -1153,7 +1167,10 @@ impl EfficiencyWindow {
 
     fn assign_to_instruments(&mut self, io_manager: &IoManager, include_all_of_model: bool) {
         if self.fit_params.len() != 4 {
-            self.status_msg = "Calculate a valid 4-parameter fit first.".into();
+            self.set_status(
+                StatusLevel::Warning,
+                "Calculate a valid 4-parameter fit first.",
+            );
             return;
         }
         let params: Vec<(f64, f64)> = self
@@ -1184,7 +1201,15 @@ impl EfficiencyWindow {
                     efficiencies: self.efficiencies.clone(),
                 });
         }
-        self.status_msg = format!("Assigned efficiency curve to {count} instrument(s).");
+        let level = if count == 0 {
+            StatusLevel::Warning
+        } else {
+            StatusLevel::Info
+        };
+        self.set_status(
+            level,
+            format!("Assigned efficiency curve to {count} instrument(s)."),
+        );
     }
 
     fn poll_json_dialogs(&mut self, spectrum_manager: &SpectrumManager) {
@@ -1200,19 +1225,22 @@ impl EfficiencyWindow {
                         self.add_source(Some(s), spectrum_manager);
                     }
                     tracing::info!(path = %path.display(), count, "Loaded efficiency sources");
-                    self.status_msg = format!("Loaded {count} source(s) from {}", path.display());
+                    self.set_status(
+                        StatusLevel::Info,
+                        format!("Loaded {count} source(s) from {}", path.display()),
+                    );
                 }
-                Ok(_) => self.status_msg = "JSON contained no sources.".into(),
+                Ok(_) => self.set_status(StatusLevel::Warning, "JSON contained no sources."),
                 Err(e) => {
                     tracing::warn!(path = %path.display(), error = %e, "Failed to load efficiency sources");
-                    self.status_msg = format!("Load failed: {e}");
+                    self.set_status(StatusLevel::Error, format!("Load failed: {e}"));
                 }
             }
         }
         if let Some(Some(path)) = self.export_slot.take_ready() {
             self.sync_draft_to_selected();
             if self.sources.is_empty() {
-                self.status_msg = "No sources to export.".into();
+                self.set_status(StatusLevel::Warning, "No sources to export.");
                 return;
             }
             match serde_json::to_string_pretty(&self.sources)
@@ -1221,11 +1249,11 @@ impl EfficiencyWindow {
             {
                 Ok(()) => {
                     tracing::info!(path = %path.display(), count = self.sources.len(), "Saved efficiency sources");
-                    self.status_msg = format!("Saved {}", path.display());
+                    self.set_status(StatusLevel::Info, format!("Saved {}", path.display()));
                 }
                 Err(e) => {
                     tracing::error!(path = %path.display(), error = %e, "Failed to save efficiency sources");
-                    self.status_msg = format!("Save failed: {e}");
+                    self.set_status(StatusLevel::Error, format!("Save failed: {e}"));
                 }
             }
         }
@@ -1348,6 +1376,7 @@ impl EfficiencyWindow {
     fn render_sources_toolbar(&mut self, ui: &mut egui::Ui) {
         let mut add_clicked = false;
         let mut remove_clicked = false;
+        let has_selected_source = self.selected_source.is_some();
 
         render_footer_bar(
             ui,
@@ -1356,10 +1385,7 @@ impl EfficiencyWindow {
                     add_clicked = true;
                 }
                 if ui
-                    .add_enabled(
-                        self.selected_source.is_some(),
-                        egui::Button::new("Remove Source"),
-                    )
+                    .add_enabled(has_selected_source, egui::Button::new("Remove Source"))
                     .clicked()
                 {
                     remove_clicked = true;
@@ -1372,7 +1398,7 @@ impl EfficiencyWindow {
                 }
                 if ui.button("To JSON").clicked() {
                     if self.sources.is_empty() {
-                        self.status_msg = "No sources to export.".into();
+                        self.set_status(StatusLevel::Warning, "No sources to export.");
                     } else {
                         let dlg = rfd::FileDialog::new()
                             .add_filter("JSON", &["json"])
@@ -1712,26 +1738,6 @@ impl EfficiencyWindow {
         if do_calc {
             self.calculate(peaks);
         }
-    }
-}
-
-fn efficiency_status_message(text: &str) -> Option<StatusMessage<'_>> {
-    if text.is_empty() {
-        return None;
-    }
-    if text.starts_with("Efficiency fit failed")
-        || text.starts_with("Load failed")
-        || text.starts_with("Save failed")
-    {
-        Some(StatusMessage::error(text))
-    } else if text.starts_with("Calculate a valid")
-        || text.starts_with("Calculated ")
-        || text.starts_with("No sources")
-        || text.starts_with("JSON contained no")
-    {
-        Some(StatusMessage::warning(text))
-    } else {
-        Some(StatusMessage::info(text))
     }
 }
 

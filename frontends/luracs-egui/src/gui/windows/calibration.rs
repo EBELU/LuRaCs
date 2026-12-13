@@ -2,7 +2,7 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::layout::toolbar;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
@@ -46,6 +46,7 @@ pub struct CalibrationWindow {
     poly_coeffs_asc: [f64; 4],
     ref_channels: Vec<f64>,
     ref_energies: Vec<f64>,
+    status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
     pub gui_actions: crate::gui::GuiActionQueue,
@@ -69,6 +70,7 @@ impl CalibrationWindow {
             poly_coeffs_asc: [0.0; 4],
             ref_channels: Vec::new(),
             ref_energies: Vec::new(),
+            status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,
             gui_actions: crate::gui::GuiActionQueue::new(),
@@ -127,7 +129,10 @@ impl CalibrationWindow {
         let mut do_get_instr = false;
 
         let status_text = self.status_msg.clone();
-        let status = calibration_status_message(&status_text);
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
 
         let outcome = ViewportShell::new(
             "calibration_window",
@@ -276,12 +281,16 @@ impl CalibrationWindow {
             self.poly_coeffs_asc[i] = c;
         }
     }
+    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
+        self.status_level = level;
+        self.status_msg = msg.into();
+    }
     fn calculate(&mut self, spectrum_manager: &SpectrumManager) {
         let Some(bundle) = spectrum_manager
             .spectrum_registry
             .get(&self.selected_spectrum)
         else {
-            self.status_msg = "No spectrum selected.".into();
+            self.set_status(StatusLevel::Warning, "No spectrum selected.");
             return;
         };
 
@@ -296,12 +305,12 @@ impl CalibrationWindow {
             }
         }
         if centroids.is_empty() {
-            self.status_msg = "Select at least one peak.".into();
+            self.set_status(StatusLevel::Warning, "Select at least one peak.");
             return;
         }
 
         let Some(fg) = &bundle.foreground else {
-            self.status_msg = "Spectrum has no foreground data.".into();
+            self.set_status(StatusLevel::Warning, "Spectrum has no foreground data.");
             return;
         };
         let current_x = if bundle.calibrated {
@@ -341,11 +350,12 @@ impl CalibrationWindow {
                     }
                     plot.set_auto_reset_zoom(true);
                 }
-                self.status_msg = if use_odr {
+                let msg = if use_odr {
                     format!("Calibrated degree-{} polynomial (ODR).", self.poly_degree)
                 } else {
                     format!("Calibrated degree-{} polynomial.", self.poly_degree)
                 };
+                self.set_status(StatusLevel::Info, msg);
                 tracing::info!(
                     spectrum = %self.selected_spectrum,
                     degree = self.poly_degree,
@@ -360,23 +370,29 @@ impl CalibrationWindow {
                     error = %e,
                     "Energy calibration failed"
                 );
-                self.status_msg = format!("Calibration failed: {e}");
+                self.set_status(StatusLevel::Error, format!("Calibration failed: {e}"));
             }
         }
     }
     fn assign_to_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
-            self.status_msg = "No calibration coefficients to assign.".into();
+            self.set_status(
+                StatusLevel::Warning,
+                "No calibration coefficients to assign.",
+            );
             return;
         }
         if !spectrum_manager
             .spectrum_registry
             .contains_key(&self.selected_spectrum)
         {
-            self.status_msg = format!(
-                "Assign failed: unknown spectrum '{}'.",
-                self.selected_spectrum
+            self.set_status(
+                StatusLevel::Error,
+                format!(
+                    "Assign failed: unknown spectrum '{}'.",
+                    self.selected_spectrum
+                ),
             );
             return;
         }
@@ -385,23 +401,29 @@ impl CalibrationWindow {
                 name: self.selected_spectrum.clone(),
                 coefficients: coeffs,
             });
-        self.status_msg = format!("Calibrated spectrum '{}'.", self.selected_spectrum);
+        self.set_status(
+            StatusLevel::Info,
+            format!("Calibrated spectrum '{}'.", self.selected_spectrum),
+        );
     }
     fn assign_to_instrument(&mut self, spectrum_manager: &SpectrumManager, io_manager: &IoManager) {
         let coeffs = self.coeffs_high_first();
         if !coeffs.iter().any(|&c| c != 0.0) {
-            self.status_msg = "No calibration coefficients to assign.".into();
+            self.set_status(
+                StatusLevel::Warning,
+                "No calibration coefficients to assign.",
+            );
             return;
         }
         let Some(bundle) = spectrum_manager
             .spectrum_registry
             .get(&self.selected_spectrum)
         else {
-            self.status_msg = "No spectrum selected.".into();
+            self.set_status(StatusLevel::Warning, "No spectrum selected.");
             return;
         };
         let Some(instr) = &bundle.instrument else {
-            self.status_msg = "No instrument attached to spectrum.".into();
+            self.set_status(StatusLevel::Warning, "No instrument attached to spectrum.");
             return;
         };
         let instr_name = instr.name.clone();
@@ -410,7 +432,10 @@ impl CalibrationWindow {
             .get_instrument_by_name(&instr_name)
             .is_none()
         {
-            self.status_msg = format!("Instrument assign failed: '{instr_name}' not found.");
+            self.set_status(
+                StatusLevel::Error,
+                format!("Instrument assign failed: '{instr_name}' not found."),
+            );
             return;
         }
         self.gui_actions
@@ -421,7 +446,10 @@ impl CalibrationWindow {
                 ref_channels: self.ref_channels.clone(),
                 ref_energies: self.ref_energies.clone(),
             });
-        self.status_msg = format!("Assigned calibration to '{instr_name}'.");
+        self.set_status(
+            StatusLevel::Info,
+            format!("Assigned calibration to '{instr_name}'."),
+        );
     }
     fn render_spectrum_bar(
         &mut self,
@@ -557,26 +585,10 @@ impl CalibrationWindow {
         {
             self.poly_degree = (coeffs.len() - 1).min(3);
             self.set_coeffs_from_high_first(&coeffs);
-            self.status_msg = "Loaded calibration from instrument.".into();
+            self.set_status(StatusLevel::Info, "Loaded calibration from instrument.");
         } else {
-            self.status_msg = "No instrument calibration found.".into();
+            self.set_status(StatusLevel::Warning, "No instrument calibration found.");
         }
-    }
-}
-
-fn calibration_status_message(text: &str) -> Option<StatusMessage<'_>> {
-    if text.is_empty() {
-        return None;
-    }
-    if text.starts_with("Calibration failed")
-        || text.starts_with("Assign failed")
-        || text.starts_with("Instrument assign failed")
-    {
-        Some(StatusMessage::error(text))
-    } else if text.starts_with("No ") || text.starts_with("Select at least") {
-        Some(StatusMessage::warning(text))
-    } else {
-        Some(StatusMessage::info(text))
     }
 }
 

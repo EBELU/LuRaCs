@@ -374,9 +374,9 @@ impl<'a> ViewportShell<'a> {
         let scaled = self.policy.scaled_size(font_size);
 
         let builder = match self.policy {
-            WindowPolicy::Resizable { default, min } => egui::ViewportBuilder::default()
+            WindowPolicy::Resizable { min, .. } => egui::ViewportBuilder::default()
                 .with_title(self.title)
-                .with_inner_size(default)
+                .with_inner_size(scaled)
                 .with_min_inner_size(min)
                 .with_resizable(true),
             WindowPolicy::Fixed { .. } => egui::ViewportBuilder::default()

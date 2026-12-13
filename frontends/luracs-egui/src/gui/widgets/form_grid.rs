@@ -113,6 +113,7 @@ mod tests {
 
     #[test]
     fn select_all_checkbox_toggles_between_all_and_none() {
+        assert_eq!(click_select_all(0, 0), None);
         assert_eq!(click_select_all(0, 3), Some(true));
         assert_eq!(click_select_all(3, 3), Some(false));
         assert_eq!(click_select_all(1, 3), Some(true));

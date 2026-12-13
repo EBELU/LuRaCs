@@ -62,7 +62,10 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     let prev_h: f32 = ui
         .data(|d| d.get_temp(height_id))
         .unwrap_or_else(|| metrics.em(10.0));
-    let top_y = prev_h.mul_add(-0.5, rect.center().y).max(rect.min.y + 8.0);
+    let top_y = prev_h
+        .mul_add(-0.5, rect.center().y)
+        .max(rect.min.y + 8.0)
+        .min(rect.max.y);
     let left_x = card_w.mul_add(-0.5, rect.center().x).max(rect.min.x);
     let avail_card_rect = egui::Rect::from_min_max(
         egui::pos2(left_x, top_y),

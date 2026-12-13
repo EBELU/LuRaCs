@@ -125,6 +125,9 @@ impl Default for DeconvolutionWindow {
 }
 
 impl DeconvolutionWindow {
+    /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
+    pub const BASE_SIZE: [f32; 2] = [620.0, 340.0];
+
     pub const fn new() -> Self {
         Self {
             open: false,
@@ -213,7 +216,7 @@ impl DeconvolutionWindow {
             VIEWPORT_ID,
             "Deconvolution",
             WindowPolicy::Fixed {
-                base_size: [620.0, 340.0],
+                base_size: Self::BASE_SIZE,
             },
         )
         .modal_open(modal_open)

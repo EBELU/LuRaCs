@@ -479,9 +479,9 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         }
     }
 
-    // 5. Deconvolution (Fixed: base_size 620×340)
+    // 5. Deconvolution (Fixed: DeconvolutionWindow::BASE_SIZE)
     {
-        let size = egui::vec2(620.0, 340.0);
+        let size = egui::Vec2::from(DeconvolutionWindow::BASE_SIZE);
         let app = make_headless_app(tmp.path(), None);
         let mut win = DeconvolutionWindow::new();
         win.open = true;
@@ -507,9 +507,9 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         }
     }
 
-    // 6. USB (Fixed: base_size 460×360)
+    // 6. USB (Fixed: UsbWindow::BASE_SIZE)
     {
-        let size = egui::vec2(460.0, 360.0);
+        let size = egui::Vec2::from(UsbWindow::BASE_SIZE);
         let mut win = UsbWindow::new();
         win.open = true;
         let handle = rt.handle().clone();
@@ -640,9 +640,9 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     let font_size = 24.0_f32;
     assert!(font_size > BASE_FONT_SIZE);
 
-    // 1. Fixed dialog: Deconvolution scales up from [620, 340] and Close is clickable.
+    // 1. Fixed dialog: Deconvolution scales up from DeconvolutionWindow::BASE_SIZE and Close is clickable.
     {
-        let base = [620.0, 340.0];
+        let base = DeconvolutionWindow::BASE_SIZE;
         let scaled = WindowPolicy::Fixed { base_size: base }.scaled_size(font_size);
         assert!(
             scaled[0] > base[0] && scaled[1] > base[1],
@@ -680,9 +680,9 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         );
     }
 
-    // 2. Fixed dialog: USB scales up from [460, 360] and Cancel is clickable.
+    // 2. Fixed dialog: USB scales up from UsbWindow::BASE_SIZE and Cancel is clickable.
     {
-        let base = [460.0, 360.0];
+        let base = UsbWindow::BASE_SIZE;
         let scaled = WindowPolicy::Fixed { base_size: base }.scaled_size(font_size);
         assert!(
             scaled[0] > base[0] && scaled[1] > base[1],

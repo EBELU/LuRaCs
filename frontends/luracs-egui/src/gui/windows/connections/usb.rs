@@ -39,6 +39,9 @@ impl Default for UsbWindow {
 }
 
 impl UsbWindow {
+    /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
+    pub const BASE_SIZE: [f32; 2] = [460.0, 360.0];
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -111,7 +114,7 @@ impl UsbWindow {
             "connection_window_usb",
             "Select USB Device",
             WindowPolicy::Fixed {
-                base_size: [460.0, 360.0],
+                base_size: Self::BASE_SIZE,
             },
         )
         .status(error_text.as_deref().map(StatusMessage::error))

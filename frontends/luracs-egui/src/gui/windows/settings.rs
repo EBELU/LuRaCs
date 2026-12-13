@@ -254,6 +254,8 @@ pub struct SettingsDialog {
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
     pub gui_actions: crate::gui::GuiActionQueue,
+    #[cfg(test)]
+    last_sidebar_rect: egui::Rect,
 }
 
 impl SettingsDialog {
@@ -267,6 +269,8 @@ impl SettingsDialog {
             device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
+            #[cfg(test)]
+            last_sidebar_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -280,6 +284,8 @@ impl SettingsDialog {
             device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
+            #[cfg(test)]
+            last_sidebar_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -419,10 +425,16 @@ impl SettingsDialog {
         let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;
+        #[cfg(test)]
+        let mut sidebar_rect = egui::Rect::NOTHING;
 
         ui.add_enabled_ui(!modal_open, |ui| {
             Split::horizontal("settings_two_pane")
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                    #[cfg(test)]
+                    {
+                        sidebar_rect = ui.max_rect();
+                    }
                     ui.strong("Application");
                     ui.add_space(2.0);
                     for sec in AppSettingsSection::ALL {
@@ -460,12 +472,12 @@ impl SettingsDialog {
                 .pane(
                     SizeSpec::Fill { min: 240.0 },
                     ScrollMode::Vertical,
-                    |ui| match active_nav.clone() {
+                    |ui| match &active_nav {
                         SettingsNavSelection::App(sec) => {
-                            self.render_single_app_section(sec, registry, ui);
+                            self.render_single_app_section(*sec, registry, ui);
                         }
                         SettingsNavSelection::Detector(name) => {
-                            if let Some(dev) = run_manager.get_device(&name) {
+                            if let Some(dev) = run_manager.get_device(name) {
                                 ui.label(
                                     egui::RichText::new(
                                         "Detector settings commit live to the device.",
@@ -474,7 +486,7 @@ impl SettingsDialog {
                                     .weak(),
                                 );
                                 ui.add_space(metrics.gap.y);
-                                let draft = self.device_drafts.entry(name).or_default();
+                                let draft = self.device_drafts.entry(name.clone()).or_default();
                                 render_detector_settings_pane(
                                     ui,
                                     &dev,
@@ -490,6 +502,11 @@ impl SettingsDialog {
                 )
                 .show(ui);
         });
+
+        #[cfg(test)]
+        {
+            self.last_sidebar_rect = sidebar_rect;
+        }
 
         if let Some(nav) = next_nav {
             self.selected_nav = nav;
@@ -1237,6 +1254,7 @@ mod tests {
             device_drafts: HashMap::new(),
             close_after_modal: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
+            last_sidebar_rect: egui::Rect::NOTHING,
         };
 
         let registry = ThemeRegistry::with_builtins();
@@ -1454,7 +1472,12 @@ mod tests {
         );
 
         // 2. Sidebar and content render inside [720, 560] with non-movable Split::horizontal
-        // (no collapsible header toggle; heading + separator).
+        // (no collapsible header toggle; heading + separator) and sidebar width clamped to [150, 220].
+        let sidebar_w = harness.state().dlg.last_sidebar_rect.width();
+        assert!(
+            (150.0..=220.0).contains(&sidebar_w),
+            "settings sidebar width ({sidebar_w}) must be clamped within [150, 220]"
+        );
         harness.get_by_label("Plotting").click();
         harness.run();
         assert_eq!(

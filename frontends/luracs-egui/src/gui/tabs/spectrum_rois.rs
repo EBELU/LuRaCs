@@ -206,7 +206,6 @@ impl SpectrumRoisTab {
             self.info_selected_tag = tags.first().cloned().unwrap_or_default();
         }
 
-        let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
         let outcome = ModalShell::new("roi_info_viewer_modal", "ROI Info Viewer")
             .max_width(560.0)
             .primary_label("Close")
@@ -216,6 +215,7 @@ impl SpectrumRoisTab {
                     .get_roi(&self.info_selected_tag)
                     .map_or_else(|| MISSING_VALUE.to_string(), |r| r.alias.clone());
 
+                let mut copy_clicked = false;
                 toolbar(ui, |ui| {
                     egui::ComboBox::from_id_salt("roi_info_combo")
                         .selected_text(selected_label)
@@ -233,9 +233,14 @@ impl SpectrumRoisTab {
                         });
 
                     if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(text.clone());
+                        copy_clicked = true;
                     }
                 });
+
+                let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
+                if copy_clicked {
+                    ui.ctx().copy_text(text.clone());
+                }
 
                 ui.separator();
 

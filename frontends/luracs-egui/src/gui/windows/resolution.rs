@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -59,6 +59,7 @@ pub struct ResolutionWindow {
     params: Vec<f64>,
     fit_band: Option<ConfidenceBand>,
     result_text: String,
+    status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
     pub gui_actions: crate::gui::GuiActionQueue,
@@ -85,6 +86,7 @@ impl ResolutionWindow {
             params: Vec::new(),
             fit_band: None,
             result_text: String::new(),
+            status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,
             gui_actions: crate::gui::GuiActionQueue::new(),
@@ -123,7 +125,10 @@ impl ResolutionWindow {
         let mut do_assign_model = false;
 
         let status_text = self.status_msg.clone();
-        let status = resolution_status_message(&status_text);
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
 
         let outcome = ViewportShell::new(
             "resolution_window",
@@ -249,6 +254,14 @@ impl ResolutionWindow {
         });
         out
     }
+    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
+        self.status_level = level;
+        self.status_msg = msg.into();
+    }
+    fn clear_status(&mut self) {
+        self.status_level = StatusLevel::Info;
+        self.status_msg.clear();
+    }
     fn calculate(&mut self, peaks: &[ResolutionPeakRow]) {
         self.energy_points.clear();
         self.fwhm_points.clear();
@@ -267,7 +280,7 @@ impl ResolutionWindow {
             }
         }
         if self.energy_points.is_empty() {
-            self.status_msg = "Select at least one fitted peak.".into();
+            self.set_status(StatusLevel::Warning, "Select at least one fitted peak.");
             self.rebuild_plot();
             return;
         }
@@ -295,7 +308,7 @@ impl ResolutionWindow {
                 self.params = res.params;
                 self.fit_band = res.confidence_band;
                 self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
-                self.status_msg.clear();
+                self.clear_status();
                 tracing::info!(
                     k,
                     r2,
@@ -305,7 +318,7 @@ impl ResolutionWindow {
             }
             Err(e) => {
                 tracing::warn!(error = ?e, points = self.energy_points.len(), "Resolution fit failed");
-                self.status_msg = format!("Resolution fit failed: {e:?}");
+                self.set_status(StatusLevel::Error, format!("Resolution fit failed: {e:?}"));
             }
         }
         self.rebuild_plot();
@@ -406,7 +419,7 @@ impl ResolutionWindow {
     }
     fn assign_to_instruments(&mut self, io_manager: &IoManager, include_all_of_model: bool) {
         if self.params.is_empty() {
-            self.status_msg = "Calculate a resolution fit first.".into();
+            self.set_status(StatusLevel::Warning, "Calculate a resolution fit first.");
             return;
         }
         let target_key = self.selected_instrument.clone();
@@ -421,7 +434,15 @@ impl ResolutionWindow {
                     fwhms: self.fwhm_points.clone(),
                 });
         }
-        self.status_msg = format!("Assigned resolution curve to {count} instrument(s).");
+        let level = if count == 0 {
+            StatusLevel::Warning
+        } else {
+            StatusLevel::Info
+        };
+        self.set_status(
+            level,
+            format!("Assigned resolution curve to {count} instrument(s)."),
+        );
     }
     fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[ResolutionPeakRow]) {
         ui.label("Peaks:");
@@ -497,19 +518,6 @@ impl ResolutionWindow {
                 self.rebuild_plot();
             }
         });
-    }
-}
-
-fn resolution_status_message(text: &str) -> Option<StatusMessage<'_>> {
-    if text.is_empty() {
-        return None;
-    }
-    if text.starts_with("Resolution fit failed") {
-        Some(StatusMessage::error(text))
-    } else if text.starts_with("Select at least") || text.starts_with("Calculate a resolution") {
-        Some(StatusMessage::warning(text))
-    } else {
-        Some(StatusMessage::info(text))
     }
 }
 

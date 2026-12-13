@@ -42,9 +42,18 @@ impl UiMetrics {
     /// Scales `n` by the current body `em` height and clamps to `[min_px, max_px]`.
     #[must_use]
     pub fn clamp_em(&self, n: f32, min_px: f32, max_px: f32) -> f32 {
+        let min_px = sanitize_non_neg(min_px);
+        let max_px = sanitize_non_neg(max_px);
         let lo = min_px.min(max_px);
         let hi = min_px.max(max_px);
-        (self.em * n).clamp(lo, hi)
+        let scaled = self.em * n;
+        if scaled.is_finite() {
+            scaled.clamp(lo, hi)
+        } else if scaled.is_sign_positive() && scaled.is_infinite() {
+            hi
+        } else {
+            lo
+        }
     }
 }
 
@@ -305,26 +314,35 @@ impl<'a> Split<'a> {
         };
 
         let specs: Vec<SizeSpec> = self.panes.iter().map(|pane| pane.spec).collect();
+        let total_gap = gap * self.panes.len().saturating_sub(1) as f32;
+        let effective_gap = if available.is_finite() && available > total_gap {
+            gap
+        } else {
+            0.0
+        };
         let sizes = solve_axis(available, gap, &specs);
         let parent_clip = ui.clip_rect();
 
-        let mut cursor = match self.axis {
-            Axis::Horizontal => avail_rect.min.x,
-            Axis::Vertical => avail_rect.min.y,
+        let (axis_min, axis_max) = match self.axis {
+            Axis::Horizontal => (avail_rect.min.x, avail_rect.max.x.max(avail_rect.min.x)),
+            Axis::Vertical => (avail_rect.min.y, avail_rect.max.y.max(avail_rect.min.y)),
         };
+        let mut cursor = axis_min;
 
         for (idx, (pane, size)) in self.panes.into_iter().zip(sizes).enumerate() {
+            let start = cursor.clamp(axis_min, axis_max);
+            let end = (start + size).clamp(start, axis_max);
             let pane_rect = match self.axis {
-                Axis::Horizontal => egui::Rect::from_min_size(
-                    egui::pos2(cursor, avail_rect.min.y),
-                    egui::vec2(size, avail_rect.height().max(0.0)),
+                Axis::Horizontal => egui::Rect::from_min_max(
+                    egui::pos2(start, avail_rect.min.y),
+                    egui::pos2(end, avail_rect.max.y.max(avail_rect.min.y)),
                 ),
-                Axis::Vertical => egui::Rect::from_min_size(
-                    egui::pos2(avail_rect.min.x, cursor),
-                    egui::vec2(avail_rect.width().max(0.0), size),
+                Axis::Vertical => egui::Rect::from_min_max(
+                    egui::pos2(avail_rect.min.x, start),
+                    egui::pos2(avail_rect.max.x.max(avail_rect.min.x), end),
                 ),
             };
-            cursor += size + gap;
+            cursor = (end + effective_gap).min(axis_max);
 
             let builder = egui::UiBuilder::new()
                 .id_salt((self.id_hash, idx))
@@ -556,5 +574,68 @@ mod tests {
         assert!(tr_rect.min.x >= tl_rect.max.x);
         assert!(bl_rect.min.y >= tl_rect.max.y);
         assert!(br_rect.min.x >= bl_rect.max.x && br_rect.min.y >= tr_rect.max.y);
+    }
+
+    #[test]
+    fn split_clamps_panes_within_avail_rect_when_available_leq_total_gap_and_clamp_em_sanitizes_nan() {
+        let metrics = UiMetrics {
+            em: 14.0,
+            row_h: 20.0,
+            gap: egui::vec2(8.0, 6.0),
+        };
+        let nan_bounds = metrics.clamp_em(2.0, f32::NAN, f32::NAN);
+        assert!(nan_bounds.is_finite() && approx_eq(nan_bounds, 0.0));
+        let nan_min = metrics.clamp_em(2.0, f32::NAN, 200.0);
+        assert!(nan_min.is_finite() && approx_eq(nan_min, 28.0));
+        let nan_n = metrics.clamp_em(f32::NAN, 100.0, 200.0);
+        assert!(nan_n.is_finite() && approx_eq(nan_n, 100.0));
+        let inf_n = metrics.clamp_em(f32::INFINITY, 100.0, 200.0);
+        assert!(inf_n.is_finite() && approx_eq(inf_n, 200.0));
+
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(12.0, 12.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut avail = egui::Rect::NOTHING;
+        let mut r0 = egui::Rect::NOTHING;
+        let mut r1 = egui::Rect::NOTHING;
+        let mut r2 = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    avail = ui.available_rect_before_wrap();
+                    // 3 panes with gap=10 -> total_gap=20 >= available=12
+                    Split::horizontal("cramped_split")
+                        .gap(10.0)
+                        .pane(SizeSpec::Fixed(50.0), ScrollMode::None, |ui| {
+                            r0 = ui.max_rect();
+                        })
+                        .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
+                            r1 = ui.max_rect();
+                        })
+                        .pane(SizeSpec::Fixed(50.0), ScrollMode::None, |ui| {
+                            r2 = ui.max_rect();
+                        })
+                        .show(ui);
+                });
+        });
+        output.textures_delta.clear();
+
+        for (i, rect) in [r0, r1, r2].iter().enumerate() {
+            assert!(
+                rect.min.x >= avail.min.x && rect.max.x <= avail.max.x,
+                "pane {i} ({rect:?}) escaped avail_rect ({avail:?})"
+            );
+            assert!(
+                rect.min.x <= rect.max.x && approx_eq(rect.width(), 0.0),
+                "pane {i} must be non-inverted and zero-width when available <= total_gap, got {rect:?}"
+            );
+        }
     }
 }
