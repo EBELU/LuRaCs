@@ -480,9 +480,9 @@ impl Gui {
                     SizeSpec::Fixed(metrics.row_h + 12.0)
                 } else {
                     SizeSpec::Fraction {
-                        ratio: 0.32,
+                        ratio: 0.36,
                         min: metrics.em(11.0).max(180.0),
-                        max: Some(metrics.em(21.0).max(340.0)),
+                        max: None,
                     }
                 };
                 let gui_cell = std::cell::RefCell::new(&mut *self);
@@ -1550,12 +1550,12 @@ pub mod tests {
         let bottom_h = harness.state().gui.last_bottom_pane_rect.height();
 
         assert!(
-            top_h >= central_h * 0.65,
-            "primary workspace height ({top_h}) must be >= 65% of available height ({central_h})"
+            top_h >= central_h * 0.60,
+            "primary workspace height ({top_h}) must be >= 60% of available height ({central_h})"
         );
         assert!(
-            bottom_h <= 340.0 + 1e-2,
-            "bottom dock height ({bottom_h}) must stay capped <= 340px"
+            bottom_h >= 180.0 && bottom_h <= central_h * 0.40 + 1e-2,
+            "bottom dock height ({bottom_h}) must stay proportional (~36%, >= 180px) of ({central_h})"
         );
 
         drop(std::fs::remove_dir_all(&dir));

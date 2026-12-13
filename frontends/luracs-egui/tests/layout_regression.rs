@@ -309,14 +309,15 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
         let wf_rect = harness.state().gui.spectrogram_screen.last_waterfall_rect;
         let lut_rect = harness.state().gui.spectrogram_screen.last_lut_rect;
 
+        let central_h = harness.state().gui.last_central_rect.height();
         assert!(
             (100.0..=220.0).contains(&bar_rect.height()),
             "{name}: spectrogram bar plot height ({}) must be clamped to [100, 220]",
             bar_rect.height()
         );
         assert!(
-            (180.0..=340.0 + 1e-2).contains(&bottom_rect.height()),
-            "{name}: bottom dock height ({}) must be clamped to [180, 340]",
+            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h * 0.40 + 1e-2,
+            "{name}: bottom dock height ({}) must be proportional (~36%, >= 180px) of ({central_h})",
             bottom_rect.height()
         );
         assert_positive_rect(wf_rect, &format!("{name} waterfall"));
@@ -346,8 +347,8 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
         - (top_default.height() + bottom_default.height());
     let top_growth = top_large.height() - top_default.height();
     assert!(
-        top_growth > 0.0 && top_growth >= total_growth * 0.65,
-        "primary workspace must absorb growth from 1280x800 to 1920x1080 \
+        top_growth > 0.0 && top_growth >= total_growth * 0.60,
+        "primary workspace must absorb majority of growth from 1280x800 to 1920x1080 \
          (top_growth={top_growth:.1}, total_growth={total_growth:.1})"
     );
 }
