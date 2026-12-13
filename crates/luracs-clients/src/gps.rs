@@ -68,7 +68,7 @@ fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
     let after_dollar = line.strip_prefix('$')?;
     match after_dollar.split_once('*') {
         Some((body, checksum_hex)) => {
-            if checksum_hex.len() != 2 || !checksum_hex.is_ascii() {
+            if checksum_hex.len() != 2 || !checksum_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return None;
             }
             let expected = u8::from_str_radix(checksum_hex, 16).ok()?;
@@ -374,7 +374,9 @@ impl PlatformSerialPort {
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
                 ) =>
             {
                 return Ok(0);
@@ -386,7 +388,9 @@ impl PlatformSerialPort {
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
                 ) =>
             {
                 Ok(0)
@@ -767,6 +771,9 @@ mod tests {
         assert!(!bad_cs.valid);
         assert!(bad_cs.latitude.is_none());
 
+        // Signed non-hex checksum like "+F" must be rejected even though u8::from_str_radix accepts "+".
+        assert!(verify_and_strip_nmea_checksum("$GPGGA,0*+F").is_none());
+
         // Strict coordinate checks: invalid hemisphere, non-finite, out-of-bounds.
         assert!(nmea_coord("4807.038", "X").is_none());
         assert!(nmea_coord("NaN", "N").is_none());
@@ -846,6 +853,11 @@ mod tests {
             kind: std::io::ErrorKind::WouldBlock,
         }));
         assert!(gps.poll_checked().expect("WouldBlock is transient").is_none());
+
+        gps.port.port = Some(Box::new(FailingPort {
+            kind: std::io::ErrorKind::Interrupted,
+        }));
+        assert!(gps.poll_checked().expect("Interrupted is transient").is_none());
 
         // Fatal serial I/O error (e.g. BrokenPipe / unplugged USB dongle) returns Err.
         gps.port.port = Some(Box::new(FailingPort {

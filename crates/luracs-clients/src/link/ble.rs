@@ -82,6 +82,43 @@ pub trait BleBackend: Send + Sync {
         }
     }
 
+    /// Connect to a peripheral using an optional hardware/MAC address alongside `target_name`.
+    ///
+    /// Backends that support address-based disambiguation (such as `BtleplugBackend`)
+    /// override this to prefer matching `target_address` before falling back to `target_name`.
+    async fn connect_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+    ) -> Result<BleConnected, LinkError> {
+        let target = if target_name.is_empty() {
+            target_address.unwrap_or(target_name)
+        } else {
+            target_name
+        };
+        self.connect(target, write_uuid, notify_uuid).await
+    }
+
+    /// Connect with an optional hardware/MAC address while cooperatively observing `cancel`.
+    async fn connect_cancellable_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+        cancel: &CancelToken,
+    ) -> Result<BleConnected, LinkError> {
+        let target = if target_name.is_empty() {
+            target_address.unwrap_or(target_name)
+        } else {
+            target_name
+        };
+        self.connect_cancellable(target, write_uuid, notify_uuid, cancel)
+            .await
+    }
+
     async fn scan(
         &self,
         _duration: Duration,
@@ -91,19 +128,35 @@ pub trait BleBackend: Send + Sync {
     }
 }
 
-/// Select the best peripheral index from discovered names: exact `local_name` match first,
-/// falling back to substring match.
+/// Select the best peripheral index from discovered `(local_name, address)` pairs:
+/// 1. Case-insensitive `target_address` match (when `Some` and non-empty),
+/// 2. Exact `local_name` match (when `target_name` is non-empty),
+/// 3. Substring `local_name` match (when `target_name` is non-empty).
 #[must_use]
-fn select_matching_peripheral_index(names: &[Option<&str>], target_name: &str) -> Option<usize> {
-    if let Some(idx) = names
-        .iter()
-        .position(|name| matches!(name, Some(n) if *n == target_name))
+fn select_matching_peripheral_index(
+    candidates: &[(Option<&str>, &str)],
+    target_name: &str,
+    target_address: Option<&str>,
+) -> Option<usize> {
+    if let Some(addr) = target_address.filter(|a| !a.is_empty())
+        && let Some(idx) = candidates
+            .iter()
+            .position(|(_, cand_addr)| cand_addr.eq_ignore_ascii_case(addr))
     {
         return Some(idx);
     }
-    names
+    if target_name.is_empty() {
+        return None;
+    }
+    if let Some(idx) = candidates
         .iter()
-        .position(|name| matches!(name, Some(n) if n.contains(target_name)))
+        .position(|(name, _)| matches!(name, Some(n) if *n == target_name))
+    {
+        return Some(idx);
+    }
+    candidates
+        .iter()
+        .position(|(name, _)| matches!(name, Some(n) if n.contains(target_name)))
 }
 
 #[cfg(not(target_os = "android"))]
@@ -146,6 +199,7 @@ struct BtleplugBackend;
 impl BtleplugBackend {
     async fn connect_with_cancel(
         target_name: &str,
+        target_address: Option<&str>,
         write_uuid: Uuid,
         notify_uuid: Uuid,
         cancel: Option<&CancelToken>,
@@ -173,7 +227,8 @@ impl BtleplugBackend {
             .await
             .map_err(|e| LinkError::Transient(format!("BLE scan start failed: {e}")))?;
 
-        let scan_result = Self::discover_peripheral(&adapter, target_name, cancel).await;
+        let scan_result =
+            Self::discover_peripheral(&adapter, target_name, target_address, cancel).await;
         // Always stop scanning regardless of success, timeout, error, or cancellation.
         if let Err(e) = adapter.stop_scan().await {
             tracing::debug!(target = %target_name, error = %e, "BLE stop_scan returned error");
@@ -202,6 +257,7 @@ impl BtleplugBackend {
     async fn discover_peripheral(
         adapter: &Adapter,
         target_name: &str,
+        target_address: Option<&str>,
         cancel: Option<&CancelToken>,
     ) -> Result<Peripheral, LinkError> {
         let start_scan = Instant::now();
@@ -217,18 +273,22 @@ impl BtleplugBackend {
                 .await
                 .map_err(|e| LinkError::Transient(format!("failed to list peripherals: {e}")))?;
 
-            let mut names: Vec<Option<String>> = Vec::with_capacity(peripherals.len());
+            let mut candidates: Vec<(Option<String>, String)> =
+                Vec::with_capacity(peripherals.len());
             for p in &peripherals {
-                let name = p
-                    .properties()
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|props| props.local_name);
-                names.push(name);
+                let (name, addr) = p.properties().await.ok().flatten().map_or_else(
+                    || (None, String::new()),
+                    |props| (props.local_name, props.address.to_string()),
+                );
+                candidates.push((name, addr));
             }
-            let name_refs: Vec<Option<&str>> = names.iter().map(Option::as_deref).collect();
-            if let Some(idx) = select_matching_peripheral_index(&name_refs, target_name) {
+            let cand_refs: Vec<(Option<&str>, &str)> = candidates
+                .iter()
+                .map(|(name, addr)| (name.as_deref(), addr.as_str()))
+                .collect();
+            if let Some(idx) =
+                select_matching_peripheral_index(&cand_refs, target_name, target_address)
+            {
                 return Ok(peripherals.into_iter().nth(idx).expect("valid index"));
             }
 
@@ -246,8 +306,14 @@ impl BtleplugBackend {
             }
         }
 
+        let target_desc = target_address
+            .filter(|a| !a.is_empty())
+            .map_or_else(
+                || format!("{target_name:?}"),
+                |a| format!("{target_name:?} ({a})"),
+            );
         Err(LinkError::NotFound(format!(
-            "BLE peripheral {target_name:?} not found"
+            "BLE peripheral {target_desc} not found"
         )))
     }
 
@@ -321,7 +387,7 @@ impl BleBackend for BtleplugBackend {
         write_uuid: Uuid,
         notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError> {
-        Self::connect_with_cancel(target_name, write_uuid, notify_uuid, None).await
+        Self::connect_with_cancel(target_name, None, write_uuid, notify_uuid, None).await
     }
 
     async fn connect_cancellable(
@@ -331,7 +397,35 @@ impl BleBackend for BtleplugBackend {
         notify_uuid: Uuid,
         cancel: &CancelToken,
     ) -> Result<BleConnected, LinkError> {
-        Self::connect_with_cancel(target_name, write_uuid, notify_uuid, Some(cancel)).await
+        Self::connect_with_cancel(target_name, None, write_uuid, notify_uuid, Some(cancel)).await
+    }
+
+    async fn connect_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+    ) -> Result<BleConnected, LinkError> {
+        Self::connect_with_cancel(target_name, target_address, write_uuid, notify_uuid, None).await
+    }
+
+    async fn connect_cancellable_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+        cancel: &CancelToken,
+    ) -> Result<BleConnected, LinkError> {
+        Self::connect_with_cancel(
+            target_name,
+            target_address,
+            write_uuid,
+            notify_uuid,
+            Some(cancel),
+        )
+        .await
     }
 
     async fn scan(
@@ -360,9 +454,14 @@ impl BleBackend for BtleplugBackend {
             .await
             .map_err(|e| format!("BLE scan start failed: {e}"))?;
 
+        let wait_cancel = async {
+            if cancel.wait_for(|&v| v).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
         let cancelled = tokio::select! {
             biased;
-            res = cancel.wait_for(|&v| v) => res.is_ok(),
+            () = wait_cancel => true,
             () = tokio::time::sleep(duration) => false,
         };
 
@@ -438,6 +537,47 @@ impl BleBackend for RegisteredBleBackend {
             .await
     }
 
+    async fn connect_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+    ) -> Result<BleConnected, LinkError> {
+        let backend = CUSTOM_BLE_BACKEND.get().ok_or_else(|| {
+            LinkError::Fatal(
+                "no BLE backend registered; call register_ble_backend at startup".into(),
+            )
+        })?;
+        backend
+            .connect_with_address(target_name, target_address, write_uuid, notify_uuid)
+            .await
+    }
+
+    async fn connect_cancellable_with_address(
+        &self,
+        target_name: &str,
+        target_address: Option<&str>,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+        cancel: &CancelToken,
+    ) -> Result<BleConnected, LinkError> {
+        let backend = CUSTOM_BLE_BACKEND.get().ok_or_else(|| {
+            LinkError::Fatal(
+                "no BLE backend registered; call register_ble_backend at startup".into(),
+            )
+        })?;
+        backend
+            .connect_cancellable_with_address(
+                target_name,
+                target_address,
+                write_uuid,
+                notify_uuid,
+                cancel,
+            )
+            .await
+    }
+
     async fn scan(
         &self,
         duration: Duration,
@@ -488,6 +628,7 @@ pub async fn scan_ble_peripherals(
 pub struct BleLink {
     name: String,
     target_name: String,
+    target_address: Option<String>,
     write_uuid: Uuid,
     notify_uuid: Uuid,
     policy: ReconnectPolicy,
@@ -545,6 +686,19 @@ impl BleLink {
         )
     }
 
+    /// Configure an optional BLE peripheral hardware/MAC address for disambiguation.
+    #[must_use]
+    pub fn with_target_address(mut self, target_address: Option<String>) -> Self {
+        let normalized = target_address.filter(|a| !a.is_empty());
+        if self.target_name.is_empty()
+            && let Some(ref addr) = normalized
+        {
+            self.name = format!("BLE:{addr}");
+        }
+        self.target_address = normalized;
+        self
+    }
+
     /// Configure the GATT write chunk size in bytes (minimum 1, default 18).
     #[must_use]
     pub fn with_chunk_size(mut self, chunk_size: usize) -> Self {
@@ -563,6 +717,7 @@ impl BleLink {
         Self {
             name: format!("BLE:{name_str}"),
             target_name: name_str,
+            target_address: None,
             write_uuid,
             notify_uuid,
             policy,
@@ -635,11 +790,22 @@ impl BleLink {
     ) -> Result<BleLinkInner, LinkError> {
         let connected = if let Some(tok) = cancel {
             self.backend
-                .connect_cancellable(&self.target_name, self.write_uuid, self.notify_uuid, tok)
+                .connect_cancellable_with_address(
+                    &self.target_name,
+                    self.target_address.as_deref(),
+                    self.write_uuid,
+                    self.notify_uuid,
+                    tok,
+                )
                 .await?
         } else {
             self.backend
-                .connect(&self.target_name, self.write_uuid, self.notify_uuid)
+                .connect_with_address(
+                    &self.target_name,
+                    self.target_address.as_deref(),
+                    self.write_uuid,
+                    self.notify_uuid,
+                )
                 .await?
         };
 
@@ -925,22 +1091,121 @@ mod tests {
     }
 
     #[test]
-    fn test_select_matching_peripheral_prefers_exact_name() {
-        let names = [
-            Some("RadiaCode-102-extra"),
-            Some("RadiaCode-102"),
-            Some("Other"),
+    fn test_select_matching_peripheral_prefers_address_then_exact_name() {
+        let candidates = [
+            (Some("RadiaCode-102-extra"), "11:22:33:44:55:66"),
+            (Some("RadiaCode-102"), "AA:BB:CC:DD:EE:01"),
+            (Some("RadiaCode-102"), "AA:BB:CC:DD:EE:02"),
+            (Some("Other"), "DE:AD:BE:EF:00:01"),
         ];
+        // Address match takes priority over duplicate local_name (case-insensitive).
         assert_eq!(
-            select_matching_peripheral_index(&names, "RadiaCode-102"),
+            select_matching_peripheral_index(
+                &candidates,
+                "RadiaCode-102",
+                Some("aa:bb:cc:dd:ee:02")
+            ),
+            Some(2)
+        );
+        // MAC-only targeting (empty target_name) matches by address and does not spuriously
+        // match another peripheral when the requested address is absent.
+        assert_eq!(
+            select_matching_peripheral_index(&candidates, "", Some("DE:AD:BE:EF:00:01")),
+            Some(3)
+        );
+        assert_eq!(
+            select_matching_peripheral_index(&candidates, "", Some("FF:FF:FF:FF:FF:FF")),
+            None
+        );
+        // Without address, exact local_name beats substring match.
+        assert_eq!(
+            select_matching_peripheral_index(&candidates, "RadiaCode-102", None),
             Some(1)
         );
         // Falls back to substring match when no exact match exists.
         assert_eq!(
-            select_matching_peripheral_index(&names, "RadiaCode"),
+            select_matching_peripheral_index(&candidates, "RadiaCode", None),
             Some(0)
         );
-        assert_eq!(select_matching_peripheral_index(&names, "Missing"), None);
+        assert_eq!(
+            select_matching_peripheral_index(&candidates, "Missing", None),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn test_ble_link_forwards_target_address_on_connect_and_reconnect() {
+        struct RecordingBackend {
+            seen: StdMutex<Vec<(String, Option<String>)>>,
+        }
+
+        #[async_trait]
+        impl BleBackend for RecordingBackend {
+            async fn connect(
+                &self,
+                _target_name: &str,
+                _write_uuid: Uuid,
+                _notify_uuid: Uuid,
+            ) -> Result<BleConnected, LinkError> {
+                Err(LinkError::NotFound("unused".into()))
+            }
+
+            async fn connect_with_address(
+                &self,
+                target_name: &str,
+                target_address: Option<&str>,
+                _write_uuid: Uuid,
+                _notify_uuid: Uuid,
+            ) -> Result<BleConnected, LinkError> {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((target_name.to_string(), target_address.map(str::to_string)));
+                let (_tx, rx) = mpsc::channel(4);
+                Ok(BleConnected {
+                    peripheral: Arc::new(MockBlePeripheral::default()),
+                    notify_rx: rx,
+                })
+            }
+
+            async fn connect_cancellable_with_address(
+                &self,
+                target_name: &str,
+                target_address: Option<&str>,
+                write_uuid: Uuid,
+                notify_uuid: Uuid,
+                _cancel: &CancelToken,
+            ) -> Result<BleConnected, LinkError> {
+                self.connect_with_address(target_name, target_address, write_uuid, notify_uuid)
+                    .await
+            }
+        }
+
+        let backend = Arc::new(RecordingBackend {
+            seen: StdMutex::new(Vec::new()),
+        });
+        let backend_concrete = Arc::clone(&backend);
+        let link = BleLink::with_backend(
+            "",
+            Uuid::nil(),
+            Uuid::nil(),
+            fast_policy(2),
+            backend_concrete,
+        )
+        .with_target_address(Some("AA:BB:CC:DD:EE:FF".into()));
+
+        assert_eq!(link.address_name(), "BLE:AA:BB:CC:DD:EE:FF");
+        link.connect().await.unwrap();
+        link.reconnect(&CancelToken::new()).await.unwrap();
+
+        let seen = backend.seen.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                (String::new(), Some("AA:BB:CC:DD:EE:FF".to_string())),
+                (String::new(), Some("AA:BB:CC:DD:EE:FF".to_string())),
+            ]
+        );
     }
 
     #[tokio::test]

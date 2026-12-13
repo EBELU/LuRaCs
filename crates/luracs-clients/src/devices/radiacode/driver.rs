@@ -10,14 +10,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use ndarray::Array1;
 
-use super::protocol::{self, Command, DecodedSpectrum, VirtualString};
+use super::protocol::{
+    self, BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, VirtualString,
+};
 use crate::device_wrapper_base::{
     ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage,
     WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, calibration_poly_schema};
-use crate::link::DeviceLink;
+use crate::link::{BleLink, DeviceLink};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
 
@@ -55,6 +57,32 @@ impl RadiacodeDriver {
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
+}
+
+/// Connect to a RadiaCode detector over Bluetooth Low Energy with an optional BLE address
+/// for peripheral disambiguation.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub async fn connect_ble_with_address(
+    target_name: impl Into<String>,
+    target_address: Option<String>,
+) -> Result<RadiacodeDriver, DeviceError> {
+    let name_str = target_name.into();
+    let driver_name = if name_str.is_empty() {
+        target_address.clone().unwrap_or_default()
+    } else {
+        name_str.clone()
+    };
+    let link = Arc::new(
+        BleLink::with_default_policy(&name_str, BLE_WRITE_UUID, BLE_NOTIFY_UUID)
+            .with_target_address(target_address),
+    );
+    link.connect().await?;
+    let driver = RadiacodeDriver::new(link, driver_name);
+    driver.on_reconnect().await?;
+    Ok(driver)
+}
+
+impl RadiacodeDriver {
     async fn read_configuration_locked(
         &self,
         rx_buf: &mut Vec<u8>,

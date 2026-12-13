@@ -436,14 +436,14 @@ impl DeviceDriver for IdentifinderDriver {
             .latest_spectrum
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        self.start_stream();
         drop(self.command("Start").await?);
+        self.start_stream();
         Ok(())
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        self.start_stream();
         drop(self.command("Start").await?);
+        self.start_stream();
         Ok(())
     }
 

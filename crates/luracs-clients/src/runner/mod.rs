@@ -237,12 +237,9 @@ impl DeviceRunner {
             drop(events_tx.send(ev));
         };
 
-        send_event(DeviceEvent::DeviceStateUpdated {
-            name: name.clone(),
-            state: DeviceState::Connecting,
-        });
-
-        let mut is_connected = false;
+        // Runner is always spawned on an already-connected driver; only emit
+        // `DeviceState::Connecting` if a subsequent poll error triggers reconnect recovery.
+        let mut is_connected = true;
         let mut consecutive_transient_errors: u32 = 0;
         let mut loops_since_spectrum: usize = 0;
         let mut last_cfg = self
@@ -637,7 +634,12 @@ impl DeviceRunner {
                             device = %name,
                             "Link reconnected successfully, restoring driver state"
                         );
-                        match self.driver.on_reconnect().await {
+                        let on_reconnect_res = tokio::select! {
+                            biased;
+                            () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
+                            res = self.driver.on_reconnect() => res,
+                        };
+                        match on_reconnect_res {
                             Ok(()) => {
                                 drop(self.events_tx.send(DeviceEvent::Reconnected {
                                     name: name.to_string(),
@@ -662,11 +664,13 @@ impl DeviceRunner {
                                     attempt = on_reconnect_attempts + 1,
                                     "Driver on_reconnect failed: {e}"
                                 );
+                                let next_delay = if retryable {
+                                    policy.next_attempt(on_reconnect_attempts, start_time.elapsed())
+                                } else {
+                                    None
+                                };
                                 on_reconnect_attempts += 1;
-                                if retryable
-                                    && let Some(delay) = policy
-                                        .next_attempt(on_reconnect_attempts, start_time.elapsed())
-                                {
+                                if let Some(delay) = next_delay {
                                     tokio::select! {
                                         biased;
                                         () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
@@ -877,6 +881,16 @@ mod tests {
         assert!(has_realtime);
         assert!(has_status);
         assert!(has_spectrum);
+        assert!(
+            !events.iter().any(|ev| matches!(
+                ev,
+                DeviceEvent::DeviceStateUpdated {
+                    state: DeviceState::Connecting,
+                    ..
+                }
+            )),
+            "healthy runner must not emit Connecting after startup"
+        );
     }
 
     struct ConfigurableDriver {

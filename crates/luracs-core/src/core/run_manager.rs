@@ -139,8 +139,15 @@ impl RunManagerShared {
 
     fn register_ble_scan(self: &Arc<Self>) -> (BleScanGuard, watch::Receiver<bool>) {
         let id = self.next_scan_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = watch::channel(self.cancel.is_cancelled());
-        self.lock_ble_scan_cancels().insert(id, tx);
+        let (tx, rx) = watch::channel(false);
+        {
+            let mut cancels = self.lock_ble_scan_cancels();
+            if self.cancel.is_cancelled() {
+                let _ = tx.send(true);
+            } else {
+                cancels.insert(id, tx);
+            }
+        }
         (
             BleScanGuard {
                 shared: Arc::clone(self),
@@ -1029,7 +1036,7 @@ async fn add_device_async(
                     cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
                     dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
                     latest_status: None,
-                    latest_state: Some(DeviceState::Connecting),
+                    latest_state: Some(DeviceState::Connected),
                     settings_values: HashMap::new(),
                     settings_version: 0,
                     last_setting_feedback: None,
@@ -1565,8 +1572,13 @@ mod tests {
             })
             .count();
         assert_eq!(
-            connecting_count, 1,
-            "Connecting must be emitted exactly once (no duplicate)"
+            connecting_count, 0,
+            "Healthy device must not flicker back to Connecting after DeviceConnected"
+        );
+        assert_eq!(
+            rm.device_state("order_dev"),
+            Some(DeviceState::Connected),
+            "Device state must be Connected immediately after add_device"
         );
 
         rm.shutdown();

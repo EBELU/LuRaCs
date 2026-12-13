@@ -248,9 +248,9 @@ impl DeviceLink for TcpLink {
                     *reader_guard = Some(rx);
                     *writer_guard = Some(tx);
                     self.generation.fetch_add(1, Ordering::AcqRel);
+                    self.set_status(LinkStatus::Connected);
                     drop(writer_guard);
                     drop(reader_guard);
-                    self.set_status(LinkStatus::Connected);
                     tracing::info!(addr = %addr, attempt, "Reconnected TCP link");
                     return Ok(());
                 }

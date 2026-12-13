@@ -25,10 +25,27 @@ pub fn open_ble(target_name: impl Into<String>) -> RaysidDriver {
 /// Connect to a RaySID detector over Bluetooth Low Energy.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble(target_name: impl Into<String>) -> Result<RaysidDriver, DeviceError> {
+    connect_ble_with_address(target_name, None).await
+}
+
+/// Connect to a RaySID detector over Bluetooth Low Energy with an optional BLE address
+/// for peripheral disambiguation.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub async fn connect_ble_with_address(
+    target_name: impl Into<String>,
+    target_address: Option<String>,
+) -> Result<RaysidDriver, DeviceError> {
     let name = target_name.into();
-    let link = Arc::new(BleLink::with_default_policy(&name, TX_UUID, RX_UUID));
+    let driver_name = if name.is_empty() {
+        target_address.clone().unwrap_or_default()
+    } else {
+        name.clone()
+    };
+    let link = Arc::new(
+        BleLink::with_default_policy(&name, TX_UUID, RX_UUID).with_target_address(target_address),
+    );
     link.connect().await?;
-    let driver = RaysidDriver::new(link, name);
+    let driver = RaysidDriver::new(link, driver_name);
     driver.on_reconnect().await?;
     Ok(driver)
 }

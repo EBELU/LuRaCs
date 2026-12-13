@@ -143,6 +143,13 @@ fn address_string(address: &DeviceAddress) -> String {
     }
 }
 
+fn ble_target(address: &DeviceAddress) -> (String, Option<String>) {
+    match address {
+        DeviceAddress::Ble { name, address } => (name.clone(), address.clone()),
+        other => (address_string(other), None),
+    }
+}
+
 /// Connect to a detector (real hardware, mock, or registered custom driver) using default
 /// [`ConnectOptions`] and return a `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -211,8 +218,8 @@ pub async fn connect_device_with_options(
             if conn_type != ConnectionType::Ble {
                 return Err(DeviceError::NotSupported("RaySID requires BLE connection"));
             }
-            let target = address_string(&address);
-            let driver = raysid::connect_ble(&target).await?;
+            let (target_name, target_address) = ble_target(&address);
+            let driver = raysid::connect_ble_with_address(target_name, target_address).await?;
             let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
@@ -272,8 +279,9 @@ async fn connect_radiacode(
 ) -> Result<ConnectedDriver, DeviceError> {
     match conn_type {
         ConnectionType::Ble => {
-            let target = address_string(&address);
-            let driver = radiacode::connect_ble(&target).await?;
+            let (target_name, target_address) = ble_target(&address);
+            let driver =
+                radiacode::driver::connect_ble_with_address(target_name, target_address).await?;
             let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
