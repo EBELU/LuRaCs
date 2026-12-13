@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 jiff = { workspace = true, features = ["serde"] }
-eframe = { workspace = true, features = ["default_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
 egui_commonmark = { workspace = true }
 egui_histogram_lut = { workspace = true }
 futures-util = { workspace = true }
