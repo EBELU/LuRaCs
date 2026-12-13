@@ -711,3 +711,72 @@ async fn test_radiacode_set_calibration_rejects_non_finite_and_spectrum_channel_
         Err(DeviceError::Protocol(_))
     ));
 }
+
+#[tokio::test]
+async fn test_radiacode_clears_partial_rx_buf_on_timeout_and_recv_error() {
+    use super::protocol::execute_transaction_buffered;
+    use crate::driver::DeviceError;
+    use crate::link::LinkError;
+
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-partial"));
+    let mut rx_buf = Vec::new();
+
+    // 1. Push a partial body (declares 12 bytes, only delivers 4 header + 2 body bytes),
+    // then next recv times out -> rx_buf must be cleared.
+    let mut partial = Vec::new();
+    partial.extend_from_slice(&12u32.to_le_bytes());
+    partial.extend_from_slice(&[0xAA, 0xBB]);
+    mock.push_incoming(partial);
+
+    let err = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        0,
+        &[],
+        Duration::from_millis(20),
+    )
+    .await;
+    assert!(matches!(err, Err(DeviceError::Link(LinkError::Timeout(_)))));
+    assert!(rx_buf.is_empty(), "rx_buf must be cleared on timeout");
+
+    // 2. Subsequent transaction with a valid frame must succeed cleanly.
+    let mut valid = Vec::new();
+    valid.extend_from_slice(&6u32.to_le_bytes());
+    valid.extend_from_slice(&(Command::GetStatus as u16).to_le_bytes());
+    valid.push(0x00);
+    valid.push(0x81); // seq 1
+    valid.extend_from_slice(&[0x12, 0x34]);
+    mock.push_incoming(valid);
+
+    let resp = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        1,
+        &[],
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp, vec![0x12, 0x34]);
+    assert!(rx_buf.is_empty());
+
+    // 3. Partial header bytes in rx_buf followed by recv error must also clear rx_buf.
+    rx_buf.extend_from_slice(&[0xDE, 0xAD]);
+    mock.set_fail_next_recv(Some(LinkError::Transient("usb glitch".into())));
+    let err2 = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        2,
+        &[],
+        Duration::from_millis(50),
+    )
+    .await;
+    assert!(matches!(
+        err2,
+        Err(DeviceError::Link(LinkError::Transient(_)))
+    ));
+    assert!(rx_buf.is_empty(), "rx_buf must be cleared on recv error");
+}

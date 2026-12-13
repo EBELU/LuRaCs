@@ -1,7 +1,7 @@
 //! High-level `DeviceDriver` implementation for the RaySID BLE gamma spectrometer.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,7 @@ pub struct RaysidDriver {
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
     spectrum_acc: Arc<Mutex<SpectrumAccumulator>>,
     stream_error: Arc<Mutex<Option<LinkError>>>,
+    worker_gen: Arc<AtomicU64>,
     rx_task: Mutex<Option<JoinHandle<()>>>,
     ping_task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -60,6 +61,7 @@ impl RaysidDriver {
             })),
             spectrum_acc: Arc::new(Mutex::new(SpectrumAccumulator::new())),
             stream_error: Arc::new(Mutex::new(None)),
+            worker_gen: Arc::new(AtomicU64::new(0)),
             rx_task: Mutex::new(None),
             ping_task: Mutex::new(None),
         }
@@ -108,6 +110,7 @@ impl RaysidDriver {
     /// Spawn background RX frame decoder and keepalive ping workers.
     pub fn start_workers(&self) {
         self.stop_workers();
+        let my_gen = self.worker_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         *self
             .stream_error
             .lock()
@@ -119,6 +122,7 @@ impl RaysidDriver {
         let status_cache = self.latest_status.clone();
         let spec_acc = self.spectrum_acc.clone();
         let stream_err_rx = self.stream_error.clone();
+        let gen_rx = self.worker_gen.clone();
 
         let rx_handle = tokio::spawn(async move {
             let mut buf: Vec<u8> = Vec::new();
@@ -136,9 +140,7 @@ impl RaysidDriver {
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "RaySID rx_task stopped due to link error");
-                        *stream_err_rx
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(err);
+                        record_stream_error(&gen_rx, my_gen, &stream_err_rx, err);
                         break;
                     }
                 }
@@ -149,6 +151,7 @@ impl RaysidDriver {
         let link_tx = self.link.clone();
         let active_tab = self.active_tab.clone();
         let stream_err_tx = self.stream_error.clone();
+        let gen_tx = self.worker_gen.clone();
         let ping_handle = tokio::spawn(async move {
             // Initial spectrum request + ping
             if let Ok(spec_req) = protocol::build_tx2_packet(&protocol::build_spectrum_request(
@@ -158,9 +161,7 @@ impl RaysidDriver {
                 && !matches!(err, LinkError::Timeout(_))
             {
                 tracing::warn!(error = %err, "RaySID ping_task initial spectrum request failed");
-                *stream_err_tx
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(err);
+                record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
                 return;
             }
 
@@ -173,9 +174,7 @@ impl RaysidDriver {
                     && !matches!(err, LinkError::Timeout(_))
                 {
                     tracing::warn!(error = %err, "RaySID ping_task stopped due to link error");
-                    *stream_err_tx
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) = Some(err);
+                    record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
                     break;
                 }
                 tokio::time::sleep(PING_INTERVAL).await;
@@ -189,6 +188,7 @@ impl RaysidDriver {
             .unwrap_or_else(PoisonError::into_inner) = Some(ping_handle);
     }
     pub fn stop_workers(&self) {
+        self.worker_gen.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.rx_task.lock()
             && let Some(h) = guard.take()
         {
@@ -211,6 +211,19 @@ impl RaysidDriver {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as u32
+    }
+}
+
+/// Record a worker link error only if `my_gen` still matches the active worker generation.
+pub(super) fn record_stream_error(
+    current_gen: &AtomicU64,
+    my_gen: u64,
+    stream_error: &Mutex<Option<LinkError>>,
+    err: LinkError,
+) {
+    let mut guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
+    if current_gen.load(Ordering::SeqCst) == my_gen {
+        *guard = Some(err);
     }
 }
 

@@ -99,9 +99,16 @@ pub async fn execute_transaction_buffered(
         }
         let elapsed = start.elapsed();
         if elapsed >= timeout {
+            rx_buf.clear();
             return Err(DeviceError::Link(LinkError::Timeout(timeout)));
         }
-        let chunk = link.recv(timeout.saturating_sub(elapsed)).await?;
+        let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
+            Ok(chunk) => chunk,
+            Err(err) => {
+                rx_buf.clear();
+                return Err(DeviceError::Link(err));
+            }
+        };
         if chunk.is_empty() {
             tokio::time::sleep(Duration::from_millis(2)).await;
             continue;
@@ -126,9 +133,16 @@ pub async fn execute_transaction_buffered(
     while rx_buf.len() < total_len {
         let elapsed = start.elapsed();
         if elapsed >= timeout {
+            rx_buf.clear();
             return Err(DeviceError::Link(LinkError::Timeout(timeout)));
         }
-        let chunk = link.recv(timeout.saturating_sub(elapsed)).await?;
+        let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
+            Ok(chunk) => chunk,
+            Err(err) => {
+                rx_buf.clear();
+                return Err(DeviceError::Link(err));
+            }
+        };
         if chunk.is_empty() {
             tokio::time::sleep(Duration::from_millis(2)).await;
             continue;

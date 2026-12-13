@@ -474,3 +474,46 @@ fn test_raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
     let chunk = decode_spectrum_packet(&pkt).unwrap();
     assert_eq!(chunk.values, vec![2.0, 0.0]);
 }
+
+#[test]
+fn test_raysid_stale_worker_generation_does_not_overwrite_stream_error() {
+    use super::driver::record_stream_error;
+    use crate::link::LinkError;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let worker_gen = AtomicU64::new(2);
+    let stream_error = Mutex::new(None);
+
+    // Stale worker (gen 1) must not overwrite stream_error after restart to gen 2
+    record_stream_error(
+        &worker_gen,
+        1,
+        &stream_error,
+        LinkError::Disconnected("stale pre-reconnect error".into()),
+    );
+    assert!(stream_error.lock().unwrap().is_none());
+
+    // Active worker (gen 2) records its error normally
+    record_stream_error(
+        &worker_gen,
+        2,
+        &stream_error,
+        LinkError::Disconnected("active worker error".into()),
+    );
+    assert_eq!(
+        *stream_error.lock().unwrap(),
+        Some(LinkError::Disconnected("active worker error".into()))
+    );
+
+    // Generation bump + clear prevents gen 2 from re-recording
+    worker_gen.fetch_add(1, Ordering::SeqCst);
+    *stream_error.lock().unwrap() = None;
+    record_stream_error(
+        &worker_gen,
+        2,
+        &stream_error,
+        LinkError::Disconnected("late gen 2 error".into()),
+    );
+    assert!(stream_error.lock().unwrap().is_none());
+}
