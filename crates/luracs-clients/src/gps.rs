@@ -14,8 +14,8 @@
 //! - `satellites`, `satellites_in_view`, `fix_type`: value `0` means
 //!   "not reported" and keeps the old value (so a GGA with 0 sats doesn't
 //!   erase the count from a previous fix).
-//! - `valid`: always overwritten by the last sentence (GGA / RMC / GSA
-//!   decide in turn; last one wins).
+//! - `valid`: updated only by sentences that report fix validity (GGA / RMC / GSA);
+//!   sentences without fix status (such as GSV) preserve the previous `valid` state.
 //! - `timestamp`: only advances when a new latitude arrives.
 //! - `update_rate`: `round(packets / max(elapsed_secs, 1))`.
 //!
@@ -56,30 +56,87 @@ pub use crate::gps_data::GpsData;
 // NMEA parsing (pure)
 // ---------------------------------------------------------------------------
 
-/// Convert NMEA `DDMM.MMMM` / `DDDMM.MMMM` to decimal degrees.
+const MAX_NMEA_BUFFER_BYTES: usize = 4096;
+const VALID_GNSS_TALKERS: &[&str] = &["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"];
+
+/// Verify an NMEA `*XX` XOR checksum when present and return the sentence without `*XX`.
+///
+/// If no `*` is present, the sentence is returned unchanged. If `*` is present,
+/// the trailing checksum must be exactly two ASCII hex digits matching the XOR
+/// of all bytes between `$` and `*`.
+fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
+    let after_dollar = line.strip_prefix('$')?;
+    match after_dollar.split_once('*') {
+        Some((body, checksum_hex)) => {
+            if checksum_hex.len() != 2 || !checksum_hex.is_ascii() {
+                return None;
+            }
+            let expected = u8::from_str_radix(checksum_hex, 16).ok()?;
+            let computed = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            if computed != expected {
+                return None;
+            }
+            Some(&line[..1 + body.len()])
+        }
+        None => Some(line),
+    }
+}
+
+fn parse_finite_f64(value: &str) -> Option<f64> {
+    value.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Convert NMEA `DDMM.MMMM` / `DDDMM.MMMM` to decimal degrees with strict
+/// hemisphere (`N`/`S` for latitude, `E`/`W` for longitude), finiteness, and
+/// range (`-90..=90` / `-180..=180`) validation.
 fn nmea_coord(value: &str, hemisphere: &str) -> Option<f64> {
-    if value.is_empty() || hemisphere.is_empty() {
+    if value.is_empty() {
         return None;
     }
-    let v: f64 = value.parse().ok()?;
-    let degrees = (v / 100.0) as i32;
-    let minutes = (degrees as f64).mul_add(-100.0, v);
-    if !(0.0..60.0).contains(&minutes) {
+    let (sign, max_deg) = match hemisphere {
+        "N" => (1.0, 90.0),
+        "S" => (-1.0, 90.0),
+        "E" => (1.0, 180.0),
+        "W" => (-1.0, 180.0),
+        _ => return None,
+    };
+    let v = parse_finite_f64(value)?;
+    if v < 0.0 {
         return None;
     }
-    let mut result = degrees as f64 + minutes / 60.0;
-    if hemisphere == "S" || hemisphere == "W" {
-        result = -result;
+    let degrees = (v / 100.0).floor();
+    let minutes = degrees.mul_add(-100.0, v);
+    if !minutes.is_finite() || !(0.0..60.0).contains(&minutes) {
+        return None;
+    }
+    let result = sign * (degrees + minutes / 60.0);
+    if !result.is_finite() || !(-max_deg..=max_deg).contains(&result) {
+        return None;
     }
     Some(result)
 }
 
-/// Parse one or more NMEA sentences into a `GpsData`.
-///
-/// Supported: GGA, RMC, GSA, GSV. Multiple sentences in `nmea` are merged
-/// into the returned value (later fields override earlier ones, with the
-/// specific exceptions documented at the top of this module).
-pub fn parse_gps(nmea: &str) -> GpsData {
+fn nmea_lat(value: &str, hemisphere: &str) -> Option<f64> {
+    if !matches!(hemisphere, "N" | "S") {
+        return None;
+    }
+    nmea_coord(value, hemisphere)
+}
+
+fn nmea_lon(value: &str, hemisphere: &str) -> Option<f64> {
+    if !matches!(hemisphere, "E" | "W") {
+        return None;
+    }
+    nmea_coord(value, hemisphere)
+}
+
+struct ParsedNmea {
+    data: GpsData,
+    valid: Option<bool>,
+    matched: bool,
+}
+
+fn parse_nmea(nmea: &str) -> ParsedNmea {
     let mut lat = None;
     let mut lon = None;
     let mut alt = None;
@@ -91,85 +148,106 @@ pub fn parse_gps(nmea: &str) -> GpsData {
     let mut vdop = None;
     let mut pdop = None;
     let mut fix_type: u32 = 0;
-    let mut valid = false;
+    let mut valid: Option<bool> = None;
+    let mut matched = false;
 
     for line in nmea.lines() {
         let line = line.trim();
-        if !line.starts_with('$') {
+        let Some(sentence) = verify_and_strip_nmea_checksum(line) else {
             continue;
-        }
-        let sentence = line.split_once('*').map(|(s, _)| s).unwrap_or(line);
+        };
         let fields: Vec<&str> = sentence.split(',').collect();
         let Some(&stype) = fields.first() else {
             continue;
         };
+        if stype.len() != 6 || !VALID_GNSS_TALKERS.contains(&&stype[..3]) {
+            continue;
+        }
 
-        match stype {
-            "$GPGGA" | "$GNGGA" => {
+        match &stype[3..] {
+            "GGA" => {
                 if fields.len() < 10 {
                     continue;
                 }
-                lat = nmea_coord(fields[2], fields[3]);
-                lon = nmea_coord(fields[4], fields[5]);
+                lat = nmea_lat(fields[2], fields[3]);
+                lon = nmea_lon(fields[4], fields[5]);
                 let fix: i32 = fields[6].parse().unwrap_or(0);
                 satellites = fields[7].parse().unwrap_or(0);
-                hdop = fields[8].parse().ok();
-                alt = fields[9].parse().ok();
-                valid = fix > 0;
+                hdop = parse_finite_f64(fields[8]);
+                alt = parse_finite_f64(fields[9]);
+                valid = Some(fix > 0);
+                matched = true;
             }
-            "$GPRMC" | "$GNRMC" => {
+            "RMC" => {
                 if fields.len() < 9 {
                     continue;
                 }
-                valid = fields[2] == "A";
-                let rmc_lat = nmea_coord(fields[3], fields[4]);
-                let rmc_lon = nmea_coord(fields[5], fields[6]);
+                valid = Some(fields[2] == "A");
+                let rmc_lat = nmea_lat(fields[3], fields[4]);
+                let rmc_lon = nmea_lon(fields[5], fields[6]);
                 if lat.is_none() {
                     lat = rmc_lat;
                     lon = rmc_lon;
                 }
                 // RMC speed is in knots; convert to m/s.
-                speed = fields[7].parse::<f64>().ok().map(|v| v * 0.514_444);
-                course = fields[8].parse().ok();
+                speed = parse_finite_f64(fields[7]).map(|v| v * 0.514_444);
+                course = parse_finite_f64(fields[8]);
+                matched = true;
             }
-            "$GPGSA" | "$GNGSA" => {
+            "GSA" => {
                 if fields.len() < 18 {
                     continue;
                 }
                 fix_type = fields[2].parse().unwrap_or(0);
                 satellites = fields[3..15].iter().filter(|s| !s.is_empty()).count() as u32;
-                pdop = fields[15].parse().ok();
-                hdop = fields[16].parse().ok();
-                vdop = fields[17].parse().ok();
-                valid = matches!(fix_type, 2 | 3);
+                pdop = parse_finite_f64(fields[15]);
+                hdop = parse_finite_f64(fields[16]);
+                vdop = parse_finite_f64(fields[17]);
+                valid = Some(matches!(fix_type, 2 | 3));
+                matched = true;
             }
-            "$GPGSV" | "$GNGSV" => {
+            "GSV" => {
                 if fields.len() < 4 {
                     continue;
                 }
                 satellites_in_view = fields[3].parse().unwrap_or(0);
+                matched = true;
             }
             _ => {}
         }
     }
 
-    GpsData {
-        latitude: lat,
-        longitude: lon,
-        altitude: alt,
-        speed,
-        course,
-        satellites,
-        satellites_in_view,
-        hdop,
-        vdop,
-        pdop,
-        fix_type,
+    ParsedNmea {
+        data: GpsData {
+            latitude: lat,
+            longitude: lon,
+            altitude: alt,
+            speed,
+            course,
+            satellites,
+            satellites_in_view,
+            hdop,
+            vdop,
+            pdop,
+            fix_type,
+            valid: valid.unwrap_or(false),
+            update_rate: 0.0,
+            source: "USB GPS".to_string(),
+            timestamp: 0,
+        },
         valid,
-        update_rate: 0.0,
-        source: "USB GPS".to_string(),
-        timestamp: 0,
+        matched,
     }
+}
+
+/// Parse one or more NMEA sentences into a `GpsData`.
+///
+/// Supported: GGA, RMC, GSA, GSV across GNSS talkers (`$GP`, `$GN`, `$GL`,
+/// `$GA`, `$GB`, `$BD`). Multiple sentences in `nmea` are merged into the
+/// returned value (later fields override earlier ones, with the specific
+/// exceptions documented at the top of this module).
+pub fn parse_gps(nmea: &str) -> GpsData {
+    parse_nmea(nmea).data
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +267,8 @@ impl GpsState {
         self.connection_time = Some(Instant::now());
     }
 
-    fn merge(&mut self, new: GpsData) {
+    fn merge(&mut self, parsed: ParsedNmea) {
+        let new = parsed.data;
         self.packets_received += 1;
 
         let elapsed_secs = self
@@ -228,7 +307,7 @@ impl GpsState {
             } else {
                 self.data.fix_type
             },
-            valid: new.valid,
+            valid: parsed.valid.unwrap_or(self.data.valid),
             update_rate,
             source: self.data.source.clone(),
             timestamp: if new.latitude.is_some() {
@@ -245,9 +324,26 @@ impl GpsState {
 // ---------------------------------------------------------------------------
 
 #[cfg(not(target_os = "android"))]
+trait SerialByteSource: Send {
+    fn bytes_to_read(&self) -> std::io::Result<u32>;
+    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+}
+
+#[cfg(not(target_os = "android"))]
+impl SerialByteSource for Box<dyn serialport::SerialPort> {
+    fn bytes_to_read(&self) -> std::io::Result<u32> {
+        serialport::SerialPort::bytes_to_read(self.as_ref()).map_err(std::io::Error::from)
+    }
+
+    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(self.as_mut(), buf)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 #[derive(Default)]
 struct PlatformSerialPort {
-    port: Option<Box<dyn serialport::SerialPort>>,
+    port: Option<Box<dyn SerialByteSource>>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -256,7 +352,7 @@ impl PlatformSerialPort {
         let port = serialport::new(port_name, baud_rate)
             .timeout(std::time::Duration::from_millis(2))
             .open()?;
-        self.port = Some(port);
+        self.port = Some(Box::new(port));
         Ok(())
     }
 
@@ -268,14 +364,35 @@ impl PlatformSerialPort {
         self.port.is_some()
     }
 
-    fn read_available(&mut self, buf: &mut [u8]) -> usize {
+    fn read_available(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let Some(port) = self.port.as_mut() else {
-            return 0;
+            return Ok(0);
         };
-        if matches!(port.bytes_to_read(), Ok(0)) {
-            return 0;
+        match port.bytes_to_read() {
+            Ok(0) => return Ok(0),
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Ok(0);
+            }
+            Err(e) => return Err(e),
         }
-        std::io::Read::read(port, buf).unwrap_or(0)
+        match port.read_bytes(buf) {
+            Ok(n) => Ok(n),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                Ok(0)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -297,8 +414,8 @@ impl PlatformSerialPort {
         false
     }
 
-    fn read_available(&mut self, _buf: &mut [u8]) -> usize {
-        0
+    fn read_available(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
     }
 }
 
@@ -404,42 +521,73 @@ impl Gps {
     /// Drain available bytes from the port, parse complete lines, and merge
     /// them into the current state (or advance the mock GPS simulation).
     ///
-    /// Returns `true` if at least one sentence was parsed or a new mock fix was generated.
-    pub fn poll(&mut self) -> bool {
+    /// Returns:
+    /// - `Ok(Some(data))` if at least one valid sentence was parsed or a new mock fix was generated.
+    /// - `Ok(None)` if no new complete sentence arrived (including transient timeouts).
+    /// - `Err(msg)` on fatal serial I/O errors (e.g. disconnected USB GPS).
+    pub fn poll_checked(&mut self) -> std::result::Result<Option<GpsData>, String> {
         if let Some(mock) = self.mock.as_mut() {
-            return mock.poll();
+            return Ok(mock.poll().then(|| mock.data().clone()));
         }
 
         let mut buf = [0u8; 512];
-        let n = self.port.read_available(&mut buf);
+        let n = self
+            .port
+            .read_available(&mut buf)
+            .map_err(|e| format!("GPS serial I/O error: {e}"))?;
         if n == 0 {
-            return false;
+            return Ok(None);
         }
-        self.feed_nmea_bytes(&buf[..n])
+        if self.feed_nmea_bytes(&buf[..n]) {
+            Ok(Some(self.state.data.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Drain available bytes from the port, parse complete lines, and merge
+    /// them into the current state (or advance the mock GPS simulation).
+    ///
+    /// Returns `true` if at least one sentence was parsed or a new mock fix was generated.
+    pub fn poll(&mut self) -> bool {
+        match self.poll_checked() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(e) => {
+                tracing::warn!(error = %e, "GPS poll failed");
+                false
+            }
+        }
     }
 
     fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
         self.buffer.extend_from_slice(bytes);
+        if self.buffer.len() > MAX_NMEA_BUFFER_BYTES {
+            let excess = self.buffer.len() - MAX_NMEA_BUFFER_BYTES;
+            self.buffer.drain(..excess);
+        }
 
         let mut updated = false;
-        while let Some(pos) = find_crlf(&self.buffer) {
-            let line_bytes: Vec<u8> = self.buffer.drain(..pos + 2).collect();
-            let Ok(sentence) = std::str::from_utf8(&line_bytes[..pos]) else {
+        while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = self.buffer.drain(..=pos).collect();
+            let raw = line_bytes[..pos]
+                .strip_suffix(b"\r")
+                .unwrap_or(&line_bytes[..pos]);
+            let Ok(sentence) = std::str::from_utf8(raw) else {
                 continue;
             };
             let sentence = sentence.trim();
             if sentence.is_empty() || !sentence.starts_with('$') {
                 continue;
             }
-            self.state.merge(parse_gps(sentence));
-            updated = true;
+            let parsed = parse_nmea(sentence);
+            if parsed.matched {
+                self.state.merge(parsed);
+                updated = true;
+            }
         }
         updated
     }
-}
-
-fn find_crlf(buf: &[u8]) -> Option<usize> {
-    buf.windows(2).position(|w| w == b"\r\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -521,12 +669,21 @@ mod tests {
         assert!(!bad.valid);
 
         let mut state = GpsState::default();
-        state.merge(gga);
+        state.merge(parse_nmea(
+            "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
+        ));
         assert!(state.data.valid);
-        state.merge(rmc);
-        state.merge(gsa);
-        state.merge(gsv);
+        state.merge(parse_nmea(
+            "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A",
+        ));
+        state.merge(parse_nmea(
+            "$GPGSA,A,3,04,05,,09,12,,,24,,,,,2.5,1.3,2.1*39",
+        ));
+        state.merge(parse_nmea(
+            "$GPGSV,2,1,08,01,40,083,46,02,17,308,41,12,07,344,39,14,22,228,45*75",
+        ));
         assert_eq!(state.data.satellites_in_view, 8);
+        assert!(state.data.valid);
     }
 
     #[test]
@@ -544,14 +701,12 @@ mod tests {
         assert!(!formatted.is_empty());
         gps.close();
 
-        // Default, reset_rate, find_crlf, fmt_opt(None)
+        // Default, reset_rate, fmt_opt(None)
         let def_gps = Gps::default();
         assert!(!def_gps.is_open());
         let mut st = GpsState::default();
         st.data.update_rate = 5.0;
         st.reset_rate();
-        assert_eq!(find_crlf(b"abc\r\ndef"), Some(3));
-        assert_eq!(find_crlf(b"abcdef"), None);
         let empty_fmt = format_gps(&GpsData::default());
         assert!(empty_fmt.contains("---"));
     }
@@ -574,7 +729,7 @@ mod tests {
         gps.state.connection_time = Some(std::time::Instant::now());
         assert!(!gps.feed_nmea_bytes(b"\xff\xfe\r\n   \r\nNO_DOLLAR\r\n"));
         assert!(gps.feed_nmea_bytes(
-            b"$GPGGA,123519,4807.038,S,01131.000,W,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
+            b"$GPGGA,123519,4807.038,S,01131.000,W,1,08,0.9,545.4,M,46.9,M,,*48\r\n"
         ));
         assert!(gps.data().latitude.unwrap() < 0.0);
         assert!(gps.data().longitude.unwrap() < 0.0);
@@ -582,5 +737,119 @@ mod tests {
 
         // Missing serial port returns Err cleanly
         assert!(gps.open("/dev/nonexistent_tty_luracs_xyz", 9600).is_err());
+    }
+
+    #[test]
+    fn gps_gpgsv_does_not_reset_valid_to_false() {
+        let mut gps = Gps::new();
+        assert!(gps.feed_nmea_bytes(
+            b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
+        ));
+        assert!(gps.data().valid);
+
+        // Follow-up GSV sentence reports satellites in view and must NOT clear `valid`.
+        assert!(gps.feed_nmea_bytes(
+            b"$GPGSV,2,1,08,01,40,083,46,02,17,308,41,12,07,344,39,14,22,228,45*75\r\n"
+        ));
+        assert_eq!(gps.data().satellites_in_view, 8);
+        assert!(
+            gps.data().valid,
+            "GPGSV must not reset valid fix back to false"
+        );
+    }
+
+    #[test]
+    fn gps_rejects_bad_xor_checksum_invalid_coords_and_caps_buffer_at_4kib() {
+        // Bad XOR checksum must be rejected.
+        let bad_cs = parse_gps(
+            "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*48",
+        );
+        assert!(!bad_cs.valid);
+        assert!(bad_cs.latitude.is_none());
+
+        // Strict coordinate checks: invalid hemisphere, non-finite, out-of-bounds.
+        assert!(nmea_coord("4807.038", "X").is_none());
+        assert!(nmea_coord("NaN", "N").is_none());
+        assert!(nmea_coord("inf", "E").is_none());
+        assert!(nmea_coord("-4807.038", "N").is_none());
+        assert!(nmea_coord("9100.000", "N").is_none()); // > 90 deg lat
+        assert!(nmea_coord("18100.000", "E").is_none()); // > 180 deg lon
+
+        // Buffer cap at 4 KiB: feeding > 4 KiB without newline drops oldest bytes
+        // and keeps buffer <= 4096 bytes, while still parsing a subsequent valid sentence.
+        let mut gps = Gps::new();
+        let garbage = vec![b'A'; 6000];
+        assert!(!gps.feed_nmea_bytes(&garbage));
+        assert!(
+            gps.buffer.len() <= 4096,
+            "buffer grew to {} bytes (> 4096)",
+            gps.buffer.len()
+        );
+        assert!(gps.feed_nmea_bytes(
+            b"\n$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\n"
+        ));
+        assert!(gps.data().valid);
+    }
+
+    #[test]
+    fn gps_supports_all_gnss_talkers_and_lf_only_sentences() {
+        for talker in ["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"] {
+            let body = format!(
+                "{}GGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,",
+                &talker[1..]
+            );
+            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let sentence = format!("${body}*{cs:02X}\n");
+            let mut gps = Gps::new();
+            assert!(
+                gps.feed_nmea_bytes(sentence.as_bytes()),
+                "failed to parse LF-only sentence for talker {talker}"
+            );
+            assert!(gps.data().valid, "talker {talker} should produce valid fix");
+            assert!(gps.data().latitude.is_some());
+            assert!(gps.data().longitude.is_some());
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn gps_propagates_fatal_serial_io_error() {
+        struct FailingPort {
+            kind: std::io::ErrorKind,
+        }
+
+        impl SerialByteSource for FailingPort {
+            fn bytes_to_read(&self) -> std::io::Result<u32> {
+                Ok(16)
+            }
+
+            fn read_bytes(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(self.kind, "simulated serial failure"))
+            }
+        }
+
+        // Transient timeout / would-block returns Ok(None).
+        let mut gps = Gps::new();
+        gps.port.port = Some(Box::new(FailingPort {
+            kind: std::io::ErrorKind::TimedOut,
+        }));
+        assert!(gps.poll_checked().expect("TimedOut is transient").is_none());
+
+        gps.port.port = Some(Box::new(FailingPort {
+            kind: std::io::ErrorKind::WouldBlock,
+        }));
+        assert!(gps.poll_checked().expect("WouldBlock is transient").is_none());
+
+        // Fatal serial I/O error (e.g. BrokenPipe / unplugged USB dongle) returns Err.
+        gps.port.port = Some(Box::new(FailingPort {
+            kind: std::io::ErrorKind::BrokenPipe,
+        }));
+        let err = gps
+            .poll_checked()
+            .expect_err("fatal serial I/O error must propagate");
+        assert!(
+            err.contains("simulated serial failure"),
+            "unexpected error message: {err}"
+        );
     }
 }

@@ -29,9 +29,14 @@ impl CpsEstimator {
     /// Update with the latest cumulative counts and livetime.
     ///
     /// Returns:
-    /// - `None` on the first observation (establishing baseline) or if `dt <= 0`.
-    /// - `Some(cps)` on subsequent updates where `dt > 0`.
+    /// - `None` on non-finite inputs, the first observation (establishing baseline),
+    ///   or if `delta_live < 1e-3` (without advancing or poisoning the baseline).
+    /// - `Some(cps)` on subsequent updates where `delta_live >= 1e-3`.
     pub fn update(&mut self, total_counts: f64, livetime_secs: f64) -> Option<f64> {
+        if !total_counts.is_finite() || !livetime_secs.is_finite() {
+            return None;
+        }
+
         let (prev_counts, prev_live) = match (self.last_total_counts, self.last_livetime_secs) {
             (Some(c), Some(l)) => (c, l),
             _ => {
@@ -42,16 +47,17 @@ impl CpsEstimator {
         };
 
         let delta_live = livetime_secs - prev_live;
-        if delta_live <= 0.0 {
-            // No livetime progressed (paused or duplicate packet)
-            self.last_total_counts = Some(total_counts);
-            self.last_livetime_secs = Some(livetime_secs);
+        if !delta_live.is_finite() || delta_live < 1e-3 {
+            // Sub-millisecond or non-advancing livetime (paused, duplicate, or jitter):
+            // do not advance baseline so subsequent valid samples use the last good baseline.
             return None;
         }
 
         let delta_counts = (total_counts - prev_counts).max(0.0);
-        let dt = delta_live.max(1e-4);
-        let cps = delta_counts / dt;
+        let cps = delta_counts / delta_live;
+        if !cps.is_finite() {
+            return None;
+        }
 
         self.last_total_counts = Some(total_counts);
         self.last_livetime_secs = Some(livetime_secs);
@@ -101,5 +107,33 @@ mod tests {
         // After reset, first sample is baseline again
         assert_eq!(est.update(200.0, 12.0), None);
         assert!(est.update(250.0, 13.0).is_some());
+    }
+
+    #[test]
+    fn cps_estimator_ignores_nan_and_inf_without_poisoning_baseline() {
+        let mut est = CpsEstimator::new();
+
+        // Non-finite inputs before any baseline must not poison initial state.
+        assert_eq!(est.update(f64::NAN, 1.0), None);
+        assert_eq!(est.update(100.0, f64::NAN), None);
+        assert_eq!(est.update(f64::INFINITY, 1.0), None);
+        assert_eq!(est.update(100.0, f64::NEG_INFINITY), None);
+
+        // Establish valid baseline.
+        assert_eq!(est.update(100.0, 10.0), None);
+
+        // Non-finite updates after baseline must be ignored without poisoning baseline.
+        assert_eq!(est.update(f64::NAN, 11.0), None);
+        assert_eq!(est.update(150.0, f64::INFINITY), None);
+        assert_eq!(est.update(f64::NEG_INFINITY, 11.0), None);
+        assert_eq!(est.update(150.0, f64::NAN), None);
+
+        // Sub-1e-3s livetime progression must be rejected without advancing baseline.
+        assert_eq!(est.update(120.0, 10.0005), None);
+        assert_eq!(est.update(125.0, 10.0009), None);
+
+        // Subsequent valid sample computes against the original (100.0, 10.0) baseline.
+        let cps = est.update(150.0, 11.0).expect("valid sample after ignored inputs");
+        assert!((cps - 50.0).abs() < 1e-6, "expected 50.0 CPS, got {cps}");
     }
 }
