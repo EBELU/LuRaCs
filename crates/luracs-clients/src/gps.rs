@@ -160,7 +160,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
         let Some(&stype) = fields.first() else {
             continue;
         };
-        if stype.len() != 6 || !VALID_GNSS_TALKERS.contains(&&stype[..3]) {
+        if !stype.is_ascii() || stype.len() != 6 || !VALID_GNSS_TALKERS.contains(&&stype[..3]) {
             continue;
         }
 
@@ -774,6 +774,13 @@ mod tests {
         assert!(nmea_coord("-4807.038", "N").is_none());
         assert!(nmea_coord("9100.000", "N").is_none()); // > 90 deg lat
         assert!(nmea_coord("18100.000", "E").is_none()); // > 180 deg lon
+
+        // Multibyte UTF-8 header straddling byte index 3 must not panic.
+        let multibyte = parse_gps("$aébc,1,2");
+        assert!(!multibyte.valid);
+        assert!(multibyte.latitude.is_none());
+        let mut gps = Gps::new();
+        assert!(!gps.feed_nmea_bytes("$aébc,1,2\n".as_bytes()));
 
         // Buffer cap at 4 KiB: feeding > 4 KiB without newline drops oldest bytes
         // and keeps buffer <= 4096 bytes, while still parsing a subsequent valid sentence.
