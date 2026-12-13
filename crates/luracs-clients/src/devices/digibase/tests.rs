@@ -65,9 +65,11 @@ async fn test_digibase_driver_spectrum_and_realtime_cps() {
         spec
     };
 
-    // Sample 1: read_realtime does:
+    // Sample 1: read_realtime on an uninitialized driver does:
+    //   initial sync_read_status -> reg1,
     //   write_status (bit 610=0) -> ack, write_status (bit 610=1) -> ack, read_status -> reg1,
     //   read_spectrum -> spec1, read_status -> reg1
+    mock.push_incoming(make_reg(500)); // initial sync_read_status
     mock.push_incoming(vec![0u8]); // ack 1
     mock.push_incoming(vec![0u8]); // ack 2
     mock.push_incoming(make_reg(500)); // 10.0s livetime
@@ -137,7 +139,9 @@ async fn test_digibase_driver_controls_status_and_protocol_errors() {
             .is_err()
     );
 
-    // read_status -> read_hv_adc_locked (2x write_status ack + 1x read_status)
+    // read_status on uninitialized driver -> initial sync_read_status + read_hv_adc_locked
+    // (2x write_status ack + 1x read_status)
+    mock.push_incoming(reg.as_bytes().to_vec());
     mock.push_incoming(vec![0u8]);
     mock.push_incoming(vec![0u8]);
     mock.push_incoming(reg.as_bytes().to_vec());
@@ -186,4 +190,160 @@ async fn test_digibase_driver_controls_status_and_protocol_errors() {
     }
     hv.set_uld(900.0).await.unwrap();
     hv.set_fine_gain(1.25).await.unwrap();
+}
+
+#[tokio::test]
+async fn test_digibase_send_and_read_continues_across_zlp_chunks() {
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let mut reg = StatusRegister::default();
+    reg.set_hv_target(500.0).unwrap();
+
+    // Empty ZLP chunks before and between payload chunks must not truncate the read.
+    let bytes = reg.as_bytes();
+    mock.push_incoming(vec![]);
+    mock.push_incoming(bytes[..40].to_vec());
+    mock.push_incoming(vec![]);
+    mock.push_incoming(bytes[40..].to_vec());
+
+    let read = super::protocol::read_status_register(&*mock, std::time::Duration::from_millis(200))
+        .await
+        .expect("send_and_read should skip empty ZLP chunks");
+    assert_eq!(read, reg);
+}
+
+#[tokio::test]
+async fn test_digibase_write_status_register_propagates_disconnect() {
+    use crate::driver::DeviceError;
+    use crate::link::LinkError;
+
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    mock.set_fail_next_recv(Some(LinkError::Disconnected("usb unplugged".into())));
+
+    let reg = StatusRegister::default();
+    let err =
+        super::protocol::write_status_register(&*mock, &reg, std::time::Duration::from_millis(500))
+            .await
+            .expect_err("non-timeout LinkError must propagate from write_status_register");
+    assert!(matches!(err, DeviceError::Link(LinkError::Disconnected(_))));
+}
+
+#[tokio::test]
+async fn test_digibase_read_hv_adc_syncs_status_before_writing() {
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let driver = from_link(mock.clone(), "digiBase-sync");
+
+    let mut hw_reg = StatusRegister::default();
+    hw_reg.set_hv_enabled(true);
+    hw_reg.set_hv_target(750.0).unwrap();
+    hw_reg.set_acq_running(true);
+
+    // Uninitialized driver must first read status (0x01) before writing bit 610 toggles (0x00).
+    mock.push_incoming(hw_reg.as_bytes().to_vec()); // initial sync_read_status
+    mock.push_incoming(vec![0u8]); // write bit 610 = 0 ack
+    mock.push_incoming(vec![0u8]); // write bit 610 = 1 ack
+    mock.push_incoming(hw_reg.as_bytes().to_vec()); // final sync_read_status
+
+    let st = driver.read_status().await.unwrap();
+    assert!((st.desired_voltage - 750.0).abs() < 1e-6);
+
+    let sent = mock.sent_packets();
+    assert_eq!(
+        sent[0],
+        vec![0x01],
+        "first packet must read status register"
+    );
+    assert_eq!(sent[1][0], 0x00, "second packet writes bit 610 = 0");
+    let written = StatusRegister::from_slice(&sent[1][1..]).unwrap();
+    assert!(
+        written.hv_enabled(),
+        "must preserve hardware HV enabled state instead of writing zeros"
+    );
+    assert!((written.hv_target() - 750.0).abs() < 1e-6);
+}
+
+#[tokio::test]
+async fn test_digibase_lld_uld_validation_and_hv_rounding_and_schema() {
+    use crate::device_wrapper_base::SettingKind;
+
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let driver = from_link(mock.clone(), "digiBase-bounds");
+    let hv = driver.hv_control().unwrap();
+
+    // Schema bounds aligned with hardware limits: HV 0..=1198.75, fine_gain 0.25..2.0, LLD/ULD 0..=1023
+    let info = driver.info();
+    let hv_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "hv_volts")
+        .unwrap();
+    assert!(matches!(
+        hv_desc.kind,
+        SettingKind::Float { min, max, .. }
+            if (min - 0.0).abs() < 1e-9 && (max - 1198.75).abs() < 1e-9
+    ));
+    let fg_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "fine_gain")
+        .unwrap();
+    assert!(matches!(
+        fg_desc.kind,
+        SettingKind::Float { min, max, .. }
+            if (min - 0.25).abs() < 1e-9 && (max - 2.0).abs() < 1e-9
+    ));
+    let lld_desc = info.settings_schema.iter().find(|d| d.id == "lld").unwrap();
+    assert!(matches!(
+        lld_desc.kind,
+        SettingKind::Int {
+            min: 0,
+            max: 1023,
+            ..
+        }
+    ));
+
+    // Out-of-range / non-finite LLD & ULD rejected instead of wrapping 1024 -> 0
+    assert!(hv.set_lld(1024.0).await.is_err());
+    assert!(hv.set_lld(f64::NAN).await.is_err());
+    assert!(hv.set_lld(-1.0).await.is_err());
+    assert!(hv.set_uld(1024.0).await.is_err());
+    assert!(hv.set_uld(f64::INFINITY).await.is_err());
+    assert!(mock.sent_packets().is_empty());
+
+    // HV 801.25 V rounds accurately (641 * 1.25 = 801.25)
+    let mut reg = StatusRegister::default();
+    reg.set_hv_target(801.25).unwrap();
+    assert!((reg.hv_target() - 801.25).abs() < 1e-6);
+    assert!(reg.set_hv_target(1198.75).is_ok());
+    assert!(reg.set_hv_target(1200.0).is_err());
+    assert!(reg.set_hv_target(f64::NAN).is_err());
+}
+
+#[tokio::test]
+async fn test_digibase_dead_time_populated() {
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let driver = from_link(mock.clone(), "digiBase-dt");
+
+    let mut reg = StatusRegister::default();
+    // HV readback 800V
+    reg.set_bits(24, 32, 0x80);
+    reg.set_bits(13, 15, 0x02);
+    // livetime = 450 ticks (9.0s), realtime = 500 ticks (10.0s) => 10.0% dead time
+    reg.set_bits(224, 256, 450);
+    reg.set_bits(288, 320, 500);
+    let reg_bytes = reg.as_bytes().to_vec();
+    let spec = vec![0u8; NUM_CHANNELS * 4];
+
+    mock.push_incoming(reg_bytes.clone()); // initial sync_read_status
+    mock.push_incoming(vec![0u8]); // write bit 610 = 0
+    mock.push_incoming(vec![0u8]); // write bit 610 = 1
+    mock.push_incoming(reg_bytes.clone()); // read_hv_adc sync_read_status
+    mock.push_incoming(spec); // read_spectrum
+    mock.push_incoming(reg_bytes); // final sync_read_status
+
+    let rt = driver.read_realtime().await.unwrap();
+    assert!(
+        (rt.dead_time - 10.0).abs() < 1e-4,
+        "expected 10.0% dead time, got {}",
+        rt.dead_time
+    );
 }

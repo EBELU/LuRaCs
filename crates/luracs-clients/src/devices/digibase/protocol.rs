@@ -23,6 +23,14 @@ pub const RH_IN_ENDPOINT: u8 = 0x82;
 pub const NUM_CHANNELS: usize = 1024;
 pub const STATUS_REG_BYTES: usize = 80;
 pub const SPECTRUM_BYTES: usize = NUM_CHANNELS * 4;
+/// Maximum HV setpoint supported by the 1.25 V DAC steps (`959 * 1.25 V = 1198.75 V`).
+pub const MAX_HV_VOLTS: f64 = 1198.75;
+/// Minimum fine gain supported by digiBase hardware.
+pub const FINE_GAIN_MIN: f64 = 0.25;
+/// Exclusive upper bound on fine gain supported by digiBase hardware.
+pub const FINE_GAIN_MAX: f64 = 2.0;
+/// Short timeout used when reading optional USB acknowledgment bytes.
+pub const ACK_TIMEOUT: Duration = Duration::from_millis(50);
 
 /// External gate mode stored in bits `56..64` of the status register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +78,9 @@ impl StatusRegister {
     #[must_use]
     pub const fn get_bit(&self, idx: usize) -> bool {
         debug_assert!(idx < 640);
+        if idx >= STATUS_REG_BYTES * 8 {
+            return false;
+        }
         let byte_idx = idx / 8;
         let bit_idx = idx % 8;
         ((self.bytes[byte_idx] >> bit_idx) & 1) != 0
@@ -78,6 +89,9 @@ impl StatusRegister {
     /// Set a single bit at `idx` (`0..640`).
     pub const fn set_bit(&mut self, idx: usize, val: bool) {
         debug_assert!(idx < 640);
+        if idx >= STATUS_REG_BYTES * 8 {
+            return;
+        }
         let byte_idx = idx / 8;
         let bit_idx = idx % 8;
         if val {
@@ -91,6 +105,9 @@ impl StatusRegister {
     #[must_use]
     pub fn get_bits(&self, start: usize, stop: usize) -> u32 {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
+        if start >= stop || stop > STATUS_REG_BYTES * 8 || (stop - start) > 32 {
+            return 0;
+        }
         let mut out = 0u32;
         for (offset, idx) in (start..stop).enumerate() {
             if self.get_bit(idx) {
@@ -103,6 +120,9 @@ impl StatusRegister {
     /// Write an unsigned integer into bit range `[start..stop)` (up to 32 bits).
     pub fn set_bits(&mut self, start: usize, stop: usize, val: u32) {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
+        if start >= stop || stop > STATUS_REG_BYTES * 8 || (stop - start) > 32 {
+            return;
+        }
         for (offset, idx) in (start..stop).enumerate() {
             self.set_bit(idx, ((val >> offset) & 1) != 0);
         }
@@ -146,14 +166,14 @@ impl StatusRegister {
         f64::from(self.get_bits(336, 352)) * 1.25
     }
 
-    /// Set HV target in Volts (must be `< 1200.0`).
+    /// Set HV target in Volts (must be in `0.0..=1198.75`, rounded to 1.25 V steps).
     pub fn set_hv_target(&mut self, volts: f64) -> Result<(), DeviceError> {
-        if !(0.0..1200.0).contains(&volts) {
+        if !volts.is_finite() || !(0.0..=MAX_HV_VOLTS).contains(&volts) {
             return Err(DeviceError::Protocol(format!(
-                "digiBase HV {volts} V out of range [0, 1200)"
+                "digiBase HV {volts} V out of range [0, {MAX_HV_VOLTS}]"
             )));
         }
-        let raw = ((volts as u32) * 4) / 5;
+        let raw = (volts / 1.25).round() as u32;
         self.set_bits(336, 352, raw);
         Ok(())
     }
@@ -166,20 +186,44 @@ impl StatusRegister {
         f64::from(low | (high << 8)) * 1.25
     }
 
+    /// Lower-level discriminator (bits `170..180`).
+    ///
+    /// # Warning
+    /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
+    /// These bit offsets were inherited verbatim from upstream `physkael/digiBase`;
+    /// do NOT alter them without verifying against physical digiBase hardware.
     #[must_use]
     pub fn lld(&self) -> u32 {
         self.get_bits(170, 180)
     }
 
+    /// Set lower-level discriminator (bits `170..180`).
+    ///
+    /// # Warning
+    /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
+    /// Inherited verbatim from upstream `physkael/digiBase`; do NOT alter without
+    /// physical hardware verification.
     pub fn set_lld(&mut self, val: u32) {
         self.set_bits(170, 180, val & 0x3FF);
     }
 
+    /// Upper-level discriminator (bits `176..192`).
+    ///
+    /// # Warning
+    /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
+    /// Inherited verbatim from upstream `physkael/digiBase`; do NOT alter without
+    /// physical hardware verification.
     #[must_use]
     pub fn uld(&self) -> u32 {
         self.get_bits(176, 192)
     }
 
+    /// Set upper-level discriminator (bits `176..192`).
+    ///
+    /// # Warning
+    /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
+    /// Inherited verbatim from upstream `physkael/digiBase`; do NOT alter without
+    /// physical hardware verification.
     pub fn set_uld(&mut self, val: u32) {
         self.set_bits(176, 192, val & 0xFFFF);
     }
@@ -190,9 +234,9 @@ impl StatusRegister {
     }
 
     pub fn set_fine_gain(&mut self, val: f64) -> Result<(), DeviceError> {
-        if !(0.25..2.0).contains(&val) {
+        if !val.is_finite() || !(FINE_GAIN_MIN..FINE_GAIN_MAX).contains(&val) {
             return Err(DeviceError::Protocol(format!(
-                "digiBase fine gain {val} out of range [0.25, 2.0)"
+                "digiBase fine gain {val} out of range [{FINE_GAIN_MIN}, {FINE_GAIN_MAX})"
             )));
         }
         let raw = (val * f64::from(0x0040_0000u32)) as u32;
@@ -223,7 +267,9 @@ pub async fn send_and_read(
         }
         let chunk = link.recv(remaining).await?;
         if chunk.is_empty() {
-            break;
+            // USB zero-length packets (ZLPs) can precede or interleave bulk payload chunks.
+            tokio::task::yield_now().await;
+            continue;
         }
         buf.extend_from_slice(&chunk);
     }
@@ -250,9 +296,12 @@ pub async fn write_status_register(
     pkt.push(0x00);
     pkt.extend_from_slice(reg.as_bytes());
     link.send(&pkt).await?;
-    // Read acknowledgment byte(s) if returned by device; ignore timeout on empty ack
-    drop(link.recv(timeout).await);
-    Ok(())
+    // Read acknowledgment byte(s) if returned by device; ignore timeout on empty ack,
+    // but propagate non-timeout transport errors.
+    match link.recv(timeout.min(ACK_TIMEOUT)).await {
+        Ok(_) | Err(LinkError::Timeout(_)) => Ok(()),
+        Err(e) => Err(DeviceError::Link(e)),
+    }
 }
 
 /// Clear the 1024-channel spectrum (`0x02` + 4096 zero bytes).
@@ -260,8 +309,10 @@ pub async fn clear_spectrum(link: &dyn DeviceLink, timeout: Duration) -> Result<
     let mut pkt = vec![0u8; 1 + SPECTRUM_BYTES];
     pkt[0] = 0x02;
     link.send(&pkt).await?;
-    drop(link.recv(timeout).await);
-    Ok(())
+    match link.recv(timeout.min(ACK_TIMEOUT)).await {
+        Ok(_) | Err(LinkError::Timeout(_)) => Ok(()),
+        Err(e) => Err(DeviceError::Link(e)),
+    }
 }
 
 /// Read the 1024-channel spectrum (`0x80`), returning counts as `Vec<f64>`.

@@ -92,17 +92,22 @@ async fn test_digidart_reconnect_status_and_realtime_cps() {
     let rt2 = driver.read_realtime().await.unwrap();
     assert!((rt2.cps - 150.0).abs() < 1e-4);
 
-    // 5. read_spectrum
-    mock.push_incoming(reply_u32_2(998, 0b100));
-    mock.push_incoming(reply_spectrum(&counts2));
-    mock.push_incoming(reply_u32_1(600));
-    mock.push_incoming(reply_u32_1(610));
-
+    // 5. read_spectrum immediately after read_realtime reuses the cached spectrum (no extra USB read)
+    let sent_before = mock.sent_packets().len();
     let spec = driver.read_spectrum().await.unwrap();
+    assert_eq!(mock.sent_packets().len(), sent_before);
     assert_eq!(spec.y_axis.len(), 512);
     assert!((spec.y_axis[10] - 800.0).abs() < 1e-6);
     assert!((spec.live_time - 12.0).abs() < 1e-6);
     assert!((spec.real_time.unwrap() - 12.2).abs() < 1e-6);
+
+    // A subsequent read_spectrum after cache consumption performs a fresh USB read
+    mock.push_incoming(reply_u32_2(998, 0b100));
+    mock.push_incoming(reply_spectrum(&counts2));
+    mock.push_incoming(reply_u32_1(600));
+    mock.push_incoming(reply_u32_1(610));
+    let spec2 = driver.read_spectrum().await.unwrap();
+    assert!((spec2.y_axis[10] - 800.0).abs() < 1e-6);
 }
 
 #[tokio::test]
@@ -135,15 +140,15 @@ async fn test_digidart_controls_and_error_replies() {
     let driver = from_link(mock.clone(), "digiDART-ctrl");
     assert_eq!(driver.link().address_name(), "USB:0a2d:0005");
 
-    // start_acquisition (2 cmds: Clear + Start) & stop_acquisition
-    mock.push_incoming(vec![0, 0]);
+    // start_acquisition (Start) & stop_acquisition (Stop)
     mock.push_incoming(vec![0, 0]);
     driver.start_acquisition().await.unwrap();
     mock.push_incoming(vec![0, 0]);
     driver.stop_acquisition().await.unwrap();
 
-    // HV controls: set_hv_enabled(true/false), set_uld, set_fine_gain
+    // HV controls: set_hv_enabled(true/false) each send Enable/Disable + Clear, then set_uld, set_fine_gain
     let hv = driver.hv_control().unwrap();
+    mock.push_incoming(vec![0, 0]);
     mock.push_incoming(vec![0, 0]);
     hv.set_hv_enabled(true).await.unwrap();
     mock.push_incoming(vec![0, 0]);
@@ -157,4 +162,192 @@ async fn test_digidart_controls_and_error_replies() {
     // Non-zero macro/micro error reply triggers Hardware error
     mock.push_incoming(vec![0x01, 0x02]);
     assert!(driver.start_acquisition().await.is_err());
+}
+
+#[tokio::test]
+async fn test_digidart_send_recv_rejects_short_and_empty_replies() {
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let pkt = encode_command(Opcode::ShowLive as u16, 6, &[]);
+
+    // Empty reply must return Err instead of zero-padding
+    mock.push_incoming(vec![]);
+    let err = super::protocol::send_recv(&*mock, &pkt, 6, std::time::Duration::from_millis(50))
+        .await
+        .expect_err("empty USB reply must fail, not zero-pad");
+    assert!(matches!(err, crate::driver::DeviceError::Protocol(_)));
+
+    // Truncated reply followed by empty chunk must also return Err
+    mock.push_incoming(vec![0, 0, 1]);
+    mock.push_incoming(vec![]);
+    let err = super::protocol::send_recv(&*mock, &pkt, 6, std::time::Duration::from_millis(50))
+        .await
+        .expect_err("truncated USB reply must fail, not zero-pad");
+    assert!(matches!(err, crate::driver::DeviceError::Protocol(_)));
+}
+
+#[tokio::test]
+async fn test_digidart_conv_gain_out_of_bounds_rejected() {
+    for bad in [0u32, 128, 1000, 32_768, 65_536, u32::MAX] {
+        let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+        let driver = from_link(mock.clone(), "digiDART-bad-cg");
+        mock.push_incoming(reply_u32_1(bad));
+        assert!(
+            driver.on_reconnect().await.is_err(),
+            "conv_gain={bad} must be rejected"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_digidart_read_settings_and_schema_and_validation() {
+    use crate::device_wrapper_base::{SettingKind, SettingValue};
+
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let driver = from_link(mock.clone(), "digiDART-settings");
+
+    // Fine gain schema must match [0.45, 1.0]
+    let info = driver.info();
+    let fg_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "fine_gain")
+        .unwrap();
+    assert!(matches!(
+        fg_desc.kind,
+        SettingKind::Float { min, max, .. }
+            if (min - 0.45).abs() < 1e-9 && (max - 1.0).abs() < 1e-9
+    ));
+
+    // Reject non-finite / out-of-range HV, LLD, ULD before sending any USB packets
+    let hv = driver.hv_control().unwrap();
+    assert!(hv.set_hv(f64::INFINITY).await.is_err());
+    assert!(hv.set_hv(f64::NAN).await.is_err());
+    assert!(hv.set_hv(-10.0).await.is_err());
+    assert!(hv.set_hv(5001.0).await.is_err());
+    assert!(hv.set_lld(f64::NAN).await.is_err());
+    assert!(hv.set_lld(-1.0).await.is_err());
+    assert!(hv.set_uld(f64::INFINITY).await.is_err());
+    assert!(mock.sent_packets().is_empty());
+
+    // Set ULD so it is cached, then read_settings()
+    mock.push_incoming(vec![0, 0]);
+    hv.set_uld(4096.0).await.unwrap();
+
+    mock.push_incoming(reply_u32_2(1200, 0b100)); // SHOW_HV_TARGET: 1200 V, enabled bit set
+    mock.push_incoming(reply_u32_1(25)); // SHOW_LLD
+    mock.push_incoming(reply_u32_1(encode_fine_gain(0.75).unwrap())); // SHOW_GAIN_FINE
+
+    let settings = driver.read_settings().await.unwrap();
+    assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
+    assert_eq!(settings.get("hv_volts"), Some(&SettingValue::Float(1200.0)));
+    assert_eq!(settings.get("lld"), Some(&SettingValue::Int(25)));
+    assert_eq!(settings.get("uld"), Some(&SettingValue::Int(4096)));
+    match settings.get("fine_gain") {
+        Some(SettingValue::Float(g)) => assert!((g - 0.75).abs() < 1e-5),
+        other => panic!("expected fine_gain Float, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_digidart_hv_ramping_resets_on_drop() {
+    use async_trait::async_trait;
+    use std::time::Duration;
+
+    use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+    use crate::runner::CancelToken;
+
+    struct PendingRecvLink {
+        policy: ReconnectPolicy,
+        entered_recv: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl DeviceLink for PendingRecvLink {
+        fn address_name(&self) -> &str {
+            "USB:pending"
+        }
+        fn status(&self) -> LinkStatus {
+            LinkStatus::Connected
+        }
+        fn reconnect_policy(&self) -> &ReconnectPolicy {
+            &self.policy
+        }
+        async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
+            Ok(())
+        }
+        async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
+            self.entered_recv.notify_one();
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
+            Ok(())
+        }
+        async fn close(&self) -> Result<(), LinkError> {
+            Ok(())
+        }
+    }
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let link = Arc::new(PendingRecvLink {
+        policy: ReconnectPolicy::never(),
+        entered_recv: entered.clone(),
+    });
+    let driver = Arc::new(from_link(link, "digiDART-drop"));
+
+    let drv_clone = driver.clone();
+    let handle = tokio::spawn(async move {
+        drop(drv_clone.hv_control().unwrap().set_hv(900.0).await);
+    });
+
+    // Wait until set_hv is mid-flight inside recv (hv_ramping == true)
+    entered.notified().await;
+    assert!(
+        driver.is_hv_ramping(),
+        "hv_ramping must be true while set_hv is in flight"
+    );
+
+    // Abort/drop the in-flight future; RAII guard must reset hv_ramping to false
+    handle.abort();
+    drop(handle.await);
+    assert!(
+        !driver.is_hv_ramping(),
+        "hv_ramping must reset to false when future is dropped"
+    );
+}
+
+#[tokio::test]
+async fn test_digidart_dead_time_and_single_spectrum_read_per_poll() {
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let driver = from_link(mock.clone(), "digiDART-dt");
+
+    // Configure 512 channels
+    mock.push_incoming(reply_u32_1(512));
+    mock.push_incoming(vec![0, 0]);
+    mock.push_incoming(vec![0, 0]);
+    driver.on_reconnect().await.unwrap();
+
+    // read_realtime fetches HV_ACTUAL, SPECTRUM, SHOW_LIVE (450=9s), SHOW_TRUE (500=10s) => 10% dead_time
+    let mut counts = vec![0u32; 512];
+    counts[5] = 420;
+    mock.push_incoming(reply_u32_2(998, 0b100));
+    mock.push_incoming(reply_spectrum(&counts));
+    mock.push_incoming(reply_u32_1(450));
+    mock.push_incoming(reply_u32_1(500));
+
+    let rt = driver.read_realtime().await.unwrap();
+    assert!(
+        (rt.dead_time - 10.0).abs() < 1e-4,
+        "expected 10.0% dead time, got {}",
+        rt.dead_time
+    );
+
+    let sent_before_spec = mock.sent_packets().len();
+    // Immediate read_spectrum should reuse the cached spectrum without another USB read!
+    let spec = driver.read_spectrum().await.unwrap();
+    assert_eq!(mock.sent_packets().len(), sent_before_spec);
+    assert_eq!(spec.y_axis.len(), 512);
+    assert!((spec.y_axis[5] - 420.0).abs() < 1e-6);
+    assert!((spec.live_time - 9.0).abs() < 1e-6);
+    assert!((spec.real_time.unwrap() - 10.0).abs() < 1e-6);
 }

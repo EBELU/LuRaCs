@@ -8,25 +8,51 @@ use async_trait::async_trait;
 use ndarray::Array1;
 
 use super::protocol::{self, NUM_CHANNELS, StatusRegister};
-use std::collections::HashMap;
 use crate::device_wrapper_base::{
-    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage,
-    WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
+    WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
 use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, hv_and_amp_schema,
 };
 use crate::link::DeviceLink;
+use std::collections::HashMap;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
+const MAX_CHANNEL: f64 = (NUM_CHANNELS - 1) as f64;
+
+/// RAII guard that sets `hv_ramping` to `true` on construction and resets it to
+/// `false` on drop (including early returns, errors, or future cancellation).
+struct HvRampingGuard<'a>(&'a AtomicBool);
+
+impl<'a> HvRampingGuard<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for HvRampingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn compute_dead_time_pct(live_time: f64, real_time: f64) -> f64 {
+    if real_time > 0.0 && real_time.is_finite() && live_time.is_finite() {
+        ((real_time - live_time) / real_time * 100.0).clamp(0.0, 100.0)
+    } else {
+        f64::NAN
+    }
+}
 
 /// ORTEC/AMETEK digiBase protocol driver.
 pub struct DigiBaseDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
     io_lock: tokio::sync::Mutex<()>,
-    status_reg: Mutex<StatusRegister>,
+    status_reg: Mutex<Option<StatusRegister>>,
     cps_estimator: Mutex<CpsEstimator>,
     hv_ramping: AtomicBool,
 }
@@ -38,7 +64,7 @@ impl DigiBaseDriver {
             link,
             device_name: device_name.into(),
             io_lock: tokio::sync::Mutex::new(()),
-            status_reg: Mutex::new(StatusRegister::default()),
+            status_reg: Mutex::new(None),
             cps_estimator: Mutex::new(CpsEstimator::new()),
             hv_ramping: AtomicBool::new(false),
         }
@@ -58,19 +84,39 @@ impl DigiBaseDriver {
 
     async fn sync_read_status(&self) -> Result<StatusRegister, DeviceError> {
         let reg = protocol::read_status_register(&*self.link, DEFAULT_TIMEOUT).await?;
-        *self.status_reg.lock().unwrap() = reg.clone();
+        *self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg.clone());
         Ok(reg)
     }
 
     async fn sync_write_status(&self, reg: &StatusRegister) -> Result<(), DeviceError> {
-        protocol::write_status_register(&*self.link, reg, DEFAULT_TIMEOUT).await?;
-        *self.status_reg.lock().unwrap() = reg.clone();
+        protocol::write_status_register(&*self.link, reg, protocol::ACK_TIMEOUT).await?;
+        *self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg.clone());
         Ok(())
+    }
+
+    /// Return the cached status register, reading it from hardware first if not yet initialized
+    /// so an all-zero register is never written to hardware.
+    async fn ensure_status_locked(&self) -> Result<StatusRegister, DeviceError> {
+        let cached = self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(reg) = cached {
+            return Ok(reg);
+        }
+        self.sync_read_status().await
     }
 
     /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
     async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let mut reg = self.status_reg.lock().unwrap().clone();
+        let mut reg = self.ensure_status_locked().await?;
         reg.set_bit(610, false);
         self.sync_write_status(&reg).await?;
         reg.set_bit(610, true);
@@ -80,11 +126,21 @@ impl DigiBaseDriver {
     }
 
     async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
-        let mut reg = self.status_reg.lock().unwrap().clone();
+        let mut reg = self.ensure_status_locked().await?;
         reg.set_bit(608, true);
         self.sync_write_status(&reg).await?;
         reg.set_bit(608, false);
         self.sync_write_status(&reg).await
+    }
+
+    async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
+        self.clear_counters_locked().await?;
+        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
+        self.cps_estimator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+        Ok(())
     }
 }
 
@@ -98,12 +154,17 @@ impl DeviceDriver for DigiBaseDriver {
             channels: NUM_CHANNELS,
             connection_type: ConnectionType::Usb,
             supported_settings: vec![SupportedSetting::HvAndAmp],
-            settings_schema: hv_and_amp_schema(1200.0, 0.5, 2.0, NUM_CHANNELS),
+            settings_schema: hv_and_amp_schema(
+                protocol::MAX_HV_VOLTS,
+                protocol::FINE_GAIN_MIN,
+                protocol::FINE_GAIN_MAX,
+                NUM_CHANNELS - 1,
+            ),
         }
     }
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        if self.hv_ramping.load(Ordering::Relaxed) {
+        if self.hv_ramping.load(Ordering::Acquire) {
             return Ok(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: f64::NAN,
@@ -115,6 +176,10 @@ impl DeviceDriver for DigiBaseDriver {
         let _io = self.io_lock.lock().await;
         let reg = self.read_hv_adc_locked().await?;
         if reg.hv_readback() < 10.0 {
+            self.cps_estimator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset();
             return Ok(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: f64::NAN,
@@ -129,17 +194,20 @@ impl DeviceDriver for DigiBaseDriver {
 
         let total_counts: f64 = counts.iter().sum();
         let livetime = reg.livetime_secs();
+        let realtime = reg.realtime_secs();
+        let dead_time = compute_dead_time_pct(livetime, realtime);
 
         let cps = self
             .cps_estimator
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .update(total_counts, livetime)
             .unwrap_or(0.0);
 
         Ok(WrappedRealTimePackage {
             cps,
             dr: f64::NAN,
+            dead_time,
             timestamp: Self::current_timestamp(),
             ..Default::default()
         })
@@ -179,16 +247,25 @@ impl DeviceDriver for DigiBaseDriver {
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
+        self.hv_ramping.store(false, Ordering::Release);
+        *self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+
         let _ = self.sync_read_status().await?;
         self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, DEFAULT_TIMEOUT).await?;
+        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
 
-        let mut reg = self.status_reg.lock().unwrap().clone();
+        let mut reg = self.ensure_status_locked().await?;
         reg.set_acq_running(true);
         self.sync_write_status(&reg).await?;
         drop(_io);
 
-        self.cps_estimator.lock().unwrap().reset();
+        self.cps_estimator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
 
         Ok(())
     }
@@ -209,13 +286,7 @@ impl DeviceDriver for DigiBaseDriver {
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
-        self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, DEFAULT_TIMEOUT).await?;
-        drop(_io);
-
-        self.cps_estimator.lock().unwrap().reset();
-
-        Ok(())
+        self.reset_spectrum_locked().await
     }
 
     fn hv_control(&self) -> Option<&dyn HvControl> {
@@ -230,10 +301,7 @@ impl DeviceDriver for DigiBaseDriver {
             "hv_enabled".to_string(),
             SettingValue::Bool(reg.hv_enabled()),
         );
-        out.insert(
-            "hv_volts".to_string(),
-            SettingValue::Float(reg.hv_target()),
-        );
+        out.insert("hv_volts".to_string(), SettingValue::Float(reg.hv_target()));
         out.insert(
             "fine_gain".to_string(),
             SettingValue::Float(reg.fine_gain()),
@@ -247,51 +315,53 @@ impl DeviceDriver for DigiBaseDriver {
 #[async_trait]
 impl HvControl for DigiBaseDriver {
     async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
-        self.hv_ramping.store(true, Ordering::Relaxed);
-        let res = async {
-            let _io = self.io_lock.lock().await;
-            let mut reg = self.sync_read_status().await?;
-            if !enabled {
-                reg.set_hv_target(0.0)?;
-            }
-            reg.set_hv_enabled(enabled);
-            self.sync_write_status(&reg).await
+        let _io = self.io_lock.lock().await;
+        let _ramping = HvRampingGuard::new(&self.hv_ramping);
+        let mut reg = self.sync_read_status().await?;
+        if !enabled {
+            reg.set_hv_target(0.0)?;
         }
-        .await;
-        self.hv_ramping.store(false, Ordering::Relaxed);
-        if res.is_ok() {
-            self.reset_spectrum().await?;
-        }
-        res
+        reg.set_hv_enabled(enabled);
+        self.sync_write_status(&reg).await?;
+        self.reset_spectrum_locked().await
     }
 
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError> {
-        self.hv_ramping.store(true, Ordering::Relaxed);
-        let res = async {
-            let _io = self.io_lock.lock().await;
-            let mut reg = self.sync_read_status().await?;
-            reg.set_hv_target(volts)?;
-            self.sync_write_status(&reg).await
+        if !volts.is_finite() || !(0.0..=protocol::MAX_HV_VOLTS).contains(&volts) {
+            return Err(DeviceError::Protocol(format!(
+                "digiBase HV {volts} V out of range [0, {}]",
+                protocol::MAX_HV_VOLTS
+            )));
         }
-        .await;
-        self.hv_ramping.store(false, Ordering::Relaxed);
-        if res.is_ok() {
-            self.reset_spectrum().await?;
-        }
-        res
+        let _io = self.io_lock.lock().await;
+        let _ramping = HvRampingGuard::new(&self.hv_ramping);
+        let mut reg = self.sync_read_status().await?;
+        reg.set_hv_target(volts)?;
+        self.sync_write_status(&reg).await?;
+        self.reset_spectrum_locked().await
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
+        if !lld.is_finite() || !(0.0..=MAX_CHANNEL).contains(&lld) {
+            return Err(DeviceError::Protocol(format!(
+                "digiBase LLD {lld} out of range [0, {MAX_CHANNEL}]"
+            )));
+        }
         let _io = self.io_lock.lock().await;
         let mut reg = self.sync_read_status().await?;
-        reg.set_lld(lld as u32);
+        reg.set_lld(lld.round() as u32);
         self.sync_write_status(&reg).await
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
+        if !uld.is_finite() || !(0.0..=MAX_CHANNEL).contains(&uld) {
+            return Err(DeviceError::Protocol(format!(
+                "digiBase ULD {uld} out of range [0, {MAX_CHANNEL}]"
+            )));
+        }
         let _io = self.io_lock.lock().await;
         let mut reg = self.sync_read_status().await?;
-        reg.set_uld(uld as u32);
+        reg.set_uld(uld.round() as u32);
         self.sync_write_status(&reg).await
     }
 

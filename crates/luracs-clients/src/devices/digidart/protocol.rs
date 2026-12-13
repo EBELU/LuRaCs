@@ -14,11 +14,21 @@ pub const EP_IN: u8 = 0x82;
 
 pub const SPECTRUM_CHUNK_SIZE: usize = 0x2000; // 8192 channels max per USB transfer
 pub const DEFAULT_CHANNELS: usize = 8192;
+pub const MIN_CONV_GAIN: u32 = 256;
+pub const MAX_CONV_GAIN: u32 = 16_384;
+pub const MAX_CHANNELS: usize = 32_768;
 
 const FINE_GAIN_STEP: f64 = 1.0 / 196_608.0;
-const FINE_GAIN_MIN: f64 = 0.45;
+pub const FINE_GAIN_MIN: f64 = 0.45;
+pub const FINE_GAIN_MAX: f64 = 1.0;
 const FINE_GAIN_RAW_MIN: u32 = 88_474;
 const FINE_GAIN_RAW_MAX: u32 = 196_607;
+
+/// Check whether a hardware conversion-gain channel count is a valid power of two in `256..=16384`.
+#[must_use]
+pub const fn is_valid_conv_gain(val: u32) -> bool {
+    val >= MIN_CONV_GAIN && val <= MAX_CONV_GAIN && val.is_power_of_two()
+}
 
 /// digiDART command opcodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,13 +90,28 @@ pub async fn send_recv(
         }
         let chunk = link.recv(remaining).await?;
         if chunk.is_empty() {
-            break;
+            return Err(DeviceError::Protocol(format!(
+                "digiDART short/empty USB reply: expected {reply_len} bytes, got {}",
+                buf.len()
+            )));
         }
         buf.extend_from_slice(&chunk);
     }
 
     if buf.len() < reply_len {
-        buf.resize(reply_len, 0);
+        return Err(DeviceError::Protocol(format!(
+            "digiDART truncated USB reply: expected {reply_len} bytes, got {}",
+            buf.len()
+        )));
+    }
+
+    if buf.len() > reply_len {
+        tracing::warn!(
+            expected = reply_len,
+            actual = buf.len(),
+            "digiDART USB reply contained unexpected trailing bytes"
+        );
+        buf.truncate(reply_len);
     }
 
     Ok(buf)
@@ -155,9 +180,9 @@ pub async fn query_u32_2(
 
 /// Convert fine gain float `[0.45, 1.0]` to raw hardware u32.
 pub fn encode_fine_gain(val: f64) -> Result<u32, DeviceError> {
-    if !(FINE_GAIN_MIN..=1.0).contains(&val) {
+    if !val.is_finite() || !(FINE_GAIN_MIN..=FINE_GAIN_MAX).contains(&val) {
         return Err(DeviceError::Protocol(format!(
-            "digiDART fine gain {val} out of range [{FINE_GAIN_MIN}, 1.0]"
+            "digiDART fine gain {val} out of range [{FINE_GAIN_MIN}, {FINE_GAIN_MAX}]"
         )));
     }
     let raw = (val / FINE_GAIN_STEP + 0.5) as u32;
@@ -177,6 +202,11 @@ pub async fn read_spectrum(
     count: usize,
     timeout: Duration,
 ) -> Result<Vec<f64>, DeviceError> {
+    if count > MAX_CHANNELS {
+        return Err(DeviceError::Protocol(format!(
+            "digiDART spectrum channel count {count} exceeds maximum {MAX_CHANNELS}"
+        )));
+    }
     let mut out = Vec::with_capacity(count);
     let mut chan = start;
     let mut remaining = count;
