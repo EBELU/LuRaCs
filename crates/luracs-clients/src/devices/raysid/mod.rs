@@ -11,7 +11,7 @@ pub use driver::RaysidDriver;
 #[allow(unused_imports)]
 pub use protocol::{EnergyRange, NUM_CHANNELS, RX_UUID, SERVICE_UUID, TX_UUID};
 
-use crate::driver::DeviceError;
+use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{BleLink, DeviceLink};
 
 /// Create a RaySID driver over Bluetooth Low Energy (`BleLink` with default exponential backoff).
@@ -28,7 +28,9 @@ pub async fn connect_ble(target_name: impl Into<String>) -> Result<RaysidDriver,
     let name = target_name.into();
     let link = Arc::new(BleLink::with_default_policy(&name, TX_UUID, RX_UUID));
     link.connect().await?;
-    Ok(RaysidDriver::new(link, name))
+    let driver = RaysidDriver::new(link, name);
+    driver.on_reconnect().await?;
+    Ok(driver)
 }
 
 /// Construct a `RaysidDriver` from any existing `DeviceLink` (e.g. `MockLink`).
@@ -40,7 +42,6 @@ pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> RaysidDr
 #[cfg(test)]
 mod mod_tests {
     use super::*;
-    use crate::driver::DeviceDriver;
     use crate::link::MockLink;
 
     #[test]

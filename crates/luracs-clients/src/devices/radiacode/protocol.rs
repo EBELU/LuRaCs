@@ -18,6 +18,12 @@ pub const USB_OUT_ENDPOINT: u8 = 0x01;
 pub const BLE_WRITE_UUID: uuid::Uuid = uuid::uuid!("e63215e6-7003-49d8-96b0-b024798fb901");
 pub const BLE_NOTIFY_UUID: uuid::Uuid = uuid::uuid!("e63215e7-7003-49d8-96b0-b024798fb901");
 
+/// Maximum allowed RadiaCode response payload length (64 KiB).
+pub const MAX_PACKET_LEN: usize = 65_536;
+
+/// Maximum allowed decoded spectrum channel count in `decode_counts_v1`.
+const MAX_SPECTRUM_CHANNELS: usize = 4096;
+
 /// Radiacode binary command identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -69,9 +75,11 @@ pub fn encode_request(cmd: u16, seq: u8, args: &[u8]) -> Vec<u8> {
     req
 }
 
-/// Execute a synchronous request-response transaction over any `DeviceLink`.
-pub async fn execute_transaction(
+/// Execute a synchronous request-response transaction over any `DeviceLink`,
+/// preserving trailing coalesced bytes in `rx_buf` across calls.
+pub async fn execute_transaction_buffered(
     link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
     cmd: u16,
     seq: u8,
     args: &[u8],
@@ -80,33 +88,56 @@ pub async fn execute_transaction(
     let req = encode_request(cmd, seq, args);
     link.send(&req).await?;
 
-    let mut buf = Vec::new();
     let expected_seq = 0x80 | (seq % 32);
     let start = Instant::now();
 
     // Read until we have the 4-byte length prefix
     let resp_len = loop {
-        if start.elapsed() > timeout {
-            return Err(DeviceError::Link(LinkError::Timeout(timeout)));
-        }
-        let chunk = link.recv(timeout.saturating_sub(start.elapsed())).await?;
-        buf.extend_from_slice(&chunk);
-        if buf.len() >= 4 {
-            let len = u32::from_le_bytes(buf[0..4].try_into().unwrap()) as usize;
+        if rx_buf.len() >= 4 {
+            let len = u32::from_le_bytes(rx_buf[0..4].try_into().unwrap()) as usize;
             break len;
         }
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
+            return Err(DeviceError::Link(LinkError::Timeout(timeout)));
+        }
+        let chunk = link.recv(timeout.saturating_sub(elapsed)).await?;
+        if chunk.is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            continue;
+        }
+        rx_buf.extend_from_slice(&chunk);
+    };
+
+    if resp_len > MAX_PACKET_LEN {
+        rx_buf.clear();
+        return Err(DeviceError::Protocol(format!(
+            "response length {resp_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
+        )));
+    }
+    let Some(total_len) = 4usize.checked_add(resp_len) else {
+        rx_buf.clear();
+        return Err(DeviceError::Protocol(format!(
+            "response length {resp_len} overflowed framing length"
+        )));
     };
 
     // Read remaining bytes of the packet
-    while buf.len() < 4 + resp_len {
-        if start.elapsed() > timeout {
+    while rx_buf.len() < total_len {
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
             return Err(DeviceError::Link(LinkError::Timeout(timeout)));
         }
-        let chunk = link.recv(timeout.saturating_sub(start.elapsed())).await?;
-        buf.extend_from_slice(&chunk);
+        let chunk = link.recv(timeout.saturating_sub(elapsed)).await?;
+        if chunk.is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            continue;
+        }
+        rx_buf.extend_from_slice(&chunk);
     }
 
-    let payload = &buf[4..4 + resp_len];
+    let frame: Vec<u8> = rx_buf.drain(..total_len).collect();
+    let payload = &frame[4..];
     if payload.len() < 4 {
         return Err(DeviceError::Protocol(format!(
             "response too short: expected >= 4 header bytes, got {}",
@@ -126,15 +157,36 @@ pub async fn execute_transaction(
     Ok(payload[4..].to_vec())
 }
 
-/// Read a Virtual String (RD_VIRT_STRING) from the device.
-pub async fn read_virtual_string(
+/// Execute a synchronous request-response transaction over any `DeviceLink`.
+pub async fn execute_transaction(
     link: &dyn DeviceLink,
+    cmd: u16,
+    seq: u8,
+    args: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DeviceError> {
+    let mut rx_buf = Vec::new();
+    execute_transaction_buffered(link, &mut rx_buf, cmd, seq, args, timeout).await
+}
+
+/// Read a Virtual String (RD_VIRT_STRING) using a persistent RX buffer.
+pub async fn read_virtual_string_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
     seq: u8,
     vs_id: u32,
     timeout: Duration,
 ) -> Result<Vec<u8>, DeviceError> {
     let args = vs_id.to_le_bytes();
-    let resp = execute_transaction(link, Command::RdVirtString as u16, seq, &args, timeout).await?;
+    let resp = execute_transaction_buffered(
+        link,
+        rx_buf,
+        Command::RdVirtString as u16,
+        seq,
+        &args,
+        timeout,
+    )
+    .await?;
     if resp.len() < 8 {
         return Err(DeviceError::Protocol(format!(
             "RD_VIRT_STRING response too short: got {} bytes",
@@ -166,9 +218,21 @@ pub async fn read_virtual_string(
     Ok(data)
 }
 
-/// Write data to a Virtual String (WR_VIRT_STRING) on the device.
-pub async fn write_virtual_string(
+/// Read a Virtual String (RD_VIRT_STRING) from the device.
+pub async fn read_virtual_string(
     link: &dyn DeviceLink,
+    seq: u8,
+    vs_id: u32,
+    timeout: Duration,
+) -> Result<Vec<u8>, DeviceError> {
+    let mut rx_buf = Vec::new();
+    read_virtual_string_buffered(link, &mut rx_buf, seq, vs_id, timeout).await
+}
+
+/// Write data to a Virtual String (WR_VIRT_STRING) using a persistent RX buffer.
+pub async fn write_virtual_string_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
     seq: u8,
     vs_id: u32,
     data: &[u8],
@@ -179,7 +243,15 @@ pub async fn write_virtual_string(
     args.extend_from_slice(&(data.len() as u32).to_le_bytes());
     args.extend_from_slice(data);
 
-    let resp = execute_transaction(link, Command::WrVirtString as u16, seq, &args, timeout).await?;
+    let resp = execute_transaction_buffered(
+        link,
+        rx_buf,
+        Command::WrVirtString as u16,
+        seq,
+        &args,
+        timeout,
+    )
+    .await?;
     if resp.len() < 4 {
         return Err(DeviceError::Protocol(
             "WR_VIRT_STRING response missing retcode".into(),
@@ -194,6 +266,18 @@ pub async fn write_virtual_string(
     }
 
     Ok(())
+}
+
+/// Write data to a Virtual String (WR_VIRT_STRING) on the device.
+pub async fn write_virtual_string(
+    link: &dyn DeviceLink,
+    seq: u8,
+    vs_id: u32,
+    data: &[u8],
+    timeout: Duration,
+) -> Result<(), DeviceError> {
+    let mut rx_buf = Vec::new();
+    write_virtual_string_buffered(link, &mut rx_buf, seq, vs_id, data, timeout).await
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +348,12 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
         let cnt = ((u16_val >> 4) & 0x0FFF) as usize;
         let vlen = u16_val & 0x0F;
 
+        if counts.len().saturating_add(cnt) > MAX_SPECTRUM_CHANNELS {
+            return Err(DeviceError::Protocol(format!(
+                "v1 spectrum channel count exceeds maximum ({MAX_SPECTRUM_CHANNELS})"
+            )));
+        }
+
         for _ in 0..cnt {
             let v = match vlen {
                 0 => 0,
@@ -285,7 +375,9 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
                     }
                     let delta = i32::from(data[0] as i8);
                     data = &data[1..];
-                    last + delta
+                    last.checked_add(delta).ok_or_else(|| {
+                        DeviceError::Protocol("v1 spectrum delta overflow (vlen 2)".into())
+                    })?
                 }
                 3 => {
                     if data.len() < 2 {
@@ -295,7 +387,9 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
                     }
                     let delta = i32::from(i16::from_le_bytes(data[0..2].try_into().unwrap()));
                     data = &data[2..];
-                    last + delta
+                    last.checked_add(delta).ok_or_else(|| {
+                        DeviceError::Protocol("v1 spectrum delta overflow (vlen 3)".into())
+                    })?
                 }
                 4 => {
                     if data.len() < 3 {
@@ -308,7 +402,9 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
                     let c = i32::from(data[2] as i8); // sign-extended 24-bit
                     data = &data[3..];
                     let delta = (c << 16) | (b << 8) | a;
-                    last + delta
+                    last.checked_add(delta).ok_or_else(|| {
+                        DeviceError::Protocol("v1 spectrum delta overflow (vlen 4)".into())
+                    })?
                 }
                 5 => {
                     if data.len() < 4 {
@@ -318,7 +414,9 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
                     }
                     let delta = i32::from_le_bytes(data[0..4].try_into().unwrap());
                     data = &data[4..];
-                    last + delta
+                    last.checked_add(delta).ok_or_else(|| {
+                        DeviceError::Protocol("v1 spectrum delta overflow (vlen 5)".into())
+                    })?
                 }
                 other => {
                     return Err(DeviceError::Protocol(format!(
@@ -390,7 +488,7 @@ pub fn decode_data_buf(
             data = &data[14..];
 
             let temp_c = (f64::from(temperature) - 2000.0) / 100.0;
-            let battery_pct = ((charge_level / 100) as u8).min(100);
+            let battery_pct = (charge_level / 100).min(100) as u8;
 
             latest_status = Some(WrappedStatusPackage {
                 battery: Some(battery_pct),

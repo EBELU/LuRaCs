@@ -335,17 +335,23 @@ async fn test_radiacode_driver_methods_and_protocol_errors() {
     mock.push_incoming(make_vs_reply(0x01, b"RC-102-001\0"));
     assert_eq!(driver.read_serial_number().await.unwrap(), "RC-102-001");
 
-    // read_spectrum (seq 2): v0 spectrum with 2 channels
+    // read_spectrum (seq 2): v0 spectrum with 1024 channels
     let mut spec_v0 = Vec::new();
-    spec_v0.extend_from_slice(&10.0f32.to_le_bytes()); // duration
+    spec_v0.extend_from_slice(&10u32.to_le_bytes()); // duration_secs
     spec_v0.extend_from_slice(&0.0f32.to_le_bytes()); // a0
     spec_v0.extend_from_slice(&2.0f32.to_le_bytes()); // a1
     spec_v0.extend_from_slice(&0.0f32.to_le_bytes()); // a2
     spec_v0.extend_from_slice(&5u32.to_le_bytes());
     spec_v0.extend_from_slice(&15u32.to_le_bytes());
+    for _ in 2..1024 {
+        spec_v0.extend_from_slice(&0u32.to_le_bytes());
+    }
     mock.push_incoming(make_vs_reply(0x02, &spec_v0));
     let spec = driver.read_spectrum().await.unwrap();
-    assert_eq!(spec.y_axis.len(), 2);
+    assert_eq!(spec.y_axis.len(), 1024);
+    assert!((spec.y_axis[0] - 5.0).abs() < 1e-6);
+    assert!((spec.y_axis[1] - 15.0).abs() < 1e-6);
+    assert!((spec.live_time - 10.0).abs() < 1e-6);
 
     // reset_spectrum (seq 3): WR_VIRT_STRING / SET_EXCHANGE / spectrum reset reply (retcode=1)
     let mut wr_reply = Vec::new();
@@ -560,5 +566,148 @@ async fn test_radiacode_protocol_error_paths() {
         )
         .await,
         Err(DeviceError::Hardware(_))
+    ));
+}
+
+#[tokio::test]
+async fn test_radiacode_rejects_oversized_packet_len() {
+    use crate::driver::DeviceError;
+
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-oversize"));
+    let mut bad = Vec::new();
+    bad.extend_from_slice(&(70_000u32).to_le_bytes()); // > MAX_PACKET_LEN (65_536)
+    bad.extend_from_slice(&[0u8; 8]);
+    mock.push_incoming(bad);
+
+    let err = execute_transaction(
+        mock.as_ref(),
+        Command::GetStatus as u16,
+        0,
+        &[],
+        Duration::from_millis(50),
+    )
+    .await;
+    assert!(matches!(err, Err(DeviceError::Protocol(_))));
+}
+
+#[tokio::test]
+async fn test_radiacode_coalesced_frames_preserved() {
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-coalesced"));
+    let driver = from_link(mock.clone(), "RC-coalesced");
+
+    let make_vs_reply = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        resp.push(0x00);
+        resp.push(0x80 | seq);
+        resp.extend_from_slice(&(1u32).to_le_bytes());
+        resp.extend_from_slice(&flen.to_le_bytes());
+        resp.extend_from_slice(payload);
+        resp
+    };
+
+    // Push two complete replies coalesced into a single incoming USB/BLE chunk
+    let mut combined = make_vs_reply(0, b"SpecFormatVersion=1\n");
+    combined.extend_from_slice(&make_vs_reply(1, b"RC-103-999\0"));
+    mock.push_incoming(combined);
+
+    let cfg = driver.read_configuration().await.unwrap();
+    assert_eq!(cfg, "SpecFormatVersion=1\n");
+
+    let serial = driver.read_serial_number().await.unwrap();
+    assert_eq!(serial, "RC-103-999");
+}
+
+#[test]
+fn test_radiacode_decode_counts_v1_overflow_and_channel_cap() {
+    use crate::driver::DeviceError;
+
+    // 1. i32 overflow: last = i32::MAX, then delta = +1
+    let mut payload = vec![0u8; 16];
+    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
+    payload.extend_from_slice(&i32::MAX.to_le_bytes());
+    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
+    payload.extend_from_slice(&1i32.to_le_bytes());
+    assert!(matches!(
+        decode_spectrum(&payload, 1),
+        Err(DeviceError::Protocol(_))
+    ));
+
+    // 2. Channel cap (> 4096 channels)
+    let mut huge = vec![0u8; 16];
+    // 2 chunks of 3000 zero counts (vlen = 0) = 6000 > 4096
+    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
+    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
+    assert!(matches!(
+        decode_spectrum(&huge, 1),
+        Err(DeviceError::Protocol(_))
+    ));
+}
+
+#[test]
+fn test_radiacode_charge_level_clamps_without_u8_wrap() {
+    for charge in [25_600u16, 30_000u16, u16::MAX] {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&[1, 0, 3]); // seq=1, eid=0, gid=3 (RareData)
+        buf.extend_from_slice(&0i32.to_le_bytes());
+        buf.extend_from_slice(&100u32.to_le_bytes()); // duration
+        buf.extend_from_slice(&1.0f32.to_le_bytes()); // dose
+        buf.extend_from_slice(&4000u16.to_le_bytes()); // temp
+        buf.extend_from_slice(&charge.to_le_bytes()); // charge_level >= 25600
+        buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+
+        let (_rt, status) = decode_data_buf(&buf, 100.0);
+        let st = status.expect("expected RareData");
+        assert_eq!(
+            st.battery,
+            Some(100),
+            "charge_level={charge} must clamp to 100%"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_radiacode_set_calibration_rejects_non_finite_and_spectrum_channel_mismatch() {
+    use crate::driver::DeviceError;
+
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-val"));
+    let driver = from_link(mock.clone(), "RC-val");
+
+    for bad in [
+        [f64::NAN, 1.0, 0.0],
+        [0.0, f64::INFINITY, 0.0],
+        [0.0, 1.0, f64::NEG_INFINITY],
+    ] {
+        assert!(matches!(
+            driver.set_calibration(&bad).await,
+            Err(DeviceError::Protocol(_))
+        ));
+    }
+    assert!(mock.sent_packets().is_empty());
+
+    // Spectrum with wrong channel count (2 instead of 1024) must be rejected
+    let mut spec_v0 = Vec::new();
+    spec_v0.extend_from_slice(&10u32.to_le_bytes());
+    spec_v0.extend_from_slice(&0.0f32.to_le_bytes());
+    spec_v0.extend_from_slice(&1.0f32.to_le_bytes());
+    spec_v0.extend_from_slice(&0.0f32.to_le_bytes());
+    spec_v0.extend_from_slice(&5u32.to_le_bytes());
+    spec_v0.extend_from_slice(&15u32.to_le_bytes());
+    let flen = spec_v0.len() as u32;
+    let mut resp = Vec::new();
+    resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+    resp.push(0x00);
+    resp.push(0x80); // seq 0
+    resp.extend_from_slice(&1u32.to_le_bytes());
+    resp.extend_from_slice(&flen.to_le_bytes());
+    resp.extend_from_slice(&spec_v0);
+    mock.push_incoming(resp);
+
+    assert!(matches!(
+        driver.read_spectrum().await,
+        Err(DeviceError::Protocol(_))
     ));
 }
