@@ -261,7 +261,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_y_min_pos(Some(0.0));
             waterfall_plot.set_y_inverted(false);
             waterfall_plot.set_y_tick_count(Some(0));
-            waterfall_plot.set_graph_grid(true);
+            waterfall_plot.set_graph_grid(false);
             waterfall_plot.set_show_colorbar(false);
 
             bar_plot.set_interaction_mode(PlotInteractionMode::Select);
