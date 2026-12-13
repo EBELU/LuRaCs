@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { Check, Trash2, X } from '@lucide/svelte';
-  import type { RoiDto, RoiSettingsPatchDto } from '$lib/bridge';
+  import { Check, Search, Trash2, X } from '@lucide/svelte';
+  import {
+    nuclides as nuclidesBridge,
+    type EmissionDto,
+    type RoiDto,
+    type RoiSettingsPatchDto,
+  } from '$lib/bridge';
   import RoiMiniPlot from '$lib/plots/RoiMiniPlot.svelte';
-  import { appStore, roisStore } from '$lib/stores';
+  import { appStore, nuclidesStore, roisStore } from '$lib/stores';
   import { NumericStepper } from '$lib/ui';
 
   interface Props {
@@ -22,6 +27,12 @@
   let movable = $state(true);
   let weighting = $state<'Unweighted' | 'PoissonSigma' | 'PoissonCash'>('Unweighted');
   let clearEmission = $state(false);
+  let selectedNuclide = $state<string>('');
+  let selectedEmissionEnergy = $state<number | null>(null);
+  let nuclideQuery = $state('');
+  let nuclideDropdownOpen = $state(false);
+  let nuclideEmissions = $state<EmissionDto[]>([]);
+  let loadingEmissions = $state(false);
   let saving = $state(false);
 
   // Sync draft fields whenever the target ROI changes
@@ -59,7 +70,88 @@
             ? 'PoissonSigma'
             : 'Unweighted';
       clearEmission = false;
+      selectedNuclide = roi.emission?.parentNuclide ?? '';
+      selectedEmissionEnergy = roi.emission?.energyKev ?? null;
+      nuclideQuery = '';
+      nuclideDropdownOpen = false;
     }
+  });
+
+  // Ensure photon-emitting nuclide catalog is loaded for the picker
+  $effect(() => {
+    if (nuclidesStore.nuclides.length === 0 && !nuclidesStore.loading) {
+      void nuclidesStore.loadCatalog(true).catch(() => {});
+    }
+  });
+
+  // Load photon emissions whenever selectedNuclide changes
+  let lastLoadedNuclide = $state('');
+  $effect(() => {
+    const nuc = selectedNuclide;
+    if (!nuc) {
+      nuclideEmissions = [];
+      lastLoadedNuclide = '';
+      return;
+    }
+    if (nuc === lastLoadedNuclide) return;
+    lastLoadedNuclide = nuc;
+    loadingEmissions = true;
+    let cancelled = false;
+    void nuclidesBridge
+      .getNuclideDetail(nuc)
+      .then((detail) => {
+        if (cancelled) return;
+        const photons = detail.emissions
+          .filter((e) => {
+            const t = (e.emissionType ?? '').toLowerCase();
+            return (
+              e.energyKev != null &&
+              Number.isFinite(e.energyKev) &&
+              (t === '' || t.includes('gamma') || t.includes('xray') || t.includes('x-ray') || t.includes('annihilation'))
+            );
+          })
+          .sort((a, b) => (a.energyKev ?? 0) - (b.energyKev ?? 0));
+        nuclideEmissions = photons;
+        // If current energy is not among this nuclide's emissions, auto-pick closest to ROI center
+        const hasCurrent =
+          selectedEmissionEnergy != null &&
+          photons.some((e) => e.energyKev != null && Math.abs(e.energyKev - selectedEmissionEnergy!) < 0.5);
+        if (!hasCurrent && photons.length > 0) {
+          const targetE = roi.fit?.mu ?? (xLow + xHigh) / 2;
+          let best = photons[0];
+          let bestDiff = Math.abs((best.energyKev ?? 0) - targetE);
+          for (const em of photons) {
+            const diff = Math.abs((em.energyKev ?? 0) - targetE);
+            if (diff < bestDiff) {
+              best = em;
+              bestDiff = diff;
+            }
+          }
+          selectedEmissionEnergy = best.energyKev ?? null;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) nuclideEmissions = [];
+      })
+      .finally(() => {
+        if (!cancelled) loadingEmissions = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const matchingNuclides = $derived.by(() => {
+    const q = nuclideQuery.trim().toLowerCase();
+    const list = q
+      ? nuclidesStore.nuclides.filter(
+          (n) =>
+            n.id.toLowerCase().includes(q) ||
+            n.displayName.toLowerCase().includes(q) ||
+            n.symbol.toLowerCase().includes(q),
+        )
+      : nuclidesStore.nuclides;
+    return list.slice(0, 30);
   });
 
   // Live preview ROI passed to RoiMiniPlot
@@ -77,6 +169,13 @@
       const safeLow = Math.min(xLow, xHigh - 1);
       const safeHigh = Math.max(xHigh, safeLow + 1);
 
+      const emissionChanged =
+        clearEmission ||
+        selectedNuclide !== (roi.emission?.parentNuclide ?? '') ||
+        (selectedNuclide !== '' &&
+          selectedEmissionEnergy != null &&
+          Math.abs(selectedEmissionEnergy - (roi.emission?.energyKev ?? -1)) > 1e-3);
+
       const patch: RoiSettingsPatchDto = {
         alias: alias.trim(),
         fitType,
@@ -85,7 +184,10 @@
         merge,
         movable,
         weighting,
-        clearEmission,
+        clearEmission: clearEmission || (emissionChanged && selectedNuclide === ''),
+        emissionNuclide: !clearEmission && emissionChanged && selectedNuclide ? selectedNuclide : null,
+        emissionEnergyKev:
+          !clearEmission && emissionChanged && selectedNuclide ? selectedEmissionEnergy : null,
       };
 
       await roisStore.updateSettings(roi.tag, patch);
@@ -347,28 +449,99 @@
         </label>
       </div>
 
-      <!-- Assigned Nuclide Emission -->
-      {#if roi.emission?.parentNuclide && !clearEmission}
-        <div
-          class="flex items-center justify-between rounded-xl border border-[var(--success)]/40 bg-[var(--success)]/10 px-3 py-2 text-xs"
-        >
-          <div>
-            <span class="font-semibold text-[var(--success)]">{roi.emission.parentNuclide}</span>
-            {#if roi.emission.energyKev != null}
-              <span class="num-mono ml-1.5 text-[var(--text-muted)]">
-                {roi.emission.energyKev.toFixed(2)} keV
-              </span>
+      <!-- Assigned Nuclide & Emission Picker -->
+      <div class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-[var(--text-muted)]">Nuclide &amp; Emission</span>
+          {#if selectedNuclide && !clearEmission}
+            <button
+              type="button"
+              onclick={() => {
+                selectedNuclide = '';
+                selectedEmissionEnergy = null;
+                clearEmission = true;
+                nuclideDropdownOpen = false;
+              }}
+              class="rounded-lg bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--error)]"
+            >
+              Clear
+            </button>
+          {/if}
+        </div>
+
+        <!-- Searchable Nuclide selector -->
+        <div class="relative">
+          <div class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5">
+            <Search class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              bind:value={nuclideQuery}
+              onfocus={() => (nuclideDropdownOpen = true)}
+              placeholder={selectedNuclide ? `${selectedNuclide} (type to change…)` : 'Search nuclide (e.g. Cs-137)…'}
+              class="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
+            />
+            {#if nuclideDropdownOpen}
+              <button
+                type="button"
+                onclick={() => (nuclideDropdownOpen = false)}
+                class="text-[11px] text-[var(--text-muted)]"
+              >
+                Done
+              </button>
             {/if}
           </div>
-          <button
-            type="button"
-            onclick={() => (clearEmission = true)}
-            class="rounded-lg bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--error)]"
-          >
-            Clear Match
-          </button>
+
+          {#if nuclideDropdownOpen}
+            <div class="mt-1 max-h-40 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1">
+              {#if matchingNuclides.length === 0}
+                <p class="px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">No matching nuclides</p>
+              {:else}
+                {#each matchingNuclides as nuc (nuc.id)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      selectedNuclide = nuc.id;
+                      clearEmission = false;
+                      nuclideQuery = '';
+                      nuclideDropdownOpen = false;
+                    }}
+                    class="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-xs hover:bg-[var(--surface-raised)] {selectedNuclide === nuc.id ? 'font-semibold text-[var(--accent)]' : 'text-[var(--text)]'}"
+                  >
+                    <span>{nuc.displayName}</span>
+                    <span class="num-mono text-[10px] text-[var(--text-muted)]">{nuc.symbol}</span>
+                  </button>
+                {/each}
+              {/if}
+            </div>
+          {/if}
         </div>
-      {/if}
+
+        <!-- Emission line selector -->
+        {#if selectedNuclide && !clearEmission}
+          {#if loadingEmissions}
+            <p class="text-[11px] text-[var(--text-muted)]">Loading emissions…</p>
+          {:else if nuclideEmissions.length > 0}
+            <select
+              value={selectedEmissionEnergy != null ? String(selectedEmissionEnergy) : ''}
+              onchange={(e) => {
+                const v = Number((e.currentTarget as HTMLSelectElement).value);
+                selectedEmissionEnergy = Number.isFinite(v) ? v : null;
+              }}
+              class="min-h-[36px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            >
+              {#each nuclideEmissions as em, i (`${em.energyKev}-${i}`)}
+                <option value={String(em.energyKev ?? '')}>
+                  {(em.energyKev ?? 0).toFixed(2)} keV
+                  {em.intensityPercent != null ? ` (${em.intensityPercent.toFixed(1)}%)` : ''}
+                  {em.emissionType ? ` · ${em.emissionType}` : ''}
+                </option>
+              {/each}
+            </select>
+          {:else}
+            <p class="text-[11px] text-[var(--text-muted)]">No photon emissions listed for {selectedNuclide}.</p>
+          {/if}
+        {/if}
+      </div>
     </div>
 
     <!-- Footer -->
