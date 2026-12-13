@@ -1,6 +1,10 @@
 <script lang="ts">
   import { Check, Cpu, Loader2, X } from '@lucide/svelte';
-  import type { LibraryItemDto, SaveLibraryInstrumentRequestDto } from '$lib/bridge';
+  import type {
+    InstrumentCurveDto,
+    LibraryItemDto,
+    SaveLibraryInstrumentRequestDto,
+  } from '$lib/bridge';
   import { appStore, libraryStore } from '$lib/stores';
   import { NumericStepper } from '$lib/ui';
 
@@ -371,6 +375,58 @@
               {/if}
             </div>
           {/if}
+        </div>
+      {/if}
+
+      <!-- Saved Energy Resolution & Efficiency Curves -->
+      {#if item?.resolutionCurve || item?.efficiencyCurve}
+        {@const curves = [
+          item?.resolutionCurve
+            ? { title: 'Energy Resolution (FWHM vs keV)', curve: item.resolutionCurve }
+            : null,
+          item?.efficiencyCurve
+            ? { title: 'Intrinsic Efficiency (vs keV)', curve: item.efficiencyCurve }
+            : null,
+        ].filter((c): c is { title: string; curve: InstrumentCurveDto } => c !== null)}
+        <div class="space-y-2.5">
+          {#each curves as entry (entry.title)}
+            {@const allX = [...entry.curve.xKev, ...entry.curve.pointXKev]}
+            {@const allY = [...entry.curve.y, ...entry.curve.pointY]}
+            {@const minX = allX.length > 0 ? Math.min(...allX) : 0}
+            {@const maxX = allX.length > 0 ? Math.max(...allX) : 1000}
+            {@const minY = 0}
+            {@const maxY = allY.length > 0 ? Math.max(...allY) * 1.1 : 1}
+            {@const spanX = Math.max(1, maxX - minX)}
+            {@const spanY = Math.max(1e-9, maxY - minY)}
+            {@const pathD = entry.curve.xKev
+              .map((x, i) => {
+                const px = 28 + ((x - minX) / spanX) * 260;
+                const py = 92 - ((entry.curve.y[i] - minY) / spanY) * 78;
+                return `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`;
+              })
+              .join(' ')}
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
+              <div class="mb-1.5 flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-[var(--text)]">{entry.title}</span>
+                <span class="num-mono text-[var(--text-muted)]">{entry.curve.label}</span>
+              </div>
+              <svg viewBox="0 0 300 108" class="h-28 w-full">
+                <line x1="28" y1="92" x2="288" y2="92" stroke="var(--border)" stroke-width="1" />
+                <line x1="28" y1="14" x2="28" y2="92" stroke="var(--border)" stroke-width="1" />
+                {#if pathD}
+                  <path d={pathD} fill="none" stroke="var(--accent)" stroke-width="2" />
+                {/if}
+                {#each entry.curve.pointXKev as pxVal, idx (idx)}
+                  {@const cx = 28 + ((pxVal - minX) / spanX) * 260}
+                  {@const cy = 92 - ((entry.curve.pointY[idx] - minY) / spanY) * 78}
+                  <circle cx={cx} cy={cy} r="3" fill="var(--success)" />
+                {/each}
+                <text x="28" y="104" fill="var(--text-muted)" font-size="8">{Math.round(minX)} keV</text>
+                <text x="288" y="104" text-anchor="end" fill="var(--text-muted)" font-size="8">{Math.round(maxX)} keV</text>
+                <text x="24" y="18" text-anchor="end" fill="var(--text-muted)" font-size="8">{maxY.toPrecision(2)}</text>
+              </svg>
+            </div>
+          {/each}
         </div>
       {/if}
 

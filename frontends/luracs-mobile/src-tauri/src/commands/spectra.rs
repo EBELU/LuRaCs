@@ -650,6 +650,111 @@ pub fn save_rois_to_library(
     }])
 }
 
+#[tauri::command]
+pub async fn export_rois_csv(
+    app: AppHandle,
+    state: State<'_, MobileState>,
+    spectrum_name: Option<String>,
+    mode: Option<ExportModeDto>,
+) -> Result<ExportResultDto, String> {
+    let (file_stem, csv_body) = state.with_core(|core| -> Result<(String, String), String> {
+        let sm = core.spectrum_manager();
+        let target_names: Vec<String> = match spectrum_name.as_deref().filter(|s| !s.is_empty()) {
+            Some(n) => vec![n.to_string()],
+            None => {
+                let mut keys: Vec<String> = sm.spectrum_registry.keys().cloned().collect();
+                keys.sort();
+                keys
+            }
+        };
+        let mut out = String::from(
+            "ROI,Spectrum,Lower,Upper,Peak Center,Peak Center Err,FWHM,FWHM Err,Peak Area,Peak Area Err,ROI Counts,Net Counts,Net Counts Err,Bkg Counts,Bkg Counts Err,Nuclide,Photo Peak,Peak Difference\n",
+        );
+        let mut count = 0usize;
+        for s_name in &target_names {
+            let Some(spec) = sm.get_spectrum(s_name) else {
+                continue;
+            };
+            let mut rois: Vec<_> = spec.rois.values().collect();
+            rois.sort_by(|a, b| a.roi_bound.0.total_cmp(&b.roi_bound.0));
+            for roi in rois {
+                let fit = roi.fit.as_ref();
+                let mu = fit.map(|f| f.mu());
+                let mu_err = fit.map(|f| f.mu_err());
+                let fwhm = fit.map(|f| f.fwhm());
+                let fwhm_err = fit.map(|f| f.fwhm_err());
+                let area = fit.map(|f| f.peak_area);
+                let area_err = fit.map(|f| f.peak_area_err);
+                let net = fit.map(|f| f.n);
+                let net_err = fit.map(|f| f.n_err);
+                let bkg = fit.map(|f| f.b);
+                let bkg_err = fit.map(|f| f.b_err);
+                let nuclide = roi
+                    .emission
+                    .as_ref()
+                    .and_then(|e| e.parent_nuclide)
+                    .map(|id| id.to_name())
+                    .unwrap_or_default();
+                let photo_peak = roi
+                    .emission
+                    .as_ref()
+                    .and_then(|e| e.energy_kev.as_ref().map(|q| q.value.mean()));
+                let diff = mu.zip(photo_peak).map(|(m, e)| m - e);
+                let fmt_opt = |v: Option<f64>| {
+                    v.filter(|x| x.is_finite())
+                        .map_or_else(String::new, |x| format!("{x:.4}"))
+                };
+                let _ = writeln!(
+                    out,
+                    "\"{}\",\"{}\",{:.4},{:.4},{},{},{},{},{},{},{:.4},{},{},{},{},\"{}\",{},{}",
+                    roi.alias.replace('"', "\"\""),
+                    s_name.replace('"', "\"\""),
+                    roi.roi_bound.0,
+                    roi.roi_bound.1,
+                    fmt_opt(mu),
+                    fmt_opt(mu_err),
+                    fmt_opt(fwhm),
+                    fmt_opt(fwhm_err),
+                    fmt_opt(area),
+                    fmt_opt(area_err),
+                    roi.roi_counts,
+                    fmt_opt(net),
+                    fmt_opt(net_err),
+                    fmt_opt(bkg),
+                    fmt_opt(bkg_err),
+                    nuclide.replace('"', "\"\""),
+                    fmt_opt(photo_peak),
+                    fmt_opt(diff),
+                );
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err("no ROIs available to export".to_string());
+        }
+        let stem = spectrum_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "luracs_rois".to_string(), |s| format!("{s}_rois"));
+        Ok((stem, out))
+    })??;
+
+    let export_dir = staging_export_dir(state.app_data_dir())?;
+    let file_name = sanitize_export_filename(&file_stem, "luracs_rois", "csv");
+    let staged_path = export_dir.join(&file_name);
+    std::fs::write(&staged_path, csv_body)
+        .map_err(|e| format!("failed to write ROI CSV: {e}"))?;
+
+    deliver_staged_files(
+        app,
+        vec![staged_path],
+        "text/csv".to_string(),
+        "Export ROIs CSV".to_string(),
+        mode.unwrap_or(ExportModeDto::Share),
+    )
+    .await
+}
+
 fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     let mut out = String::new();
     let title = format!(

@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AddRoiRequestDto,
   AutoMatchRoisRequestDto,
+  ExportModeDto,
+  ExportResultDto,
   PeakSearchDiagnosticsDto,
   PeakSearchRequestDto,
   RoiMatchResultDto,
@@ -33,6 +35,10 @@ export interface RoisBridge {
   readonly setRoiCps: (enabled: boolean) => Promise<void>;
   readonly setRoiBkgSub: (enabled: boolean) => Promise<void>;
   readonly saveRoisToLibrary: (name: string, ownerSpectrum?: string | null) => Promise<void>;
+  readonly exportRoisCsv: (
+    spectrumName?: string | null,
+    mode?: ExportModeDto,
+  ) => Promise<ExportResultDto>;
   readonly autoMatchRois: (request: AutoMatchRoisRequestDto) => Promise<RoiMatchResultDto[]>;
   readonly runPeakSearch: (request: PeakSearchRequestDto) => Promise<PeakSearchDiagnosticsDto>;
 }
@@ -70,6 +76,8 @@ export const tauriRoisBridge: RoisBridge = {
   setRoiBkgSub: (enabled: boolean) => invoke<void>('set_roi_bkg_sub', { enabled }),
   saveRoisToLibrary: (name: string, ownerSpectrum?: string | null) =>
     invoke<void>('save_rois_to_library', { name, ownerSpectrum: ownerSpectrum ?? null }),
+  exportRoisCsv: (spectrumName?: string | null, mode: ExportModeDto = 'share') =>
+    invoke<ExportResultDto>('export_rois_csv', { spectrumName: spectrumName ?? null, mode }),
   autoMatchRois: (request: AutoMatchRoisRequestDto) =>
     invoke<RoiMatchResultDto[]>('auto_match_rois', { request }),
   runPeakSearch: (request: PeakSearchRequestDto) =>

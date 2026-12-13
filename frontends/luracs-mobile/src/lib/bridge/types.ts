@@ -762,6 +762,14 @@ export interface ExportN42ReportRequestDto {
   fileName?: string | null;
 }
 
+export interface InstrumentCurveDto {
+  label: string;
+  xKev: number[];
+  y: number[];
+  pointXKev: number[];
+  pointY: number[];
+}
+
 export interface LibraryItemDto {
   kind: string;
   path: string;
@@ -777,6 +785,8 @@ export interface LibraryItemDto {
   detectorMaterial?: string | null;
   detectorShape?: string | null;
   calibrationCoefficients?: number[] | null;
+  resolutionCurve?: InstrumentCurveDto | null;
+  efficiencyCurve?: InstrumentCurveDto | null;
 }
 
 export interface LibraryInventoryDto {

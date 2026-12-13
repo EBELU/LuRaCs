@@ -3,11 +3,12 @@
     BookmarkPlus,
     ClipboardCopy,
     ClipboardPaste,
+    Download,
     Pencil,
     Sparkles,
     Trash2,
   } from '@lucide/svelte';
-  import type { RoiDto } from '$lib/bridge';
+  import { rois as roisBridge, type RoiDto } from '$lib/bridge';
   import { appStore, roisStore, spectraStore } from '$lib/stores';
 
   interface Props {
@@ -21,17 +22,60 @@
   let copiedWidth = $state<number | null>(null);
   let saveNameOpen = $state(false);
   let saveName = $state('');
+  let sortBy = $state<'energy' | 'roi' | 'area'>('energy');
   let busy = $state(false);
+
+  const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
   const activeSpec = $derived(spectraStore.activeSpectrum);
 
   const activeRois = $derived.by(() => {
-    if (!activeSpec) return roisStore.rois;
-    const filtered = roisStore.rois.filter(
-      (r) => r.spectrum === activeSpec.name || r.ownerSpectrum === activeSpec.name || !r.ownerSpectrum,
-    );
-    return filtered.length > 0 ? filtered : roisStore.rois;
+    const base = !activeSpec
+      ? roisStore.rois
+      : (() => {
+          const filtered = roisStore.rois.filter(
+            (r) =>
+              r.spectrum === activeSpec.name ||
+              r.ownerSpectrum === activeSpec.name ||
+              !r.ownerSpectrum,
+          );
+          return filtered.length > 0 ? filtered : roisStore.rois;
+        })();
+    return [...base].sort((a, b) => {
+      if (sortBy === 'roi') {
+        return naturalCollator.compare(a.alias || a.tag, b.alias || b.tag);
+      }
+      if (sortBy === 'area') {
+        const areaA = a.fit?.netCounts ?? a.fit?.peakArea ?? a.roiCounts;
+        const areaB = b.fit?.netCounts ?? b.fit?.peakArea ?? b.roiCounts;
+        return areaB - areaA;
+      }
+      return a.xLow - b.xLow || naturalCollator.compare(a.alias || a.tag, b.alias || b.tag);
+    });
   });
+
+  async function exportCsv(): Promise<void> {
+    if (busy || activeRois.length === 0) return;
+    busy = true;
+    try {
+      const res = await roisBridge.exportRoisCsv(activeSpec?.name ?? null, 'share');
+      if (res.saved || res.shared) {
+        appStore.pushToast(
+          `Exported ${res.fileNames[0] ?? 'ROIs CSV'}`,
+          'success',
+          'ROIs',
+        );
+      }
+    } catch (err) {
+      appStore.pushToast(
+        typeof err === 'string' ? err : err instanceof Error ? err.message : 'Failed to export ROIs CSV',
+        'error',
+        'ROIs',
+      );
+    } finally {
+      busy = false;
+    }
+  }
 
   function copySelectedRoi(): void {
     const sel = roisStore.selectedRoi ?? activeRois[0];
@@ -207,6 +251,16 @@
       <span>Save Set</span>
     </button>
 
+    <button
+      type="button"
+      disabled={busy || activeRois.length === 0}
+      onclick={exportCsv}
+      class="flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-2.5 text-xs font-medium text-[var(--text)] disabled:opacity-40"
+    >
+      <Download class="h-3.5 w-3.5" />
+      <span>CSV</span>
+    </button>
+
     {#if roisStore.rois.length > 0}
       <button
         type="button"
@@ -219,6 +273,27 @@
       </button>
     {/if}
   </div>
+
+  {#if activeRois.length > 1}
+    <div class="flex items-center gap-1.5 text-[11px]">
+      <span class="text-[var(--text-muted)]">Sort:</span>
+      {#each [
+        { id: 'energy', label: 'Energy' },
+        { id: 'roi', label: 'ROI #' },
+        { id: 'area', label: 'Area' },
+      ] as const as opt (opt.id)}
+        <button
+          type="button"
+          onclick={() => (sortBy = opt.id)}
+          class="rounded-full border px-2.5 py-0.5 font-semibold {sortBy === opt.id
+            ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]'}"
+        >
+          {opt.label}
+        </button>
+      {/each}
+    </div>
+  {/if}
 
   <!-- Save ROI Set inline form -->
   {#if saveNameOpen}

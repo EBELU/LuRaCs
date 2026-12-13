@@ -131,6 +131,7 @@ pub fn run() {
             commands::spectra::set_roi_cps,
             commands::spectra::set_roi_bkg_sub,
             commands::spectra::save_rois_to_library,
+            commands::spectra::export_rois_csv,
             commands::spectra::list_nuclides_and_chains,
             commands::spectra::get_nuclide_detail,
             commands::spectra::track_nuclide,

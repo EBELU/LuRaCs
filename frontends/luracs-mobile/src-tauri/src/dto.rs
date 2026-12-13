@@ -916,6 +916,16 @@ pub struct ExportN42ReportRequestDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InstrumentCurveDto {
+    pub label: String,
+    pub x_kev: Vec<f64>,
+    pub y: Vec<f64>,
+    pub point_x_kev: Vec<f64>,
+    pub point_y: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibraryItemDto {
     pub kind: String,
     pub path: String,
@@ -936,6 +946,10 @@ pub struct LibraryItemDto {
     pub detector_shape: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibration_coefficients: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_curve: Option<InstrumentCurveDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efficiency_curve: Option<InstrumentCurveDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

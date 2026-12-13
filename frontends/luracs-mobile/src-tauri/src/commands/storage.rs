@@ -195,6 +195,8 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     detector_material: None,
                     detector_shape: None,
                     calibration_coefficients: None,
+                    resolution_curve: None,
+                    efficiency_curve: None,
                 }
             } else if let Some(db) = item.and_then(luracs_core::IndexedFile::as_db) {
                 let hdr = db.get_header().ok();
@@ -213,6 +215,8 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     detector_material: None,
                     detector_shape: None,
                     calibration_coefficients: None,
+                    resolution_curve: None,
+                    efficiency_curve: None,
                 }
             } else {
                 LibraryItemDto {
@@ -230,6 +234,8 @@ fn collect_indexer_items(indexer: &luracs_core::Indexer, kind_label: &str) -> Ve
                     detector_material: None,
                     detector_shape: None,
                     calibration_coefficients: None,
+                    resolution_curve: None,
+                    efficiency_curve: None,
                 }
             }
         })
@@ -256,6 +262,8 @@ fn enrich_instrument_items(items: &mut [LibraryItemDto], lib: &luracs_core::Inst
                     .calibration_coefficients
                     .as_ref()
                     .map(|c| crate::dto::sanitize_f64_vec(c));
+                item.resolution_curve = build_resolution_curve(&u.generic);
+                item.efficiency_curve = build_efficiency_curve(&u.generic);
             }
             Instrument::Generic(g) => {
                 item.name = g.model.clone();
@@ -265,9 +273,132 @@ fn enrich_instrument_items(items: &mut [LibraryItemDto], lib: &luracs_core::Inst
                 item.detector_material = g.detector_material.clone();
                 item.detector_shape = g.detector_shape.clone();
                 item.remark = Some(g.remark.clone());
+                item.resolution_curve = build_resolution_curve(g);
+                item.efficiency_curve = build_efficiency_curve(g);
             }
         }
     }
+}
+
+fn build_resolution_curve(
+    g: &luracs_domain::GenericInstrument,
+) -> Option<crate::dto::InstrumentCurveDto> {
+    let sig = g.resolution_fn?;
+    let params = g.resolution_params.as_deref()?;
+    let eval_fn = luracs_numerics::calibration::physics_models::resolution::lookup(sig);
+
+    let mut point_x = Vec::new();
+    let mut point_y = Vec::new();
+    if let (Some(es), Some(fwhms)) = (
+        g.resolution_e_points.as_deref(),
+        g.resolution_fwhm_points.as_deref(),
+    ) {
+        for (&e, q) in es.iter().zip(fwhms.iter()) {
+            let y = q.value.mean();
+            if e.is_finite() && e > 0.0 && y.is_finite() && y >= 0.0 {
+                point_x.push(e);
+                point_y.push(y);
+            }
+        }
+    }
+    let max_e = point_x
+        .iter()
+        .copied()
+        .fold(1500.0_f64, f64::max)
+        .max(100.0);
+    let min_e = point_x
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        .min(20.0)
+        .max(5.0);
+    let n = 80usize;
+    let mut x_kev = Vec::with_capacity(n);
+    let mut y = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f64 / (n - 1) as f64;
+        let e = min_e + t * (max_e - min_e);
+        if let Ok(v) = eval_fn(e, params)
+            && v.is_finite()
+            && v >= 0.0
+        {
+            x_kev.push(e);
+            y.push(v);
+        }
+    }
+    if x_kev.len() < 2 && point_x.is_empty() {
+        return None;
+    }
+    Some(crate::dto::InstrumentCurveDto {
+        label: format!("{sig:?}"),
+        x_kev,
+        y,
+        point_x_kev: point_x,
+        point_y,
+    })
+}
+
+fn build_efficiency_curve(
+    g: &luracs_domain::GenericInstrument,
+) -> Option<crate::dto::InstrumentCurveDto> {
+    let sig = g.int_efficiency_fn?;
+    let param_means: Vec<f64> = g
+        .int_efficiency_params
+        .as_deref()?
+        .iter()
+        .map(|q| q.value.mean())
+        .collect();
+    let eval_fn = luracs_numerics::calibration::physics_models::efficiency::lookup(sig);
+
+    let mut point_x = Vec::new();
+    let mut point_y = Vec::new();
+    if let (Some(es), Some(effs)) = (
+        g.int_efficiency_e_points.as_deref(),
+        g.int_efficiency_eff_points.as_deref(),
+    ) {
+        for (&e, q) in es.iter().zip(effs.iter()) {
+            let y = q.value.mean();
+            if e.is_finite() && e > 0.0 && y.is_finite() && y >= 0.0 {
+                point_x.push(e);
+                point_y.push(y);
+            }
+        }
+    }
+    let max_e = point_x
+        .iter()
+        .copied()
+        .fold(1500.0_f64, f64::max)
+        .max(100.0);
+    let min_e = point_x
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        .min(30.0)
+        .max(10.0);
+    let n = 80usize;
+    let mut x_kev = Vec::with_capacity(n);
+    let mut y = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f64 / (n - 1) as f64;
+        let e = min_e + t * (max_e - min_e);
+        if let Ok(v) = eval_fn(e, &param_means)
+            && v.is_finite()
+            && v >= 0.0
+        {
+            x_kev.push(e);
+            y.push(v);
+        }
+    }
+    if x_kev.len() < 2 && point_x.is_empty() {
+        return None;
+    }
+    Some(crate::dto::InstrumentCurveDto {
+        label: format!("{sig:?}"),
+        x_kev,
+        y,
+        point_x_kev: point_x,
+        point_y,
+    })
 }
 
 #[tauri::command]

@@ -20,6 +20,13 @@ export const mockRoisBridge: RoisBridge = {
   setRoiCps: async (enabled) => mockEngine.setRoiCps(enabled),
   setRoiBkgSub: async (enabled) => mockEngine.setRoiBkgSub(enabled),
   saveRoisToLibrary: async () => {},
+  exportRoisCsv: async () => ({
+    mode: 'share',
+    fileNames: ['mock_rois.csv'],
+    saved: null,
+    shared: true,
+    paths: ['/tmp/mock_rois.csv'],
+  }),
   autoMatchRois: async (request) => mockEngine.autoMatchRois(request),
   runPeakSearch: async (request) => mockEngine.runPeakSearch(request),
 };
