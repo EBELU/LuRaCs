@@ -1826,8 +1826,14 @@ mod tests {
                 )
             })
             .unwrap();
-        assert_eq!(total_nuclides, 44);
-        assert_eq!(photon_nuclides, 41);
+        assert!(
+            total_nuclides > 3000,
+            "expected full embedded iridium nuclide catalog, got {total_nuclides}"
+        );
+        assert!(
+            photon_nuclides > 1000,
+            "expected photon-emitting nuclides from embedded DB, got {photon_nuclides}"
+        );
 
         let snap = state
             .build_bootstrap_snapshot()

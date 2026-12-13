@@ -33,7 +33,6 @@ pub fn extract_bundled_resources(app_data_dir: &Path) -> std::io::Result<PathBuf
     let warm_valid = std::fs::read_to_string(&stamp_path)
         .map(|s| s.trim() == BUNDLED_RESOURCES_STAMP)
         .unwrap_or(false)
-        && resources_dir.join("nuclide_data").is_dir()
         && resources_dir.join("themes").is_dir()
         && resources_dir.join("docs").join("bibliography.md").is_file();
 
