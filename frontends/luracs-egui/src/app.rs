@@ -32,6 +32,7 @@ use luracs_core::{
     SpectrumManager, resolve_connection_command,
 };
 
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
     ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow, DeconvolutionWindow,
@@ -249,7 +250,14 @@ pub struct Gui {
     // --- Layout state ---
     pub top_tab: TopTab,
     pub bottom_tab: BottomTab,
+    pub bottom_dock_collapsed: bool,
     pub si_mode: bool,
+    #[cfg(test)]
+    pub(crate) last_central_rect: egui::Rect,
+    #[cfg(test)]
+    pub(crate) last_top_pane_rect: egui::Rect,
+    #[cfg(test)]
+    pub(crate) last_bottom_pane_rect: egui::Rect,
 
     /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
     /// re-themed whenever `theme_manager.version()` changes.
@@ -351,7 +359,14 @@ impl Gui {
 
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
+            bottom_dock_collapsed: false,
             si_mode: false,
+            #[cfg(test)]
+            last_central_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_top_pane_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_bottom_pane_rect: egui::Rect::NOTHING,
             last_theme_version: initial_theme_version,
 
             spectrum_screen,
@@ -437,27 +452,57 @@ impl Gui {
         }
 
         // --- Menu bar ---
-        egui::Panel::top("menu_bar").show(ui, |ui| {
-            self.render_menu_bar(ui, core);
-        });
+        egui::Panel::top("menu_bar")
+            .resizable(false)
+            .show(ui, |ui| {
+                self.render_menu_bar(ui, core);
+            });
 
         // --- Top / bottom areas ---
-        if self.si_mode {
-            egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            #[cfg(test)]
+            {
+                self.last_central_rect = ui.available_rect_before_wrap();
+            }
+            if self.si_mode {
+                #[cfg(test)]
+                {
+                    self.last_top_pane_rect = self.last_central_rect;
+                    self.last_bottom_pane_rect = egui::Rect::NOTHING;
+                }
                 self.render_top_area(ui, core);
-            });
-        } else {
-            egui::Panel::top("top_area")
-                .resizable(true)
-                .default_size(ui.available_height() * 0.6)
-                .min_size(300.0)
-                .show(ui, |ui| {
-                    self.render_top_area(ui, core);
-                });
-            egui::CentralPanel::default().show(ui, |ui| {
-                self.render_bottom_area(ui, core);
-            });
-        }
+            } else {
+                let metrics = UiMetrics::from_ui(ui);
+                let bottom_spec = if self.bottom_dock_collapsed {
+                    SizeSpec::Fixed(metrics.row_h + 12.0)
+                } else {
+                    SizeSpec::Fraction {
+                        ratio: 0.32,
+                        min: metrics.em(11.0).max(180.0),
+                        max: Some(metrics.em(21.0).max(340.0)),
+                    }
+                };
+                let gui_cell = std::cell::RefCell::new(&mut *self);
+                Split::vertical("main_shell_split")
+                    .pane(SizeSpec::Fill { min: 260.0 }, ScrollMode::None, |ui| {
+                        let mut gui = gui_cell.borrow_mut();
+                        #[cfg(test)]
+                        {
+                            gui.last_top_pane_rect = ui.max_rect();
+                        }
+                        gui.render_top_area(ui, core);
+                    })
+                    .pane(bottom_spec, ScrollMode::None, |ui| {
+                        let mut gui = gui_cell.borrow_mut();
+                        #[cfg(test)]
+                        {
+                            gui.last_bottom_pane_rect = ui.max_rect();
+                        }
+                        gui.render_bottom_area(ui, core);
+                    })
+                    .show(ui);
+            }
+        });
 
         // --- Floating windows ---
         self.render_windows(ui, core);
@@ -516,7 +561,7 @@ impl Gui {
 
     fn render_top_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         if !self.si_mode {
-            ui.horizontal(|ui| {
+            toolbar(ui, |ui| {
                 ui.selectable_value(&mut self.top_tab, TopTab::Spectrum, "Spectrum");
                 ui.selectable_value(&mut self.top_tab, TopTab::Spectrogram, "Spectrogram");
                 ui.selectable_value(&mut self.top_tab, TopTab::Map, "Map");
@@ -570,7 +615,20 @@ impl Gui {
     }
 
     fn render_bottom_area(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        ui.horizontal_wrapped(|ui| {
+        ui.separator();
+        toolbar(ui, |ui| {
+            let (toggle_label, toggle_tooltip) = if self.bottom_dock_collapsed {
+                ("▴", "Expand bottom dock")
+            } else {
+                ("▾", "Collapse bottom dock")
+            };
+            if ui
+                .button(toggle_label)
+                .on_hover_text(toggle_tooltip)
+                .clicked()
+            {
+                self.bottom_dock_collapsed = !self.bottom_dock_collapsed;
+            }
             ui.selectable_value(
                 &mut self.bottom_tab,
                 BottomTab::SpectrumInfo,
@@ -596,6 +654,9 @@ impl Gui {
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Console, "Console");
             ui.selectable_value(&mut self.bottom_tab, BottomTab::SystemLog, "System Log");
         });
+        if self.bottom_dock_collapsed {
+            return;
+        }
         ui.separator();
 
         match self.bottom_tab {
@@ -1440,6 +1501,126 @@ pub mod tests {
         // Si mode renders top_area in CentralPanel without bottom area
         harness.state_mut().gui.set_si_mode(true);
         harness.run();
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn main_shell_proportional_split_ignores_persisted_top_area_height() {
+        let dir = std::env::temp_dir().join("luracs_app_main_shell_split_test");
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 1200.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        // Seed stale persisted Panel::top("top_area") height into egui::Memory.
+        let seed_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 1200.0),
+            )),
+            ..Default::default()
+        };
+        let mut seed_output = harness.ctx.run_ui(seed_input, |ui| {
+            egui::Panel::top("top_area")
+                .resizable(true)
+                .exact_size(120.0)
+                .show(ui, |ui| {
+                    ui.label("stale");
+                });
+            egui::CentralPanel::default().show(ui, |_| {});
+        });
+        seed_output.textures_delta.clear();
+
+        harness.run();
+
+        let central_h = harness.state().gui.last_central_rect.height();
+        let top_h = harness.state().gui.last_top_pane_rect.height();
+        let bottom_h = harness.state().gui.last_bottom_pane_rect.height();
+
+        assert!(
+            top_h >= central_h * 0.65,
+            "primary workspace height ({top_h}) must be >= 65% of available height ({central_h})"
+        );
+        assert!(
+            bottom_h <= 340.0 + 1e-2,
+            "bottom dock height ({bottom_h}) must stay capped <= 340px"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn main_shell_bottom_dock_collapse_and_si_mode_roundtrip() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = std::env::temp_dir().join("luracs_app_dock_collapse_test");
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        harness.state_mut().gui.bottom_tab = BottomTab::Detectors;
+        harness.run();
+        let expanded_bottom_h = harness.state().gui.last_bottom_pane_rect.height();
+        assert!(
+            expanded_bottom_h >= 180.0,
+            "expanded bottom dock should be >= 180px, got {expanded_bottom_h}"
+        );
+
+        // Collapse bottom dock via the toggle button.
+        harness.get_by_label("▾").click();
+        harness.run();
+        let collapsed_bottom_h = harness.state().gui.last_bottom_pane_rect.height();
+        assert!(
+            collapsed_bottom_h <= 44.0,
+            "collapsed bottom dock must be <= 44px, got {collapsed_bottom_h}"
+        );
+
+        // Restore bottom dock via the toggle button.
+        harness.get_by_label("▴").click();
+        harness.run();
+        let restored_bottom_h = harness.state().gui.last_bottom_pane_rect.height();
+        assert!(
+            (restored_bottom_h - expanded_bottom_h).abs() <= 1.0,
+            "restored bottom dock ({restored_bottom_h}) should match expanded ({expanded_bottom_h})"
+        );
+
+        // Toggle si_mode on and off; active bottom tab and non-zero primary height preserved.
+        harness.state_mut().gui.set_si_mode(true);
+        harness.run();
+        assert!(
+            harness.state().gui.last_top_pane_rect.height() > 0.0,
+            "primary height must be non-zero in si_mode"
+        );
+
+        harness.state_mut().gui.set_si_mode(false);
+        harness.run();
+        assert_eq!(harness.state().gui.bottom_tab, BottomTab::Detectors);
+        assert!(
+            harness.state().gui.last_top_pane_rect.height() > 0.0,
+            "primary height must be non-zero after exiting si_mode"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

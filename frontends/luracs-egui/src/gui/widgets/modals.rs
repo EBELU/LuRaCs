@@ -36,6 +36,8 @@
 use eframe::egui;
 use eframe::egui::ViewportId;
 
+use crate::gui::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
+
 // ===========================================================================
 // Modal
 // ===========================================================================
@@ -137,6 +139,23 @@ pub enum ConfirmAction {
     MeasureClear,
 }
 
+impl ConfirmAction {
+    /// Returns `true` for irreversible or data-discarding confirmations where
+    /// accidental `Enter` confirmation must be blocked.
+    #[must_use]
+    pub const fn is_destructive(&self) -> bool {
+        matches!(
+            self,
+            Self::ResetAllSpectra
+                | Self::DisconnectAll
+                | Self::ClearAllRois
+                | Self::DiscardSettingsChanges
+                | Self::MeasureChangeDetector(_)
+                | Self::MeasureClear
+        )
+    }
+}
+
 // ===========================================================================
 // Rendering
 // ===========================================================================
@@ -157,49 +176,30 @@ impl ModalKind {
 }
 
 fn render_confirm(c: &mut ConfirmModal, ui: &egui::Ui) -> ModalOutcome {
-    let mut decision: Option<bool> = None;
-
-    egui::Window::new(&c.title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui.ctx(), |ui| {
+    let destructive = c.action.as_ref().is_some_and(ConfirmAction::is_destructive);
+    match ModalShell::new("root_confirm_modal", &c.title)
+        .destructive(destructive)
+        .primary_label("OK")
+        .cancel_label(Some("Cancel"))
+        .show(ui, |ui| {
             ui.label(&c.message);
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
-                    decision = Some(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    decision = Some(false);
-                }
-            });
-        });
-
-    match decision {
-        Some(true) => ModalOutcome::Accepted(c.action.take()),
-        Some(false) => ModalOutcome::Cancelled,
-        None => ModalOutcome::Pending,
+        }) {
+        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(c.action.take()),
+        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
+        ShellModalOutcome::None => ModalOutcome::Pending,
     }
 }
 
 fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
-    let mut accepted = false;
-    egui::Window::new(&i.title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui.ctx(), |ui| {
+    match ModalShell::new("root_info_modal", &i.title)
+        .primary_label("OK")
+        .cancel_label(None)
+        .show(ui, |ui| {
             ui.label(&i.message);
-            ui.add_space(8.0);
-            if ui.button("OK").clicked() {
-                accepted = true;
-            }
-        });
-    if accepted {
-        ModalOutcome::Accepted(None)
-    } else {
-        ModalOutcome::Pending
+        }) {
+        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(None),
+        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
+        ShellModalOutcome::None => ModalOutcome::Pending,
     }
 }
 
@@ -322,5 +322,85 @@ mod tests {
             harness.state().stack[0].target,
             ViewportId::from_hash_of("other")
         );
+    }
+
+    #[test]
+    fn root_confirm_modal_is_non_movable_and_blocks_enter() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        #[derive(Default)]
+        struct State {
+            stack: Vec<Modal>,
+            actions: Vec<ConfirmAction>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
+                        st.actions.push(act);
+                    }
+                },
+                State {
+                    stack: vec![Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm Reset",
+                        "Reset all spectra?",
+                        ConfirmAction::ResetAllSpectra,
+                    )))],
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.query_by_label("Reset all spectra?").is_some());
+
+        // Destructive ConfirmModal must ignore Enter.
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert_eq!(
+            harness.state().stack.len(),
+            1,
+            "destructive ConfirmModal must ignore Enter"
+        );
+        assert!(harness.state().actions.is_empty());
+
+        // Modal must be non-movable: dragging its title bar does not change its position.
+        let before_rect = harness.get_by_label("Confirm Reset").rect();
+        let drag_start = before_rect.center();
+        harness.input_mut().events.push(egui::Event::PointerMoved(drag_start));
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let drag_end = drag_start + egui::vec2(100.0, 80.0);
+        harness.input_mut().events.push(egui::Event::PointerMoved(drag_end));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let after_rect = harness.get_by_label("Confirm Reset").rect();
+        assert!(
+            (after_rect.min - before_rect.min).length() <= 1.0,
+            "ConfirmModal must be non-movable: moved from {before_rect:?} to {after_rect:?}"
+        );
+
+        // Escape dismisses the modal without confirming the action.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().stack.is_empty(),
+            "ConfirmModal must dismiss on Escape"
+        );
+        assert!(harness.state().actions.is_empty());
     }
 }
