@@ -218,6 +218,97 @@ impl MockGps {
             timestamp,
         };
     }
+
+    /// Render the current simulated fix as checksummed NMEA-0183 sentences
+    /// (`$GPGGA`, `$GPRMC`, `$GPGSA`, `$GPGSV`) suitable for feeding into
+    /// [`crate::gps::Gps::feed_nmea_bytes`].
+    #[must_use]
+    pub fn to_nmea_sentences(&self) -> String {
+        let d = &self.data;
+        let (lat_str, lat_hemi) = d.latitude.map_or_else(
+            || (String::new(), "N"),
+            |lat| format_nmea_coord(lat, true),
+        );
+        let (lon_str, lon_hemi) = d.longitude.map_or_else(
+            || (String::new(), "E"),
+            |lon| format_nmea_coord(lon, false),
+        );
+        let fix_q = u8::from(d.valid);
+        let status = if d.valid { "A" } else { "V" };
+        let hdop = d.hdop.unwrap_or(1.0);
+        let vdop = d.vdop.unwrap_or(1.2);
+        let pdop = d.pdop.unwrap_or(1.5);
+        let alt = d.altitude.unwrap_or(0.0);
+        let speed_knots = d.speed.unwrap_or(0.0) / 0.514_444;
+        let course = d.course.unwrap_or(0.0);
+
+        let gga = with_nmea_checksum(&format!(
+            "GPGGA,120000,{lat_str},{lat_hemi},{lon_str},{lon_hemi},{fix_q},{:02},{hdop:.1},{alt:.1},M,0.0,M,,",
+            d.satellites
+        ));
+        let rmc = with_nmea_checksum(&format!(
+            "GPRMC,120000,{status},{lat_str},{lat_hemi},{lon_str},{lon_hemi},{speed_knots:.2},{course:.1},010126,0.0,E"
+        ));
+
+        let sat_slots: Vec<String> = (1..=12u32)
+            .map(|i| {
+                if i <= d.satellites.min(12) {
+                    format!("{i:02}")
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+        let gsa = with_nmea_checksum(&format!(
+            "GPGSA,A,{},{},{pdop:.1},{hdop:.1},{vdop:.1}",
+            d.fix_type,
+            sat_slots.join(",")
+        ));
+        let gsv = with_nmea_checksum(&format!(
+            "GPGSV,1,1,{:02},01,40,083,46",
+            d.satellites_in_view
+        ));
+
+        format!("{gga}{rmc}{gsa}{gsv}")
+    }
+
+    /// Round-trip the current simulated fix through the real NMEA parser, XOR
+    /// checksum verifier, and `GpsState::merge` via `Gps::feed_nmea_bytes`.
+    #[must_use]
+    pub fn round_trip_through_nmea(&self) -> GpsData {
+        let mut gps = crate::gps::Gps::new();
+        let sentences = self.to_nmea_sentences();
+        let _ = gps.feed_nmea_bytes(sentences.as_bytes());
+        gps.data().clone()
+    }
+}
+
+fn with_nmea_checksum(body: &str) -> String {
+    let checksum = body.bytes().fold(0u8, |acc, b| acc ^ b);
+    format!("${body}*{checksum:02X}\r\n")
+}
+
+fn format_nmea_coord(decimal_deg: f64, is_lat: bool) -> (String, &'static str) {
+    let hemi = if is_lat {
+        if decimal_deg >= 0.0 { "N" } else { "S" }
+    } else if decimal_deg >= 0.0 {
+        "E"
+    } else {
+        "W"
+    };
+    let abs = decimal_deg.abs();
+    let mut deg = abs.floor() as u32;
+    let mut min = (abs - f64::from(deg)) * 60.0;
+    if min >= 59.999_95 {
+        deg += 1;
+        min = 0.0;
+    }
+    let formatted = if is_lat {
+        format!("{deg:02}{min:07.4}")
+    } else {
+        format!("{deg:03}{min:07.4}")
+    };
+    (formatted, hemi)
 }
 
 // ---------------------------------------------------------------------------
@@ -264,5 +355,51 @@ mod tests {
         assert!((lat0 - 55.0).abs() < 1e-6);
         // lon should be greater than center_lon
         assert!(lon0 > 13.0);
+    }
+
+    #[test]
+    fn test_mock_gps_nmea_round_trip() {
+        let mut mock = MockGps::new();
+        mock.open();
+
+        let sentences = mock.to_nmea_sentences();
+        assert!(sentences.contains("$GPGGA,"));
+        assert!(sentences.contains("$GPRMC,"));
+        assert!(sentences.contains("$GPGSA,"));
+        assert!(sentences.contains("$GPGSV,"));
+
+        let parsed = mock.round_trip_through_nmea();
+        let orig = mock.data();
+        assert!(parsed.valid);
+        assert!(
+            (parsed.latitude.unwrap() - orig.latitude.unwrap()).abs() < 1e-4,
+            "lat mismatch: {:?} vs {:?}",
+            parsed.latitude,
+            orig.latitude
+        );
+        assert!(
+            (parsed.longitude.unwrap() - orig.longitude.unwrap()).abs() < 1e-4,
+            "lon mismatch: {:?} vs {:?}",
+            parsed.longitude,
+            orig.longitude
+        );
+        assert!((parsed.altitude.unwrap() - orig.altitude.unwrap()).abs() < 0.2);
+        assert!((parsed.speed.unwrap() - orig.speed.unwrap()).abs() < 0.1);
+        assert!((parsed.course.unwrap() - orig.course.unwrap()).abs() < 0.2);
+        assert_eq!(parsed.satellites, orig.satellites);
+        assert_eq!(parsed.satellites_in_view, orig.satellites_in_view);
+        assert_eq!(parsed.fix_type, orig.fix_type);
+
+        // Also verify Southern / Western hemisphere round-trip.
+        let mut sw_mock =
+            MockGps::with_params(-33.8688, -151.2093, 15.0, 2.5, Duration::from_millis(50));
+        sw_mock.open();
+        let sw_parsed = sw_mock.round_trip_through_nmea();
+        let sw_orig = sw_mock.data();
+        assert!(sw_parsed.valid);
+        assert!(sw_parsed.latitude.unwrap() < 0.0);
+        assert!(sw_parsed.longitude.unwrap() < 0.0);
+        assert!((sw_parsed.latitude.unwrap() - sw_orig.latitude.unwrap()).abs() < 1e-4);
+        assert!((sw_parsed.longitude.unwrap() - sw_orig.longitude.unwrap()).abs() < 1e-4);
     }
 }

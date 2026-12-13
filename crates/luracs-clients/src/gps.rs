@@ -560,7 +560,7 @@ impl Gps {
         }
     }
 
-    fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
+    pub(crate) fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
         self.buffer.extend_from_slice(bytes);
         if self.buffer.len() > MAX_NMEA_BUFFER_BYTES {
             let excess = self.buffer.len() - MAX_NMEA_BUFFER_BYTES;
