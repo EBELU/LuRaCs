@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import uPlot from 'uplot';
+  import { stepMidPath } from './stepMidPath';
   import {
     Crosshair,
     Pencil,
@@ -336,7 +337,7 @@
         ctx.beginPath();
         let started = false;
         let firstX = left;
-        let lastX = left;
+        let prevX = left;
         let prevY = top + height;
         for (let i = 0; i < frame.channels; i++) {
           const px = u.valToPos(xs[i], 'x', true);
@@ -347,18 +348,20 @@
             ctx.moveTo(px, py);
             started = true;
           } else {
-            // StepPost: horizontal then vertical
-            ctx.lineTo(px, prevY);
+            // StepMid: horizontal to midpoint, vertical to new y, horizontal to px
+            const midX = (prevX + px) * 0.5;
+            ctx.lineTo(midX, prevY);
+            ctx.lineTo(midX, py);
             ctx.lineTo(px, py);
           }
-          lastX = px;
+          prevX = px;
           prevY = py;
         }
         if (started) {
           ctx.stroke();
           // Render matching translucent area brush under each combined spectrum
           ctx.save();
-          ctx.lineTo(lastX, top + height);
+          ctx.lineTo(prevX, top + height);
           ctx.lineTo(firstX, top + height);
           ctx.closePath();
           if (/^#[0-9a-fA-F]{6}$/.test(baseColor)) {
@@ -698,7 +701,7 @@
     const gridColor = readCssVar('--plot-grid', '#1e293b');
     const axisColor = readCssVar('--plot-axis', '#94a3b8');
 
-    const steppedPath = uPlot.paths.stepped ? uPlot.paths.stepped({ align: 1 }) : undefined;
+    const steppedPath = stepMidPath;
 
     const series: uPlot.Series[] = [
       { label: init.energyAxis ? 'Energy (keV)' : 'Channel' },

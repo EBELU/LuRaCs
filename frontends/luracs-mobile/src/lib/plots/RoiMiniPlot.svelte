@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import uPlot from 'uplot';
+  import { stepMidPath } from './stepMidPath';
   import type { FitGroupCurveDto, RoiDto } from '$lib/bridge';
   import { appStore, roisStore, spectraStore } from '$lib/stores';
 
@@ -224,7 +225,7 @@
     const gridColor = readCssVar('--plot-grid', '#1e293b');
     const axisColor = readCssVar('--plot-axis', '#94a3b8');
     const fgColor = readCssVar('--plot-series-0', '#38bdf8');
-    const steppedPath = uPlot.paths.stepped ? uPlot.paths.stepped({ align: 1 }) : undefined;
+    const steppedPath = stepMidPath;
 
     const opts: uPlot.Options = {
       width,

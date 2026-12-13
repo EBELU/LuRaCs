@@ -1,5 +1,6 @@
 <script lang="ts">
   import uPlot from 'uplot';
+  import { stepMidPath } from '$lib/plots/stepMidPath';
   import { LineChart, RotateCcw, X } from '@lucide/svelte';
   import type { DetectedPeakDto } from '$lib/bridge';
   import { appStore, roisStore } from '$lib/stores';
@@ -154,7 +155,7 @@
             label,
             stroke,
             width: 1.6,
-            paths: stepped && uPlot.paths.stepped ? uPlot.paths.stepped({ align: 1 }) : undefined,
+            paths: stepped ? stepMidPath : undefined,
             points: { show: false },
           },
         ],
