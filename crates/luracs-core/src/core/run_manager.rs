@@ -674,6 +674,21 @@ impl RunManager {
                     entry.last_setting_feedback = Some((id, result));
                 }
             }
+            DeviceEvent::CommandFailed {
+                device,
+                command,
+                message,
+            } => {
+                tracing::warn!(
+                    device = %device,
+                    command = %command,
+                    "Device command failed: {message}"
+                );
+                drop(self.shared.event_tx.send(RunManagerEvent::DeviceError {
+                    name: device,
+                    error: format!("{command}: {message}"),
+                }));
+            }
             DeviceEvent::TaskPanicked { name, reason } => {
                 tracing::error!(device = %name, reason = %reason, "Device runner task panicked");
                 drop(
@@ -833,7 +848,7 @@ mod tests {
     impl TestDriver {
         fn new(addr: DeviceAddress, conn: ConnectionType, model: &str) -> Self {
             let name = match addr {
-                DeviceAddress::Other(s) | DeviceAddress::Ble { name: s } => s,
+                DeviceAddress::Other(s) | DeviceAddress::Ble { name: s, .. } => s,
                 DeviceAddress::Network { host, .. } => host,
                 DeviceAddress::Usb { serial, .. } => serial.unwrap_or_else(|| model.to_string()),
             };

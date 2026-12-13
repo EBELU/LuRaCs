@@ -304,6 +304,7 @@ mod tests {
         let connected = connect_device(
             DeviceAddress::Ble {
                 name: "MockClient".into(),
+                address: None,
             },
             DeviceKind::Mock,
             ConnectionType::Usb,

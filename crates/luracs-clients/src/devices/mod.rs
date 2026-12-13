@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
 use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, MockLink};
+use crate::link::{DeviceLink, MockLink, ReconnectPolicy};
 use crate::mock_client::MockDevice;
 
 /// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
@@ -85,6 +85,13 @@ fn driver_registry() -> &'static RwLock<HashMap<&'static str, Arc<DriverFactory>
     REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+/// Optional connection parameters for [`connect_device_with_options`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectOptions {
+    /// Enable onboard GPS polling when supported by the instrument (e.g. Detective X).
+    pub use_gps: bool,
+}
+
 /// Register a custom or test `DeviceDriver` factory under `type_key`.
 pub fn register_driver<F>(type_key: &'static str, factory: F)
 where
@@ -95,37 +102,72 @@ where
 {
     driver_registry()
         .write()
-        .unwrap()
+        .unwrap_or_else(|e| {
+            tracing::error!("Driver registry write lock poisoned, recovering");
+            e.into_inner()
+        })
         .insert(type_key, Arc::new(factory));
 }
 
 /// Look up a registered custom driver factory by exact key.
 #[must_use]
 pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
-    driver_registry().read().unwrap().get(name).cloned()
+    driver_registry()
+        .read()
+        .unwrap_or_else(|e| {
+            tracing::error!("Driver registry read lock poisoned, recovering");
+            e.into_inner()
+        })
+        .get(name)
+        .cloned()
 }
 
 fn address_string(address: &DeviceAddress) -> String {
     match address {
-        DeviceAddress::Network { host, port } => format!("{host}:{port}"),
-        DeviceAddress::Ble { name } => name.clone(),
+        DeviceAddress::Network { host, port } => {
+            if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            }
+        }
+        DeviceAddress::Ble { name, address } => {
+            if name.is_empty() {
+                address.clone().unwrap_or_default()
+            } else {
+                name.clone()
+            }
+        }
         DeviceAddress::Usb { serial, .. } => serial.clone().unwrap_or_default(),
         DeviceAddress::Other(s) => s.clone(),
     }
 }
 
-/// Connect to a detector (real hardware, mock, or registered custom driver) and return a
-/// `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
+/// Connect to a detector (real hardware, mock, or registered custom driver) using default
+/// [`ConnectOptions`] and return a `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device(
     address: DeviceAddress,
     kind: DeviceKind,
     conn_type: ConnectionType,
 ) -> Result<ConnectedDriver, DeviceError> {
+    connect_device_with_options(kind, conn_type, address, ConnectOptions::default()).await
+}
+
+/// Connect to a detector with explicit [`ConnectOptions`], validating that `conn_type` is
+/// supported by `kind`.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub async fn connect_device_with_options(
+    kind: DeviceKind,
+    conn_type: ConnectionType,
+    address: DeviceAddress,
+    options: ConnectOptions,
+) -> Result<ConnectedDriver, DeviceError> {
     tracing::info!(
         address = %address.display_name(),
         kind = %kind,
         ?conn_type,
+        use_gps = options.use_gps,
         "Connecting detector"
     );
     match kind {
@@ -138,19 +180,37 @@ pub async fn connect_device(
             })
         }
         DeviceKind::DetectiveX => {
+            if conn_type != ConnectionType::Network {
+                return Err(DeviceError::NotSupported(
+                    "Detective X requires Network connection",
+                ));
+            }
             let addr_str = address_string(&address);
             let base_url = detective_x::normalize_base_url(&addr_str);
-            let link = detective_x::HttpLink::new(&base_url);
-            let driver = detective_x::connect_network(&addr_str, false).await?;
+            let link = detective_x::HttpLink::new_with_probe(
+                &base_url,
+                detective_x::protocol::endpoints::INSTRUMENT_STATUS,
+                ReconnectPolicy::network_default(),
+            )?;
+            let driver = detective_x::connect_network(&addr_str, options.use_gps).await?;
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
                 link: Box::new(link),
             })
         }
         DeviceKind::Identifinder400 => {
+            if conn_type != ConnectionType::Network {
+                return Err(DeviceError::NotSupported(
+                    "IdentiFINDER R400 requires Network connection",
+                ));
+            }
             let addr_str = address_string(&address);
             let base_url = detective_x::normalize_base_url(&addr_str);
-            let link = detective_x::HttpLink::new(&base_url);
+            let link = detective_x::HttpLink::new_with_probe(
+                &base_url,
+                identifinder::protocol::endpoints::API,
+                ReconnectPolicy::network_default(),
+            )?;
             let driver = identifinder::connect_network(&addr_str).await?;
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
@@ -158,6 +218,9 @@ pub async fn connect_device(
             })
         }
         DeviceKind::Raysid => {
+            if conn_type != ConnectionType::Ble {
+                return Err(DeviceError::NotSupported("RaySID requires BLE connection"));
+            }
             let target = address_string(&address);
             let driver = raysid::connect_ble(&target).await?;
             let link = Arc::clone(driver.link());
@@ -168,6 +231,11 @@ pub async fn connect_device(
         }
         DeviceKind::Radiacode => connect_radiacode(address, conn_type).await,
         DeviceKind::DigiBase => {
+            if conn_type != ConnectionType::Usb {
+                return Err(DeviceError::NotSupported(
+                    "digiBASE requires USB connection",
+                ));
+            }
             let (product_id, serial) = match &address {
                 DeviceAddress::Usb {
                     product_id, serial, ..
@@ -182,6 +250,11 @@ pub async fn connect_device(
             })
         }
         DeviceKind::DigiDart => {
+            if conn_type != ConnectionType::Usb {
+                return Err(DeviceError::NotSupported(
+                    "digiDART requires USB connection",
+                ));
+            }
             let serial = match &address {
                 DeviceAddress::Usb { serial, .. } => serial.as_deref(),
                 _ => None,
@@ -303,5 +376,69 @@ mod tests {
         .err()
         .expect("radiacode over network should fail");
         assert!(matches!(net_rc_err, DeviceError::NotSupported(_)));
+    }
+
+    #[tokio::test]
+    async fn device_address_handles_ipv6_and_ble_address_and_conn_type_validation() {
+        // IPv6 parsing and bracketing
+        let bare_v6 = DeviceAddress::from_network_str("::1");
+        assert_eq!(address_string(&bare_v6), "[::1]:80");
+
+        let bracketed_v6 = DeviceAddress::from_network_str("http://[2001:db8::1]:8080/api");
+        assert_eq!(address_string(&bracketed_v6), "[2001:db8::1]:8080");
+
+        let bracketed_no_port = DeviceAddress::from_network_str("[fe80::1]");
+        assert_eq!(address_string(&bracketed_no_port), "[fe80::1]:80");
+
+        // BLE address field
+        let ble_with_addr = DeviceAddress::Ble {
+            name: "RadiaCode-102".into(),
+            address: Some("AA:BB:CC:DD:EE:FF".into()),
+        };
+        assert_eq!(address_string(&ble_with_addr), "RadiaCode-102");
+        assert!(ble_with_addr.display_name().contains("RadiaCode-102"));
+        assert!(ble_with_addr.display_name().contains("AA:BB:CC:DD:EE:FF"));
+
+        let ble_addr_only = DeviceAddress::Ble {
+            name: String::new(),
+            address: Some("11:22:33:44:55:66".into()),
+        };
+        assert_eq!(address_string(&ble_addr_only), "11:22:33:44:55:66");
+
+        // ConnectionType validation per DeviceKind via connect_device_with_options
+        let invalid_cases = [
+            (DeviceKind::DetectiveX, ConnectionType::Usb),
+            (DeviceKind::Identifinder400, ConnectionType::Ble),
+            (DeviceKind::Raysid, ConnectionType::Network),
+            (DeviceKind::DigiBase, ConnectionType::Network),
+            (DeviceKind::DigiDart, ConnectionType::Ble),
+            (DeviceKind::Radiacode, ConnectionType::Network),
+        ];
+        for (kind, conn) in invalid_cases {
+            let err = connect_device_with_options(
+                kind.clone(),
+                conn,
+                DeviceAddress::Other("test".into()),
+                ConnectOptions::default(),
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected {kind:?} over {conn:?} to fail"));
+            assert!(
+                matches!(err, DeviceError::NotSupported(_)),
+                "expected NotSupported for {kind:?} over {conn:?}, got {err:?}"
+            );
+        }
+
+        // Valid Mock with explicit ConnectOptions
+        let mock = connect_device_with_options(
+            DeviceKind::Mock,
+            ConnectionType::Network,
+            DeviceAddress::from_network_str("[::1]:9000"),
+            ConnectOptions { use_gps: true },
+        )
+        .await
+        .expect("mock with ConnectOptions should succeed");
+        assert_eq!(mock.driver.info().connection_type, ConnectionType::Network);
     }
 }

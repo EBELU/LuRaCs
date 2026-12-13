@@ -190,6 +190,7 @@ pub enum DeviceAddress {
     },
     Ble {
         name: String,
+        address: Option<String>,
     },
     Network {
         host: String,
@@ -211,13 +212,22 @@ impl DeviceAddress {
                 || format!("USB:{vendor_id:04x}:{product_id:04x}"),
                 |s| format!("USB:{vendor_id:04x}:{product_id:04x}:{s}"),
             ),
-            Self::Ble { name } => format!("BLE:{name}"),
-            Self::Network { host, port } => format!("NET:{host}:{port}"),
+            Self::Ble { name, address } => address.as_ref().map_or_else(
+                || format!("BLE:{name}"),
+                |addr| format!("BLE:{name}:{addr}"),
+            ),
+            Self::Network { host, port } => {
+                if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+                    format!("NET:[{host}]:{port}")
+                } else {
+                    format!("NET:{host}:{port}")
+                }
+            }
             Self::Other(s) => s.clone(),
         }
     }
 
-    /// Parse an IP, `host:port`, or `http(s)://host:port/path` string into
+    /// Parse an IPv4/IPv6, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path` string into
     /// [`DeviceAddress::Network`] (defaulting to port 80).
     pub fn from_network_str(address: &str) -> Self {
         let trimmed = address.trim();
@@ -226,13 +236,31 @@ impl DeviceAddress {
             .or_else(|| trimmed.strip_prefix("https://"))
             .unwrap_or(trimmed);
         let authority = stripped.split('/').next().unwrap_or(stripped);
-        let (host, port) = if let Some((h, p)) = authority.rsplit_once(':')
-            && let Ok(parsed) = p.parse::<u16>()
-        {
-            (h.to_string(), parsed)
-        } else {
-            (authority.to_string(), 80)
-        };
+        let (host, port) = authority.strip_prefix('[').map_or_else(
+            || {
+                if authority.matches(':').count() > 1 {
+                    (authority.to_string(), 80)
+                } else if let Some((h, p)) = authority.rsplit_once(':')
+                    && let Ok(parsed) = p.parse::<u16>()
+                {
+                    (h.to_string(), parsed)
+                } else {
+                    (authority.to_string(), 80)
+                }
+            },
+            |rest| {
+                rest.split_once(']').map_or_else(
+                    || (authority.to_string(), 80),
+                    |(h, after_bracket)| {
+                        let port = after_bracket
+                            .strip_prefix(':')
+                            .and_then(|p| p.parse::<u16>().ok())
+                            .unwrap_or(80);
+                        (h.to_string(), port)
+                    },
+                )
+            },
+        );
         Self::Network { host, port }
     }
 }
@@ -250,16 +278,34 @@ pub struct PollConfig {
 impl Default for PollConfig {
     fn default() -> Self {
         Self {
-            update_loop_delay: 1.0,
-            spectrum_update_delay: 1.0,
+            update_loop_delay: Self::DEFAULT_DELAY_SECS,
+            spectrum_update_delay: Self::DEFAULT_DELAY_SECS,
         }
     }
 }
 
 impl PollConfig {
-    /// Number of update iterations between spectrum samples.
-    fn spectrum_interval(&self) -> usize {
-        ((self.spectrum_update_delay / self.update_loop_delay).ceil() as usize).max(1)
+    pub const MIN_DELAY_SECS: f64 = 0.05;
+    pub const MAX_DELAY_SECS: f64 = 3600.0;
+    pub const DEFAULT_DELAY_SECS: f64 = 1.0;
+
+    /// Clamp a poll delay in seconds into `0.05..=3600.0`, falling back to `1.0` for NaN/infinite.
+    #[must_use]
+    pub const fn sanitize_delay(secs: f64) -> f64 {
+        if !secs.is_finite() {
+            Self::DEFAULT_DELAY_SECS
+        } else {
+            secs.clamp(Self::MIN_DELAY_SECS, Self::MAX_DELAY_SECS)
+        }
+    }
+
+    /// Return a copy of this configuration with both delays sanitized into `0.05..=3600.0`.
+    #[must_use]
+    pub const fn sanitized(self) -> Self {
+        Self {
+            update_loop_delay: Self::sanitize_delay(self.update_loop_delay),
+            spectrum_update_delay: Self::sanitize_delay(self.spectrum_update_delay),
+        }
     }
 }
 
@@ -285,8 +331,15 @@ mod tests {
 
         let ble = DeviceAddress::Ble {
             name: "RadiaCode-102".to_string(),
+            address: None,
         };
         assert_eq!(ble.display_name(), "BLE:RadiaCode-102");
+
+        let ble_addr = DeviceAddress::Ble {
+            name: "RadiaCode-102".to_string(),
+            address: Some("AA:BB:CC:DD:EE:FF".to_string()),
+        };
+        assert_eq!(ble_addr.display_name(), "BLE:RadiaCode-102:AA:BB:CC:DD:EE:FF");
 
         let net = DeviceAddress::Network {
             host: "127.0.0.1".to_string(),
@@ -305,6 +358,14 @@ mod tests {
             DeviceAddress::from_network_str("192.168.1.50").display_name(),
             "NET:192.168.1.50:80"
         );
+        assert_eq!(
+            DeviceAddress::from_network_str("::1").display_name(),
+            "NET:[::1]:80"
+        );
+        assert_eq!(
+            DeviceAddress::from_network_str("http://[2001:db8::1]:8443/remote").display_name(),
+            "NET:[2001:db8::1]:8443"
+        );
     }
 
     #[test]
@@ -319,12 +380,24 @@ mod tests {
         assert_eq!(DeviceState::from_u8(7), DeviceState::Error);
         assert_eq!(DeviceState::from_u8(99), DeviceState::Uninitialized);
 
-        let cfg = PollConfig::default();
-        assert_eq!(cfg.spectrum_interval(), 1);
-        let cfg2 = PollConfig {
-            update_loop_delay: 0.25,
-            spectrum_update_delay: 1.0,
-        };
-        assert_eq!(cfg2.spectrum_interval(), 4);
+        let cfg = PollConfig::default().sanitized();
+        assert!((cfg.update_loop_delay - 1.0).abs() < f64::EPSILON);
+        assert!((cfg.spectrum_update_delay - 1.0).abs() < f64::EPSILON);
+
+        let extreme = PollConfig {
+            update_loop_delay: f64::INFINITY,
+            spectrum_update_delay: f64::NAN,
+        }
+        .sanitized();
+        assert!((extreme.update_loop_delay - 1.0).abs() < f64::EPSILON);
+        assert!((extreme.spectrum_update_delay - 1.0).abs() < f64::EPSILON);
+
+        let bounds = PollConfig {
+            update_loop_delay: -5.0,
+            spectrum_update_delay: 99_999.0,
+        }
+        .sanitized();
+        assert!((bounds.update_loop_delay - 0.05).abs() < f64::EPSILON);
+        assert!((bounds.spectrum_update_delay - 3600.0).abs() < f64::EPSILON);
     }
 }

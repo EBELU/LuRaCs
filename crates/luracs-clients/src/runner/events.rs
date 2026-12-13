@@ -56,6 +56,12 @@ pub enum DeviceEvent {
         id: String,
         result: Result<(), String>,
     },
+    /// Emitted when a [`DeviceCommand`] fails to execute on the driver.
+    CommandFailed {
+        device: String,
+        command: String,
+        message: String,
+    },
     /// The runner task panicked or encountered an isolated fatal crash.
     TaskPanicked {
         name: String,
@@ -81,4 +87,25 @@ pub enum DeviceCommand {
     },
     RefreshSettings,
     Shutdown,
+}
+
+impl DeviceCommand {
+    /// Short stable identifier for this command variant (used in logs and [`DeviceEvent::CommandFailed`]).
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::ResetSpectrum => "reset_spectrum",
+            Self::StartAcquisition => "start_acquisition",
+            Self::StopAcquisition => "stop_acquisition",
+            Self::SetCalibration(_) => "set_calibration",
+            Self::SetHvEnabled(_) => "set_hv_enabled",
+            Self::SetHv(_) => "set_hv",
+            Self::SetLld(_) => "set_lld",
+            Self::SetUld(_) => "set_uld",
+            Self::SetFineGain(_) => "set_fine_gain",
+            Self::SetSetting { .. } => "set_setting",
+            Self::RefreshSettings => "refresh_settings",
+            Self::Shutdown => "shutdown",
+        }
+    }
 }

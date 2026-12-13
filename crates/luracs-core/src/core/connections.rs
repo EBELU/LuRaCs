@@ -175,7 +175,14 @@ pub fn resolve_connection_command(
                 .write_settings()
                 .connections
                 .push(name.clone());
-            (DeviceAddress::Ble { name }, kind, ConnectionType::Ble)
+            (
+                DeviceAddress::Ble {
+                    name,
+                    address: None,
+                },
+                kind,
+                ConnectionType::Ble,
+            )
         }
         ConnectionCommand::Usb {
             vendor_id,
