@@ -1,4 +1,5 @@
 mod events;
+pub mod layout;
 pub mod screens;
 pub mod tabs;
 pub mod widgets;
