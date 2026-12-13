@@ -584,6 +584,14 @@ export interface NuclideSummaryDto {
   emissionCount: number;
   tracked: boolean;
   color: string | null;
+  elementName?: string;
+  source?: string;
+  hasGamma?: boolean;
+  hasXray?: boolean;
+  hasAlpha?: boolean;
+  hasBeta?: boolean;
+  hasPhotons?: boolean;
+  topPhotonEnergiesKev?: number[];
 }
 
 export interface DecayChainDto {

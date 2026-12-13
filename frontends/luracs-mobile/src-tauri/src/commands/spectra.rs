@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, MatchOptions, NewRoi, RoiSettingsPatch};
 use iridium::kinetics::format_half_life;
+use iridium::{EmissionKind, Lang, NuclideId};
 use luracs_domain::{NuclideView, Spectrum, SpectrumData};
 use luracs_io::{
     SpeParser, SpectrumParser, TkaParser, XmlParser, csv_export, write_n42_file, xlsx_export,
@@ -11,7 +12,6 @@ use luracs_io::{
 use luracs_numerics::{
     BkgType, FitType, PeakFinderConfig, find_peaks_with_config, searchsorted_left_arr,
 };
-use iridium::NuclideId;
 use tauri::{AppHandle, State};
 use tauri_plugin_luracs_android::LuracsAndroidExt;
 
@@ -652,7 +652,12 @@ pub fn save_rois_to_library(
 
 fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     let mut out = String::new();
-    let title = format!("| {} | {} |", n.element().symbol(), n.id().to_name());
+    let title = format!(
+        "| {} | {} ({}) |",
+        n.element().symbol(),
+        n.id().to_name(),
+        n.id().element_name(Lang::En)
+    );
     let sep = "=".repeat(title.chars().count());
     let _ = writeln!(out, "{sep}\n{title}\n{sep}");
     let _ = writeln!(
@@ -660,8 +665,22 @@ fn format_nuclide_summary(n: NuclideView<'_>) -> String {
         "Half-Life = {}",
         format_half_life(n.half_life_s().value)
     );
-    let _ = writeln!(out, "Z = {}\n", n.element().atomic_number());
-    let _ = writeln!(out, "Source: {}", n.citation());
+    let _ = writeln!(
+        out,
+        "Z = {}, A = {}, Source = {:?}",
+        n.element().atomic_number(),
+        n.id().a(),
+        n.source()
+    );
+    let daughters = n.daughters();
+    if !daughters.is_empty() {
+        let modes: Vec<String> = daughters
+            .iter()
+            .map(|(d, mode, br)| format!("{mode} -> {} ({br:.1}%)", d.to_name()))
+            .collect();
+        let _ = writeln!(out, "Decay: {}", modes.join(", "));
+    }
+    let _ = writeln!(out, "Citation: {}", n.citation());
     out
 }
 
@@ -682,6 +701,25 @@ pub fn list_nuclides_and_chains(
                 let n = lib.get_nuclide(id)?;
                 let hl = n.half_life_s().value;
                 let tracked = selected.contains(&id);
+                let mut top_photons: Vec<(f64, f64)> = n
+                    .emissions()
+                    .into_iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            Some(
+                                EmissionKind::Gamma
+                                    | EmissionKind::XRay
+                                    | EmissionKind::Annihilation
+                            )
+                        ) && e.energy_kev.value.is_finite()
+                            && e.energy_kev.value > 0.0
+                            && e.intensity_pct.value >= 0.5
+                    })
+                    .map(|e| (e.intensity_pct.value, e.energy_kev.value))
+                    .collect();
+                top_photons.sort_by(|a, b| b.0.total_cmp(&a.0));
+                top_photons.truncate(6);
                 Some(NuclideSummaryDto {
                     id: id.to_name(),
                     display_name: id.to_name(),
@@ -693,6 +731,15 @@ pub fn list_nuclides_and_chains(
                     emission_count: n.emission_count(),
                     tracked,
                     color: tracked.then(|| state.tracked_nuclide_color(id)).flatten(),
+                    element_name: id.element_name(Lang::En).to_string(),
+                    source: format!("{:?}", n.source()),
+                    has_gamma: n.has_emission_kind(EmissionKind::Gamma),
+                    has_xray: n.has_emission_kind(EmissionKind::XRay),
+                    has_alpha: n.has_emission_kind(EmissionKind::Alpha),
+                    has_beta: n.has_emission_kind(EmissionKind::BetaMinus)
+                        || n.has_emission_kind(EmissionKind::BetaPlus),
+                    has_photons: n.has_photons(),
+                    top_photon_energies_kev: top_photons.into_iter().map(|(_, e)| e).collect(),
                 })
             })
             .collect();

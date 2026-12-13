@@ -508,20 +508,32 @@
       }
     }
 
-    // 5. VLine Layer (a): Tracked nuclide emission lines
+    // 5. VLine Layer (a): Tracked nuclide photon emission lines (intensity >= 0.5%, X-culled)
     for (const nuclide of nuclidesStore.tracked) {
       const color = nuclide.color || '#c084fc';
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = 1.25 * dpr;
-      ctx.setLineDash([4 * dpr, 4 * dpr]);
       ctx.font = `600 ${Math.round(9.5 * dpr)}px ui-monospace, monospace`;
 
       for (const em of nuclide.emissions) {
         if (em.energyKev == null || !Number.isFinite(em.energyKev)) continue;
+        const emType = (em.emissionType ?? '').toLowerCase();
+        const isPhoton =
+          emType === '' ||
+          emType.includes('gamma') ||
+          emType.includes('xray') ||
+          emType.includes('x-ray') ||
+          emType.includes('annihilation');
+        if (!isPhoton) continue;
+        if (em.intensityPercent != null && em.intensityPercent < 0.5) continue;
+
         const px = u.valToPos(nativeXToDisplayX(em.energyKev), 'x', true);
         if (px < left || px > left + width) continue;
+
+        const isXray = emType.includes('xray') || emType.includes('x-ray');
+        ctx.setLineDash(isXray ? [4 * dpr, 4 * dpr] : []);
 
         const intensityFrac =
           em.intensityPercent != null ? Math.max(0.2, Math.min(1, em.intensityPercent / 100)) : 0.7;

@@ -263,9 +263,39 @@
       <input
         type="search"
         bind:value={nuclidesStore.searchQuery}
-        placeholder="Filter nuclides (e.g. Cs-137, Co-60, K-40)…"
+        placeholder="Search nuclide, element, or keV (e.g. Cs-137, cesium, 661.7)…"
         class="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] pr-3 pl-9 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
       />
+    </div>
+
+    <!-- Live emission-kind & source filter pills -->
+    <div class="flex flex-wrap items-center gap-1.5">
+      {#each [
+        { id: 'all', label: 'All' },
+        { id: 'gamma', label: 'γ' },
+        { id: 'xray', label: 'X-ray' },
+        { id: 'alpha', label: 'α' },
+        { id: 'beta', label: 'β' },
+      ] as const as chip (chip.id)}
+        <button
+          type="button"
+          onclick={() => (nuclidesStore.emissionFilter = chip.id)}
+          class="min-h-[28px] rounded-full border px-2.5 text-[11px] font-semibold {nuclidesStore.emissionFilter === chip.id
+            ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]'}"
+        >
+          {chip.label}
+        </button>
+      {/each}
+      <button
+        type="button"
+        onclick={() => (nuclidesStore.ddepOnly = !nuclidesStore.ddepOnly)}
+        class="min-h-[28px] rounded-full border px-2.5 text-[11px] font-semibold {nuclidesStore.ddepOnly
+          ? 'border-[var(--success)] bg-[var(--success)]/15 text-[var(--success)]'
+          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]'}"
+      >
+        DDEP
+      </button>
     </div>
 
     <!-- Decay Chains quick filter pills -->

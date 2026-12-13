@@ -670,6 +670,22 @@ pub struct NuclideSummaryDto {
     pub emission_count: usize,
     pub tracked: bool,
     pub color: Option<String>,
+    #[serde(default)]
+    pub element_name: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub has_gamma: bool,
+    #[serde(default)]
+    pub has_xray: bool,
+    #[serde(default)]
+    pub has_alpha: bool,
+    #[serde(default)]
+    pub has_beta: bool,
+    #[serde(default)]
+    pub has_photons: bool,
+    #[serde(default)]
+    pub top_photon_energies_kev: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
