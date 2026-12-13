@@ -8,6 +8,9 @@ use eframe::egui;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use walkdir::WalkDir;
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+
 #[derive(Debug, Clone)]
 struct DocEntry {
     label: String,
@@ -49,74 +52,56 @@ impl DocumentationWindow {
         }
         self.ensure_loaded(doc_dir);
 
-        let mut close_requested = false;
-        let viewport_id = egui::ViewportId::from_hash_of("documentation_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Documentation")
-            .with_inner_size([800.0, 600.0])
-            .with_resizable(false);
+        let mut close_from_button = false;
+        let outcome = ViewportShell::new(
+            "documentation_window",
+            "Documentation",
+            WindowPolicy::Resizable {
+                default: [860.0, 620.0],
+                min: [640.0, 460.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                let sidebar_w = metrics.clamp_em(15.0, 160.0, 260.0);
+                let mut clicked_idx = None;
+                let entries = &self.entries;
+                let selected_idx = self.selected_idx;
+                let md_cache = &mut self.md_cache;
+                let cached_content = &self.cached_content;
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
+                Split::horizontal("doc_win_split")
+                    .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                        for (idx, entry) in entries.iter().enumerate() {
+                            if ui
+                                .selectable_label(idx == selected_idx, &entry.label)
+                                .clicked()
+                            {
+                                clicked_idx = Some(idx);
+                            }
+                        }
+                    })
+                    .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::Vertical, |ui| {
+                        CommonMarkViewer::new().show(ui, md_cache, cached_content);
+                    })
+                    .show(ui);
+
+                if let Some(idx) = clicked_idx {
+                    self.selected_idx = idx;
+                    self.load_selected();
                 }
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_from_button = true;
+                }
+            },
+        );
 
-                egui::Panel::bottom("doc_win_buttons")
-                    .resizable(false)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Close").clicked() {
-                                        close_requested = true;
-                                    }
-                                },
-                            );
-                        });
-                    });
-
-                egui::Panel::left("doc_win_tree")
-                    .resizable(true)
-                    .default_size(220.0)
-                    .min_size(140.0)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("doc_tree_scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                let mut clicked_idx = None;
-                                for (idx, entry) in self.entries.iter().enumerate() {
-                                    if ui
-                                        .selectable_label(idx == self.selected_idx, &entry.label)
-                                        .clicked()
-                                    {
-                                        clicked_idx = Some(idx);
-                                    }
-                                }
-                                if let Some(idx) = clicked_idx {
-                                    self.selected_idx = idx;
-                                    self.load_selected();
-                                }
-                            });
-                    });
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("doc_content_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            CommonMarkViewer::new().show(
-                                ui,
-                                &mut self.md_cache,
-                                &self.cached_content,
-                            );
-                        });
-                });
-            });
-
-        if close_requested {
+        if outcome.close_requested || close_from_button {
             self.open = false;
         }
     }
@@ -173,49 +158,34 @@ impl BibliographyWindow {
         }
         self.ensure_loaded(md_path);
 
-        let mut close_requested = false;
-        let viewport_id = egui::ViewportId::from_hash_of("bibliography_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Bibliography")
-            .with_inner_size([800.0, 600.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-
-                egui::Panel::bottom("bib_win_buttons")
-                    .resizable(false)
+        let mut close_from_button = false;
+        let outcome = ViewportShell::new(
+            "bibliography_window",
+            "Bibliography",
+            WindowPolicy::Resizable {
+                default: [860.0, 620.0],
+                min: [640.0, 460.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("bib_content_scroll")
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Close").clicked() {
-                                        close_requested = true;
-                                    }
-                                },
-                            );
-                        });
+                        CommonMarkViewer::new().show(ui, &mut self.md_cache, &self.cached_content);
                     });
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_from_button = true;
+                }
+            },
+        );
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("bib_content_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            CommonMarkViewer::new().show(
-                                ui,
-                                &mut self.md_cache,
-                                &self.cached_content,
-                            );
-                        });
-                });
-            });
-
-        if close_requested {
+        if outcome.close_requested || close_from_button {
             self.open = false;
         }
     }
@@ -336,6 +306,75 @@ mod tests {
         bib_harness.get_by_label("Close").click();
         bib_harness.run();
         assert!(!bib_harness.state().open);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn documentation_and_bibliography_use_resizable_viewport_shell() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let dir = std::env::temp_dir().join("luracs_test_doc_t9");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Welcome.md"), "# Welcome\nHello docs.").unwrap();
+        std::fs::write(dir.join("Manual.md"), "# Manual\nUser manual.").unwrap();
+        let bib_path = dir.join("bib.md");
+        std::fs::write(&bib_path, "# Bibliography\n- Citation A").unwrap();
+
+        // 1. DocumentationWindow: ViewportShell::Resizable (Escape closes) + Split::horizontal sidebar
+        let doc_dir = dir.clone();
+        let mut doc_harness = Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, win: &mut DocumentationWindow| {
+                    win.render(ui, &doc_dir);
+                },
+                DocumentationWindow::default(),
+            );
+        doc_harness.state_mut().open();
+        doc_harness.run();
+        assert!(doc_harness.state().open);
+
+        // Sidebar and content render side by side inside [860, 620]
+        let manual_rect = doc_harness.get_by_label("Manual").rect();
+        assert!(
+            manual_rect.max.x <= 280.0,
+            "Sidebar item should stay within left Split pane, got {manual_rect:?}"
+        );
+        doc_harness.get_by_label("Manual").click();
+        doc_harness.run();
+        assert!(doc_harness.state().cached_content.contains("User manual."));
+
+        // ViewportShell handles Escape dismissal
+        doc_harness.key_press(egui::Key::Escape);
+        doc_harness.step();
+        assert!(
+            !doc_harness.state().open,
+            "DocumentationWindow must close on Escape via ViewportShell"
+        );
+
+        // 2. BibliographyWindow: ViewportShell::Resizable (Escape closes)
+        let mut bib_harness = Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, win: &mut BibliographyWindow| {
+                    win.render(ui, &bib_path);
+                },
+                BibliographyWindow::default(),
+            );
+        bib_harness.state_mut().open();
+        bib_harness.run();
+        assert!(bib_harness.state().open);
+        bib_harness.key_press(egui::Key::Escape);
+        bib_harness.step();
+        assert!(
+            !bib_harness.state().open,
+            "BibliographyWindow must close on Escape via ViewportShell"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

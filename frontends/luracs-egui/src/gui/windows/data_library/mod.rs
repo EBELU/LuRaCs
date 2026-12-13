@@ -10,7 +10,7 @@
 //!
 //! Features:
 //! - Pinned bottom button bar with action handlers (Load, Export, Delete, Close).
-//! - Viewport immediate mode (`.with_resizable(false)`).
+//! - Resizable secondary viewport via [`ViewportShell`].
 //! - Support for single and multi-selection, file export (XML, CSV, XLSX, SQLite DB),
 //!   and deletion with confirmation.
 
@@ -25,8 +25,9 @@ use std::path::PathBuf;
 
 use crate::gui::widgets::table_sort::{SortDir, SortState};
 
-use eframe::egui::{self, Color32};
+use eframe::egui;
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::DataLibraryTab;
 use crate::gui::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
@@ -264,33 +265,72 @@ impl DataLibraryWindow {
             self.needs_refresh = false;
         }
 
-        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Data Library")
-            .with_inner_size([820.0, 540.0])
-            .with_resizable(false);
+        let modal_open = self.has_open_modal();
+        let status_owned = self.status_message.clone();
+        let status = status_owned.as_ref().map(|(msg, is_err)| {
+            if *is_err {
+                StatusMessage::error(msg.as_str())
+            } else {
+                StatusMessage::info(msg.as_str())
+            }
+        });
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    self.open = false;
-                }
+        let active_tab = self.active_tab;
+        let sel_count = self.active_selection_count();
+        let mut load_instrument = self.load_instrument;
+        let mut load_rois = self.load_rois;
+        let mut export_spectrum_data = self.export_spectrum_data;
+        let mut left_action: Option<FooterEvent> = None;
+        let mut right_action: Option<FooterEvent> = None;
 
-                let modal_open = self.has_open_modal();
-
-                egui::Panel::bottom("data_library_buttons").show(ui, |ui| {
-                    ui.add_enabled_ui(!modal_open, |ui| {
-                        self.render_bottom_bar(ui, io_manager, spectrogram_manager, settings);
-                    });
+        let outcome = ViewportShell::new(
+            VIEWPORT_ID,
+            "Data Library",
+            WindowPolicy::Resizable {
+                default: [900.0, 580.0],
+                min: [720.0, 460.0],
+            },
+        )
+        .status(status)
+        .modal_open(modal_open)
+        .show(
+            ui,
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    self.render_content(ui, io_manager, settings);
                 });
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.add_enabled_ui(!modal_open, |ui| {
-                        self.render_content(ui, io_manager, settings);
-                    });
-                    self.render_modals(ui.ctx(), io_manager, spectrogram_manager);
+                self.render_modals(ui, io_manager, spectrogram_manager);
+            },
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    render_footer_left_ui(
+                        ui,
+                        active_tab,
+                        sel_count > 0,
+                        &mut load_instrument,
+                        &mut load_rois,
+                        &mut export_spectrum_data,
+                        &mut left_action,
+                    );
                 });
-            });
+            },
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+                });
+            },
+        );
+
+        self.load_instrument = load_instrument;
+        self.load_rois = load_rois;
+        self.export_spectrum_data = export_spectrum_data;
+
+        if let Some(ev) = left_action.or(right_action) {
+            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
+        }
+        if outcome.close_requested {
+            self.open = false;
+        }
     }
     pub fn render_tabs_table(
         &mut self,
@@ -298,7 +338,8 @@ impl DataLibraryWindow {
         io_manager: &luracs_core::IoManager,
     ) -> Option<QuickLoad> {
         let file_index = &io_manager.file_index;
-        ui.horizontal(|ui| {
+        let prev_tab = self.active_tab;
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
                 &mut self.active_tab,
                 DataLibraryTab::Spectrum,
@@ -321,18 +362,11 @@ impl DataLibraryWindow {
                 "Generic Instruments",
             );
         });
+        if self.active_tab != prev_tab {
+            self.status_message = None;
+        }
 
         ui.separator();
-
-        if let Some((msg, is_err)) = &self.status_message {
-            let color = if *is_err {
-                Color32::from_rgb(220, 60, 60)
-            } else {
-                Color32::from_rgb(60, 180, 60)
-            };
-            ui.colored_label(color, msg);
-            ui.separator();
-        }
 
         match self.active_tab {
             DataLibraryTab::Spectrum => self
@@ -377,6 +411,16 @@ impl DataLibraryWindow {
             None => {}
         }
     }
+    fn active_selection_count(&self) -> usize {
+        match self.active_tab {
+            DataLibraryTab::Spectrum => self.selected_spectrums.len(),
+            DataLibraryTab::Spectrogram => self.selected_spectrograms.len(),
+            DataLibraryTab::Roi => self.selected_rois.len(),
+            DataLibraryTab::UniqueInstruments => self.selected_unique_instruments.len(),
+            DataLibraryTab::GenericInstruments => self.selected_generic_instruments.len(),
+        }
+    }
+    #[cfg(test)]
     fn render_bottom_bar(
         &mut self,
         ui: &mut egui::Ui,
@@ -384,170 +428,132 @@ impl DataLibraryWindow {
         spectrogram_manager: &SpectrogramManager,
         settings: &SharedSettings,
     ) {
-        ui.horizontal(|ui| {
-            let has_selection = match self.active_tab {
-                DataLibraryTab::Spectrum => !self.selected_spectrums.is_empty(),
-                DataLibraryTab::Spectrogram => !self.selected_spectrograms.is_empty(),
-                DataLibraryTab::Roi => !self.selected_rois.is_empty(),
-                DataLibraryTab::UniqueInstruments => !self.selected_unique_instruments.is_empty(),
-                DataLibraryTab::GenericInstruments => !self.selected_generic_instruments.is_empty(),
-            };
+        let active_tab = self.active_tab;
+        let sel_count = self.active_selection_count();
+        let mut load_instrument = self.load_instrument;
+        let mut load_rois = self.load_rois;
+        let mut export_spectrum_data = self.export_spectrum_data;
+        let mut left_action: Option<FooterEvent> = None;
+        let mut right_action: Option<FooterEvent> = None;
 
-            if ui
-                .add_enabled(has_selection, egui::Button::new("Delete"))
-                .clicked()
-            {
-                self.initiate_delete();
-            }
+        crate::gui::chrome::render_footer_bar(
+            ui,
+            |ui| {
+                render_footer_left_ui(
+                    ui,
+                    active_tab,
+                    sel_count > 0,
+                    &mut load_instrument,
+                    &mut load_rois,
+                    &mut export_spectrum_data,
+                    &mut left_action,
+                );
+            },
+            |ui| {
+                render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+            },
+        );
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
-                    self.open = false;
-                }
+        self.load_instrument = load_instrument;
+        self.load_rois = load_rois;
+        self.export_spectrum_data = export_spectrum_data;
 
-                match self.active_tab {
-                    DataLibraryTab::Spectrum => {
-                        self.render_spectrum_actions(ui, io_manager);
-                    }
-                    DataLibraryTab::Spectrogram => {
-                        self.render_spectrogram_actions(ui, spectrogram_manager, settings);
-                    }
-                    DataLibraryTab::Roi => {
-                        self.render_roi_actions(ui);
-                    }
-                    DataLibraryTab::UniqueInstruments => {
-                        self.render_instrument_actions(ui, io_manager, true);
-                    }
-                    DataLibraryTab::GenericInstruments => {
-                        self.render_instrument_actions(ui, io_manager, false);
-                    }
-                }
-            });
-        });
-    }
-    fn render_spectrum_actions(&mut self, ui: &mut egui::Ui, io_manager: &IoManager) {
-        let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
-            .clicked()
-        {
-            self.load_spectrums(io_manager, &sel);
+        if let Some(ev) = left_action.or(right_action) {
+            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
         }
-
-        ui.menu_button("Export", |ui| {
-            if ui.button("LuRaCs XML (*.xml)").clicked() {
-                self.start_export_same(ui.ctx(), &sel, "xml", "LuRaCs XML (*.xml)");
-            }
-            if ui.button("CSV (*.csv)").clicked() {
-                self.start_export_csv_spectrum(ui.ctx(), &sel);
-            }
-            if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                self.start_export_xlsx_spectrum(ui.ctx(), &sel);
-            }
-        });
-
-        if ui
-            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-            .clicked()
-        {
-            self.start_edit_spectrum(io_manager, &sel[0]);
-        }
-
-        ui.checkbox(&mut self.load_rois, "Load ROIs");
-        ui.checkbox(&mut self.load_instrument, "Load Instrument");
     }
-    fn render_spectrogram_actions(
+    fn handle_footer_event(
         &mut self,
-        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        event: FooterEvent,
+        io_manager: &IoManager,
         spectrogram_manager: &SpectrogramManager,
         settings: &SharedSettings,
     ) {
-        let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new("Load"))
-            .clicked()
-        {
-            self.load_spectrograms(settings, &sel);
-        }
-
-        ui.menu_button("Export", |ui| {
-            if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
-                self.start_export_same(ui.ctx(), &sel, "db", "LuRaCs SQLite Database (*.db)");
+        match event {
+            FooterEvent::Delete => self.initiate_delete(),
+            FooterEvent::Close => self.open = false,
+            FooterEvent::Edit => match self.active_tab {
+                DataLibraryTab::Spectrum => {
+                    if let Some(path) = self.selected_spectrums.iter().next().cloned() {
+                        self.start_edit_spectrum(io_manager, &path);
+                    }
+                }
+                DataLibraryTab::Spectrogram => {
+                    if let Some(path) = self.selected_spectrograms.iter().next().cloned() {
+                        self.start_edit_spectrogram(spectrogram_manager, &path);
+                    }
+                }
+                DataLibraryTab::Roi => {
+                    if let Some(path) = self.selected_rois.iter().next().cloned() {
+                        self.start_edit_roi(&path);
+                    }
+                }
+                DataLibraryTab::UniqueInstruments => {
+                    if let Some(key) = self.selected_unique_instruments.iter().next().cloned() {
+                        self.start_edit_instrument(io_manager, true, &key);
+                    }
+                }
+                DataLibraryTab::GenericInstruments => {
+                    if let Some(key) = self.selected_generic_instruments.iter().next().cloned() {
+                        self.start_edit_instrument(io_manager, false, &key);
+                    }
+                }
+            },
+            FooterEvent::LoadSpectrum => {
+                let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
+                self.load_spectrums(io_manager, &sel);
             }
-            if ui.button("Excel Workbook (*.xlsx)").clicked() {
-                self.start_export_xlsx_spectrogram(ui.ctx(), &sel);
+            FooterEvent::LoadSpectrogram => {
+                let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
+                self.load_spectrograms(settings, &sel);
             }
-        });
-
-        if ui
-            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-            .clicked()
-        {
-            self.start_edit_spectrogram(spectrogram_manager, &sel[0]);
-        }
-
-        ui.checkbox(&mut self.export_spectrum_data, "Export Spectrum Data");
-    }
-    fn render_roi_actions(&mut self, ui: &mut egui::Ui) {
-        let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrogram"))
-            .clicked()
-        {
-            self.load_rois_to_spectrogram(&sel);
-        }
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new("Load to Spectrum"))
-            .clicked()
-        {
-            self.load_rois_to_spectrum(&sel);
-        }
-
-        ui.menu_button("Export", |ui| {
-            if ui.button("LuRaCs ROI File (*.xml)").clicked() {
-                self.start_export_same(ui.ctx(), &sel, "xml", "LuRaCs ROI File (*.xml)");
+            FooterEvent::LoadRoiToSpectrum => {
+                let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
+                self.load_rois_to_spectrum(&sel);
             }
-        });
-
-        if ui
-            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-            .clicked()
-        {
-            self.start_edit_roi(&sel[0]);
-        }
-    }
-    fn render_instrument_actions(
-        &mut self,
-        ui: &mut egui::Ui,
-        io_manager: &IoManager,
-        is_unique: bool,
-    ) {
-        let sel: Vec<String> = if is_unique {
-            self.selected_unique_instruments.iter().cloned().collect()
-        } else {
-            self.selected_generic_instruments.iter().cloned().collect()
-        };
-
-        if ui.button("New").clicked() {
-            self.start_new_instrument(is_unique);
-        }
-
-        ui.menu_button("Export", |ui| {
-            if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
-                let paths: Vec<PathBuf> = sel
-                    .iter()
-                    .map(PathBuf::from)
-                    .filter(|p| p.exists())
-                    .collect();
-                self.start_export_same(ui.ctx(), &paths, "xml", "LuRaCs Instrument File (*.xml)");
+            FooterEvent::LoadRoiToSpectrogram => {
+                let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
+                self.load_rois_to_spectrogram(&sel);
             }
-        });
-
-        if ui
-            .add_enabled(sel.len() == 1, egui::Button::new("Edit"))
-            .clicked()
-        {
-            self.start_edit_instrument(io_manager, is_unique, &sel[0]);
+            FooterEvent::NewInstrument(is_unique) => {
+                self.start_new_instrument(is_unique);
+            }
+            FooterEvent::ExportSpectrumXml => {
+                let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
+                self.start_export_same(ctx, &sel, "xml", "LuRaCs XML (*.xml)");
+            }
+            FooterEvent::ExportSpectrumCsv => {
+                let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
+                self.start_export_csv_spectrum(ctx, &sel);
+            }
+            FooterEvent::ExportSpectrumXlsx => {
+                let sel: Vec<PathBuf> = self.selected_spectrums.iter().cloned().collect();
+                self.start_export_xlsx_spectrum(ctx, &sel);
+            }
+            FooterEvent::ExportSpectrogramDb => {
+                let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
+                self.start_export_same(ctx, &sel, "db", "LuRaCs SQLite Database (*.db)");
+            }
+            FooterEvent::ExportSpectrogramXlsx => {
+                let sel: Vec<PathBuf> = self.selected_spectrograms.iter().cloned().collect();
+                self.start_export_xlsx_spectrogram(ctx, &sel);
+            }
+            FooterEvent::ExportRoiXml => {
+                let sel: Vec<PathBuf> = self.selected_rois.iter().cloned().collect();
+                self.start_export_same(ctx, &sel, "xml", "LuRaCs ROI File (*.xml)");
+            }
+            FooterEvent::ExportInstrumentXml(is_unique) => {
+                let paths: Vec<PathBuf> = if is_unique {
+                    self.selected_unique_instruments.iter()
+                } else {
+                    self.selected_generic_instruments.iter()
+                }
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+                .collect();
+                self.start_export_same(ctx, &paths, "xml", "LuRaCs Instrument File (*.xml)");
+            }
         }
     }
     fn load_spectrums(&mut self, io_manager: &IoManager, paths: &[PathBuf]) {
@@ -753,6 +759,155 @@ impl DataLibraryWindow {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum FooterEvent {
+    Delete,
+    Close,
+    Edit,
+    LoadSpectrum,
+    LoadSpectrogram,
+    LoadRoiToSpectrum,
+    LoadRoiToSpectrogram,
+    NewInstrument(bool),
+    ExportSpectrumXml,
+    ExportSpectrumCsv,
+    ExportSpectrumXlsx,
+    ExportSpectrogramDb,
+    ExportSpectrogramXlsx,
+    ExportRoiXml,
+    ExportInstrumentXml(bool),
+}
+
+fn render_footer_left_ui(
+    ui: &mut egui::Ui,
+    active_tab: DataLibraryTab,
+    has_selection: bool,
+    load_instrument: &mut bool,
+    load_rois: &mut bool,
+    export_spectrum_data: &mut bool,
+    action: &mut Option<FooterEvent>,
+) {
+    if ui
+        .add_enabled(has_selection, egui::Button::new("Delete"))
+        .clicked()
+    {
+        *action = Some(FooterEvent::Delete);
+    }
+
+    match active_tab {
+        DataLibraryTab::Spectrum => {
+            ui.checkbox(load_instrument, "Load Instrument");
+            ui.checkbox(load_rois, "Load ROIs");
+        }
+        DataLibraryTab::Spectrogram => {
+            ui.checkbox(export_spectrum_data, "Export Spectrum Data");
+        }
+        DataLibraryTab::Roi
+        | DataLibraryTab::UniqueInstruments
+        | DataLibraryTab::GenericInstruments => {}
+    }
+}
+
+fn render_footer_right_ui(
+    ui: &mut egui::Ui,
+    active_tab: DataLibraryTab,
+    sel_count: usize,
+    action: &mut Option<FooterEvent>,
+) {
+    if ui
+        .add_enabled(sel_count == 1, egui::Button::new("Edit"))
+        .clicked()
+    {
+        *action = Some(FooterEvent::Edit);
+    }
+
+    ui.add_enabled_ui(sel_count > 0, |ui| {
+        ui.menu_button("Export", |ui| match active_tab {
+            DataLibraryTab::Spectrum => {
+                if ui.button("LuRaCs XML (*.xml)").clicked() {
+                    *action = Some(FooterEvent::ExportSpectrumXml);
+                }
+                if ui.button("CSV (*.csv)").clicked() {
+                    *action = Some(FooterEvent::ExportSpectrumCsv);
+                }
+                if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                    *action = Some(FooterEvent::ExportSpectrumXlsx);
+                }
+            }
+            DataLibraryTab::Spectrogram => {
+                if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
+                    *action = Some(FooterEvent::ExportSpectrogramDb);
+                }
+                if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                    *action = Some(FooterEvent::ExportSpectrogramXlsx);
+                }
+            }
+            DataLibraryTab::Roi => {
+                if ui.button("LuRaCs ROI File (*.xml)").clicked() {
+                    *action = Some(FooterEvent::ExportRoiXml);
+                }
+            }
+            DataLibraryTab::UniqueInstruments => {
+                if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
+                    *action = Some(FooterEvent::ExportInstrumentXml(true));
+                }
+            }
+            DataLibraryTab::GenericInstruments => {
+                if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
+                    *action = Some(FooterEvent::ExportInstrumentXml(false));
+                }
+            }
+        });
+    });
+
+    match active_tab {
+        DataLibraryTab::Spectrum => {
+            if ui
+                .add_enabled(sel_count > 0, egui::Button::new("Load"))
+                .clicked()
+            {
+                *action = Some(FooterEvent::LoadSpectrum);
+            }
+        }
+        DataLibraryTab::Spectrogram => {
+            if ui
+                .add_enabled(sel_count > 0, egui::Button::new("Load"))
+                .clicked()
+            {
+                *action = Some(FooterEvent::LoadSpectrogram);
+            }
+        }
+        DataLibraryTab::Roi => {
+            if ui
+                .add_enabled(sel_count > 0, egui::Button::new("Load to Spectrum"))
+                .clicked()
+            {
+                *action = Some(FooterEvent::LoadRoiToSpectrum);
+            }
+            if ui
+                .add_enabled(sel_count > 0, egui::Button::new("Load to Spectrogram"))
+                .clicked()
+            {
+                *action = Some(FooterEvent::LoadRoiToSpectrogram);
+            }
+        }
+        DataLibraryTab::UniqueInstruments => {
+            if ui.button("New").clicked() {
+                *action = Some(FooterEvent::NewInstrument(true));
+            }
+        }
+        DataLibraryTab::GenericInstruments => {
+            if ui.button("New").clicked() {
+                *action = Some(FooterEvent::NewInstrument(false));
+            }
+        }
+    }
+
+    if ui.button("Close").clicked() {
+        *action = Some(FooterEvent::Close);
+    }
+}
 
 fn format_duration(seconds: f64) -> String {
     let s = if seconds > 0.0 { seconds as u64 } else { 0 };

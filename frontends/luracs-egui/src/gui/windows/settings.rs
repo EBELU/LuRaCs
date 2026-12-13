@@ -21,7 +21,10 @@ use std::collections::HashMap;
 use eframe::egui;
 use serde_json::Value;
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::SettingsSideEffects;
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use crate::gui::widgets::form_grid::form_grid;
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
 use luracs_core::RunManager;
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
@@ -326,31 +329,31 @@ impl SettingsDialog {
             return;
         }
 
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Settings")
-            .with_inner_size([660.0, 540.0])
-            .with_resizable(false);
+        let dirty = self.draft.has_changes(&settings.read_settings());
+        let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
+        let cancel_label = if dirty { "Cancel" } else { "Close" };
 
-        let mut close_from_buttons = false;
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    if self.request_cancel(settings, modal_stack) {
-                        self.open = false;
-                    } else {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    }
+        let mut apply_clicked = false;
+        let mut cancel_clicked = false;
+        let mut close_from_modal = false;
+
+        let outcome = ViewportShell::new(
+            VIEWPORT_ID,
+            "Settings",
+            WindowPolicy::Resizable {
+                default: [720.0, 560.0],
+                min: [600.0, 460.0],
+            },
+        )
+        .dirty(dirty)
+        .modal_open(modal_open)
+        .show(
+            ui,
+            |ui| {
+                if dirty && ui.input(|i| i.viewport().close_requested()) {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-
-                let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
-
-                egui::Panel::bottom("settings_buttons").show(ui, |ui| {
-                    ui.add_enabled_ui(!modal_open, |ui| {
-                        close_from_buttons =
-                            self.render_buttons(ui, settings, modal_stack, &mut effects);
-                    });
-                });
 
                 self.render_two_pane_content(ui, theme_manager.registry(), run_manager, modal_open);
 
@@ -358,11 +361,30 @@ impl SettingsDialog {
                     crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
                     Some(ConfirmAction::DiscardSettingsChanges)
                 ) {
-                    self.open = false;
+                    close_from_modal = true;
                 }
-            });
+            },
+            |_| {},
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    if ui.button(cancel_label).clicked() {
+                        cancel_clicked = true;
+                    }
+                    if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
+                        apply_clicked = true;
+                    }
+                });
+            },
+        );
 
-        if close_from_buttons {
+        if apply_clicked {
+            effects = self.apply(ui, settings, modal_stack);
+        }
+        if (cancel_clicked || outcome.close_requested) && self.request_cancel(settings, modal_stack)
+        {
+            self.open = false;
+        }
+        if close_from_modal {
             self.open = false;
         }
         if effects.color_scheme.is_some() || effects.spectrogram_history_len.is_some() {
@@ -391,67 +413,77 @@ impl SettingsDialog {
             self.selected_nav = SettingsNavSelection::App(AppSettingsSection::Theme);
         }
 
-        egui::Panel::left("settings_nav_sidebar")
-            .default_size(185.0)
-            .min_size(150.0)
-            .resizable(true)
-            .show(ui, |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.strong("Application");
-                        ui.add_space(2.0);
-                        for sec in AppSettingsSection::ALL {
-                            let is_sel = self.selected_nav == SettingsNavSelection::App(sec);
-                            if ui.selectable_label(is_sel, sec.label()).clicked() {
-                                self.selected_nav = SettingsNavSelection::App(sec);
+        let metrics = UiMetrics::from_ui(ui);
+        let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
+        let active_nav = self.selected_nav.clone();
+        let mut next_nav: Option<SettingsNavSelection> = None;
+
+        ui.add_enabled_ui(!modal_open, |ui| {
+            Split::horizontal("settings_two_pane")
+                .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                    ui.strong("Application");
+                    ui.add_space(2.0);
+                    for sec in AppSettingsSection::ALL {
+                        let is_sel = active_nav == SettingsNavSelection::App(sec);
+                        if ui.selectable_label(is_sel, sec.label()).clicked() {
+                            next_nav = Some(SettingsNavSelection::App(sec));
+                        }
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.strong("Connected Detectors");
+                    ui.add_space(2.0);
+                    if connected.is_empty() {
+                        ui.weak("None connected");
+                    } else {
+                        for name in &connected {
+                            let is_sel = matches!(
+                                &active_nav,
+                                SettingsNavSelection::Detector(sel) if sel == name
+                            );
+                            let model_suffix = run_manager
+                                .get_device(name)
+                                .map_or_else(String::new, |d| format!(" ({})", d.model));
+                            if ui
+                                .selectable_label(is_sel, format!("{name}{model_suffix}"))
+                                .clicked()
+                            {
+                                next_nav = Some(SettingsNavSelection::Detector(name.clone()));
                             }
                         }
-
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-                        ui.strong("Connected Detectors");
-                        ui.add_space(2.0);
-                        if connected.is_empty() {
-                            ui.weak("None connected");
-                        } else {
-                            for name in &connected {
-                                let is_sel = matches!(
-                                    &self.selected_nav,
-                                    SettingsNavSelection::Detector(sel) if sel == name
+                    }
+                })
+                .pane(SizeSpec::Fill { min: 240.0 }, ScrollMode::Vertical, |ui| {
+                    match active_nav.clone() {
+                        SettingsNavSelection::App(sec) => {
+                            self.render_single_app_section(sec, registry, ui);
+                        }
+                        SettingsNavSelection::Detector(name) => {
+                            if let Some(dev) = run_manager.get_device(&name) {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Detector settings commit live to the device.",
+                                    )
+                                    .small()
+                                    .weak(),
                                 );
-                                let model_suffix = run_manager
-                                    .get_device(name)
-                                    .map_or_else(String::new, |d| format!(" ({})", d.model));
-                                if ui
-                                    .selectable_label(is_sel, format!("{name}{model_suffix}"))
-                                    .clicked()
-                                {
-                                    self.selected_nav = SettingsNavSelection::Detector(name.clone());
-                                }
+                                ui.add_space(metrics.gap.y);
+                                let draft = self.device_drafts.entry(name).or_default();
+                                render_detector_settings_pane(ui, &dev, draft, run_manager);
+                            } else {
+                                ui.weak("Detector disconnected.");
                             }
                         }
-                    });
-                });
-            });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_enabled_ui(!modal_open, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| match self.selected_nav.clone() {
-                    SettingsNavSelection::App(sec) => {
-                        self.render_single_app_section(sec, registry, ui);
                     }
-                    SettingsNavSelection::Detector(name) => {
-                        if let Some(dev) = run_manager.get_device(&name) {
-                            let draft = self.device_drafts.entry(name).or_default();
-                            render_detector_settings_pane(ui, &dev, draft, run_manager);
-                        } else {
-                            ui.weak("Detector disconnected.");
-                        }
-                    }
-                });
-            });
+                })
+                .show(ui);
         });
+
+        if let Some(nav) = next_nav {
+            self.selected_nav = nav;
+        }
     }
 
     fn render_single_app_section(
@@ -537,190 +569,245 @@ impl SettingsDialog {
             .map(|t| t.meta.label().to_string())
             .unwrap_or_else(|| self.draft.theme_name.clone());
 
-        egui::ComboBox::from_label("Theme")
-            .selected_text(label)
-            .show_ui(ui, |ui| {
-                for theme in registry.iter() {
-                    ui.selectable_value(
-                        &mut self.draft.theme_name,
-                        theme.meta.name.clone(),
-                        theme.meta.label(),
-                    );
-                }
-            });
+        form_grid(ui, "settings_theme_grid", 2, |ui| {
+            ui.label("Theme");
+            egui::ComboBox::from_id_salt("settings_theme_combo")
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for theme in registry.iter() {
+                        ui.selectable_value(
+                            &mut self.draft.theme_name,
+                            theme.meta.name.clone(),
+                            theme.meta.label(),
+                        );
+                    }
+                });
+            ui.end_row();
 
-        egui::ComboBox::from_label("Plot Colour Scheme")
-            .selected_text(color_scheme_label(self.draft.color_rotator_scheme))
-            .show_ui(ui, |ui| {
-                for (scheme, label) in color_scheme_choices() {
-                    ui.selectable_value(&mut self.draft.color_rotator_scheme, scheme, label);
-                }
-            });
+            ui.label("Plot Colour Scheme");
+            egui::ComboBox::from_id_salt("settings_color_scheme_combo")
+                .selected_text(color_scheme_label(self.draft.color_rotator_scheme))
+                .show_ui(ui, |ui| {
+                    for (scheme, label) in color_scheme_choices() {
+                        ui.selectable_value(&mut self.draft.color_rotator_scheme, scheme, label);
+                    }
+                });
+            ui.end_row();
 
-        ui.add(egui::Slider::new(&mut self.draft.font_size, 2..=48).text("Font size"));
+            ui.label("Font size");
+            ui.add(egui::Slider::new(&mut self.draft.font_size, 2..=48));
+            ui.end_row();
+        });
     }
 
     fn render_plotting(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.draft.draw_mode, DrawMode::Pen, "Pen");
-            ui.radio_value(&mut self.draft.draw_mode, DrawMode::Brush, "Brush");
-            ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
-        });
+        form_grid(ui, "settings_plotting_grid", 2, |ui| {
+            ui.label("Draw mode");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Pen, "Pen");
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Brush, "Brush");
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
+            });
+            ui.end_row();
 
-        ui.add(
-            egui::DragValue::new(&mut self.draft.energy_max)
-                .range(100.0..=10_000.0)
-                .suffix(" keV")
-                .speed(10.0)
-                .prefix("x max: "),
-        );
-        ui.checkbox(&mut self.draft.tabbed_spectrum_view, "Tabbed spectrum view");
+            ui.label("Energy x max");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.energy_max)
+                    .range(100.0..=10_000.0)
+                    .suffix(" keV")
+                    .speed(10.0),
+            );
+            ui.end_row();
+
+            ui.label("Spectrum layout");
+            ui.checkbox(&mut self.draft.tabbed_spectrum_view, "Tabbed spectrum view");
+            ui.end_row();
+        });
     }
 
     fn render_importing(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.draft.load_rois, "Load ROIs on import");
-        ui.checkbox(&mut self.draft.load_instrument, "Load instrument on import");
-        ui.checkbox(
-            &mut self.draft.load_calibration,
-            "Load calibration from instrument",
-        );
+        form_grid(ui, "settings_importing_grid", 2, |ui| {
+            ui.label("ROIs");
+            ui.checkbox(&mut self.draft.load_rois, "Load ROIs on import");
+            ui.end_row();
+
+            ui.label("Instrument");
+            ui.checkbox(&mut self.draft.load_instrument, "Load instrument on import");
+            ui.end_row();
+
+            ui.label("Calibration");
+            ui.checkbox(
+                &mut self.draft.load_calibration,
+                "Load calibration from instrument",
+            );
+            ui.end_row();
+        });
     }
 
     fn render_scanning(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.draft.update_loop_delay_s)
-                .range(0.5..=1024.0)
-                .speed(0.5)
-                .suffix(" s")
-                .prefix("Update loop delay: "),
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.spectrum_update_delay_s)
-                .range(0.5..=1024.0)
-                .speed(0.5)
-                .suffix(" s")
-                .prefix("Spectrum update delay: "),
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.ui_scan_length)
-                .range(1..=100)
-                .suffix(" s")
-                .prefix("GUI scan length: "),
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.headless_scan_length)
-                .range(1..=100)
-                .suffix(" s")
-                .prefix("Headless scan length: "),
-        );
+        form_grid(ui, "settings_scanning_grid", 2, |ui| {
+            ui.label("Update loop delay");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.update_loop_delay_s)
+                    .range(0.5..=1024.0)
+                    .speed(0.5)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+
+            ui.label("Spectrum update delay");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.spectrum_update_delay_s)
+                    .range(0.5..=1024.0)
+                    .speed(0.5)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+
+            ui.label("GUI scan length");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.ui_scan_length)
+                    .range(1..=100)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+
+            ui.label("Headless scan length");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.headless_scan_length)
+                    .range(1..=100)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+        });
     }
 
     fn render_gps(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.draft.gps_sample_frequency)
-                .range(0.1..=100.0)
-                .speed(0.1)
-                .suffix(" Hz")
-                .prefix("Sample frequency: "),
-        );
-        ui.add(egui::Slider::new(&mut self.draft.gps_point_alpha, 0..=255).text("Point alpha"));
-        ui.add(
-            egui::DragValue::new(&mut self.draft.gps_move_to_current_max_rate_s)
-                .range(0.1..=60.0)
-                .speed(0.1)
-                .suffix(" s")
-                .prefix("Move-to-max rate: "),
-        );
-        ui.checkbox(
-            &mut self.draft.gps_save_extra_gps_data,
-            "Save extra GPS data",
-        );
-        ui.checkbox(
-            &mut self.draft.gps_save_extra_measurement_time_data,
-            "Save extra measurement time data",
-        );
+        form_grid(ui, "settings_gps_grid", 2, |ui| {
+            ui.label("Sample frequency");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.gps_sample_frequency)
+                    .range(0.1..=100.0)
+                    .speed(0.1)
+                    .suffix(" Hz"),
+            );
+            ui.end_row();
+
+            ui.label("Point alpha");
+            ui.add(egui::Slider::new(&mut self.draft.gps_point_alpha, 0..=255));
+            ui.end_row();
+
+            ui.label("Move-to-max rate");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.gps_move_to_current_max_rate_s)
+                    .range(0.1..=60.0)
+                    .speed(0.1)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+
+            ui.label("Extra GPS data");
+            ui.checkbox(
+                &mut self.draft.gps_save_extra_gps_data,
+                "Save extra GPS data",
+            );
+            ui.end_row();
+
+            ui.label("Measurement time data");
+            ui.checkbox(
+                &mut self.draft.gps_save_extra_measurement_time_data,
+                "Save extra measurement time data",
+            );
+            ui.end_row();
+        });
     }
 
     fn render_optimizer(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.draft.optimizer_max_iter)
-                .range(1..=10_000)
-                .prefix("Max iterations: "),
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.optimizer_tolerance)
-                .range(1e-9..=1.0)
-                .speed(1e-6)
-                .prefix("Tolerance: "),
-        );
-        ui.checkbox(&mut self.draft.optimizer_use_chi2_weight, "Use χ² weight");
+        form_grid(ui, "settings_optimizer_grid", 2, |ui| {
+            ui.label("Max iterations");
+            ui.add(egui::DragValue::new(&mut self.draft.optimizer_max_iter).range(1..=10_000));
+            ui.end_row();
+
+            ui.label("Tolerance");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.optimizer_tolerance)
+                    .range(1e-9..=1.0)
+                    .speed(1e-6),
+            );
+            ui.end_row();
+
+            ui.label("Weighting");
+            ui.checkbox(&mut self.draft.optimizer_use_chi2_weight, "Use χ² weight");
+            ui.end_row();
+        });
     }
 
     fn render_real_time(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.draft.real_time_values_buffer_length)
-                .range(1..=10_000)
-                .prefix("Values buffer length: "),
-        );
+        form_grid(ui, "settings_real_time_grid", 2, |ui| {
+            ui.label("Values buffer length");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.real_time_values_buffer_length)
+                    .range(1..=10_000),
+            );
+            ui.end_row();
+        });
     }
 
     fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.draft.spectrogram_history_length)
-                .range(32..=100_000)
-                .prefix("History length: "),
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.spectrogram_roi_display_duration_s)
-                .range(1.0..=3600.0)
-                .speed(1.0)
-                .suffix(" s")
-                .prefix("ROI display duration: "),
-        );
+        form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
+            ui.label("History length");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.spectrogram_history_length)
+                    .range(32..=100_000),
+            );
+            ui.end_row();
+
+            ui.label("ROI display duration");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.spectrogram_roi_display_duration_s)
+                    .range(1.0..=3600.0)
+                    .speed(1.0)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+        });
     }
 
     fn render_logging(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(
-            &mut self.draft.logging_verbose_calculations,
-            "Verbose calculation logging",
-        );
-        ui.checkbox(&mut self.draft.logging_catch_exceptions, "Log exceptions");
-        ui.checkbox(&mut self.draft.logging_write_to_file, "Write logs to file");
-        ui.checkbox(
-            &mut self.draft.logging_write_to_console,
-            "Write logs to console",
-        );
-        ui.add(
-            egui::DragValue::new(&mut self.draft.logging_buffer_length)
-                .range(10..=100_000)
-                .prefix("Log buffer length: "),
-        );
+        form_grid(ui, "settings_logging_grid", 2, |ui| {
+            ui.label("Calculations");
+            ui.checkbox(
+                &mut self.draft.logging_verbose_calculations,
+                "Verbose calculation logging",
+            );
+            ui.end_row();
+
+            ui.label("Exceptions");
+            ui.checkbox(&mut self.draft.logging_catch_exceptions, "Log exceptions");
+            ui.end_row();
+
+            ui.label("File output");
+            ui.checkbox(&mut self.draft.logging_write_to_file, "Write logs to file");
+            ui.end_row();
+
+            ui.label("Console output");
+            ui.checkbox(
+                &mut self.draft.logging_write_to_console,
+                "Write logs to console",
+            );
+            ui.end_row();
+
+            ui.label("Log buffer length");
+            ui.add(
+                egui::DragValue::new(&mut self.draft.logging_buffer_length).range(10..=100_000),
+            );
+            ui.end_row();
+        });
         ui.label(
             egui::RichText::new("Log buffer length requires a restart.")
                 .small()
                 .italics(),
         );
-    }
-
-    fn render_buttons(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &SharedSettings,
-        modal_stack: &mut Vec<Modal>,
-        effects: &mut SettingsSideEffects,
-    ) -> bool {
-        let mut close_requested = false;
-        let dirty = self.draft.has_changes(&settings.read_settings());
-        let cancel_label = if dirty { "Cancel" } else { "Close" };
-        ui.horizontal(|ui| {
-            if ui.button("Apply").clicked() {
-                *effects = self.apply(ui, settings, modal_stack);
-            }
-            if ui.button(cancel_label).clicked() {
-                close_requested = self.request_cancel(settings, modal_stack);
-            }
-        });
-        close_requested
     }
 
     fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
@@ -1060,11 +1147,11 @@ impl Default for SettingsDialog {
 // Helpers
 // ===========================================================================
 
-/// Render one collapsible section, open by default.
+/// Render one settings section with a heading and separator.
 fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(title)
-        .default_open(true)
-        .show(ui, body);
+    ui.heading(title);
+    ui.separator();
+    body(ui);
 }
 
 fn color_scheme_label(scheme: ColorScheme) -> &'static str {
@@ -1150,9 +1237,12 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (dlg, reg): &mut (SettingsDialog, ThemeRegistry)| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        dlg.render_sections_with_registry(reg, ui);
-                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings_test_sections_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            dlg.render_sections_with_registry(reg, ui);
+                        });
                 },
                 (dlg, registry),
             );
@@ -1290,5 +1380,89 @@ mod tests {
             SettingsNavSelection::App(AppSettingsSection::Theme)
         );
         assert!(!harness.state().0.device_drafts.contains_key("DigiB"));
+    }
+
+    #[test]
+    fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
+        use crate::app::tests::make_headless_app;
+        use egui_kittest::kittest::NodeT;
+
+        let dir = std::env::temp_dir().join("luracs_settings_t9_test");
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct State {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modal_stack: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modal_stack,
+                    );
+                },
+                State {
+                    dlg,
+                    app,
+                    modal_stack: Vec::new(),
+                },
+            );
+        harness.run();
+
+        // 1. Apply must be disabled when !dirty.
+        let apply_btn = harness.get_by_label("Apply");
+        assert!(
+            apply_btn.accesskit_node().is_disabled(),
+            "Apply button must be disabled when settings are not dirty"
+        );
+
+        // 2. Sidebar and content render inside [720, 560] with non-movable Split::horizontal
+        // (no collapsible header toggle; heading + separator).
+        harness.get_by_label("Plotting").click();
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.selected_nav,
+            SettingsNavSelection::App(AppSettingsSection::Plotting)
+        );
+
+        // 3. Mutating a setting enables Apply.
+        harness.get_by_label("Tabbed spectrum view").click();
+        harness.run();
+        let apply_btn = harness.get_by_label("Apply");
+        assert!(
+            !apply_btn.accesskit_node().is_disabled(),
+            "Apply button must be enabled when settings are dirty"
+        );
+
+        // 4. Escape does not close while dirty; after Apply (clean), Escape closes via ViewportShell.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().dlg.open,
+            "Escape must not close Settings while dirty"
+        );
+
+        harness.get_by_label("Apply").click();
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            !harness.state().dlg.open,
+            "Escape must close Settings via ViewportShell when clean"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

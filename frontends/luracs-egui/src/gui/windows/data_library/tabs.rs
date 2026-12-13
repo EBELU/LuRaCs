@@ -4,6 +4,7 @@ use eframe::egui;
 
 use luracs_core::FileIndex;
 
+use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
 
 use super::{
@@ -91,74 +92,65 @@ impl DataLibraryWindow {
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let all_selected = !rows.is_empty()
-            && rows
-                .iter()
-                .all(|r| self.selected_spectrums.contains(&r.path));
-        let mut toggle_all = all_selected;
+        let selected_count = rows
+            .iter()
+            .filter(|r| self.selected_spectrums.contains(&r.path))
+            .count();
 
         let mut double_clicked_path = None;
 
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("spectrum_lib_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        // Header
-                        if ui.checkbox(&mut toggle_all, "").clicked() {
-                            if all_selected {
-                                self.selected_spectrums.clear();
-                            } else {
-                                self.selected_spectrums
-                                    .extend(rows.iter().map(|r| r.path.clone()));
-                            }
-                        }
-                        self.spectrum_sort.header(ui, SpectrumLibCol::Name, "Name");
-                        self.spectrum_sort.header(ui, SpectrumLibCol::Date, "Date");
-                        self.spectrum_sort
-                            .header(ui, SpectrumLibCol::LiveTime, "Live Time");
-                        self.spectrum_sort
-                            .header(ui, SpectrumLibCol::Background, "Background");
-                        self.spectrum_sort.header(ui, SpectrumLibCol::Rois, "ROIs");
-                        self.spectrum_sort
-                            .header(ui, SpectrumLibCol::Instrument, "Instrument");
-                        ui.end_row();
+        data_table(ui, "spectrum_lib_grid", None, |ui| {
+            // Header
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
+                if select_all {
+                    self.selected_spectrums
+                        .extend(rows.iter().map(|r| r.path.clone()));
+                } else {
+                    self.selected_spectrums.clear();
+                }
+            }
+            self.spectrum_sort.header(ui, SpectrumLibCol::Name, "Name");
+            self.spectrum_sort.header(ui, SpectrumLibCol::Date, "Date");
+            self.spectrum_sort
+                .header(ui, SpectrumLibCol::LiveTime, "Live Time");
+            self.spectrum_sort
+                .header(ui, SpectrumLibCol::Background, "Background");
+            self.spectrum_sort.header(ui, SpectrumLibCol::Rois, "ROIs");
+            self.spectrum_sort
+                .header(ui, SpectrumLibCol::Instrument, "Instrument");
+            ui.end_row();
 
-                        // Rows
-                        for row in &rows {
-                            let is_sel = self.selected_spectrums.contains(&row.path);
-                            let mut row_sel = is_sel;
-                            if ui.checkbox(&mut row_sel, "").clicked() {
-                                if row_sel {
-                                    self.selected_spectrums.insert(row.path.clone());
-                                } else {
-                                    self.selected_spectrums.remove(&row.path);
-                                }
-                            }
+            // Rows
+            for row in &rows {
+                let is_sel = self.selected_spectrums.contains(&row.path);
+                let mut row_sel = is_sel;
+                if ui.checkbox(&mut row_sel, "").clicked() {
+                    if row_sel {
+                        self.selected_spectrums.insert(row.path.clone());
+                    } else {
+                        self.selected_spectrums.remove(&row.path);
+                    }
+                }
 
-                            let label_resp = ui.selectable_label(is_sel, &row.name);
-                            if label_resp.double_clicked() {
-                                double_clicked_path = Some(row.path.clone());
-                            } else if label_resp.clicked() {
-                                if is_sel {
-                                    self.selected_spectrums.remove(&row.path);
-                                } else {
-                                    self.selected_spectrums.insert(row.path.clone());
-                                }
-                            }
+                let label_resp = ui.selectable_label(is_sel, &row.name);
+                if label_resp.double_clicked() {
+                    double_clicked_path = Some(row.path.clone());
+                } else if label_resp.clicked() {
+                    if is_sel {
+                        self.selected_spectrums.remove(&row.path);
+                    } else {
+                        self.selected_spectrums.insert(row.path.clone());
+                    }
+                }
 
-                            ui.label(&row.date_label);
-                            ui.label(&row.live_time_label);
-                            ui.label(if row.has_bg { "Yes" } else { "No" });
-                            ui.label(row.rois_count.to_string());
-                            ui.label(&row.instr);
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(&row.date_label);
+                ui.label(&row.live_time_label);
+                ui.label(if row.has_bg { "Yes" } else { "No" });
+                ui.label(row.rois_count.to_string());
+                ui.label(&row.instr);
+                ui.end_row();
+            }
+        });
 
         double_clicked_path
     }
@@ -240,74 +232,65 @@ impl DataLibraryWindow {
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let all_selected = !rows.is_empty()
-            && rows
-                .iter()
-                .all(|r| self.selected_spectrograms.contains(&r.path));
-        let mut toggle_all = all_selected;
+        let selected_count = rows
+            .iter()
+            .filter(|r| self.selected_spectrograms.contains(&r.path))
+            .count();
 
         let mut double_clicked_path = None;
 
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("spectrogram_lib_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        // Header
-                        if ui.checkbox(&mut toggle_all, "").clicked() {
-                            if all_selected {
-                                self.selected_spectrograms.clear();
-                            } else {
-                                self.selected_spectrograms
-                                    .extend(rows.iter().map(|r| r.path.clone()));
-                            }
-                        }
-                        self.spectrogram_sort
-                            .header(ui, SpectrogramLibCol::Name, "Name");
-                        self.spectrogram_sort
-                            .header(ui, SpectrogramLibCol::StartDate, "Start Date");
-                        self.spectrogram_sort
-                            .header(ui, SpectrogramLibCol::EndDate, "End Date");
-                        self.spectrogram_sort
-                            .header(ui, SpectrogramLibCol::Duration, "Duration");
-                        self.spectrogram_sort
-                            .header(ui, SpectrogramLibCol::Instrument, "Instrument");
-                        ui.end_row();
+        data_table(ui, "spectrogram_lib_grid", None, |ui| {
+            // Header
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
+                if select_all {
+                    self.selected_spectrograms
+                        .extend(rows.iter().map(|r| r.path.clone()));
+                } else {
+                    self.selected_spectrograms.clear();
+                }
+            }
+            self.spectrogram_sort
+                .header(ui, SpectrogramLibCol::Name, "Name");
+            self.spectrogram_sort
+                .header(ui, SpectrogramLibCol::StartDate, "Start Date");
+            self.spectrogram_sort
+                .header(ui, SpectrogramLibCol::EndDate, "End Date");
+            self.spectrogram_sort
+                .header(ui, SpectrogramLibCol::Duration, "Duration");
+            self.spectrogram_sort
+                .header(ui, SpectrogramLibCol::Instrument, "Instrument");
+            ui.end_row();
 
-                        // Rows
-                        for row in &rows {
-                            let is_sel = self.selected_spectrograms.contains(&row.path);
-                            let mut row_sel = is_sel;
-                            if ui.checkbox(&mut row_sel, "").clicked() {
-                                if row_sel {
-                                    self.selected_spectrograms.insert(row.path.clone());
-                                } else {
-                                    self.selected_spectrograms.remove(&row.path);
-                                }
-                            }
+            // Rows
+            for row in &rows {
+                let is_sel = self.selected_spectrograms.contains(&row.path);
+                let mut row_sel = is_sel;
+                if ui.checkbox(&mut row_sel, "").clicked() {
+                    if row_sel {
+                        self.selected_spectrograms.insert(row.path.clone());
+                    } else {
+                        self.selected_spectrograms.remove(&row.path);
+                    }
+                }
 
-                            let label_resp = ui.selectable_label(is_sel, &row.name);
-                            if label_resp.double_clicked() {
-                                double_clicked_path = Some(row.path.clone());
-                            } else if label_resp.clicked() {
-                                if is_sel {
-                                    self.selected_spectrograms.remove(&row.path);
-                                } else {
-                                    self.selected_spectrograms.insert(row.path.clone());
-                                }
-                            }
+                let label_resp = ui.selectable_label(is_sel, &row.name);
+                if label_resp.double_clicked() {
+                    double_clicked_path = Some(row.path.clone());
+                } else if label_resp.clicked() {
+                    if is_sel {
+                        self.selected_spectrograms.remove(&row.path);
+                    } else {
+                        self.selected_spectrograms.insert(row.path.clone());
+                    }
+                }
 
-                            ui.label(&row.start_label);
-                            ui.label(&row.end_label);
-                            ui.label(&row.duration_label);
-                            ui.label(&row.instr);
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(&row.start_label);
+                ui.label(&row.end_label);
+                ui.label(&row.duration_label);
+                ui.label(&row.instr);
+                ui.end_row();
+            }
+        });
 
         double_clicked_path
     }
@@ -362,63 +345,56 @@ impl DataLibraryWindow {
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let all_selected =
-            !rows.is_empty() && rows.iter().all(|r| self.selected_rois.contains(&r.path));
-        let mut toggle_all = all_selected;
+        let selected_count = rows
+            .iter()
+            .filter(|r| self.selected_rois.contains(&r.path))
+            .count();
 
         let mut double_clicked_path = None;
 
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("roi_lib_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        // Header
-                        if ui.checkbox(&mut toggle_all, "").clicked() {
-                            if all_selected {
-                                self.selected_rois.clear();
-                            } else {
-                                self.selected_rois
-                                    .extend(rows.iter().map(|r| r.path.clone()));
-                            }
-                        }
-                        self.roi_sort.header(ui, RoiLibCol::Name, "Name");
-                        self.roi_sort.header(ui, RoiLibCol::Rois, "ROIs");
-                        self.roi_sort.header(ui, RoiLibCol::Regions, "Regions");
-                        ui.end_row();
+        data_table(ui, "roi_lib_grid", None, |ui| {
+            // Header
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
+                if select_all {
+                    self.selected_rois
+                        .extend(rows.iter().map(|r| r.path.clone()));
+                } else {
+                    self.selected_rois.clear();
+                }
+            }
+            self.roi_sort.header(ui, RoiLibCol::Name, "Name");
+            self.roi_sort.header(ui, RoiLibCol::Rois, "ROIs");
+            self.roi_sort.header(ui, RoiLibCol::Regions, "Regions");
+            ui.end_row();
 
-                        // Rows
-                        for row in &rows {
-                            let is_sel = self.selected_rois.contains(&row.path);
-                            let mut row_sel = is_sel;
-                            if ui.checkbox(&mut row_sel, "").clicked() {
-                                if row_sel {
-                                    self.selected_rois.insert(row.path.clone());
-                                } else {
-                                    self.selected_rois.remove(&row.path);
-                                }
-                            }
+            // Rows
+            for row in &rows {
+                let is_sel = self.selected_rois.contains(&row.path);
+                let mut row_sel = is_sel;
+                if ui.checkbox(&mut row_sel, "").clicked() {
+                    if row_sel {
+                        self.selected_rois.insert(row.path.clone());
+                    } else {
+                        self.selected_rois.remove(&row.path);
+                    }
+                }
 
-                            let label_resp = ui.selectable_label(is_sel, &row.name);
-                            if label_resp.double_clicked() {
-                                double_clicked_path = Some(row.path.clone());
-                            } else if label_resp.clicked() {
-                                if is_sel {
-                                    self.selected_rois.remove(&row.path);
-                                } else {
-                                    self.selected_rois.insert(row.path.clone());
-                                }
-                            }
+                let label_resp = ui.selectable_label(is_sel, &row.name);
+                if label_resp.double_clicked() {
+                    double_clicked_path = Some(row.path.clone());
+                } else if label_resp.clicked() {
+                    if is_sel {
+                        self.selected_rois.remove(&row.path);
+                    } else {
+                        self.selected_rois.insert(row.path.clone());
+                    }
+                }
 
-                            ui.label(row.rois_count.to_string());
-                            ui.label(&row.regions);
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(row.rois_count.to_string());
+                ui.label(&row.regions);
+                ui.end_row();
+            }
+        });
 
         double_clicked_path
     }
@@ -458,82 +434,73 @@ impl DataLibraryWindow {
             ord.then_with(|| ka.cmp(kb))
         });
 
-        let all_selected = !items.is_empty()
-            && items
-                .iter()
-                .all(|(k, _)| self.selected_unique_instruments.contains(*k));
-        let mut toggle_all = all_selected;
+        let selected_count = items
+            .iter()
+            .filter(|(k, _)| self.selected_unique_instruments.contains(*k))
+            .count();
 
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("unique_instruments_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        // Header
-                        if ui.checkbox(&mut toggle_all, "").clicked() {
-                            if all_selected {
-                                self.selected_unique_instruments.clear();
-                            } else {
-                                self.selected_unique_instruments
-                                    .extend(items.iter().map(|(k, _)| (*k).clone()));
-                            }
-                        }
-                        self.unique_instr_sort
-                            .header(ui, UniqueInstrCol::Name, "Name");
-                        self.unique_instr_sort
-                            .header(ui, UniqueInstrCol::Model, "Model");
-                        self.unique_instr_sort
-                            .header(ui, UniqueInstrCol::Calibration, "Calibration");
-                        self.unique_instr_sort
-                            .header(ui, UniqueInstrCol::Resolution, "Resolution");
-                        self.unique_instr_sort
-                            .header(ui, UniqueInstrCol::Efficiency, "Efficiency");
-                        ui.end_row();
+        data_table(ui, "unique_instruments_grid", None, |ui| {
+            // Header
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, items.len()) {
+                if select_all {
+                    self.selected_unique_instruments
+                        .extend(items.iter().map(|(k, _)| (*k).clone()));
+                } else {
+                    self.selected_unique_instruments.clear();
+                }
+            }
+            self.unique_instr_sort
+                .header(ui, UniqueInstrCol::Name, "Name");
+            self.unique_instr_sort
+                .header(ui, UniqueInstrCol::Model, "Model");
+            self.unique_instr_sort
+                .header(ui, UniqueInstrCol::Calibration, "Calibration");
+            self.unique_instr_sort
+                .header(ui, UniqueInstrCol::Resolution, "Resolution");
+            self.unique_instr_sort
+                .header(ui, UniqueInstrCol::Efficiency, "Efficiency");
+            ui.end_row();
 
-                        // Rows
-                        for &(key, u) in &items {
-                            let is_sel = self.selected_unique_instruments.contains(key);
-                            let mut row_sel = is_sel;
-                            if ui.checkbox(&mut row_sel, "").clicked() {
-                                if row_sel {
-                                    self.selected_unique_instruments.insert(key.clone());
-                                } else {
-                                    self.selected_unique_instruments.remove(key);
-                                }
-                            }
+            // Rows
+            for &(key, u) in &items {
+                let is_sel = self.selected_unique_instruments.contains(key);
+                let mut row_sel = is_sel;
+                if ui.checkbox(&mut row_sel, "").clicked() {
+                    if row_sel {
+                        self.selected_unique_instruments.insert(key.clone());
+                    } else {
+                        self.selected_unique_instruments.remove(key);
+                    }
+                }
 
-                            let label_resp = ui.selectable_label(is_sel, &u.name);
-                            if label_resp.clicked() {
-                                if is_sel {
-                                    self.selected_unique_instruments.remove(key);
-                                } else {
-                                    self.selected_unique_instruments.insert(key.clone());
-                                }
-                            }
+                let label_resp = ui.selectable_label(is_sel, &u.name);
+                if label_resp.clicked() {
+                    if is_sel {
+                        self.selected_unique_instruments.remove(key);
+                    } else {
+                        self.selected_unique_instruments.insert(key.clone());
+                    }
+                }
 
-                            ui.label(&u.generic.model);
-                            ui.label(if u.calibration_coefficients.is_some() {
-                                "Yes"
-                            } else {
-                                "No"
-                            });
-                            ui.label(if u.generic.resolution_fn.is_some() {
-                                "Yes"
-                            } else {
-                                "No"
-                            });
-                            ui.label(if u.generic.int_efficiency_fn.is_some() {
-                                "Yes"
-                            } else {
-                                "No"
-                            });
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(&u.generic.model);
+                ui.label(if u.calibration_coefficients.is_some() {
+                    "Yes"
+                } else {
+                    "No"
+                });
+                ui.label(if u.generic.resolution_fn.is_some() {
+                    "Yes"
+                } else {
+                    "No"
+                });
+                ui.label(if u.generic.int_efficiency_fn.is_some() {
+                    "Yes"
+                } else {
+                    "No"
+                });
+                ui.end_row();
+            }
+        });
     }
 
     pub(super) fn render_generic_instruments_tab(
@@ -565,71 +532,62 @@ impl DataLibraryWindow {
             ord.then_with(|| ka.cmp(kb))
         });
 
-        let all_selected = !items.is_empty()
-            && items
-                .iter()
-                .all(|(k, _)| self.selected_generic_instruments.contains(*k));
-        let mut toggle_all = all_selected;
+        let selected_count = items
+            .iter()
+            .filter(|(k, _)| self.selected_generic_instruments.contains(*k))
+            .count();
 
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("generic_instruments_grid")
-                    .striped(true)
-                    .min_col_width(60.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        // Header
-                        if ui.checkbox(&mut toggle_all, "").clicked() {
-                            if all_selected {
-                                self.selected_generic_instruments.clear();
-                            } else {
-                                self.selected_generic_instruments
-                                    .extend(items.iter().map(|(k, _)| (*k).clone()));
-                            }
-                        }
-                        self.generic_instr_sort
-                            .header(ui, GenericInstrCol::Model, "Model");
-                        self.generic_instr_sort
-                            .header(ui, GenericInstrCol::Resolution, "Resolution");
-                        self.generic_instr_sort
-                            .header(ui, GenericInstrCol::Efficiency, "Efficiency");
-                        ui.end_row();
+        data_table(ui, "generic_instruments_grid", None, |ui| {
+            // Header
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, items.len()) {
+                if select_all {
+                    self.selected_generic_instruments
+                        .extend(items.iter().map(|(k, _)| (*k).clone()));
+                } else {
+                    self.selected_generic_instruments.clear();
+                }
+            }
+            self.generic_instr_sort
+                .header(ui, GenericInstrCol::Model, "Model");
+            self.generic_instr_sort
+                .header(ui, GenericInstrCol::Resolution, "Resolution");
+            self.generic_instr_sort
+                .header(ui, GenericInstrCol::Efficiency, "Efficiency");
+            ui.end_row();
 
-                        // Rows
-                        for &(key, g) in &items {
-                            let is_sel = self.selected_generic_instruments.contains(key);
-                            let mut row_sel = is_sel;
-                            if ui.checkbox(&mut row_sel, "").clicked() {
-                                if row_sel {
-                                    self.selected_generic_instruments.insert(key.clone());
-                                } else {
-                                    self.selected_generic_instruments.remove(key);
-                                }
-                            }
+            // Rows
+            for &(key, g) in &items {
+                let is_sel = self.selected_generic_instruments.contains(key);
+                let mut row_sel = is_sel;
+                if ui.checkbox(&mut row_sel, "").clicked() {
+                    if row_sel {
+                        self.selected_generic_instruments.insert(key.clone());
+                    } else {
+                        self.selected_generic_instruments.remove(key);
+                    }
+                }
 
-                            let label_resp = ui.selectable_label(is_sel, &g.model);
-                            if label_resp.clicked() {
-                                if is_sel {
-                                    self.selected_generic_instruments.remove(key);
-                                } else {
-                                    self.selected_generic_instruments.insert(key.clone());
-                                }
-                            }
+                let label_resp = ui.selectable_label(is_sel, &g.model);
+                if label_resp.clicked() {
+                    if is_sel {
+                        self.selected_generic_instruments.remove(key);
+                    } else {
+                        self.selected_generic_instruments.insert(key.clone());
+                    }
+                }
 
-                            ui.label(if g.resolution_fn.is_some() {
-                                "Yes"
-                            } else {
-                                "No"
-                            });
-                            ui.label(if g.int_efficiency_fn.is_some() {
-                                "Yes"
-                            } else {
-                                "No"
-                            });
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(if g.resolution_fn.is_some() {
+                    "Yes"
+                } else {
+                    "No"
+                });
+                ui.label(if g.int_efficiency_fn.is_some() {
+                    "Yes"
+                } else {
+                    "No"
+                });
+                ui.end_row();
+            }
+        });
     }
 }

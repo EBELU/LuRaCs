@@ -256,7 +256,7 @@ fn test_data_library_app_handlers_load_edit_delete() {
                     &st.app.core.settings,
                 );
                 st.win.render_modals(
-                    ui.ctx(),
+                    ui,
                     st.app.core.io_manager(),
                     st.app.core.spectrogram_manager(),
                 );
@@ -296,6 +296,80 @@ fn test_data_library_app_handlers_load_edit_delete() {
     harness.get_by_label("Close").click();
     harness.run();
     assert!(!harness.state().win.open);
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn data_library_export_disabled_when_empty_and_status_clears_on_tab_change() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use crate::app::tests::make_headless_app;
+
+    let dir = std::env::temp_dir().join("luracs_data_lib_t9_test");
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+
+    let mut win = DataLibraryWindow::new();
+    win.open();
+    win.status_message = Some(("Exported to /tmp/test.xml".into(), false));
+
+    struct State {
+        win: DataLibraryWindow,
+        app: EguiApp,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 580.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                st.win.render(
+                    ui,
+                    st.app.core.io_manager(),
+                    st.app.core.spectrum_manager(),
+                    st.app.core.spectrogram_manager(),
+                    &st.app.core.settings,
+                );
+            },
+            State { win, app },
+        );
+    harness.run();
+
+    // 1. Export menu button must be disabled when selection is empty.
+    let export_btn = harness.get_by_label("Export");
+    assert!(
+        export_btn.accesskit_node().is_disabled(),
+        "Export must be disabled when no items are selected"
+    );
+
+    // 2. Switching tabs must clear the status message.
+    assert!(harness.state().win.status_message.is_some());
+    harness.get_by_label("Spectrogram Library").click();
+    harness.run();
+    assert_eq!(harness.state().win.active_tab, DataLibraryTab::Spectrogram);
+    assert!(
+        harness.state().win.status_message.is_none(),
+        "Switching tabs must clear status_message"
+    );
+
+    // 3. Edit modals render via ModalShell (Escape cancels them) and fit inside [900, 580].
+    harness.state_mut().win.start_new_instrument(true);
+    harness.run();
+    assert!(harness.state().win.has_open_modal());
+    let save_btn = harness.get_by_label("Save");
+    let save_rect = save_btn.rect();
+    assert!(
+        save_rect.max.x <= 900.0 && save_rect.max.y <= 580.0,
+        "Edit modal must fit within [900, 580], got {save_rect:?}"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        !harness.state().win.has_open_modal(),
+        "Escape must cancel ModalShell edit modal"
+    );
 
     drop(std::fs::remove_dir_all(&dir));
 }
