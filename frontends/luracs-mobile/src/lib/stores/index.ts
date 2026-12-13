@@ -194,6 +194,33 @@ async function handleCoreEventBatch(batch: CoreEventBatchDto): Promise<void> {
   }
 }
 
+function formatBootError(err: unknown): string {
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+/**
+ * On Android Tauri 2, the WebView can finish loading `index.html` while Rust's
+ * `setup()` hook is still initializing `MobileState` (nuclide DB + library index).
+ * Wait briefly for `app.manage(mobile_state)` to complete instead of failing boot.
+ */
+async function fetchBootstrapWithStartupRetry() {
+  const maxAttempts = 150; // ~15s at 100ms
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await core.getBootstrapSnapshot();
+    } catch (err) {
+      const msg = formatBootError(err).toLowerCase();
+      const isStateNotReady = msg.includes('not managed') || msg.includes('state() called');
+      if (!isStateNotReady || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 /**
  * Bootstraps the LuRaCs mobile application:
  * 1. Fetches `getBootstrapSnapshot()` and hydrates all Svelte 5 stores + CSS theme tokens.
@@ -201,7 +228,7 @@ async function handleCoreEventBatch(batch: CoreEventBatchDto): Promise<void> {
  * 3. Returns a cleanup function to unsubscribe all active channels.
  */
 export async function initMobileApp(): Promise<Unsubscribe> {
-  const snapshot = await core.getBootstrapSnapshot();
+  const snapshot = await fetchBootstrapWithStartupRetry();
   appStore.hydrate(snapshot);
   devicesStore.hydrate(snapshot.detectors, snapshot.acquiring);
   spectraStore.hydrate(snapshot.spectraSnapshot);

@@ -14,10 +14,13 @@
   import { DataLibraryScreen } from '$lib/screens/library';
 
   let bootError = $state<string | null>(null);
+  let bootAttempt = $state(0);
 
   $effect(() => {
+    void bootAttempt;
     let cancelled = false;
     let teardown: (() => void) | null = null;
+    bootError = null;
 
     initMobileApp()
       .then((unsub) => {
@@ -29,7 +32,13 @@
       })
       .catch((err) => {
         if (!cancelled) {
-          bootError = err instanceof Error ? err.message : 'Failed to initialize LuRaCs Mobile';
+          const msg =
+            typeof err === 'string' && err.trim().length > 0
+              ? err
+              : err instanceof Error && err.message
+                ? err.message
+                : 'Failed to initialize LuRaCs Mobile';
+          bootError = msg;
         }
       });
 
@@ -88,6 +97,15 @@
           >
             <p class="text-sm font-semibold text-[var(--error)]">Initialization Error</p>
             <p class="mt-1 text-xs text-[var(--text-muted)]">{bootError}</p>
+            <button
+              type="button"
+              class="mt-3 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--bg)]"
+              onclick={() => {
+                bootAttempt += 1;
+              }}
+            >
+              Retry
+            </button>
           </div>
         </div>
       {:else if !appStore.initialized}
