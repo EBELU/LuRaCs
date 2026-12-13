@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use iridium::{DecayDb, EmissionFilter, EmissionKind, NuclideId, Uncertain};
+use iridium::{DataSource, DecayDb, EmissionFilter, EmissionKind, NuclideId, Uncertain};
 use luracs_domain::{Color, CustomNuclide, Emission, EmissionSummary, NuclideView, Roi};
 use luracs_io::{NuclideLoadError, load_nuclide_data};
 use thiserror::Error;
@@ -245,6 +245,58 @@ impl NuclideLibrary {
         let (_, root_name) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
         let root = NuclideId::from_name(root_name).ok()?;
         Some(self.decay_chain_ids_for(root))
+    }
+
+    /// Query all discrete emissions within `center_kev ± half_width_kev`, merging the
+    /// indexed embedded `DecayDb` with any runtime `overrides` (overrides shadow embedded
+    /// records for the same `NuclideId`).
+    pub fn emissions_in_window(
+        &self,
+        center_kev: f64,
+        half_width_kev: f64,
+        min_intensity_pct: Option<f64>,
+        photons_only: bool,
+    ) -> Vec<(NuclideId, DataSource, EmissionSummary)> {
+        let hw = half_width_kev.abs();
+        let mut out = Vec::new();
+        if let Some(db) = self.db {
+            let filter = EmissionFilter {
+                min_intensity_pct,
+                kinds: photons_only.then_some(EmissionKind::PHOTONS),
+            };
+            for hit in db.emissions_in_window(center_kev, hw, filter) {
+                if self.overrides.contains_key(&hit.nuclide) {
+                    continue;
+                }
+                out.push((
+                    hit.nuclide,
+                    hit.source,
+                    EmissionSummary {
+                        energy_kev: hit.emission.energy_kev,
+                        intensity_pct: hit.emission.intensity_pct,
+                        kind: Some(hit.emission.kind),
+                    },
+                ));
+            }
+        }
+        for (&id, custom) in &self.overrides {
+            for em in custom_emission_summaries(custom) {
+                if !em.energy_kev.value.is_finite() || (em.energy_kev.value - center_kev).abs() > hw
+                {
+                    continue;
+                }
+                if photons_only && !em.is_photon() {
+                    continue;
+                }
+                if let Some(min_i) = min_intensity_pct
+                    && em.intensity_pct.value < min_i
+                {
+                    continue;
+                }
+                out.push((id, DataSource::Ensdf, em));
+            }
+        }
+        out
     }
 
     /// Return the single best matching emission within `opts.window` keV of
@@ -641,5 +693,38 @@ mod tests {
             Some(NuclideId::from_name("K-40").unwrap()),
             "1455 keV should match K-40, not distant Eu-152"
         );
+    }
+
+    #[test]
+    fn custom_override_shadows_embedded_record_without_duplicates() {
+        let mut lib = NuclideLibrary::from_embedded_all();
+        let base_count = lib.sorted_nuclide_ids(false).len();
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+
+        let mut custom_cs = dummy_cs137();
+        custom_cs.citation_ref = "CustomOverride".into();
+        custom_cs.emissions = vec![Emission {
+            parent_nuclide: Some(cs137),
+            energy_kev: Some(Quantity::new(777.77, 0.01, kev())),
+            intensity_percent: Some(Quantity::new(99.0, 0.1, percent())),
+            r#type: Some(EmissionKind::Gamma),
+        }];
+        lib.add_nuclide(custom_cs).unwrap();
+
+        // Count must stay identical (no duplicate Cs-137 ID)
+        let ids = lib.sorted_nuclide_ids(false);
+        assert_eq!(ids.len(), base_count);
+        assert_eq!(ids.iter().filter(|&&id| id == cs137).count(), 1);
+
+        // Lookup returns the custom override
+        let view = lib.get_nuclide(cs137).unwrap();
+        assert_eq!(view.citation(), "CustomOverride");
+        assert!(view.as_embedded().is_none());
+
+        // Energy window query finds the custom 777.77 keV line and NOT the shadowed 661.66 keV line
+        let hits_777 = lib.emissions_in_window(777.77, 0.5, Some(50.0), true);
+        assert!(hits_777.iter().any(|(id, _, _)| *id == cs137));
+        let hits_662 = lib.emissions_in_window(661.66, 0.5, Some(50.0), true);
+        assert!(hits_662.iter().all(|(id, _, _)| *id != cs137));
     }
 }

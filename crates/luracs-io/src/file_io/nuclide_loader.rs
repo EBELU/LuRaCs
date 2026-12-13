@@ -1,12 +1,11 @@
-//! Load `Nuclide` records from ENSDF-style JSON files.
+//! Load [`CustomNuclide`] override records from ENSDF-style JSON files.
 //!
 //! Matches the Python loader in behaviour except where the Python code was
 //! inconsistent (see `Daughters` handling below).
 //!
 //! Behaviour preserved from Python:
 //! - Emissions whose energy is within `np.isclose` tolerance of 511 keV are
-//!   re-typed as `EmissionType::Annihilation`, regardless of the `"Type"`
-//!   field, but their `"Origin"` field is still read from JSON.
+//!   re-typed as `EmissionKind::Annihilation`, regardless of the `"Type"` field.
 //! - `parent_nuclide` is set to the parent for every emission (including
 //!   the 511-keV ones) — matching the Python loader, not `Emission::annihilation()`.
 //! - Missing `"Emissions"` is treated as empty.

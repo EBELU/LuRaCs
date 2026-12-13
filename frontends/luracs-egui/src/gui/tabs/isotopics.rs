@@ -24,7 +24,8 @@ use std::collections::HashMap;
 use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
-use iridium::{DataSource, DecayDb, Element, EmissionFilter, EmissionKind, Lang, NuclideId};
+use iridium::kinetics::format_half_life;
+use iridium::{DataSource, DecayModeKind, Element, EmissionKind, Lang, NuclideId};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str};
 use rsplot::{Plot1D, YAxis};
@@ -32,7 +33,7 @@ use rsplot::{Plot1D, YAxis};
 use crate::gui::{VLine, add_vline};
 
 use luracs_core::settings::Settings;
-use luracs_core::{NewRoi, SpectrumManager};
+use luracs_core::{NewRoi, NuclideLibrary, SpectrumManager};
 use luracs_domain::{EmissionSummary, NuclideView};
 use luracs_numerics::{PeakFinderConfig, PeakSearchDiagnostics, find_peaks_with_config};
 
@@ -45,47 +46,6 @@ const ROW_HEIGHT: f32 = 22.0;
 
 fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
     nuclide.id().to_name()
-}
-
-fn format_duration(seconds: f64) -> String {
-    let abs_s = seconds.abs();
-    if abs_s == 0.0 {
-        return "0 s".into();
-    }
-    const MINUTE: f64 = 60.0;
-    const HOUR: f64 = 3600.0;
-    const DAY: f64 = 86400.0;
-    const YEAR: f64 = 365.25 * DAY;
-
-    if abs_s >= 1e12 {
-        return format!("{:.3e} yr", seconds / YEAR);
-    }
-    if abs_s >= YEAR {
-        let y = seconds / YEAR;
-        if y.abs() >= 1e9 {
-            return format!("{:.2} Gyr", y / 1e9);
-        }
-        if y.abs() >= 1e6 {
-            return format!("{:.2} Myr", y / 1e6);
-        }
-        return format!("{:.2} yr", y);
-    }
-    if abs_s >= DAY {
-        return format!("{:.2} days", seconds / DAY);
-    }
-    if abs_s >= HOUR {
-        return format!("{:.2} h", seconds / HOUR);
-    }
-    if abs_s >= MINUTE {
-        return format!("{:.2} min", seconds / MINUTE);
-    }
-    if abs_s < 1e-3 {
-        return format!("{:.2} µs", seconds * 1e6);
-    }
-    if abs_s < 1.0 {
-        return format!("{:.2} ms", seconds * 1e3);
-    }
-    format!("{:.2} s", seconds)
 }
 
 fn format_emissions(emissions: &[EmissionSummary]) -> String {
@@ -113,7 +73,7 @@ fn format_nuclide_info(n: NuclideView<'_>) -> String {
     out.push_str(&format!("{sep}\n{title}\n{sep}\n"));
     out.push_str(&format!(
         "Half-Life = {}\n",
-        format_duration(n.half_life_s().value)
+        format_half_life(n.half_life_s().value)
     ));
     out.push_str(&format!("Z = {}, N = {}, A = {}\n", id.z(), id.n(), id.a()));
 
@@ -165,7 +125,12 @@ fn format_nuclide_info(n: NuclideView<'_>) -> String {
     out.push_str(&format_emissions(&n.emissions()));
     out.push_str("\n\nDaughter Products:\n");
     for (daughter, decay_mode, branching) in n.daughters() {
-        let mode = decay_mode.replace("alpha", "α").replace("B", "β");
+        let parsed = DecayModeKind::parse(decay_mode);
+        let mode = if parsed == DecayModeKind::Other {
+            decay_mode.to_string()
+        } else {
+            parsed.to_string()
+        };
         out.push_str(&format!(
             "{mode} {} {:.4}%\n",
             daughter.to_name(),
@@ -633,7 +598,7 @@ impl IsotopicsTab {
                             .hint_text("Search nuclide, element, or keV..."),
                     );
                     if filter_response.changed() || self.filter != self.last_filter {
-                        self.update_filter();
+                        self.update_filter(&spectrum_manager.nuclide_library);
                     }
 
                     let btn_label = if self.filter_menu_open { "×" } else { "+" };
@@ -663,7 +628,12 @@ impl IsotopicsTab {
                         bar_resp.response.rect.bottom() + 4.0,
                     );
                     let popup_w = bar_resp.response.rect.width().max(230.0);
-                    self.render_filter_overlay(ui.ctx(), anchor, popup_w);
+                    self.render_filter_overlay(
+                        ui.ctx(),
+                        anchor,
+                        popup_w,
+                        &spectrum_manager.nuclide_library,
+                    );
                 }
 
                 egui::ScrollArea::vertical()
@@ -680,7 +650,13 @@ impl IsotopicsTab {
         );
     }
 
-    fn render_filter_overlay(&mut self, ctx: &egui::Context, anchor: egui::Pos2, width: f32) {
+    fn render_filter_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        anchor: egui::Pos2,
+        width: f32,
+        nuclide_library: &NuclideLibrary,
+    ) {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.filter_menu_open = false;
             return;
@@ -791,7 +767,7 @@ impl IsotopicsTab {
                         );
 
                         if self.filter_options != prev_options {
-                            self.update_filter();
+                            self.update_filter(nuclide_library);
                         }
 
                         ui.add_space(6.0);
@@ -807,7 +783,7 @@ impl IsotopicsTab {
                         ui.horizontal(|ui| {
                             if ui.button("Reset").clicked() {
                                 self.filter_options = NuclideFilterOptions::default();
-                                self.update_filter();
+                                self.update_filter(nuclide_library);
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -825,7 +801,7 @@ impl IsotopicsTab {
             });
 
         if force_apply {
-            self.update_filter();
+            self.update_filter(nuclide_library);
         }
         if close_menu {
             self.filter_menu_open = false;
@@ -1069,14 +1045,18 @@ impl IsotopicsTab {
             }
             rows.sort_by_key(|(m, _)| *m);
             self.all_rows = rows.into_iter().map(|(_, r)| r).collect();
-            self.update_filter();
+            self.update_filter(&spectrum_manager.nuclide_library);
         }
     }
 
-    fn update_filter(&mut self) {
+    fn update_filter(&mut self, nuclide_library: &NuclideLibrary) {
         self.last_filter = self.filter.clone();
-        self.filtered_rows =
-            filter_and_rank_rows(&self.all_rows, &self.filter, self.filter_options);
+        self.filtered_rows = filter_and_rank_rows(
+            &self.all_rows,
+            &self.filter,
+            self.filter_options,
+            nuclide_library,
+        );
     }
 
     fn render_row(&mut self, row: &RowItem, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
@@ -1366,6 +1346,7 @@ fn filter_and_rank_rows(
     all_rows: &[RowItem],
     raw_query: &str,
     opts: NuclideFilterOptions,
+    nuclide_library: &NuclideLibrary,
 ) -> Vec<usize> {
     let query = raw_query.trim();
     if query.is_empty() {
@@ -1378,31 +1359,15 @@ fn filter_and_rank_rows(
 
     // 1. Energy search mode (e.g. "661.7", "662 kev", "@59.5", "1460")
     if let Some((target_kev, half_width)) = parse_energy_query(query) {
-        const PHOTONS: &[EmissionKind] = &[
-            EmissionKind::Gamma,
-            EmissionKind::XRay,
-            EmissionKind::Annihilation,
-        ];
-        let hits = DecayDb::all().emissions_in_window(
-            target_kev,
-            half_width,
-            EmissionFilter {
-                min_intensity_pct: Some(0.5),
-                kinds: Some(PHOTONS),
-            },
-        );
+        let hits = nuclide_library.emissions_in_window(target_kev, half_width, Some(0.5), true);
         let mut best_by_id: HashMap<NuclideId, i64> = HashMap::new();
-        for hit in hits {
-            let dist_norm = (hit.emission.energy_kev.value - target_kev).abs() / half_width;
-            let inten_bonus = (hit.emission.intensity_pct.value.clamp(0.0, 200.0) / 100.0).sqrt();
-            let ddep_bonus = if hit.source == DataSource::Ddep {
-                0.0
-            } else {
-                0.6
-            };
+        for (nuclide, source, emission) in hits {
+            let dist_norm = (emission.energy_kev.value - target_kev).abs() / half_width;
+            let inten_bonus = (emission.intensity_pct.value.clamp(0.0, 200.0) / 100.0).sqrt();
+            let ddep_bonus = if source == DataSource::Ddep { 0.0 } else { 0.6 };
             let score = ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
             best_by_id
-                .entry(hit.nuclide)
+                .entry(nuclide)
                 .and_modify(|s| {
                     if score < *s {
                         *s = score;
@@ -1498,19 +1463,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_format_duration_ranges() {
-        assert_eq!(format_duration(0.0), "0 s");
-        assert_eq!(format_duration(0.000005), "5.00 µs");
-        assert_eq!(format_duration(0.025), "25.00 ms");
-        assert_eq!(format_duration(42.0), "42.00 s");
-        assert_eq!(format_duration(120.0), "2.00 min");
-        assert_eq!(format_duration(7200.0), "2.00 h");
-        assert_eq!(format_duration(86400.0 * 3.0), "3.00 days");
-        assert_eq!(format_duration(31557600.0 * 5.0), "5.00 yr");
-    }
-
-    #[test]
     fn test_row_item_filter() {
+        let lib = NuclideLibrary::from_embedded_all();
         let mk_nuc =
             |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
                 let id = NuclideId::from_name(name).unwrap();
@@ -1546,7 +1500,7 @@ mod tests {
         let def = NuclideFilterOptions::default();
 
         // Empty filter returns all
-        assert_eq!(filter_and_rank_rows(&rows, "", def).len(), 6);
+        assert_eq!(filter_and_rank_rows(&rows, "", def, &lib).len(), 6);
 
         // Structured filters: DDEP only, no isomers, alpha only, min half-life >= 1 day
         let ddep_no_iso = NuclideFilterOptions {
@@ -1555,46 +1509,52 @@ mod tests {
             include_chains: false,
             ..def
         };
-        assert_eq!(filter_and_rank_rows(&rows, "", ddep_no_iso), vec![0, 1, 4]);
+        assert_eq!(
+            filter_and_rank_rows(&rows, "", ddep_no_iso, &lib),
+            vec![0, 1, 4]
+        );
 
         let alpha_only = NuclideFilterOptions {
             radiation: RadiationFilter::Alpha,
             include_chains: false,
             ..def
         };
-        assert_eq!(filter_and_rank_rows(&rows, "", alpha_only), vec![0]);
+        assert_eq!(filter_and_rank_rows(&rows, "", alpha_only, &lib), vec![0]);
 
         let long_lived = NuclideFilterOptions {
             min_half_life: MinHalfLifeFilter::OneDay,
             include_chains: false,
             ..def
         };
-        assert_eq!(filter_and_rank_rows(&rows, "", long_lived), vec![0, 1, 4]);
+        assert_eq!(
+            filter_and_rank_rows(&rows, "", long_lived, &lib),
+            vec![0, 1, 4]
+        );
 
         // Flexible notation: "cs137", "137cs", "ba137m" all put exact match first
-        assert_eq!(filter_and_rank_rows(&rows, "cs137", def)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "137cs", def)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "ba137m", def)[0], 2);
+        assert_eq!(filter_and_rank_rows(&rows, "cs137", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "137cs", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "ba137m", def, &lib)[0], 2);
 
         // Element name search (US & UK spelling)
-        assert_eq!(filter_and_rank_rows(&rows, "cesium", def), vec![1]);
-        assert_eq!(filter_and_rank_rows(&rows, "caesium", def), vec![1]);
+        assert_eq!(filter_and_rank_rows(&rows, "cesium", def, &lib), vec![1]);
+        assert_eq!(filter_and_rank_rows(&rows, "caesium", def, &lib), vec![1]);
 
         // DDEP ranking: "co" puts Co-60 (DDEP) ahead of exotic Co-47
-        let co_hits = filter_and_rank_rows(&rows, "co", def);
+        let co_hits = filter_and_rank_rows(&rows, "co", def, &lib);
         assert_eq!(co_hits[0], 4);
         assert!(co_hits.contains(&3));
 
         // Fuzzy subsequence match: "c137" -> Cs-137, "th232c" -> Th-232 -- Chain
-        assert_eq!(filter_and_rank_rows(&rows, "c137", def)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "th232c", def)[0], 5);
+        assert_eq!(filter_and_rank_rows(&rows, "c137", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "th232c", def, &lib)[0], 5);
 
         // Energy search: "661.7" and "662 kev" find Cs-137 / Ba-137m; "@59.5" finds Am-241
-        let e662 = filter_and_rank_rows(&rows, "661.7", def);
+        let e662 = filter_and_rank_rows(&rows, "661.7", def, &lib);
         assert!(e662.contains(&1) && e662.contains(&2));
-        let e662_kev = filter_and_rank_rows(&rows, "662 kev", def);
+        let e662_kev = filter_and_rank_rows(&rows, "662 kev", def, &lib);
         assert!(e662_kev.contains(&1));
-        let e59 = filter_and_rank_rows(&rows, "@59.5", def);
+        let e59 = filter_and_rank_rows(&rows, "@59.5", def, &lib);
         assert_eq!(e59[0], 0);
     }
 

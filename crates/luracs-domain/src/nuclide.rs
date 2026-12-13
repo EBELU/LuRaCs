@@ -1,4 +1,4 @@
-use iridium::{DataSource, Element, EmissionKind, EmissionRef, NuclideId, NuclideRecordRef, Uncertain};
+use iridium::{DataSource, Element, EmissionKind, NuclideId, NuclideRecordRef, Uncertain};
 use luracs_numerics::Quantity;
 use serde::{Deserialize, Serialize};
 
@@ -43,24 +43,6 @@ impl Emission {
             energy_kev: Some(Quantity::new(511.0, 1.0, kev())),
             intensity_percent: Some(Quantity::new(100.0, 1.0, percent())),
             r#type: Some(EmissionKind::Annihilation),
-        }
-    }
-
-    /// Construct an owned ROI [`Emission`] from an `iridium` database [`EmissionRef`].
-    pub fn from_ref(parent: NuclideId, em: EmissionRef<'_>) -> Self {
-        Self {
-            parent_nuclide: Some(parent),
-            energy_kev: Some(Quantity::new(
-                em.energy_kev.value,
-                em.energy_kev.uncertainty.unwrap_or(0.0),
-                kev(),
-            )),
-            intensity_percent: Some(Quantity::new(
-                em.intensity_pct.value,
-                em.intensity_pct.uncertainty.unwrap_or(0.0),
-                percent(),
-            )),
-            r#type: Some(em.kind),
         }
     }
 

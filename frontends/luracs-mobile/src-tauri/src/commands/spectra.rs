@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, MatchOptions, NewRoi, RoiSettingsPatch};
+use iridium::kinetics::format_half_life;
 use luracs_domain::{NuclideView, Spectrum, SpectrumData};
 use luracs_io::{
     SpeParser, SpectrumParser, TkaParser, XmlParser, csv_export, write_n42_file, xlsx_export,
@@ -649,50 +650,6 @@ pub fn save_rois_to_library(
     }])
 }
 
-fn format_duration_human(seconds: f64) -> String {
-    if !seconds.is_finite() {
-        return "stable / unknown".into();
-    }
-    let abs_s = seconds.abs();
-    if abs_s == 0.0 {
-        return "0 s".into();
-    }
-    const MINUTE: f64 = 60.0;
-    const HOUR: f64 = 3600.0;
-    const DAY: f64 = 86400.0;
-    const YEAR: f64 = 365.25 * DAY;
-
-    if abs_s >= 1e12 {
-        return format!("{:.3e} yr", seconds / YEAR);
-    }
-    if abs_s >= YEAR {
-        let y = seconds / YEAR;
-        if y.abs() >= 1e9 {
-            return format!("{:.2} Gyr", y / 1e9);
-        }
-        if y.abs() >= 1e6 {
-            return format!("{:.2} Myr", y / 1e6);
-        }
-        return format!("{y:.2} yr");
-    }
-    if abs_s >= DAY {
-        return format!("{:.2} days", seconds / DAY);
-    }
-    if abs_s >= HOUR {
-        return format!("{:.2} h", seconds / HOUR);
-    }
-    if abs_s >= MINUTE {
-        return format!("{:.2} min", seconds / MINUTE);
-    }
-    if abs_s < 1e-3 {
-        return format!("{:.2} µs", seconds * 1e6);
-    }
-    if abs_s < 1.0 {
-        return format!("{:.2} ms", seconds * 1e3);
-    }
-    format!("{seconds:.2} s")
-}
-
 fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     let mut out = String::new();
     let title = format!("| {} | {} |", n.element().symbol(), n.id().to_name());
@@ -701,7 +658,7 @@ fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     let _ = writeln!(
         out,
         "Half-Life = {}",
-        format_duration_human(n.half_life_s().value)
+        format_half_life(n.half_life_s().value)
     );
     let _ = writeln!(out, "Z = {}\n", n.element().atomic_number());
     let _ = writeln!(out, "Source: {}", n.citation());
@@ -732,7 +689,7 @@ pub fn list_nuclides_and_chains(
                     atomic_number: u32::from(n.element().atomic_number()),
                     mass_number: u32::from(id.a()),
                     half_life_s: finite_opt(hl),
-                    half_life_display: format_duration_human(hl),
+                    half_life_display: format_half_life(hl),
                     emission_count: n.emission_count(),
                     tracked,
                     color: tracked.then(|| state.tracked_nuclide_color(id)).flatten(),
@@ -779,7 +736,7 @@ pub fn get_nuclide_detail(
             atomic_number: u32::from(n.element().atomic_number()),
             mass_number: u32::from(id.a()),
             half_life_s: finite_opt(hl),
-            half_life_display: format_duration_human(hl),
+            half_life_display: format_half_life(hl),
             citation_ref: n.citation().to_string(),
             formatted_summary: format_nuclide_summary(n),
             emissions: n

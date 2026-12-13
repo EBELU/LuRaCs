@@ -10,7 +10,7 @@ use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::kinetics::{decay_activity_uncertain, integrated_decays_uncertain};
-use iridium::{ActivityUnit, NuclideId, Uncertain};
+use iridium::{ActivityUnit, NuclideId, TimeUnit, Uncertain};
 use jiff::{SignedDuration, ZonedDateTime};
 use luracs_domain::datetime;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -22,85 +22,8 @@ use luracs_numerics::EfficiencySignature;
 use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
 
 // ---------------------------------------------------------------------------
-// Units & Formatting
+// Formatting
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimeUnit {
-    Us,
-    Ms,
-    S,
-    Min,
-    H,
-    D,
-    Yr,
-}
-
-impl TimeUnit {
-    pub const ALL: [Self; 7] = [
-        Self::Us,
-        Self::Ms,
-        Self::S,
-        Self::Min,
-        Self::H,
-        Self::D,
-        Self::Yr,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Us => "us",
-            Self::Ms => "ms",
-            Self::S => "s",
-            Self::Min => "min",
-            Self::H => "h",
-            Self::D => "d",
-            Self::Yr => "yr",
-        }
-    }
-
-    #[must_use]
-    pub const fn seconds(self) -> f64 {
-        match self {
-            Self::Us => 1e-6,
-            Self::Ms => 1e-3,
-            Self::S => 1.0,
-            Self::Min => 60.0,
-            Self::H => 3600.0,
-            Self::D => 86_400.0,
-            Self::Yr => 86_400.0 * 365.24,
-        }
-    }
-}
-
-#[must_use]
-pub fn format_duration_unit(seconds: f64) -> (f64, TimeUnit) {
-    if seconds == 0.0 {
-        return (0.0, TimeUnit::S);
-    }
-    let abs_s = seconds.abs();
-    for unit in [
-        TimeUnit::Yr,
-        TimeUnit::D,
-        TimeUnit::H,
-        TimeUnit::Min,
-        TimeUnit::S,
-        TimeUnit::Ms,
-        TimeUnit::Us,
-    ] {
-        if abs_s >= unit.seconds() {
-            return (seconds / unit.seconds(), unit);
-        }
-    }
-    (seconds / TimeUnit::Us.seconds(), TimeUnit::Us)
-}
-
-#[must_use]
-pub fn format_activity_unit(activity_bq: f64, uncert_bq: f64) -> (f64, f64, ActivityUnit) {
-    let (scaled, unit) = ActivityUnit::scale_si_uncertain(Uncertain::new(activity_bq, uncert_bq));
-    (scaled.value, scaled.uncertainty.unwrap_or(0.0), unit)
-}
 
 /// Format a duration in seconds like Python's `str(timedelta(seconds=...))`.
 #[must_use]
@@ -244,9 +167,12 @@ struct SourceUiDraft {
 
 impl SourceUiDraft {
     fn from_source(src: &EfficiencySource) -> Self {
-        let (hl_v, hl_u) = format_duration_unit(src.half_life_s);
-        let (act_v, act_s, act_u) =
-            format_activity_unit(src.ref_activity_bq, src.ref_activity_uncert_bq);
+        let (hl_v, hl_u) = TimeUnit::scale(src.half_life_s);
+        let (act_scaled, act_u) = ActivityUnit::scale_si_uncertain(Uncertain::new(
+            src.ref_activity_bq,
+            src.ref_activity_uncert_bq,
+        ));
+        let (act_v, act_s) = (act_scaled.value, act_scaled.uncertainty.unwrap_or(0.0));
         Self {
             name: src.name.clone(),
             nuclide: src.nuclide.clone(),
@@ -1497,7 +1423,7 @@ impl EfficiencyWindow {
                     {
                         let hl = nuc.half_life_s().value;
                         if hl.is_finite() && hl > 0.0 {
-                            let (v, u) = format_duration_unit(hl);
+                            let (v, u) = TimeUnit::scale(hl);
                             d.half_life_val = v;
                             d.half_life_unit = u;
                         }
@@ -1511,10 +1437,10 @@ impl EfficiencyWindow {
                 );
                 egui::ComboBox::from_id_salt("eff_hl_u")
                     .width(55.0)
-                    .selected_text(d.half_life_unit.label())
+                    .selected_text(d.half_life_unit.symbol())
                     .show_ui(ui, |ui| {
-                        for u in TimeUnit::ALL {
-                            ui.selectable_value(&mut d.half_life_unit, u, u.label());
+                        for &u in TimeUnit::ALL {
+                            ui.selectable_value(&mut d.half_life_unit, u, u.symbol());
                         }
                     });
                 ui.label("");
@@ -1873,25 +1799,22 @@ mod tests {
     #[test]
     fn test_units_and_formatting() {
         assert_eq!(TimeUnit::ALL.len(), 7);
-        assert_eq!(TimeUnit::Min.label(), "min");
+        assert_eq!(TimeUnit::Min.symbol(), "min");
         assert!((TimeUnit::H.seconds() - 3600.0).abs() < 1e-9);
         assert_eq!(ActivityUnit::ALL.len(), 11);
         assert_eq!(ActivityUnit::KBq.symbol(), "kBq");
         assert!((ActivityUnit::Ci.bq_factor() - 3.7e10).abs() < 1e-6);
 
-        assert_eq!(format_duration_unit(0.0), (0.0, TimeUnit::S));
-        assert_eq!(format_duration_unit(120.0), (2.0, TimeUnit::Min));
-        assert_eq!(format_duration_unit(1e-7).1, TimeUnit::Us);
+        assert_eq!(TimeUnit::scale(0.0), (0.0, TimeUnit::S));
+        assert_eq!(TimeUnit::scale(120.0), (2.0, TimeUnit::Min));
+        assert_eq!(TimeUnit::scale(1e-7).1, TimeUnit::Us);
 
-        assert_eq!(format_activity_unit(0.0, 0.0), (0.0, 0.0, ActivityUnit::Bq));
-        assert_eq!(
-            format_activity_unit(2_000.0, 100.0),
-            (2.0, 0.1, ActivityUnit::KBq)
-        );
-        assert_eq!(
-            format_activity_unit(0.5, 0.05),
-            (0.5, 0.05, ActivityUnit::Bq)
-        );
+        let (s0, u0) = ActivityUnit::scale_si_uncertain(Uncertain::new(0.0, 0.0));
+        assert_eq!((s0.value, s0.uncertainty, u0), (0.0, Some(0.0), ActivityUnit::Bq));
+        let (s1, u1) = ActivityUnit::scale_si_uncertain(Uncertain::new(2_000.0, 100.0));
+        assert_eq!((s1.value, s1.uncertainty, u1), (2.0, Some(0.1), ActivityUnit::KBq));
+        let (s2, u2) = ActivityUnit::scale_si_uncertain(Uncertain::new(0.5, 0.05));
+        assert_eq!((s2.value, s2.uncertainty, u2), (0.5, Some(0.05), ActivityUnit::Bq));
 
         assert_eq!(format_timedelta_hms(120), "0:02:00");
         assert_eq!(format_timedelta_hms(90_061), "1 day, 1:01:01");
