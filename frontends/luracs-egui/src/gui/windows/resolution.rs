@@ -123,7 +123,7 @@ impl ResolutionWindow {
         let viewport_id = egui::ViewportId::from_hash_of("resolution_window");
         let builder = egui::ViewportBuilder::default()
             .with_title("Resolution Window")
-            .with_inner_size([920.0, 620.0])
+            .with_inner_size([840.0, 540.0])
             .with_resizable(false);
 
         ui.ctx()

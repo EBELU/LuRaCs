@@ -50,8 +50,7 @@ impl NetworkWindow {
             ui,
             "connection_window_network",
             "Connect Network Device",
-            [380.0, 190.0],
-            false,
+            [380.0, 165.0],
             |ui| self.render_contents(ui),
         );
 

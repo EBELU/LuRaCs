@@ -112,7 +112,6 @@ impl BluetoothWindow {
             "connection_window_bluetooth",
             "Select Bluetooth Device",
             [440.0, 360.0],
-            false,
             |ui| {
                 let (req, rescan, close) = self.render_contents(ui);
                 ((req, rescan), close)

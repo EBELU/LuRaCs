@@ -156,7 +156,7 @@ impl PeakFeaturesWindow {
         let viewport_id = egui::ViewportId::from_hash_of("peak_features_window");
         let builder = egui::ViewportBuilder::default()
             .with_title("Peak Features")
-            .with_inner_size([360.0, 230.0])
+            .with_inner_size([360.0, 235.0])
             .with_resizable(false);
 
         ui.ctx()

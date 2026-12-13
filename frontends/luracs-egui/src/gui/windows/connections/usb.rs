@@ -85,7 +85,6 @@ impl UsbWindow {
             "connection_window_usb",
             "Select USB Device",
             [460.0, 360.0],
-            false,
             |ui| {
                 let (req, rescan, close) = self.render_contents(ui);
                 ((req, rescan), close)

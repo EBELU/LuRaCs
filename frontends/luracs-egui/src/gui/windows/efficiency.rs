@@ -538,7 +538,7 @@ impl EfficiencyWindow {
         let viewport_id = egui::ViewportId::from_hash_of("efficiency_window");
         let builder = egui::ViewportBuilder::default()
             .with_title("Efficiency Window")
-            .with_inner_size([1280.0, 720.0])
+            .with_inner_size([980.0, 720.0])
             .with_resizable(false);
 
         ui.ctx()

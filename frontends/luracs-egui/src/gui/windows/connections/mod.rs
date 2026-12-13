@@ -27,7 +27,6 @@ pub(super) fn show_connection_viewport<R: Default>(
     id: &str,
     title: &str,
     size: [f32; 2],
-    resizable: bool,
     mut body: impl FnMut(&mut egui::Ui) -> (R, bool),
 ) -> (R, bool) {
     let mut result = R::default();
@@ -36,7 +35,7 @@ pub(super) fn show_connection_viewport<R: Default>(
     let builder = egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)
-        .with_resizable(resizable);
+        .with_resizable(false);
 
     ui.ctx()
         .show_viewport_immediate(viewport_id, builder, |ui, _class| {

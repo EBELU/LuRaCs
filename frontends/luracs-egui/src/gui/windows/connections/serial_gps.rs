@@ -90,7 +90,6 @@ impl SerialGpsWindow {
             "connection_window_serial_gps",
             "Connect USB Serial GPS",
             [440.0, 320.0],
-            false,
             |ui| self.render_contents(ui, gps_connected),
         );
 

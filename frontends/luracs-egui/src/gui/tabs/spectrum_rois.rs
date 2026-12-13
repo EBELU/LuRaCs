@@ -210,8 +210,8 @@ impl SpectrumRoisTab {
 
         egui::Window::new("ROI Info Viewer")
             .open(&mut open)
-            .default_size([500.0, 400.0])
-            .resizable(true)
+            .fixed_size([480.0, 360.0])
+            .resizable(false)
             .show(ui.ctx(), |ui| {
                 let selected_label = roi_manager
                     .get_roi(&self.info_selected_tag)

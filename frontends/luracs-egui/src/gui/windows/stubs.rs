@@ -51,7 +51,7 @@ impl StubWindow {
         let viewport_id = egui::ViewportId::from_hash_of(self.label);
         let builder = egui::ViewportBuilder::default()
             .with_title(self.label)
-            .with_inner_size([400.0, 200.0])
+            .with_inner_size([340.0, 120.0])
             .with_resizable(false);
 
         ui.ctx()

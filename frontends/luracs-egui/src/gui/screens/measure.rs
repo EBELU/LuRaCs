@@ -283,7 +283,7 @@ impl ReportFormDialog {
         let viewport_id = egui::ViewportId::from_hash_of("measure_report_form_dialog");
         let builder = egui::ViewportBuilder::default()
             .with_title("Measurement Report Details")
-            .with_inner_size([430.0, 440.0])
+            .with_inner_size([430.0, 385.0])
             .with_resizable(false);
 
         ui.ctx()

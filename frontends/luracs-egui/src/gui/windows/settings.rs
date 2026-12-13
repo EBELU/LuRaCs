@@ -328,9 +328,8 @@ impl SettingsDialog {
 
         let builder = egui::ViewportBuilder::default()
             .with_title("Settings")
-            .with_inner_size([660.0, 600.0])
-            .with_min_inner_size([520.0, 420.0])
-            .with_resizable(true);
+            .with_inner_size([660.0, 540.0])
+            .with_resizable(false);
 
         let mut close_from_buttons = false;
         ui.ctx()

@@ -186,7 +186,7 @@ impl DeconvolutionWindow {
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
         let builder = egui::ViewportBuilder::default()
             .with_title("Deconvolution")
-            .with_inner_size([650.0, 380.0])
+            .with_inner_size([620.0, 315.0])
             .with_resizable(false);
 
         ui.ctx()

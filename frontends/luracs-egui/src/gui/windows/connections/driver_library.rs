@@ -41,8 +41,7 @@ impl DriverLibraryDialog {
             ui,
             "driver_library_dialog",
             "Driver Library",
-            [400.0, 300.0],
-            true,
+            [400.0, 280.0],
             |ui| self.render_contents(ui),
         );
 
