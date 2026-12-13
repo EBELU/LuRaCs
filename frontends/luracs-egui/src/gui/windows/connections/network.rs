@@ -1,8 +1,8 @@
 use eframe::egui;
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
-
-use super::show_connection_viewport;
+use crate::gui::widgets::form_grid::form_grid;
 
 // ---------------------------------------------------------------------------
 // Network Connection Window
@@ -46,13 +46,7 @@ impl NetworkWindow {
             return;
         }
 
-        let (request, close_requested) = show_connection_viewport(
-            ui,
-            "connection_window_network",
-            "Connect Network Device",
-            [380.0, 165.0],
-            |ui| self.render_contents(ui),
-        );
+        let (request, close_requested) = self.render_viewport(ui);
 
         if close_requested {
             self.open = false;
@@ -63,58 +57,70 @@ impl NetworkWindow {
         }
     }
 
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
-        let mut request = None;
-        let mut close_requested = false;
+    pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool) {
+        let mut cancel_clicked = false;
+        let mut connect_clicked = false;
+        let valid = !self.address.trim().is_empty();
 
-        egui::Grid::new("network_connect_grid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Device IP:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.address)
-                        .desired_width(240.0)
-                        .hint_text("192.168.1.100"),
-                );
-                ui.end_row();
+        let outcome = ViewportShell::new(
+            "connection_window_network",
+            "Connect Network Device",
+            WindowPolicy::Fixed {
+                base_size: [380.0, 185.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                form_grid(ui, "network_connect_grid", 2, |ui| {
+                    ui.label("Device IP:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.address)
+                            .desired_width(240.0)
+                            .hint_text("192.168.1.100"),
+                    );
+                    ui.end_row();
 
-                ui.label("Device Type:");
-                egui::ComboBox::from_id_salt("network_device_kind")
-                    .selected_text(self.kind.label())
-                    .show_ui(ui, |ui| {
-                        for kind in NetworkDeviceKind::ALL {
-                            ui.selectable_value(&mut self.kind, kind, kind.label());
-                        }
-                    });
-                ui.end_row();
+                    ui.label("Device Type:");
+                    egui::ComboBox::from_id_salt("network_device_kind")
+                        .selected_text(self.kind.label())
+                        .show_ui(ui, |ui| {
+                            for kind in NetworkDeviceKind::ALL {
+                                ui.selectable_value(&mut self.kind, kind, kind.label());
+                            }
+                        });
+                    ui.end_row();
 
-                ui.label("");
-                ui.checkbox(&mut self.use_gps, "Use for GPS");
-                ui.end_row();
-            });
+                    ui.label("");
+                    ui.checkbox(&mut self.use_gps, "Use for GPS");
+                    ui.end_row();
+                });
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel_clicked = true;
+                }
+                if ui
+                    .add_enabled(valid, egui::Button::new("Connect"))
+                    .clicked()
+                {
+                    connect_clicked = true;
+                }
+            },
+        );
 
-        ui.add_space(12.0);
-        ui.separator();
-
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                close_requested = true;
-            }
-            let valid = !self.address.trim().is_empty();
-            if ui
-                .add_enabled(valid, egui::Button::new("Connect"))
-                .clicked()
-            {
-                request = Some(ConnectionCommand::Network {
+        if connect_clicked && !self.address.trim().is_empty() {
+            (
+                Some(ConnectionCommand::Network {
                     address: self.address.trim().to_string(),
                     kind: self.kind,
                     use_gps: self.use_gps,
-                });
-                close_requested = true;
-            }
-        });
-
-        (request, close_requested)
+                }),
+                true,
+            )
+        } else {
+            (None, cancel_clicked || outcome.close_requested)
+        }
     }
 }

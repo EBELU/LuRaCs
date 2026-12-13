@@ -25,13 +25,15 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use eframe::egui;
-use eframe::egui::{Align2, Color32, Id, Vec2};
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
 
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
+
+use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::form_grid;
 
 // ===========================================================================
 // Worker events
@@ -183,49 +185,65 @@ impl DeconvolutionWindow {
 
         self.poll_events(spectrum_manager);
 
-        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Deconvolution")
-            .with_inner_size([620.0, 315.0])
-            .with_resizable(false);
+        // Act on the Calculate button click (deferred from the previous frame).
+        if self.calculate_requested {
+            self.calculate_requested = false;
+            self.on_calculate(spectrum_manager, io_manager, settings, ui.ctx());
+        }
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    self.open = false;
-                }
+        // Act on a confirmed large-spectrum calculation.
+        if let Some(algo) = self.confirmed_algorithm.take() {
+            self.dispatch_calculation(spectrum_manager, io_manager, settings, ui.ctx(), algo);
+        }
 
-                // Act on the Calculate button click (deferred from the previous frame's
-                // draw because egui's Grid closure captures `&mut self` exclusively).
-                if self.calculate_requested {
-                    self.calculate_requested = false;
-                    self.on_calculate(spectrum_manager, io_manager, settings, ui.ctx());
-                }
-
-                // Act on a confirmed large-spectrum calculation.
-                if let Some(algo) = self.confirmed_algorithm.take() {
-                    self.dispatch_calculation(
-                        spectrum_manager,
-                        io_manager,
-                        settings,
-                        ui.ctx(),
-                        algo,
-                    );
-                }
-
-                let modal_open =
-                    self.pending_confirmation.is_some() || self.error_message.is_some();
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.add_enabled_ui(!modal_open, |ui| {
-                        self.draw_main_ui(ui);
-                    });
-                    self.draw_modal(ui.ctx());
-                });
-            });
+        self.render_viewport(ui);
 
         if self.is_calculating {
             ui.ctx().request_repaint();
+        }
+    }
+
+    fn render_viewport(&mut self, ui: &egui::Ui) {
+        let modal_open = self.pending_confirmation.is_some() || self.error_message.is_some();
+        let can_calculate = !self.is_calculating && !modal_open;
+        let mut close_requested = false;
+        let mut calculate_clicked = false;
+
+        let outcome = ViewportShell::new(
+            VIEWPORT_ID,
+            "Deconvolution",
+            WindowPolicy::Fixed {
+                base_size: [620.0, 340.0],
+            },
+        )
+        .modal_open(modal_open)
+        .show(
+            ui,
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    self.draw_main_ui(ui);
+                });
+                self.draw_modal(ui);
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_requested = true;
+                }
+                if ui
+                    .add_enabled(can_calculate, egui::Button::new("Calculate"))
+                    .clicked()
+                {
+                    calculate_clicked = true;
+                }
+            },
+        );
+
+        if calculate_clicked {
+            self.calculate_requested = true;
+        }
+        if close_requested || outcome.close_requested {
+            self.open = false;
         }
     }
 
@@ -547,143 +565,112 @@ impl DeconvolutionWindow {
     // -----------------------------------------------------------------------
 
     fn draw_main_ui(&mut self, ui: &mut egui::Ui) {
-        let mut calc_clicked = false;
-
-        egui::Grid::new("deconv_form")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                // Algorithm selector
-                ui.label("Algorithm");
-                let current = match self.algorithm {
-                    Algorithm::Rl => "Generalized Richardson-Lucy",
-                    Algorithm::Mlem => "ML-EM",
-                };
-                egui::ComboBox::from_id_salt("deconv_algorithm_combo")
-                    .selected_text(current)
-                    .width(280.0)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(
-                                self.algorithm == Algorithm::Rl,
-                                "Generalized Richardson-Lucy",
-                            )
-                            .clicked()
-                        {
-                            self.algorithm = Algorithm::Rl;
-                        }
-                        if ui
-                            .selectable_label(self.algorithm == Algorithm::Mlem, "ML-EM")
-                            .clicked()
-                        {
-                            self.algorithm = Algorithm::Mlem;
-                        }
-                    });
-                ui.end_row();
-
-                // Algorithm-specific parameters
-                ui.label("");
-                match self.algorithm {
-                    Algorithm::Rl => self.draw_rl_form(ui),
-                    Algorithm::Mlem => self.draw_mlem_form(ui),
-                }
-                ui.end_row();
-
-                // Instrument
-                ui.label("Instrument");
-                self.draw_instrument_combo(ui);
-                ui.end_row();
-
-                // Spectrum
-                ui.label("Spectrum");
-                self.draw_spectrum_combo(ui);
-                ui.end_row();
-
-                // Background subtraction toggle
-                ui.label("");
-                ui.checkbox(&mut self.subtract_background, "Subtract Background");
-                ui.end_row();
-
-                // Progress bar
-                ui.label("Progress");
-                let frac = self.progress_percent as f32 / 100.0;
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .text(if self.progress_message.is_empty() {
-                            format!("{}%", self.progress_percent)
-                        } else {
-                            self.progress_message.clone()
-                        })
-                        .desired_width(400.0),
-                );
-                ui.end_row();
-
-                // Calculate button
-                ui.label("");
-                let enabled = !self.is_calculating;
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Calculate"))
-                    .clicked()
-                {
-                    calc_clicked = true;
-                }
-                ui.end_row();
-            });
-
-        // Defer the actual calculation to the next render call so that
-        // `app` is accessible (the Grid closure only holds `&mut self`).
-        if calc_clicked {
-            self.calculate_requested = true;
-        }
-
-        ui.add_space(8.0);
-        ui.separator();
-    }
-
-    fn draw_rl_form(&mut self, ui: &mut egui::Ui) {
-        egui::Grid::new("rl_form").num_columns(2).show(ui, |ui| {
-            ui.label("Iterations");
-            ui.add(egui::DragValue::new(&mut self.rl_iterations).range(1..=100_000));
+        form_grid(ui, "deconv_form", 2, |ui| {
+            // Algorithm selector
+            ui.label("Algorithm");
+            let current = match self.algorithm {
+                Algorithm::Rl => "Generalized Richardson-Lucy",
+                Algorithm::Mlem => "ML-EM",
+            };
+            egui::ComboBox::from_id_salt("deconv_algorithm_combo")
+                .selected_text(current)
+                .width(280.0)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(
+                            self.algorithm == Algorithm::Rl,
+                            "Generalized Richardson-Lucy",
+                        )
+                        .clicked()
+                    {
+                        self.algorithm = Algorithm::Rl;
+                    }
+                    if ui
+                        .selectable_label(self.algorithm == Algorithm::Mlem, "ML-EM")
+                        .clicked()
+                    {
+                        self.algorithm = Algorithm::Mlem;
+                    }
+                });
             ui.end_row();
 
-            ui.label("Priors");
-            ui.horizontal(|ui| {
-                // Resolution prior is always applied; the checkbox is shown but
-                // disabled to communicate that (matches the Python original).
-                ui.add_enabled(
-                    false,
-                    egui::Checkbox::new(&mut self.rl_use_resolution, "Use Resolution"),
-                );
-                ui.checkbox(&mut self.rl_use_efficiency, "Use Efficiency");
-            });
+            // Algorithm-specific parameters flattened into the outer 2-col form grid
+            match self.algorithm {
+                Algorithm::Rl => self.draw_rl_rows(ui),
+                Algorithm::Mlem => self.draw_mlem_rows(ui),
+            }
+
+            // Instrument
+            ui.label("Instrument");
+            self.draw_instrument_combo(ui);
+            ui.end_row();
+
+            // Spectrum
+            ui.label("Spectrum");
+            self.draw_spectrum_combo(ui);
+            ui.end_row();
+
+            // Background subtraction toggle
+            ui.label("");
+            ui.checkbox(&mut self.subtract_background, "Subtract Background");
+            ui.end_row();
+
+            // Progress bar
+            ui.label("Progress");
+            let frac = self.progress_percent as f32 / 100.0;
+            ui.add(
+                egui::ProgressBar::new(frac)
+                    .text(if self.progress_message.is_empty() {
+                        format!("{}%", self.progress_percent)
+                    } else {
+                        self.progress_message.clone()
+                    })
+                    .desired_width(400.0),
+            );
             ui.end_row();
         });
     }
 
-    fn draw_mlem_form(&mut self, ui: &mut egui::Ui) {
+    fn draw_rl_rows(&mut self, ui: &mut egui::Ui) {
+        ui.label("Iterations");
+        ui.add(egui::DragValue::new(&mut self.rl_iterations).range(1..=100_000));
+        ui.end_row();
+
+        ui.label("Priors");
+        ui.horizontal(|ui| {
+            // Resolution prior is always applied; the checkbox is shown but
+            // disabled to communicate that (matches the Python original).
+            ui.add_enabled(
+                false,
+                egui::Checkbox::new(&mut self.rl_use_resolution, "Use Resolution"),
+            );
+            ui.checkbox(&mut self.rl_use_efficiency, "Use Efficiency");
+        });
+        ui.end_row();
+    }
+
+    fn draw_mlem_rows(&mut self, ui: &mut egui::Ui) {
         if let Some(Some(path)) = self.response_file_slot.take_ready() {
             self.mlem_response_path = path.display().to_string();
         }
-        egui::Grid::new("mlem_form").num_columns(2).show(ui, |ui| {
-            ui.label("Iterations");
-            ui.add(egui::DragValue::new(&mut self.mlem_iterations).range(1..=100_000));
-            ui.end_row();
+        ui.label("Iterations");
+        ui.add(egui::DragValue::new(&mut self.mlem_iterations).range(1..=100_000));
+        ui.end_row();
 
-            ui.label("Response Matrix");
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.mlem_response_path)
-                        .desired_width(280.0)
-                        .hint_text("Path to .npz response matrix"),
-                );
-                if ui.button("Browse…").clicked() {
-                    let dlg = rfd::FileDialog::new().add_filter("NPZ Files", &["npz"]);
-                    self.response_file_slot
-                        .spawn(ui.ctx(), move || dlg.pick_file());
-                }
-            });
-            ui.end_row();
+        ui.label("Response Matrix");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mlem_response_path)
+                    .desired_width(280.0)
+                    .hint_text("Path to .npz response matrix"),
+            );
+            if ui.button("Browse…").clicked() {
+                let dlg = rfd::FileDialog::new().add_filter("NPZ Files", &["npz"]);
+                self.response_file_slot
+                    .spawn(ui.ctx(), move || dlg.pick_file());
+            }
         });
+        ui.end_row();
     }
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
@@ -726,55 +713,44 @@ impl DeconvolutionWindow {
             });
     }
 
-    fn draw_modal(&mut self, ctx: &egui::Context) {
+    fn draw_modal(&mut self, ui: &egui::Ui) {
         // Error modal
         if let Some(msg) = self.error_message.clone() {
-            let mut dismiss = false;
-            egui::Window::new("⚠ Error")
-                .id(Id::unique("deconv_error_modal"))
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.colored_label(Color32::from_rgb(220, 60, 60), &msg);
-                    ui.add_space(6.0);
-                    if ui.button("OK").clicked() {
-                        dismiss = true;
-                    }
+            let outcome = ModalShell::new("deconv_error_modal", "⚠ Error")
+                .primary_label("OK")
+                .cancel_label(None)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&msg).color(ui.visuals().error_fg_color),
+                        )
+                        .wrap(),
+                    );
                 });
-            if dismiss {
+            if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
                 self.error_message = None;
             }
         }
 
         // Confirmation modal (large spectrum warning)
         if let Some(pending) = self.pending_confirmation.take() {
-            let mut choice: Option<bool> = None;
-            egui::Window::new("Proceed?")
-                .id(Id::unique("deconv_confirm_modal"))
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(format!(
-                        "The chosen spectrum has a large number of channels ({}).\n\
-                         This operation can use a lot of memory. Proceed?",
-                        pending.channels
-                    ));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Yes").clicked() {
-                            choice = Some(true);
-                        }
-                        if ui.button("No").clicked() {
-                            choice = Some(false);
-                        }
-                    });
+            let outcome = ModalShell::new("deconv_confirm_modal", "Proceed?")
+                .primary_label("Yes")
+                .cancel_label(Some("No"))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(format!(
+                            "The chosen spectrum has a large number of channels ({}).\n\
+                             This operation can use a lot of memory. Proceed?",
+                            pending.channels
+                        ))
+                        .wrap(),
+                    );
                 });
-            match choice {
-                Some(true) => self.confirmed_algorithm = Some(pending.algorithm),
-                Some(false) => {}
-                None => self.pending_confirmation = Some(pending),
+            match outcome {
+                ModalOutcome::Confirmed => self.confirmed_algorithm = Some(pending.algorithm),
+                ModalOutcome::Cancelled => {}
+                ModalOutcome::None => self.pending_confirmation = Some(pending),
             }
         }
     }
@@ -926,13 +902,13 @@ mod tests {
         win.lists_dirty = false;
 
         let mut harness = Harness::builder()
+            .with_size(egui::vec2(620.0, 340.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, win: &mut DeconvolutionWindow| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    win.draw_main_ui(ui);
-                    win.draw_modal(ui.ctx());
+                    win.render_viewport(ui);
                 },
                 win,
             );
@@ -1028,5 +1004,84 @@ mod tests {
         run_rl_worker(tx, x, y, 1.0, 2);
         let events: Vec<WorkerEvent> = rx.try_iter().collect();
         assert!(events.iter().any(|e| matches!(e, WorkerEvent::Done(_))));
+    }
+
+    #[test]
+    fn deconvolution_has_close_button_and_bounded_error_modal() {
+        use std::sync::{Arc, RwLock};
+
+        let mut win = DeconvolutionWindow::new();
+        win.open = true;
+        win.lists_dirty = false;
+        win.instruments = vec![("inst1".into(), "Inst 1".into())];
+        win.spectra = vec![("spec1".into(), "Spec 1".into())];
+        win.selected_instrument = Some("inst1".into());
+        win.selected_spectrum = Some("spec1".into());
+
+        let dir = std::env::temp_dir().join("luracs_test_deconv_close_modal");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let spectrum_manager = SpectrumManager::new(
+            luracs_core::theme::ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let io_manager =
+            IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let settings: SharedSettings =
+            Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
+
+        let viewport_w = 620.0;
+        let viewport_h = 340.0;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(viewport_w, viewport_h))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, win: &mut DeconvolutionWindow| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    win.render(ui, &spectrum_manager, &io_manager, &settings);
+                },
+                win,
+            );
+        harness.run();
+
+        // Footer must contain Close button.
+        assert!(
+            harness.query_by_label("Close").is_some(),
+            "Deconvolution footer must contain a Close button"
+        );
+
+        // Error modal with a 200-char path must fit inside viewport without clipping OK.
+        let long_path = format!("/{}/response_matrix.npz", "a".repeat(200));
+        harness
+            .state_mut()
+            .set_error(format!("{long_path} is not a file!"));
+        harness.run();
+
+        let ok_rect = harness.get_by_label("OK").rect();
+        assert!(
+            ok_rect.min.x >= 0.0
+                && ok_rect.max.x <= viewport_w
+                && ok_rect.min.y >= 0.0
+                && ok_rect.max.y <= viewport_h,
+            "OK button must fit inside {viewport_w}x{viewport_h} viewport, got {ok_rect:?}"
+        );
+
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(harness.state().error_message.is_none());
+
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(!harness.state().open);
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

@@ -1,3 +1,5 @@
+use eframe::egui;
+
 use super::ble::BleScanMessage;
 use super::*;
 use crate::gui::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
@@ -182,7 +184,7 @@ fn test_kittest_bluetooth_window() {
             |ui, st: &mut State| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let (req, rescan, close) = st.win.render_contents(ui);
+                let (req, rescan, close) = st.win.render_viewport(ui);
                 if req.is_some() {
                     st.last_req = req;
                 }
@@ -269,7 +271,7 @@ fn test_kittest_usb_window() {
             |ui, st: &mut State| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let (req, rescan, close) = st.win.render_contents(ui);
+                let (req, rescan, close) = st.win.render_viewport(ui);
                 if req.is_some() {
                     st.last_req = req;
                 }
@@ -330,7 +332,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut NetState| {
-                let (r, c) = st.win.render_contents(ui);
+                let (r, c) = st.win.render_viewport(ui);
                 if r.is_some() {
                     st.req = r;
                 }
@@ -381,7 +383,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut GpsState| {
-                let (r, c) = st.win.render_contents(ui, true);
+                let (r, c) = st.win.render_viewport(ui, true);
                 if r.is_some() {
                     st.req = r;
                 }
@@ -430,35 +432,195 @@ fn test_kittest_driver_library_dialog() {
 
     let mut dlg = DriverLibraryDialog::new();
     dlg.open();
-    dlg.reload(&dir);
 
-    struct State {
-        dlg: DriverLibraryDialog,
-        del: bool,
-        closed: bool,
-    }
+    let dir_clone = dir.clone();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(420.0, 320.0))
+        .with_accessibility_check(false)
         .build_ui_state(
-            |ui, st: &mut State| {
-                let (d, c) = st.dlg.render_contents(ui);
-                st.del |= d;
-                st.closed |= c;
+            move |ui, dlg: &mut DriverLibraryDialog| {
+                dlg.render(ui, &dir_clone);
             },
-            State {
-                dlg,
-                del: false,
-                closed: false,
-            },
+            dlg,
         );
     harness.run();
     harness.get_by_label("drv_one.so").click();
     harness.run();
     harness.get_by_label("Delete Selected").click();
     harness.run();
-    assert!(harness.state().del);
+    assert!(dir.join("drv_one.so").exists());
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert!(dir.join("drv_one.so").exists());
     harness.get_by_label("Close").click();
     harness.run();
-    assert!(harness.state().closed);
+    assert!(!harness.state().open);
     drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn driver_library_delete_requires_destructive_confirmation() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let dir = std::env::temp_dir().join("luracs_test_driver_lib_confirm_delete");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let driver_path = dir.join("custom_driver.so");
+    std::fs::write(&driver_path, b"driver bytes").unwrap();
+
+    let mut dlg = DriverLibraryDialog::new();
+    dlg.open();
+
+    let dir_clone = dir.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(420.0, 320.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, dlg: &mut DriverLibraryDialog| {
+                dlg.render(ui, &dir_clone);
+            },
+            dlg,
+        );
+    harness.run();
+
+    harness.get_by_label("custom_driver.so").click();
+    harness.run();
+    harness.get_by_label("Delete Selected").click();
+    harness.run();
+
+    // File must NOT be deleted immediately.
+    assert!(
+        driver_path.exists(),
+        "clicking Delete Selected must open confirmation without deleting immediately"
+    );
+
+    // Pressing Enter must NOT confirm a destructive modal.
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    assert!(
+        driver_path.exists(),
+        "pressing Enter must not confirm destructive driver deletion"
+    );
+
+    // Clicking the confirm button ("Delete") deletes the file.
+    harness.get_by_label("Delete").click();
+    harness.run();
+    assert!(
+        !driver_path.exists(),
+        "clicking Delete in confirmation modal must delete the driver file"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn connection_dialogs_use_standardized_footer_order() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let width = 480.0;
+    let height = 360.0;
+
+    // 1. USB: Rescan left, [Cancel | Connect] right
+    let mut usb = UsbWindow::new();
+    usb.open = true;
+    let handle = rt.handle().clone();
+    let mut usb_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, win: &mut UsbWindow| {
+                win.render(ui, &handle);
+            },
+            usb,
+        );
+    usb_harness.run();
+    let rescan = usb_harness.get_by_label("Rescan").rect();
+    let cancel = usb_harness.get_by_label("Cancel").rect();
+    let connect = usb_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "USB footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "USB [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
+
+    // 2. BLE: Rescan left, [Cancel | Connect] right
+    let mut ble = BluetoothWindow::new();
+    ble.open = true;
+    let handle = rt.handle().clone();
+    let mut ble_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, win: &mut BluetoothWindow| {
+                win.render(ui, &handle);
+            },
+            ble,
+        );
+    ble_harness.run();
+    let rescan = ble_harness.get_by_label("Rescan").rect();
+    let cancel = ble_harness.get_by_label("Cancel").rect();
+    let connect = ble_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "BLE footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "BLE [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
+
+    // 3. Network: [Cancel | Connect] right
+    let mut net = NetworkWindow::new();
+    net.open = true;
+    let mut net_harness = Harness::builder()
+        .with_size(egui::vec2(380.0, 200.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, win: &mut NetworkWindow| {
+                win.render(ui);
+            },
+            net,
+        );
+    net_harness.run();
+    let cancel = net_harness.get_by_label("Cancel").rect();
+    let connect = net_harness.get_by_label("Connect").rect();
+    assert!(
+        cancel.max.x < connect.min.x,
+        "Network footer must order Cancel < Connect: {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > 380.0 * 0.4,
+        "Network [Cancel | Connect] must be right-aligned: cancel={cancel:?}"
+    );
+
+    // 4. Serial GPS: Rescan left, [Cancel | Connect] right
+    let mut gps = SerialGpsWindow::new();
+    gps.open = true;
+    let mut gps_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, win: &mut SerialGpsWindow| {
+                win.render(ui, false);
+            },
+            gps,
+        );
+    gps_harness.run();
+    let rescan = gps_harness.get_by_label("Rescan").rect();
+    let cancel = gps_harness.get_by_label("Cancel").rect();
+    let connect = gps_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "Serial GPS footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "Serial GPS [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
 }

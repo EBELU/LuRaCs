@@ -6,6 +6,8 @@
 
 use eframe::egui;
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+
 // ---------------------------------------------------------------------------
 // Stub screen (top-area tab body)
 // ---------------------------------------------------------------------------
@@ -48,23 +50,29 @@ impl StubWindow {
         if !self.open {
             return;
         }
-        let viewport_id = egui::ViewportId::from_hash_of(self.label);
-        let builder = egui::ViewportBuilder::default()
-            .with_title(self.label)
-            .with_inner_size([340.0, 120.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    self.open = false;
+        let mut close_requested = false;
+        let outcome = ViewportShell::new(
+            self.label,
+            self.label,
+            WindowPolicy::Fixed {
+                base_size: [340.0, 140.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                ui.label(format!("{} — not yet ported", self.label));
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_requested = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(format!("{} — not yet ported", self.label));
-                    });
-                });
-            });
+            },
+        );
+        if close_requested || outcome.close_requested {
+            self.open = false;
+        }
     }
 }
 

@@ -5,9 +5,8 @@ use eframe::egui;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::{BleDeviceKind, ConnectionCommand};
-
-use super::{render_scan_footer, show_connection_viewport};
 
 // ---------------------------------------------------------------------------
 // Bluetooth (BLE) Connection Window
@@ -107,16 +106,7 @@ impl BluetoothWindow {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
 
-        let ((request, rescan_requested), close_requested) = show_connection_viewport(
-            ui,
-            "connection_window_bluetooth",
-            "Select Bluetooth Device",
-            [440.0, 360.0],
-            |ui| {
-                let (req, rescan, close) = self.render_contents(ui);
-                ((req, rescan), close)
-            },
-        );
+        let (request, rescan_requested, close_requested) = self.render_viewport(ui);
 
         if rescan_requested {
             self.start_scan(handle, ui.ctx());
@@ -130,35 +120,45 @@ impl BluetoothWindow {
                 .push(crate::gui::GuiAction::Connection(req));
         }
     }
-    pub fn render_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-    ) -> (Option<ConnectionCommand>, bool, bool) {
-        let mut request = None;
-        let mut close_requested = false;
+
+    pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool, bool) {
+        let mut body_request = None;
+        let mut body_close = false;
         let mut rescan_requested = false;
+        let mut cancel_clicked = false;
+        let mut connect_clicked = false;
 
-        ui.horizontal(|ui| {
-            ui.label("Device Type:");
-            egui::ComboBox::from_id_salt("ble_device_kind")
-                .selected_text(self.selected_kind.label())
-                .show_ui(ui, |ui| {
-                    for kind in BleDeviceKind::ALL {
-                        ui.selectable_value(&mut self.selected_kind, kind, kind.label());
-                    }
+        let scanning = self.scanning;
+        let can_connect = self
+            .selected_idx
+            .and_then(|i| self.devices.get(i))
+            .is_some();
+        let error_text = self.error_message.clone();
+
+        let outcome = ViewportShell::new(
+            "connection_window_bluetooth",
+            "Select Bluetooth Device",
+            WindowPolicy::Fixed {
+                base_size: [440.0, 360.0],
+            },
+        )
+        .status(error_text.as_deref().map(StatusMessage::error))
+        .show(
+            ui,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Device Type:");
+                    egui::ComboBox::from_id_salt("ble_device_kind")
+                        .selected_text(self.selected_kind.label())
+                        .show_ui(ui, |ui| {
+                            for kind in BleDeviceKind::ALL {
+                                ui.selectable_value(&mut self.selected_kind, kind, kind.label());
+                            }
+                        });
                 });
-        });
 
-        ui.separator();
+                ui.separator();
 
-        if let Some(err) = &self.error_message {
-            ui.colored_label(ui.visuals().error_fg_color, err);
-        }
-
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(ui.available_height() - 40.0)
-            .show(ui, |ui| {
                 if self.scanning {
                     let remaining = self.scan_started_at.map_or(0, |t| {
                         self.scan_duration
@@ -184,36 +184,50 @@ impl BluetoothWindow {
                         }
                         if resp.double_clicked() {
                             self.selected_idx = Some(idx);
-                            request = Some(ConnectionCommand::Ble {
+                            body_request = Some(ConnectionCommand::Ble {
                                 name: dev.name.clone(),
                                 address: dev.address.clone(),
                                 kind: self.selected_kind,
                             });
-                            close_requested = true;
+                            body_close = true;
                         }
                     }
                 }
-            });
+            },
+            |ui| {
+                if ui
+                    .add_enabled(!scanning, egui::Button::new("Rescan"))
+                    .clicked()
+                {
+                    rescan_requested = true;
+                }
+            },
+            |ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel_clicked = true;
+                }
+                if ui
+                    .add_enabled(can_connect, egui::Button::new("Connect"))
+                    .clicked()
+                {
+                    connect_clicked = true;
+                }
+            },
+        );
 
-        ui.separator();
-
-        let can_connect = self
-            .selected_idx
-            .and_then(|i| self.devices.get(i))
-            .is_some();
-        let (rescan_clicked, cancel_clicked, connect_clicked) =
-            render_scan_footer(ui, self.scanning, can_connect);
-        rescan_requested |= rescan_clicked;
-        close_requested |= cancel_clicked;
-        if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
-            request = Some(ConnectionCommand::Ble {
-                name: dev.name.clone(),
-                address: dev.address.clone(),
-                kind: self.selected_kind,
-            });
-            close_requested = true;
-        }
-
+        let (request, close_requested) =
+            if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
+                (
+                    Some(ConnectionCommand::Ble {
+                        name: dev.name.clone(),
+                        address: dev.address.clone(),
+                        kind: self.selected_kind,
+                    }),
+                    true,
+                )
+            } else {
+                (body_request, body_close || cancel_clicked || outcome.close_requested)
+            };
         (request, rescan_requested, close_requested)
     }
     pub(super) fn poll_scan(&mut self) {

@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use super::show_connection_viewport;
+use crate::gui::chrome::{ModalOutcome, ModalShell, StatusMessage, ViewportShell, WindowPolicy};
 
 // ---------------------------------------------------------------------------
 // DriverLibraryDialog (port of luracs/gui/dialogs/driver_library_dialog.py)
@@ -12,6 +12,8 @@ pub struct DriverLibraryDialog {
     pub(super) drivers: Vec<std::path::PathBuf>,
     pub(super) selected: Option<usize>,
     pub(super) last_dir: Option<std::path::PathBuf>,
+    pending_delete: Option<std::path::PathBuf>,
+    error_message: Option<String>,
 }
 
 impl DriverLibraryDialog {
@@ -22,12 +24,16 @@ impl DriverLibraryDialog {
             drivers: Vec::new(),
             selected: None,
             last_dir: None,
+            pending_delete: None,
+            error_message: None,
         }
     }
     pub fn open(&mut self) {
         self.open = true;
         self.selected = None;
         self.last_dir = None;
+        self.pending_delete = None;
+        self.error_message = None;
     }
     pub fn render(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
         if !self.open {
@@ -37,34 +43,24 @@ impl DriverLibraryDialog {
             self.reload(drivers_dir);
         }
 
-        let (delete_selected, close_requested) = show_connection_viewport(
-            ui,
-            "driver_library_dialog",
-            "Driver Library",
-            [400.0, 280.0],
-            |ui| self.render_contents(ui),
-        );
-
-        if delete_selected
-            && let Some(idx) = self.selected.take()
-            && let Some(path) = self.drivers.get(idx).cloned()
-        {
-            if path.is_file() {
-                drop(std::fs::remove_file(&path));
-            }
-            self.reload(drivers_dir);
-        }
-        if close_requested {
-            self.open = false;
-        }
-    }
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
-        let mut delete_selected = false;
+        let mut confirmed_delete: Option<std::path::PathBuf> = None;
+        let mut delete_requested = false;
         let mut close_requested = false;
 
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 36.0)
-            .show(ui, |ui| {
+        let can_delete = self.selected.is_some() && self.pending_delete.is_none();
+        let error_text = self.error_message.clone();
+        let outcome = ViewportShell::new(
+            "driver_library_dialog",
+            "Driver Library",
+            WindowPolicy::Fixed {
+                base_size: [400.0, 280.0],
+            },
+        )
+        .modal_open(self.pending_delete.is_some())
+        .status(error_text.as_deref().map(StatusMessage::error))
+        .show(
+            ui,
+            |ui| {
                 if self.drivers.is_empty() {
                     ui.label("No third-party drivers installed.");
                 } else {
@@ -81,23 +77,73 @@ impl DriverLibraryDialog {
                         }
                     }
                 }
-            });
 
-        ui.separator();
-        ui.horizontal(|ui| {
-            let has_sel = self.selected.is_some();
-            if ui
-                .add_enabled(has_sel, egui::Button::new("Delete Selected"))
-                .clicked()
-            {
-                delete_selected = true;
-            }
-            if ui.button("Close").clicked() {
-                close_requested = true;
-            }
-        });
+                if let Some(path) = self.pending_delete.clone() {
+                    let name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("<unknown>");
+                    let modal_outcome =
+                        ModalShell::new("driver_library_confirm_delete", "Delete Driver")
+                            .destructive(true)
+                            .primary_label("Delete")
+                            .cancel_label(Some("Cancel"))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(format!(
+                                        "Permanently delete driver \"{name}\"?"
+                                    ))
+                                    .wrap(),
+                                );
+                            });
+                    match modal_outcome {
+                        ModalOutcome::Confirmed => {
+                            self.pending_delete = None;
+                            self.selected = None;
+                            confirmed_delete = Some(path);
+                        }
+                        ModalOutcome::Cancelled => {
+                            self.pending_delete = None;
+                        }
+                        ModalOutcome::None => {}
+                    }
+                }
+            },
+            |ui| {
+                if ui
+                    .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                    .clicked()
+                {
+                    delete_requested = true;
+                }
+            },
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_requested = true;
+                }
+            },
+        );
 
-        (delete_selected, close_requested)
+        if delete_requested
+            && let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned()
+        {
+            self.pending_delete = Some(path);
+        }
+
+        if let Some(path) = confirmed_delete {
+            if path.is_file() {
+                if let Err(err) = std::fs::remove_file(&path) {
+                    self.error_message = Some(format!("Failed to delete driver: {err}"));
+                } else {
+                    self.error_message = None;
+                }
+            }
+            self.reload(drivers_dir);
+        }
+        if close_requested || outcome.close_requested {
+            self.pending_delete = None;
+            self.open = false;
+        }
     }
     pub(super) fn reload(&mut self, dir: &std::path::Path) {
         self.drivers.clear();

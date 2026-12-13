@@ -1,8 +1,9 @@
 use eframe::egui;
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::ConnectionCommand;
-
-use super::show_connection_viewport;
+use crate::gui::layout::UiMetrics;
+use crate::gui::widgets::form_grid::form_grid;
 
 // ---------------------------------------------------------------------------
 // Serial GPS Connection Window
@@ -85,13 +86,7 @@ impl SerialGpsWindow {
             return;
         }
 
-        let (request, close_requested) = show_connection_viewport(
-            ui,
-            "connection_window_serial_gps",
-            "Connect USB Serial GPS",
-            [440.0, 320.0],
-            |ui| self.render_contents(ui, gps_connected),
-        );
+        let (request, close_requested) = self.render_viewport(ui, gps_connected);
 
         if close_requested {
             self.open = false;
@@ -102,48 +97,56 @@ impl SerialGpsWindow {
         }
     }
 
-    pub fn render_contents(
+    pub(super) fn render_viewport(
         &mut self,
-        ui: &mut egui::Ui,
+        ui: &egui::Ui,
         gps_connected: bool,
     ) -> (Option<ConnectionCommand>, bool) {
-        let mut request = None;
-        let mut close_requested = false;
+        let mut body_request = None;
+        let mut body_close = false;
+        let mut rescan_requested = false;
+        let mut mock_gps_clicked = false;
+        let mut disconnect_clicked = false;
+        let mut cancel_clicked = false;
+        let mut connect_clicked = false;
 
-        egui::Grid::new("serial_gps_grid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Port:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.port)
-                        .desired_width(260.0)
-                        .hint_text("/dev/ttyUSB0 or COM3"),
-                );
-                ui.end_row();
+        let valid = !self.port.trim().is_empty();
+        let error_text = self.error_message.clone();
+        let outcome = ViewportShell::new(
+            "connection_window_serial_gps",
+            "Connect USB Serial GPS",
+            WindowPolicy::Fixed {
+                base_size: [480.0, 340.0],
+            },
+        )
+        .status(error_text.as_deref().map(StatusMessage::error))
+        .show(
+            ui,
+            |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                form_grid(ui, "serial_gps_grid", 2, |ui| {
+                    ui.label("Port:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.port)
+                            .desired_width(260.0)
+                            .hint_text("/dev/ttyUSB0 or COM3"),
+                    );
+                    ui.end_row();
 
-                ui.label("Baud Rate:");
-                egui::ComboBox::from_id_salt("serial_gps_baud")
-                    .selected_text(self.baud_rate.to_string())
-                    .show_ui(ui, |ui| {
-                        for baud in BAUD_RATES {
-                            ui.selectable_value(&mut self.baud_rate, baud, baud.to_string());
-                        }
-                    });
-                ui.end_row();
-            });
+                    ui.label("Baud Rate:");
+                    egui::ComboBox::from_id_salt("serial_gps_baud")
+                        .selected_text(self.baud_rate.to_string())
+                        .show_ui(ui, |ui| {
+                            for baud in BAUD_RATES {
+                                ui.selectable_value(&mut self.baud_rate, baud, baud.to_string());
+                            }
+                        });
+                    ui.end_row();
+                });
 
-        ui.add_space(6.0);
-        ui.label("Detected Ports:");
+                ui.add_space(metrics.gap.y);
+                ui.label("Detected Ports:");
 
-        if let Some(err) = &self.error_message {
-            ui.colored_label(ui.visuals().error_fg_color, err);
-        }
-
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(ui.available_height() - 40.0)
-            .show(ui, |ui| {
                 if self.ports.is_empty() {
                     ui.label("No serial ports detected.");
                 } else {
@@ -155,49 +158,60 @@ impl SerialGpsWindow {
                         }
                         if resp.double_clicked() {
                             self.port = entry.port_name.clone();
-                            request = Some(ConnectionCommand::SerialGps {
+                            body_request = Some(ConnectionCommand::SerialGps {
                                 port: entry.port_name.clone(),
                                 baud_rate: self.baud_rate,
                             });
-                            close_requested = true;
+                            body_close = true;
                         }
                     }
                 }
+            },
+            |ui| {
+                if ui.button("Rescan").clicked() {
+                    rescan_requested = true;
+                }
+                if ui.button("Mock GPS").clicked() {
+                    mock_gps_clicked = true;
+                }
+                if ui
+                    .add_enabled(gps_connected, egui::Button::new("Disconnect"))
+                    .clicked()
+                {
+                    disconnect_clicked = true;
+                }
+            },
+            |ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel_clicked = true;
+                }
+                if ui
+                    .add_enabled(valid, egui::Button::new("Connect"))
+                    .clicked()
+                {
+                    connect_clicked = true;
+                }
+            },
+        );
+
+        if rescan_requested {
+            self.refresh_ports();
+        }
+        let mut request = body_request;
+        let mut close_requested = body_close || cancel_clicked || outcome.close_requested;
+        if mock_gps_clicked {
+            request = Some(ConnectionCommand::MockGps);
+            close_requested = true;
+        } else if disconnect_clicked {
+            request = Some(ConnectionCommand::DisconnectGps);
+            close_requested = true;
+        } else if connect_clicked && !self.port.trim().is_empty() {
+            request = Some(ConnectionCommand::SerialGps {
+                port: self.port.trim().to_string(),
+                baud_rate: self.baud_rate,
             });
-
-        ui.separator();
-
-        ui.horizontal(|ui| {
-            if ui.button("Rescan").clicked() {
-                self.refresh_ports();
-            }
-            if ui.button("Mock GPS").clicked() {
-                request = Some(ConnectionCommand::MockGps);
-                close_requested = true;
-            }
-            if ui
-                .add_enabled(gps_connected, egui::Button::new("Disconnect"))
-                .clicked()
-            {
-                request = Some(ConnectionCommand::DisconnectGps);
-                close_requested = true;
-            }
-            if ui.button("Cancel").clicked() {
-                close_requested = true;
-            }
-            let valid = !self.port.trim().is_empty();
-            if ui
-                .add_enabled(valid, egui::Button::new("Connect"))
-                .clicked()
-            {
-                request = Some(ConnectionCommand::SerialGps {
-                    port: self.port.trim().to_string(),
-                    baud_rate: self.baud_rate,
-                });
-                close_requested = true;
-            }
-        });
-
+            close_requested = true;
+        }
         (request, close_requested)
     }
 }

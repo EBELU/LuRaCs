@@ -9,6 +9,8 @@
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
@@ -153,71 +155,66 @@ impl PeakFeaturesWindow {
         let mut apply_requested = false;
         let mut clear_requested = false;
 
-        let viewport_id = egui::ViewportId::from_hash_of("peak_features_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Peak Features")
-            .with_inner_size([360.0, 235.0])
-            .with_resizable(false);
+        let outcome = ViewportShell::new(
+            "peak_features_window",
+            "Peak Features",
+            WindowPolicy::Fixed {
+                base_size: [380.0, 250.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Input Energy:");
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut self.input_energy)
+                                .range(0.0..=10_000.0)
+                                .speed(1.0)
+                                .max_decimals(2)
+                                .suffix(" keV"),
+                        )
+                        .changed()
+                    {
+                        self.calculate();
+                    }
+                });
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+                ui.separator();
+
+                form_grid(ui, "peak_features_grid", 4, |ui| {
+                    for row in &mut self.rows {
+                        ui.label(row.label);
+                        ui.checkbox(&mut row.enabled, "");
+                        let text = row
+                            .energy_kev
+                            .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
+                        ui.add_sized([95.0, 20.0], egui::Label::new(text));
+                        ui.color_edit_button_srgba(&mut row.color);
+                        ui.end_row();
+                    }
+                });
+            },
+            |ui| {
+                if ui.button("Remove Lines").clicked() {
+                    clear_requested = true;
+                }
+            },
+            |ui| {
+                if ui.button("Cancel").clicked() {
                     close_requested = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Input Energy:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut self.input_energy)
-                                    .range(0.0..=10_000.0)
-                                    .speed(1.0)
-                                    .max_decimals(2)
-                                    .suffix(" keV"),
-                            )
-                            .changed()
-                        {
-                            self.calculate();
-                        }
-                    });
-
-                    ui.separator();
-
-                    egui::Grid::new("peak_features_grid")
-                        .num_columns(4)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            for row in &mut self.rows {
-                                ui.label(row.label);
-                                ui.checkbox(&mut row.enabled, "");
-                                let text = row
-                                    .energy_kev
-                                    .map_or_else(|| "nan".to_string(), |v| format!("{v:.2} keV"));
-                                ui.add_sized([95.0, 20.0], egui::Label::new(text));
-                                ui.color_edit_button_srgba(&mut row.color);
-                                ui.end_row();
-                            }
-                        });
-
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        if ui.button("Remove Lines").clicked() {
-                            clear_requested = true;
-                        }
-                        if ui.button("Apply").clicked() {
-                            apply_requested = true;
-                        }
-                        if ui.button("OK").clicked() {
-                            apply_requested = true;
-                            close_requested = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close_requested = true;
-                        }
-                    });
-                });
-            });
+                if ui.button("Apply").clicked() {
+                    apply_requested = true;
+                }
+                if ui.button("OK").clicked() {
+                    apply_requested = true;
+                    close_requested = true;
+                }
+            },
+        );
+        close_requested |= outcome.close_requested;
 
         if clear_requested {
             self.clear_lines_with(&mut set_line);
