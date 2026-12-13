@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy, render_footer_bar};
+use crate::gui::layout::{ScrollMode, SizeSpec, Split};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -501,6 +502,10 @@ pub struct EfficiencyWindow {
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     export_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     pub gui_actions: crate::gui::GuiActionQueue,
+    #[doc(hidden)]
+    pub last_controls_rect: egui::Rect,
+    #[doc(hidden)]
+    pub last_plot_rect: egui::Rect,
 }
 
 impl EfficiencyWindow {
@@ -634,27 +639,45 @@ impl EfficiencyWindow {
 
         self.poll_json_dialogs(spectrum_manager);
 
-        self.render_peaks_table(ui, &peaks);
-        ui.separator();
-        self.render_sources_toolbar(ui);
-        self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-        ui.separator();
-        self.render_instrument_and_calc(
-            ui,
-            &generic_instruments,
-            &unique_instruments,
-            &peaks,
-        );
-
-        let plot_h = ui.available_height().max(180.0);
-        let plot_w = ui.available_width().max(1.0);
-        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
-            if let Some(plot) = &mut self.plot {
-                plot.show(ui);
-            } else {
-                ui.allocate_space(egui::vec2(plot_w, plot_h));
-            }
-        });
+        let win_cell = std::cell::RefCell::new(&mut *self);
+        Split::vertical("efficiency_main_split")
+            .pane(
+                SizeSpec::Fraction {
+                    ratio: 0.62,
+                    min: 180.0,
+                    max: None,
+                },
+                ScrollMode::Both,
+                |ui| {
+                    let mut win = win_cell.borrow_mut();
+                    win.last_controls_rect = ui.clip_rect();
+                    win.render_peaks_table(ui, &peaks);
+                    ui.separator();
+                    win.render_sources_toolbar(ui);
+                    win.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
+                    ui.separator();
+                    win.render_instrument_and_calc(
+                        ui,
+                        &generic_instruments,
+                        &unique_instruments,
+                        &peaks,
+                    );
+                },
+            )
+            .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
+                let mut win = win_cell.borrow_mut();
+                win.last_plot_rect = ui.max_rect();
+                let plot_w = ui.available_width().max(1.0);
+                let plot_h = ui.available_height().max(1.0);
+                ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+                    if let Some(plot) = &mut win.plot {
+                        plot.show(ui);
+                    } else {
+                        ui.allocate_space(egui::vec2(plot_w, plot_h));
+                    }
+                });
+            })
+            .show(ui);
     }
 
     fn with_plot(plot: Option<Plot1D>) -> Self {
@@ -682,6 +705,8 @@ impl EfficiencyWindow {
             import_slot: crate::gui::PendingFileSlot::default(),
             export_slot: crate::gui::PendingFileSlot::default(),
             gui_actions: crate::gui::GuiActionQueue::new(),
+            last_controls_rect: egui::Rect::NOTHING,
+            last_plot_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -1231,12 +1256,8 @@ impl EfficiencyWindow {
                 EffPeakCol::Roi => cmp_str_ci(&a.roi_alias, &b.roi_alias, sort.dir),
                 EffPeakCol::Spectrum => cmp_str_ci(&a.spectrum, &b.spectrum, sort.dir),
                 EffPeakCol::Counts => cmp_opt_f64(a.display_cps, b.display_cps, sort.dir),
-                EffPeakCol::Yield => {
-                    cmp_opt_f64(Some(a.yield_frac), Some(b.yield_frac), sort.dir)
-                }
-                EffPeakCol::Energy => {
-                    cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir)
-                }
+                EffPeakCol::Yield => cmp_opt_f64(Some(a.yield_frac), Some(b.yield_frac), sort.dir),
+                EffPeakCol::Energy => cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir),
                 EffPeakCol::Nuclide => cmp_str_ci(&a.nuclide, &b.nuclide, sort.dir),
             };
             ord.then_with(|| a.tag.cmp(&b.tag))
@@ -1328,20 +1349,27 @@ impl EfficiencyWindow {
         let mut add_clicked = false;
         let mut remove_clicked = false;
 
-        ui.horizontal(|ui| {
-            if ui.button("Add Source").clicked() {
-                add_clicked = true;
-            }
-            if ui
-                .add_enabled(
-                    self.selected_source.is_some(),
-                    egui::Button::new("Remove Source"),
-                )
-                .clicked()
-            {
-                remove_clicked = true;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        render_footer_bar(
+            ui,
+            |ui| {
+                if ui.button("Add Source").clicked() {
+                    add_clicked = true;
+                }
+                if ui
+                    .add_enabled(
+                        self.selected_source.is_some(),
+                        egui::Button::new("Remove Source"),
+                    )
+                    .clicked()
+                {
+                    remove_clicked = true;
+                }
+            },
+            |ui| {
+                if ui.button("From JSON").clicked() {
+                    let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+                    self.import_slot.spawn(ui.ctx(), move || dlg.pick_file());
+                }
                 if ui.button("To JSON").clicked() {
                     if self.sources.is_empty() {
                         self.status_msg = "No sources to export.".into();
@@ -1352,12 +1380,8 @@ impl EfficiencyWindow {
                         self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
                     }
                 }
-                if ui.button("From JSON").clicked() {
-                    let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
-                    self.import_slot.spawn(ui.ctx(), move || dlg.pick_file());
-                }
-            });
-        });
+            },
+        );
 
         if add_clicked {
             self.sync_draft_to_selected();
@@ -1845,11 +1869,20 @@ mod tests {
         assert_eq!(TimeUnit::scale(1e-7).1, TimeUnit::Us);
 
         let (s0, u0) = ActivityUnit::scale_si_uncertain(Uncertain::new(0.0, 0.0));
-        assert_eq!((s0.value, s0.uncertainty, u0), (0.0, Some(0.0), ActivityUnit::Bq));
+        assert_eq!(
+            (s0.value, s0.uncertainty, u0),
+            (0.0, Some(0.0), ActivityUnit::Bq)
+        );
         let (s1, u1) = ActivityUnit::scale_si_uncertain(Uncertain::new(2_000.0, 100.0));
-        assert_eq!((s1.value, s1.uncertainty, u1), (2.0, Some(0.1), ActivityUnit::KBq));
+        assert_eq!(
+            (s1.value, s1.uncertainty, u1),
+            (2.0, Some(0.1), ActivityUnit::KBq)
+        );
         let (s2, u2) = ActivityUnit::scale_si_uncertain(Uncertain::new(0.5, 0.05));
-        assert_eq!((s2.value, s2.uncertainty, u2), (0.5, Some(0.05), ActivityUnit::Bq));
+        assert_eq!(
+            (s2.value, s2.uncertainty, u2),
+            (0.5, Some(0.05), ActivityUnit::Bq)
+        );
 
         assert_eq!(format_timedelta_hms(120), "0:02:00");
         assert_eq!(format_timedelta_hms(90_061), "1 day, 1:01:01");
@@ -1872,9 +1905,15 @@ mod tests {
         let expected = 1000.0 * (100.0 / std::f64::consts::LN_2) * 0.5;
         assert!((decays.value - expected).abs() < 1e-6);
         let decays_zero = integrated_decays_uncertain(Uncertain::new(1000.0, 10.0), 100.0, 0.0);
-        assert_eq!((decays_zero.value, decays_zero.uncertainty), (0.0, Some(0.0)));
+        assert_eq!(
+            (decays_zero.value, decays_zero.uncertainty),
+            (0.0, Some(0.0))
+        );
         let decays_neg = integrated_decays_uncertain(Uncertain::new(1000.0, 10.0), -1.0, 5.0);
-        assert_eq!((decays_neg.value, decays_neg.uncertainty), (5000.0, Some(50.0)));
+        assert_eq!(
+            (decays_neg.value, decays_neg.uncertainty),
+            (5000.0, Some(50.0))
+        );
 
         assert_eq!(compute_solid_angle(1.0, 0.1, 0.0, 0.1), (0.0, 0.0));
         let (om, om_u) = compute_solid_angle(4.0 * PI * 100.0, 0.0, 10.0, 0.0);

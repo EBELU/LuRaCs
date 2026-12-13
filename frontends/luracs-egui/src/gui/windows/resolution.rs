@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
-use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
@@ -146,11 +146,7 @@ impl ResolutionWindow {
                         .selected_text(&self.selected_instrument)
                         .show_ui(ui, |ui| {
                             for k in &instruments {
-                                ui.selectable_value(
-                                    &mut self.selected_instrument,
-                                    k.clone(),
-                                    k,
-                                );
+                                ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
                             }
                         });
                     if ui.button("Calculate").clicked() {
@@ -227,7 +223,7 @@ impl ResolutionWindow {
                     .emission
                     .as_ref()
                     .and_then(|em| em.parent_nuclide)
-                    .map_or_else(|| "None".to_string(), |n| n.to_string());
+                    .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
                 let spectrum = if roi.spectrum.is_empty() {
                     spec_name.clone()
                 } else {
@@ -436,9 +432,7 @@ impl ResolutionWindow {
                 ResPeakCol::Roi => cmp_str_ci(&a.roi_alias, &b.roi_alias, sort.dir),
                 ResPeakCol::Spectrum => cmp_str_ci(&a.spectrum, &b.spectrum, sort.dir),
                 ResPeakCol::Nuclide => cmp_str_ci(&a.nuclide, &b.nuclide, sort.dir),
-                ResPeakCol::Energy => {
-                    cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir)
-                }
+                ResPeakCol::Energy => cmp_opt_f64(Some(a.energy_kev), Some(b.energy_kev), sort.dir),
                 ResPeakCol::Fwhm => cmp_opt_f64(Some(a.fwhm_kev), Some(b.fwhm_kev), sort.dir),
                 ResPeakCol::Resolution => {
                     cmp_opt_f64(Some(a.resolution), Some(b.resolution), sort.dir)
@@ -835,9 +829,8 @@ mod tests {
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
-                        ui.ctx().set_missing_glyph_policy(
-                            egui::epaint::text::MissingGlyphPolicy::Tofu,
-                        );
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                         w.render(ui, sm, io);
                     },
                     (win, sm, io),

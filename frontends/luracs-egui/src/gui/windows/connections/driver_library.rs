@@ -47,7 +47,8 @@ impl DriverLibraryDialog {
         let mut delete_requested = false;
         let mut close_requested = false;
 
-        let can_delete = self.selected.is_some() && self.pending_delete.is_none();
+        let modal_open = self.pending_delete.is_some();
+        let can_delete = self.selected.is_some() && !modal_open;
         let error_text = self.error_message.clone();
         let outcome = ViewportShell::new(
             "driver_library_dialog",
@@ -56,27 +57,29 @@ impl DriverLibraryDialog {
                 base_size: [400.0, 280.0],
             },
         )
-        .modal_open(self.pending_delete.is_some())
+        .modal_open(modal_open)
         .status(error_text.as_deref().map(StatusMessage::error))
         .show(
             ui,
             |ui| {
-                if self.drivers.is_empty() {
-                    ui.label("No third-party drivers installed.");
-                } else {
-                    for (idx, path) in self.drivers.iter().enumerate() {
-                        let name = path
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("<unknown>");
-                        if ui
-                            .selectable_label(self.selected == Some(idx), name)
-                            .clicked()
-                        {
-                            self.selected = Some(idx);
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    if self.drivers.is_empty() {
+                        ui.label("No third-party drivers installed.");
+                    } else {
+                        for (idx, path) in self.drivers.iter().enumerate() {
+                            let name = path
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("<unknown>");
+                            if ui
+                                .selectable_label(self.selected == Some(idx), name)
+                                .clicked()
+                            {
+                                self.selected = Some(idx);
+                            }
                         }
                     }
-                }
+                });
 
                 if let Some(path) = self.pending_delete.clone() {
                     let name = path
@@ -110,17 +113,21 @@ impl DriverLibraryDialog {
                 }
             },
             |ui| {
-                if ui
-                    .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                    .clicked()
-                {
-                    delete_requested = true;
-                }
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    if ui
+                        .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                        .clicked()
+                    {
+                        delete_requested = true;
+                    }
+                });
             },
             |ui| {
-                if ui.button("Close").clicked() {
-                    close_requested = true;
-                }
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    if ui.button("Close").clicked() {
+                        close_requested = true;
+                    }
+                });
             },
         );
 

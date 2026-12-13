@@ -253,6 +253,7 @@ pub fn render(
     let response = plot.show(ui);
     let transform = &response.transform;
 
+    let roi_modal_was_open = state.roi_view.edit_draft.is_some();
     let roi_events = draw_rois(
         ui,
         &response.response,
@@ -285,6 +286,7 @@ pub fn render(
         spectrum_manager,
         roi_manager,
         hover_data_x,
+        roi_modal_was_open,
         commands,
     );
     handle_double_click_peak_snap(
@@ -1050,10 +1052,12 @@ fn update_cursor(
             .as_ref()
             .map(|e| EmissionSummary {
                 energy_kev: iridium::Uncertain::new(e.value.mean(), e.value.std_dev()),
-                intensity_pct: m.intensity_percent.as_ref().map_or(
-                    iridium::Uncertain::exact(100.0),
-                    |i| iridium::Uncertain::new(i.value.mean(), i.value.std_dev()),
-                ),
+                intensity_pct: m
+                    .intensity_percent
+                    .as_ref()
+                    .map_or(iridium::Uncertain::exact(100.0), |i| {
+                        iridium::Uncertain::new(i.value.mean(), i.value.std_dev())
+                    }),
                 kind: m.r#type,
             })
             .into_iter()
@@ -1376,7 +1380,9 @@ fn draw_live_drag_readout(
     let painter = ui.painter_at(plot_area);
     let pad = egui::vec2(6.0, 4.0);
     let margin = egui::vec2(6.0, 6.0);
-    let max_text_w = (pad.x + margin.x).mul_add(-2.0, plot_area.width()).max(40.0);
+    let max_text_w = (pad.x + margin.x)
+        .mul_add(-2.0, plot_area.width())
+        .max(40.0);
     let galley = painter.layout(
         text,
         egui::FontId::monospace(11.5),
@@ -1408,9 +1414,14 @@ fn handle_plot_shortcuts(
     spectrum_manager: &SpectrumManager,
     roi_manager: &luracs_core::RoiManager,
     hover_data_x: Option<f64>,
+    modal_open: bool,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
-    if ui.ctx().egui_wants_keyboard_input() {
+    if !ui.is_enabled()
+        || modal_open
+        || state.roi_view.edit_draft.is_some()
+        || ui.ctx().egui_wants_keyboard_input()
+    {
         return;
     }
 

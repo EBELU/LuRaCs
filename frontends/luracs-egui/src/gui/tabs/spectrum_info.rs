@@ -3,7 +3,7 @@
 //!
 //! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
 
-use crate::gui::widgets::form_grid::MISSING_VALUE;
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
@@ -130,123 +130,114 @@ impl SpectrumInfoTab {
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, Color32)> = None;
 
-        egui::ScrollArea::both()
-            .id_salt("spectrum_info_table")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("spectrum_info_grid")
-                    .num_columns(8)
-                    .spacing([12.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.strong("");
-                        self.sort.header(ui, SpectrumInfoCol::Spectrum, "Spectrum");
-                        self.sort.header(ui, SpectrumInfoCol::Type, "Type");
-                        self.sort.header(ui, SpectrumInfoCol::Counts, "Counts");
-                        self.sort.header(ui, SpectrumInfoCol::LiveTime, "Live Time");
-                        self.sort.header(ui, SpectrumInfoCol::RealTime, "Real Time");
-                        self.sort
-                            .header(ui, SpectrumInfoCol::Calibrated, "Calibrated");
-                        self.sort
-                            .header(ui, SpectrumInfoCol::Instrument, "Instrument");
-                        ui.end_row();
+        data_table(ui, "spectrum_info_table", None, |ui| {
+            ui.strong("");
+            self.sort.header(ui, SpectrumInfoCol::Spectrum, "Spectrum");
+            self.sort.header(ui, SpectrumInfoCol::Type, "Type");
+            self.sort.header(ui, SpectrumInfoCol::Counts, "Counts");
+            self.sort.header(ui, SpectrumInfoCol::LiveTime, "Live Time");
+            self.sort.header(ui, SpectrumInfoCol::RealTime, "Real Time");
+            self.sort
+                .header(ui, SpectrumInfoCol::Calibrated, "Calibrated");
+            self.sort
+                .header(ui, SpectrumInfoCol::Instrument, "Instrument");
+            ui.end_row();
 
-                        for name in &names {
-                            let Some(spect) = spectrum_manager.spectrum_registry.get(name) else {
-                                continue;
-                            };
-                            let instr_name = spect
-                                .instrument
-                                .as_ref()
-                                .map_or_else(|| MISSING_VALUE.to_string(), |i| i.name.clone());
-                            let calibrated_str = if spect.calibrated { "True" } else { "False" };
-                            let show_in_plot = spect.show_in_plot;
-                            let connection = spect.connection.clone();
+            for name in &names {
+                let Some(spect) = spectrum_manager.spectrum_registry.get(name) else {
+                    continue;
+                };
+                let instr_name = spect
+                    .instrument
+                    .as_ref()
+                    .map_or_else(|| MISSING_VALUE.to_string(), |i| i.name.clone());
+                let calibrated_str = if spect.calibrated { "True" } else { "False" };
+                let show_in_plot = spect.show_in_plot;
+                let connection = spect.connection.clone();
 
-                            if let Some(fg) = spect.foreground.as_ref() {
-                                let mut fg_col = spect.color_foreground.to_egui();
-                                ui.horizontal(|ui| {
-                                    if egui::color_picker::color_edit_button_srgba(
-                                        ui,
-                                        &mut fg_col,
-                                        egui::color_picker::Alpha::OnlyBlend,
-                                    )
-                                    .changed()
-                                    {
-                                        new_color = Some((name.clone(), "foreground", fg_col));
-                                    }
-                                    ui.menu_button("...", |ui| {
-                                        let vis_label = if show_in_plot { "Hide" } else { "Show" };
-                                        if ui.button(vis_label).clicked() {
-                                            toggle_vis = Some((name.clone(), !show_in_plot));
-                                            ui.close();
-                                        }
-                                        if ui.button("Save to Library").clicked() {
-                                            save_spec = Some(name.clone());
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if let Some(conn) = &connection
-                                            && ui.button("Disconnect & Remove").clicked()
-                                        {
-                                            disconnect_dev = Some(conn.clone());
-                                            ui.close();
-                                        }
-                                        if ui.button("Remove Spectrum").clicked() {
-                                            remove_spec = Some(name.clone());
-                                            ui.close();
-                                        }
-                                    });
-                                });
-
-                                ui.label(name);
-                                ui.label("Foreground");
-                                ui.label(format_large_u64(fg.total_counts));
-                                ui.label(format_hms(fg.live_time));
-                                ui.label(
-                                    fg.real_time
-                                        .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
-                                );
-                                ui.label(calibrated_str);
-                                ui.label(&instr_name);
-                                ui.end_row();
-                            }
-
-                            if let Some(bg) = spect.background.as_ref() {
-                                let mut bg_col = spect.color_background.to_egui();
-                                ui.horizontal(|ui| {
-                                    if egui::color_picker::color_edit_button_srgba(
-                                        ui,
-                                        &mut bg_col,
-                                        egui::color_picker::Alpha::OnlyBlend,
-                                    )
-                                    .changed()
-                                    {
-                                        new_color = Some((name.clone(), "background", bg_col));
-                                    }
-                                    ui.menu_button("...", |ui| {
-                                        if ui.button("Remove Background").clicked() {
-                                            clear_bkg = Some(name.clone());
-                                            ui.close();
-                                        }
-                                    });
-                                });
-
-                                ui.label(name);
-                                ui.label("Background");
-                                ui.label(format_large_u64(bg.total_counts));
-                                ui.label(format_hms(bg.live_time));
-                                ui.label(
-                                    bg.real_time
-                                        .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
-                                );
-                                ui.label(calibrated_str);
-                                ui.label(&instr_name);
-                                ui.end_row();
-                            }
+                if let Some(fg) = spect.foreground.as_ref() {
+                    let mut fg_col = spect.color_foreground.to_egui();
+                    ui.horizontal(|ui| {
+                        if egui::color_picker::color_edit_button_srgba(
+                            ui,
+                            &mut fg_col,
+                            egui::color_picker::Alpha::OnlyBlend,
+                        )
+                        .changed()
+                        {
+                            new_color = Some((name.clone(), "foreground", fg_col));
                         }
+                        ui.menu_button("...", |ui| {
+                            let vis_label = if show_in_plot { "Hide" } else { "Show" };
+                            if ui.button(vis_label).clicked() {
+                                toggle_vis = Some((name.clone(), !show_in_plot));
+                                ui.close();
+                            }
+                            if ui.button("Save to Library").clicked() {
+                                save_spec = Some(name.clone());
+                                ui.close();
+                            }
+                            ui.separator();
+                            if let Some(conn) = &connection
+                                && ui.button("Disconnect & Remove").clicked()
+                            {
+                                disconnect_dev = Some(conn.clone());
+                                ui.close();
+                            }
+                            if ui.button("Remove Spectrum").clicked() {
+                                remove_spec = Some(name.clone());
+                                ui.close();
+                            }
+                        });
                     });
-            });
+
+                    ui.label(name);
+                    ui.label("Foreground");
+                    ui.label(format_large_u64(fg.total_counts));
+                    ui.label(format_hms(fg.live_time));
+                    ui.label(
+                        fg.real_time
+                            .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
+                    );
+                    ui.label(calibrated_str);
+                    ui.label(&instr_name);
+                    ui.end_row();
+                }
+
+                if let Some(bg) = spect.background.as_ref() {
+                    let mut bg_col = spect.color_background.to_egui();
+                    ui.horizontal(|ui| {
+                        if egui::color_picker::color_edit_button_srgba(
+                            ui,
+                            &mut bg_col,
+                            egui::color_picker::Alpha::OnlyBlend,
+                        )
+                        .changed()
+                        {
+                            new_color = Some((name.clone(), "background", bg_col));
+                        }
+                        ui.menu_button("...", |ui| {
+                            if ui.button("Remove Background").clicked() {
+                                clear_bkg = Some(name.clone());
+                                ui.close();
+                            }
+                        });
+                    });
+
+                    ui.label(name);
+                    ui.label("Background");
+                    ui.label(format_large_u64(bg.total_counts));
+                    ui.label(format_hms(bg.live_time));
+                    ui.label(
+                        bg.real_time
+                            .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
+                    );
+                    ui.label(calibrated_str);
+                    ui.label(&instr_name);
+                    ui.end_row();
+                }
+            }
+        });
 
         if let Some((name, visible)) = toggle_vis {
             self.gui_actions

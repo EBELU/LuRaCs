@@ -380,7 +380,9 @@ impl SettingsDialog {
         if apply_clicked {
             effects = self.apply(ui, settings, modal_stack);
         }
-        if (cancel_clicked || outcome.close_requested) && self.request_cancel(settings, modal_stack)
+        if !modal_open
+            && (cancel_clicked || outcome.close_requested)
+            && self.request_cancel(settings, modal_stack)
         {
             self.open = false;
         }
@@ -455,8 +457,10 @@ impl SettingsDialog {
                         }
                     }
                 })
-                .pane(SizeSpec::Fill { min: 240.0 }, ScrollMode::Vertical, |ui| {
-                    match active_nav.clone() {
+                .pane(
+                    SizeSpec::Fill { min: 240.0 },
+                    ScrollMode::Vertical,
+                    |ui| match active_nav.clone() {
                         SettingsNavSelection::App(sec) => {
                             self.render_single_app_section(sec, registry, ui);
                         }
@@ -476,8 +480,8 @@ impl SettingsDialog {
                                 ui.weak("Detector disconnected.");
                             }
                         }
-                    }
-                })
+                    },
+                )
                 .show(ui);
         });
 
@@ -798,9 +802,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Log buffer length");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.logging_buffer_length).range(10..=100_000),
-            );
+            ui.add(egui::DragValue::new(&mut self.draft.logging_buffer_length).range(10..=100_000));
             ui.end_row();
         });
         ui.label(
@@ -1461,6 +1463,79 @@ mod tests {
         assert!(
             !harness.state().dlg.open,
             "Escape must close Settings via ViewportShell when clean"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn repeated_os_close_while_dirty_does_not_push_duplicate_discard_modal() {
+        use crate::app::tests::make_headless_app;
+        use egui_kittest::kittest::Queryable;
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_settings_dup_discard_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct HarnessState {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut HarnessState| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                HarnessState {
+                    dlg,
+                    app,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+        harness.get_by_label("Plotting").click();
+        harness.run();
+        harness.get_by_label("Tabbed spectrum view").click();
+        harness.run();
+
+        // First Cancel click pushes DiscardSettingsChanges.
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert_eq!(harness.state().modals.len(), 1);
+
+        // Simulate a repeated OS close request while DiscardSettingsChanges is already open.
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::WindowFocused(true));
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+        assert_eq!(
+            harness.state().modals.len(),
+            1,
+            "repeated OS close while DiscardSettingsChanges is open must not push duplicate modals"
         );
 
         drop(std::fs::remove_dir_all(&dir));

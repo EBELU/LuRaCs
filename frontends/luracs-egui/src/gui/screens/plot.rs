@@ -180,6 +180,15 @@ pub struct SpectrumScreen {
 }
 
 impl SpectrumScreen {
+    #[must_use]
+    pub fn has_open_modal(&self) -> bool {
+        self.combined.roi_view.edit_draft.is_some()
+            || self
+                .tabs
+                .values()
+                .any(|tab| tab.roi_view.edit_draft.is_some())
+    }
+
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             mode: PlotMode::Combined,
@@ -662,10 +671,8 @@ mod tests {
                     let right = ui.available_rect_before_wrap().max.x;
                     render_tab_strip(&st.tabs, &mut st.cur, ui);
                     let bottom = ui.cursor().min.y;
-                    st.strip_rect = egui::Rect::from_min_max(
-                        egui::pos2(left, top),
-                        egui::pos2(right, bottom),
-                    );
+                    st.strip_rect =
+                        egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
                 },
                 TabState {
                     tabs,

@@ -33,7 +33,7 @@ use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
 use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy};
-use crate::gui::widgets::form_grid::form_grid;
+use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 // ===========================================================================
 // Worker events
@@ -679,7 +679,7 @@ impl DeconvolutionWindow {
             .as_ref()
             .and_then(|k| self.instruments.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| "—".into());
+            .unwrap_or_else(|| MISSING_VALUE.into());
         egui::ComboBox::from_id_salt("deconv_instrument_combo")
             .selected_text(current)
             .width(280.0)
@@ -699,7 +699,7 @@ impl DeconvolutionWindow {
             .as_ref()
             .and_then(|k| self.spectra.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| "—".into());
+            .unwrap_or_else(|| MISSING_VALUE.into());
         egui::ComboBox::from_id_salt("deconv_spectrum_combo")
             .selected_text(current)
             .width(280.0)
@@ -1032,8 +1032,7 @@ mod tests {
         )
         .unwrap();
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let io_manager =
-            IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let settings: SharedSettings =
             Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
 

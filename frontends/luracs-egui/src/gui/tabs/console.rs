@@ -45,119 +45,116 @@ impl ConsoleTab {
 
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
+        let metrics = UiMetrics::from_ui(ui);
+        let input_h = metrics.row_h + metrics.gap.y;
+        let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
+        let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));
 
-        egui::Panel::bottom("console_input_bar")
-            .resizable(false)
-            .show(ui, |ui| {
-                let metrics = UiMetrics::from_ui(ui);
-                let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
+        Split::vertical("console_tab_split")
+            .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
+                let (tab, _) = &*state_cell.borrow();
+                egui::ScrollArea::vertical()
+                    .id_salt("console_output_scroll")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &tab.output {
+                            ui.monospace(line);
+                        }
+                    });
+            })
+            .pane(SizeSpec::Fixed(input_h), ScrollMode::None, |ui| {
                 let mut enter_clicked = false;
                 let mut enter_pressed = false;
                 let mut input_id: Option<egui::Id> = None;
 
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), metrics.row_h),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        Split::horizontal("console_input_split")
-                            .pane(SizeSpec::Fill { min: 80.0 }, ScrollMode::None, |ui| {
-                                let resp = ui.add(
-                                    egui::TextEdit::singleline(&mut self.input)
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text("Enter command…")
-                                        .font(egui::TextStyle::Monospace)
-                                        .lock_focus(true),
-                                );
-                                input_id = Some(resp.id);
+                Split::horizontal("console_input_split")
+                    .pane(SizeSpec::Fill { min: 80.0 }, ScrollMode::None, |ui| {
+                        let (tab, _) = &mut *state_cell.borrow_mut();
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut tab.input)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Enter command…")
+                                .font(egui::TextStyle::Monospace)
+                                .lock_focus(true),
+                        );
+                        input_id = Some(resp.id);
 
-                                if resp.has_focus() {
-                                    let mut input_updated = false;
-                                    if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
-                                        && !self.history.is_empty()
-                                    {
-                                        self.history_idx = self.history_idx.saturating_sub(1);
-                                        if let Some(cmd) = self.history.get(self.history_idx) {
-                                            self.input = cmd.clone();
-                                            input_updated = true;
-                                        }
-                                    } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
-                                        && !self.history.is_empty()
-                                    {
-                                        let len = self.history.len();
-                                        self.history_idx = (self.history_idx + 1).min(len);
-                                        self.input = self
-                                            .history
-                                            .get(self.history_idx)
-                                            .cloned()
-                                            .unwrap_or_default();
+                        if resp.has_focus() {
+                            let mut input_updated = false;
+                            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
+                                && !tab.history.is_empty()
+                            {
+                                tab.history_idx = tab.history_idx.saturating_sub(1);
+                                if let Some(cmd) = tab.history.get(tab.history_idx) {
+                                    tab.input = cmd.clone();
+                                    input_updated = true;
+                                }
+                            } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
+                                && !tab.history.is_empty()
+                            {
+                                let len = tab.history.len();
+                                tab.history_idx = (tab.history_idx + 1).min(len);
+                                tab.input = tab
+                                    .history
+                                    .get(tab.history_idx)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                input_updated = true;
+                            } else if ui
+                                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+                            {
+                                let matches = tab.engine.complete(&tab.input, core);
+                                if matches.len() == 1 {
+                                    tab.input = format!("{} ", matches[0]);
+                                    input_updated = true;
+                                } else if matches.len() > 1 {
+                                    let lcp = longest_common_prefix(&matches);
+                                    if lcp.len() > tab.input.len() {
+                                        tab.input = lcp;
                                         input_updated = true;
-                                    } else if ui.input_mut(|i| {
-                                        i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
-                                    }) {
-                                        let matches = self.engine.complete(&self.input, core);
-                                        if matches.len() == 1 {
-                                            self.input = format!("{} ", matches[0]);
-                                            input_updated = true;
-                                        } else if matches.len() > 1 {
-                                            let lcp = longest_common_prefix(&matches);
-                                            if lcp.len() > self.input.len() {
-                                                self.input = lcp;
-                                                input_updated = true;
-                                            }
-                                            self.output.push(matches.join("  "));
-                                        }
                                     }
-                                    if input_updated
-                                        && let Some(mut state) =
-                                            egui::TextEdit::load_state(ui.ctx(), resp.id)
-                                    {
-                                        let ccursor =
-                                            egui::text::CCursor::new(self.input.chars().count());
-                                        state.cursor.set_char_range(Some(
-                                            egui::text::CCursorRange::one(ccursor),
-                                        ));
-                                        state.store(ui.ctx(), resp.id);
-                                    }
+                                    tab.output.push(matches.join("  "));
                                 }
+                            }
+                            if input_updated
+                                && let Some(mut state) =
+                                    egui::TextEdit::load_state(ui.ctx(), resp.id)
+                            {
+                                let ccursor = egui::text::CCursor::new(tab.input.chars().count());
+                                state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
+                                state.store(ui.ctx(), resp.id);
+                            }
+                        }
 
-                                enter_pressed = resp.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            })
-                            .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
-                                if ui
-                                    .add_sized(
-                                        egui::vec2(ui.available_width(), metrics.row_h),
-                                        egui::Button::new("Enter"),
-                                    )
-                                    .clicked()
-                                {
-                                    enter_clicked = true;
-                                }
-                            })
-                            .show(ui);
-                    },
-                );
+                        enter_pressed =
+                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    })
+                    .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
+                        if ui
+                            .add_sized(
+                                egui::vec2(ui.available_width(), metrics.row_h),
+                                egui::Button::new("Enter"),
+                            )
+                            .clicked()
+                        {
+                            enter_clicked = true;
+                        }
+                    })
+                    .show(ui);
 
-                if (enter_clicked || enter_pressed) && !self.input.trim().is_empty() {
-                    submitted = Some(self.input.trim().to_string());
-                    self.input.clear();
+                let (tab, submitted_ref) = &mut *state_cell.borrow_mut();
+                if (enter_clicked || enter_pressed) && !tab.input.trim().is_empty() {
+                    **submitted_ref = Some(tab.input.trim().to_string());
+                    tab.input.clear();
                     if let Some(id) = input_id {
                         ui.ctx().memory_mut(|m| m.request_focus(id));
                     }
                 }
-            });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("console_output_scroll")
-                .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for line in &self.output {
-                        ui.monospace(line);
-                    }
-                });
-        });
+            })
+            .show(ui);
 
         if let Some(cmd) = submitted {
             let exit_requested = self.execute(core, &cmd);
@@ -386,9 +383,7 @@ mod tests {
                 );
             harness.run();
 
-            let input_rect = harness
-                .get_by_role(egui::accesskit::Role::TextInput)
-                .rect();
+            let input_rect = harness.get_by_role(egui::accesskit::Role::TextInput).rect();
             let button_rect = harness.get_by_label("Enter").rect();
 
             assert!(

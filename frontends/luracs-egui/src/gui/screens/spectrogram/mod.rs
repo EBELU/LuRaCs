@@ -244,6 +244,16 @@ pub struct SpectrogramScreen {
 }
 
 impl SpectrogramScreen {
+    #[must_use]
+    pub const fn has_open_modal(&self) -> bool {
+        self.start_dialog.is_some()
+            || self.export_dialog.is_some()
+            || self.add_roi_dialog.is_some()
+            || self.edit_roi_dialog.is_some()
+            || self.pending_clear_rois_confirm
+            || self.pending_message.is_some()
+    }
+
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let (bar_plot, waterfall_plot) = render_state.map_or((None, None), |rs| {
             // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
@@ -415,7 +425,8 @@ impl SpectrogramScreen {
         }
 
         // Keyboard shortcuts for selected ROI / active drag.
-        if !ui.ctx().egui_wants_keyboard_input() {
+        let local_modal_open = self.has_open_modal();
+        if ui.is_enabled() && !local_modal_open && !ui.ctx().egui_wants_keyboard_input() {
             let (delete_pressed, esc_pressed) = ui.input(|i| {
                 (
                     i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
@@ -429,8 +440,6 @@ impl SpectrogramScreen {
             if esc_pressed {
                 if self.roi_interaction.is_active() {
                     self.roi_interaction = SgRoiInteraction::Idle;
-                } else if self.edit_roi_dialog.is_some() {
-                    self.edit_roi_dialog = None;
                 } else {
                     self.selected_roi = None;
                 }
@@ -445,111 +454,118 @@ impl SpectrogramScreen {
         let time_sel_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
         let state_cell = std::cell::RefCell::new((&mut *self, &mut commands));
 
-        Split::horizontal("spectrogram_main_split")
-            .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                let (screen, cmds) = &mut *state_cell.borrow_mut();
-                screen.render_controls(spectrogram_manager, cmds, devices, ui);
-                ui.separator();
-                screen.render_info_pane(spectrogram_data, ui);
-                // Save/restore per-spectrogram LUT state after any selection change in controls.
-                screen.sync_active_lut_state(spectrogram_manager);
-            })
-            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
-                let time_selector_enabled = {
-                    let (screen, _) = &mut *state_cell.borrow_mut();
-                    // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
-                    if let (Some(wf), Some(bar)) =
-                        (&mut screen.waterfall_plot, &mut screen.bar_plot)
-                    {
-                        screen.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
-                    }
-                    screen.time_selector_enabled
-                };
+        ui.add_enabled_ui(!local_modal_open, |ui| {
+            Split::horizontal("spectrogram_main_split")
+                .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                    let (screen, cmds) = &mut *state_cell.borrow_mut();
+                    screen.render_controls(spectrogram_manager, cmds, devices, ui);
+                    ui.separator();
+                    screen.render_info_pane(spectrogram_data, ui);
+                    // Save/restore per-spectrogram LUT state after any selection change in controls.
+                    screen.sync_active_lut_state(spectrogram_manager);
+                })
+                .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                    let time_selector_enabled = {
+                        let (screen, _) = &mut *state_cell.borrow_mut();
+                        // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+                        if let (Some(wf), Some(bar)) =
+                            (&mut screen.waterfall_plot, &mut screen.bar_plot)
+                        {
+                            screen.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
+                        }
+                        screen.time_selector_enabled
+                    };
 
-                let mut right_split = Split::vertical("spectrogram_right_split")
-                    .pane(
-                        SizeSpec::Fraction {
-                            ratio: 0.22,
-                            min: 100.0,
-                            max: Some(220.0),
-                        },
-                        ScrollMode::None,
-                        |ui| {
+                    let mut right_split = Split::vertical("spectrogram_right_split")
+                        .pane(
+                            SizeSpec::Fraction {
+                                ratio: 0.22,
+                                min: 100.0,
+                                max: Some(220.0),
+                            },
+                            ScrollMode::None,
+                            |ui| {
+                                let (screen, cmds) = &mut *state_cell.borrow_mut();
+                                screen.last_bar_rect = ui.max_rect();
+                                screen.draw_bar_plot(
+                                    spectrogram_manager,
+                                    spectrogram_data,
+                                    cmds,
+                                    ui,
+                                );
+                            },
+                        )
+                        .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
-                            screen.last_bar_rect = ui.max_rect();
-                            screen.draw_bar_plot(spectrogram_manager, spectrogram_data, cmds, ui);
-                        },
-                    )
-                    .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
-                        let (screen, cmds) = &mut *state_cell.borrow_mut();
-                        screen.last_waterfall_rect = ui.max_rect();
-                        screen.draw_waterfall_plot(
-                            spectrogram_manager,
-                            spectrogram_data,
-                            theme_def,
-                            settings,
-                            cmds,
-                            ui,
-                        );
-                    });
-
-                if time_selector_enabled {
-                    right_split =
-                        right_split.pane(SizeSpec::Fixed(time_sel_h), ScrollMode::None, |ui| {
-                            let (screen, _) = &mut *state_cell.borrow_mut();
-                            screen.render_time_selector(spectrogram_data, ui);
+                            screen.last_waterfall_rect = ui.max_rect();
+                            screen.draw_waterfall_plot(
+                                spectrogram_manager,
+                                spectrogram_data,
+                                theme_def,
+                                settings,
+                                cmds,
+                                ui,
+                            );
                         });
-                }
 
-                right_split
-                    .pane(SizeSpec::Fixed(lut_h), ScrollMode::None, |ui| {
-                        state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
-                        Split::horizontal("spectrogram_lut_strip")
-                            .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
+                    if time_selector_enabled {
+                        right_split =
+                            right_split.pane(SizeSpec::Fixed(time_sel_h), ScrollMode::None, |ui| {
                                 let (screen, _) = &mut *state_cell.borrow_mut();
-                                let avail = ui.available_size();
-                                let resp = HistogramLutWidget::new("spectrogram_lut_widget")
-                                    .orientation(Orientation::Horizontal)
-                                    .size(egui::vec2(avail.x.max(80.0), avail.y.max(60.0)))
-                                    .show(ui, &mut screen.lut_state);
-                                if resp.levels_changed {
-                                    if !screen.lut_state.is_at_auto_level() {
-                                        screen.lut_auto = false;
-                                    }
-                                    screen.lut_dirty = true;
-                                }
-                                if resp.levels_drag_stopped {
-                                    if screen.lut_state.is_at_auto_level() {
-                                        screen.lut_auto = true;
-                                        screen.lut_state.auto_level();
+                                screen.render_time_selector(spectrogram_data, ui);
+                            });
+                    }
+
+                    right_split
+                        .pane(SizeSpec::Fixed(lut_h), ScrollMode::None, |ui| {
+                            state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
+                            Split::horizontal("spectrogram_lut_strip")
+                                .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
+                                    let (screen, _) = &mut *state_cell.borrow_mut();
+                                    let avail = ui.available_size();
+                                    let resp = HistogramLutWidget::new("spectrogram_lut_widget")
+                                        .orientation(Orientation::Horizontal)
+                                        .size(egui::vec2(avail.x.max(80.0), avail.y.max(60.0)))
+                                        .show(ui, &mut screen.lut_state);
+                                    if resp.levels_changed {
+                                        if !screen.lut_state.is_at_auto_level() {
+                                            screen.lut_auto = false;
+                                        }
                                         screen.lut_dirty = true;
-                                    } else {
-                                        screen.lut_auto = false;
                                     }
-                                }
-                                if resp.gradient_changed {
-                                    screen.lut_dirty = true;
-                                }
-                            })
-                            .pane(SizeSpec::Fixed(auto_w), ScrollMode::None, |ui| {
-                                let (screen, _) = &mut *state_cell.borrow_mut();
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.checkbox(&mut screen.lut_auto, "Auto").changed()
-                                            && screen.lut_auto
-                                        {
+                                    if resp.levels_drag_stopped {
+                                        if screen.lut_state.is_at_auto_level() {
+                                            screen.lut_auto = true;
                                             screen.lut_state.auto_level();
                                             screen.lut_dirty = true;
+                                        } else {
+                                            screen.lut_auto = false;
                                         }
-                                    },
-                                );
-                            })
-                            .show(ui);
-                    })
-                    .show(ui);
-            })
-            .show(ui);
+                                    }
+                                    if resp.gradient_changed {
+                                        screen.lut_dirty = true;
+                                    }
+                                })
+                                .pane(SizeSpec::Fixed(auto_w), ScrollMode::None, |ui| {
+                                    let (screen, _) = &mut *state_cell.borrow_mut();
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.checkbox(&mut screen.lut_auto, "Auto").changed()
+                                                && screen.lut_auto
+                                            {
+                                                screen.lut_state.auto_level();
+                                                screen.lut_dirty = true;
+                                            }
+                                        },
+                                    );
+                                })
+                                .show(ui);
+                        })
+                        .show(ui);
+                })
+                .show(ui);
+        });
 
         // ---- Modals ----
         self.render_start_dialog(&mut commands, ui);

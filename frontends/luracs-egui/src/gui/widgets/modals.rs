@@ -144,15 +144,18 @@ impl ConfirmAction {
     /// accidental `Enter` confirmation must be blocked.
     #[must_use]
     pub const fn is_destructive(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::ResetAllSpectra
-                | Self::DisconnectAll
-                | Self::ClearAllRois
-                | Self::DiscardSettingsChanges
-                | Self::MeasureChangeDetector(_)
-                | Self::MeasureClear
-        )
+            | Self::DisconnectAll
+            | Self::ClearAllRois
+            | Self::DiscardSettingsChanges
+            | Self::MeasureChangeDetector(_)
+            | Self::MeasureClear => true,
+            Self::EnterSiMode
+            | Self::ExitSiMode
+            | Self::MapOnlineSource { .. }
+            | Self::MeasureStartWithoutTimeLimit => false,
+        }
     }
 }
 
@@ -370,7 +373,10 @@ mod tests {
         // Modal must be non-movable: dragging its title bar does not change its position.
         let before_rect = harness.get_by_label("Confirm Reset").rect();
         let drag_start = before_rect.center();
-        harness.input_mut().events.push(egui::Event::PointerMoved(drag_start));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_start));
         harness.input_mut().events.push(egui::Event::PointerButton {
             pos: drag_start,
             button: egui::PointerButton::Primary,
@@ -379,7 +385,10 @@ mod tests {
         });
         harness.step();
         let drag_end = drag_start + egui::vec2(100.0, 80.0);
-        harness.input_mut().events.push(egui::Event::PointerMoved(drag_end));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_end));
         harness.step();
         harness.input_mut().events.push(egui::Event::PointerButton {
             pos: drag_end,

@@ -3,7 +3,8 @@
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
 use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
-use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
+use crate::gui::layout::toolbar;
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
@@ -117,7 +118,7 @@ impl CalibrationWindow {
             .spectrum_registry
             .get(&self.selected_spectrum)
             .and_then(|b| b.instrument.as_ref().map(|i| i.name.clone()))
-            .unwrap_or_else(|| "None".to_string());
+            .unwrap_or_else(|| MISSING_VALUE.to_string());
 
         let mut close_requested = false;
         let mut do_calc = false;
@@ -230,11 +231,11 @@ impl CalibrationWindow {
                 .get_count_data(CountField::Mu, true)
                 .filter(|v| v.is_finite() && *v > 0.0);
             let (nuclide, emission_ref) = roi.emission.as_ref().map_or_else(
-                || ("None".to_string(), None),
+                || (MISSING_VALUE.to_string(), None),
                 |em| {
                     let nuc = em
                         .parent_nuclide
-                        .map_or_else(|| "None".to_string(), |n| n.to_string());
+                        .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
                     let e = em.energy_kev.as_ref().map(|q| q.value.mean());
                     (nuc, e)
                 },
@@ -428,7 +429,7 @@ impl CalibrationWindow {
         spectrum_manager: &SpectrumManager,
         spectra: &[String],
     ) {
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             ui.label("Spectrum:");
             let prev = self.selected_spectrum.clone();
             egui::ComboBox::from_id_salt("cal_spec_combo")
@@ -445,8 +446,8 @@ impl CalibrationWindow {
                 self.rows.push(CalibrationRow {
                     tag: None,
                     checked: true,
-                    roi_name: "None".into(),
-                    nuclide: "None".into(),
+                    roi_name: MISSING_VALUE.into(),
+                    nuclide: MISSING_VALUE.into(),
                     measured: 0.0,
                     measured_err: None,
                     reference: 0.0,

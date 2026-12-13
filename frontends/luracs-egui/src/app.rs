@@ -448,11 +448,21 @@ impl Gui {
                 .push(AppCommand::ImportPaths { paths: dropped });
         }
 
+        let root_modal_open =
+            crate::gui::modals::has_modal_in_stack(&self.modal_stack, egui::ViewportId::ROOT);
+        let top_disabled = root_modal_open || self.spectrum_roi_tab.is_modal_open();
+        let bottom_disabled = root_modal_open
+            || self.spectrum_screen.has_open_modal()
+            || self.spectrogram_screen.has_open_modal();
+        let any_root_modal_open = top_disabled || bottom_disabled;
+
         // --- Menu bar ---
         egui::Panel::top("menu_bar")
             .resizable(false)
             .show(ui, |ui| {
-                self.render_menu_bar(ui, core);
+                ui.add_enabled_ui(!any_root_modal_open, |ui| {
+                    self.render_menu_bar(ui, core);
+                });
             });
 
         // --- Top / bottom areas ---
@@ -461,7 +471,9 @@ impl Gui {
             if self.si_mode {
                 self.last_top_pane_rect = self.last_central_rect;
                 self.last_bottom_pane_rect = egui::Rect::NOTHING;
-                self.render_top_area(ui, core);
+                ui.add_enabled_ui(!top_disabled, |ui| {
+                    self.render_top_area(ui, core);
+                });
             } else {
                 let metrics = UiMetrics::from_ui(ui);
                 let bottom_spec = if self.bottom_dock_collapsed {
@@ -478,12 +490,16 @@ impl Gui {
                     .pane(SizeSpec::Fill { min: 260.0 }, ScrollMode::None, |ui| {
                         let mut gui = gui_cell.borrow_mut();
                         gui.last_top_pane_rect = ui.max_rect();
-                        gui.render_top_area(ui, core);
+                        ui.add_enabled_ui(!top_disabled, |ui| {
+                            gui.render_top_area(ui, core);
+                        });
                     })
                     .pane(bottom_spec, ScrollMode::None, |ui| {
                         let mut gui = gui_cell.borrow_mut();
                         gui.last_bottom_pane_rect = ui.max_rect();
-                        gui.render_bottom_area(ui, core);
+                        ui.add_enabled_ui(!bottom_disabled, |ui| {
+                            gui.render_bottom_area(ui, core);
+                        });
                     })
                     .show(ui);
             }
@@ -1605,6 +1621,178 @@ pub mod tests {
         assert!(
             harness.state().gui.last_top_pane_rect.height() > 0.0,
             "primary height must be non-zero after exiting si_mode"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_app_modal_shortcuts_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        // Seed a spectrum ROI and a spectrogram ROI via AppCommands.
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.join("app").join("unique_instrument_library"),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .expect("spectrum manager");
+        sm.create_spectrum("Spec1", 1024, None, false)
+            .expect("create spectrum");
+        let paths = luracs_core::settings::Paths::with_overrides(
+            luracs_core::settings::PathOverrides::default()
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .expect("build test paths");
+        let settings = Arc::new(std::sync::RwLock::new(
+            luracs_core::settings::Settings::builder()
+                .paths(paths)
+                .build()
+                .expect("build settings"),
+        ));
+        let io = IoManager::from_settings(&settings.read_settings());
+        let rm = RunManager::new(16, luracs_clients::PollConfig::default()).expect("run manager");
+        let mut sg = SpectrogramManager::new();
+        let sg_roi_tag = sg.add_roi(luracs_core::NewSpectrogramRoi {
+            e_region: (100.0, 200.0),
+            alias: Some("SgROI".into()),
+            emission: None,
+        });
+        let log_buffer = Arc::new(LogBuffer::new(100));
+        let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
+
+        app.gui
+            .pending_commands
+            .push(AppCommand::AddRoi(Box::new(luracs_core::NewRoi::new(
+                100.0, 200.0,
+            ))));
+        app.core.tick(&mut app.gui);
+        let roi_tag = app
+            .core
+            .roi_manager()
+            .registry()
+            .keys()
+            .next()
+            .expect("seeded spectrum roi")
+            .clone();
+        app.gui
+            .pending_commands
+            .push(AppCommand::SelectRoi(Some(roi_tag.clone())));
+        app.core.tick(&mut app.gui);
+        app.gui.spectrogram_screen.selected_roi = Some(sg_roi_tag.clone());
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        // --- Spectrum screen with open root modal ---
+        harness.state_mut().gui.top_tab = TopTab::Spectrum;
+        harness
+            .state_mut()
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                "Confirm",
+                "Are you sure?",
+                ConfirmAction::ClearAllRois,
+            ))));
+        harness.run();
+
+        harness.key_press(egui::Key::Delete);
+        harness.step();
+        assert!(
+            harness
+                .state()
+                .core
+                .roi_manager()
+                .get_roi(&roi_tag)
+                .is_some(),
+            "Delete behind an open root modal must not remove the selected spectrum ROI"
+        );
+        assert_eq!(
+            harness.state().core.roi_manager().selected_roi(),
+            Some(roi_tag.as_str()),
+            "selected spectrum ROI must remain selected while modal is open"
+        );
+
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().gui.modal_stack.is_empty(),
+            "Escape should cancel the open root modal"
+        );
+        assert_eq!(
+            harness.state().core.roi_manager().selected_roi(),
+            Some(roi_tag.as_str()),
+            "Escape closing the modal must not also deselect the spectrum ROI behind it"
+        );
+
+        // --- Spectrogram screen with open root modal ---
+        harness.state_mut().gui.top_tab = TopTab::Spectrogram;
+        harness
+            .state_mut()
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                "Confirm",
+                "Are you sure?",
+                ConfirmAction::ClearAllRois,
+            ))));
+        harness.run();
+
+        harness.key_press(egui::Key::Delete);
+        harness.step();
+        assert!(
+            harness
+                .state()
+                .core
+                .spectrogram_manager()
+                .roi_registry
+                .contains_key(&sg_roi_tag),
+            "Delete behind an open root modal must not remove the selected spectrogram ROI"
+        );
+        assert_eq!(
+            harness
+                .state()
+                .gui
+                .spectrogram_screen
+                .selected_roi
+                .as_deref(),
+            Some(sg_roi_tag.as_str()),
+            "selected spectrogram ROI must remain selected while modal is open"
+        );
+
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().gui.modal_stack.is_empty(),
+            "Escape should cancel the open root modal on Spectrogram screen"
+        );
+        assert_eq!(
+            harness
+                .state()
+                .gui
+                .spectrogram_screen
+                .selected_roi
+                .as_deref(),
+            Some(sg_roi_tag.as_str()),
+            "Escape closing the modal must not clear spectrogram selected_roi behind it"
         );
 
         drop(std::fs::remove_dir_all(&dir));

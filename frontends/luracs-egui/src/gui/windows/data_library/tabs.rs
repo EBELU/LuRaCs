@@ -4,7 +4,7 @@ use eframe::egui;
 
 use luracs_core::FileIndex;
 
-use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
 
 use super::{
@@ -54,15 +54,16 @@ impl DataLibraryWindow {
                 let start_date = fg.as_ref().and_then(|f| f.start_date.as_ref());
                 let date_ts = start_date.map(|d| d.timestamp().as_second());
                 let date_label = start_date.map_or_else(
-                    || "—".into(),
+                    || MISSING_VALUE.into(),
                     luracs_domain::datetime::to_local_string,
                 );
                 let live_time_s = fg.as_ref().map(|f| f.live_time);
-                let live_time_label = live_time_s.map_or_else(|| "—".into(), format_duration);
+                let live_time_label =
+                    live_time_s.map_or_else(|| MISSING_VALUE.into(), format_duration);
                 let instr = header
                     .as_ref()
                     .and_then(|h| h.instrument_model.as_ref().or(h.instrument_id.as_ref()))
-                    .map_or_else(|| "None".to_string(), Clone::clone);
+                    .map_or_else(|| MISSING_VALUE.to_string(), Clone::clone);
 
                 Row {
                     path: path.clone(),
@@ -189,21 +190,22 @@ impl DataLibraryWindow {
 
                 let start_ts = header.as_ref().map(|h| h.created.timestamp().as_second());
                 let start_label = header.as_ref().map_or_else(
-                    || "—".into(),
+                    || MISSING_VALUE.into(),
                     |h| luracs_domain::datetime::to_local_string(&h.created),
                 );
                 let end_ts = summary
                     .as_ref()
                     .map(|s| s.last_update.timestamp().as_second());
                 let end_label = summary.as_ref().map_or_else(
-                    || "—".into(),
+                    || MISSING_VALUE.into(),
                     |s| luracs_domain::datetime::to_local_string(&s.last_update),
                 );
                 let duration_s = summary.as_ref().map(|s| s.total_duration);
-                let duration_label = duration_s.map_or_else(|| "—".into(), format_duration);
+                let duration_label =
+                    duration_s.map_or_else(|| MISSING_VALUE.into(), format_duration);
                 let instr = header
                     .as_ref()
-                    .map_or_else(|| "—".into(), |h| h.device_id.clone());
+                    .map_or_else(|| MISSING_VALUE.into(), |h| h.device_id.clone());
 
                 Row {
                     path: path.clone(),

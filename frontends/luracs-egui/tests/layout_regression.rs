@@ -37,7 +37,8 @@ struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("luracs_layout_reg_{name}"));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_layout_reg_{}_{}", name, std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("create test temp dir");
         Self(dir)
@@ -320,8 +321,18 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
         );
         assert_positive_rect(wf_rect, &format!("{name} waterfall"));
         assert_positive_rect(lut_rect, &format!("{name} lut"));
-        assert_no_overlap(bar_rect, wf_rect, "spectrogram_bar", "spectrogram_waterfall");
-        assert_no_overlap(wf_rect, lut_rect, "spectrogram_waterfall", "spectrogram_lut");
+        assert_no_overlap(
+            bar_rect,
+            wf_rect,
+            "spectrogram_bar",
+            "spectrogram_waterfall",
+        );
+        assert_no_overlap(
+            wf_rect,
+            lut_rect,
+            "spectrogram_waterfall",
+            "spectrogram_lut",
+        );
 
         (top_rect, bottom_rect, bar_rect)
     };
@@ -331,8 +342,8 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
     let (top_large, bottom_large, _bar_large) =
         measure_at("main_1920x1080", egui::vec2(1920.0, 1080.0));
 
-    let total_growth =
-        (top_large.height() + bottom_large.height()) - (top_default.height() + bottom_default.height());
+    let total_growth = (top_large.height() + bottom_large.height())
+        - (top_default.height() + bottom_default.height());
     let top_growth = top_large.height() - top_default.height();
     assert!(
         top_growth > 0.0 && top_growth >= total_growth * 0.65,
@@ -393,7 +404,23 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
                 (win, app),
             );
         harness.run();
+        // Open a source form so the full body (peaks table + sources toolbar + 4-col form + plot) is active.
+        harness.get_by_label("Add Source").click();
+        harness.run();
+        let controls_rect = harness.state().0.last_controls_rect;
+        let plot_rect = harness.state().0.last_plot_rect;
+        assert_positive_rect(controls_rect, &format!("Efficiency {size:?} controls"));
+        assert_positive_rect(plot_rect, &format!("Efficiency {size:?} plot"));
+        assert_no_overlap(controls_rect, plot_rect, "eff_controls", "eff_plot");
+        assert!(
+            plot_rect.max.x <= size.x + 1.0 && plot_rect.max.y <= size.y + 1.0,
+            "Efficiency {size:?} plot {plot_rect:?} clipped outside viewport {size:?}"
+        );
         for label in [
+            "Add Source",
+            "Remove Source",
+            "From JSON",
+            "To JSON",
             "Close",
             "Assign to Instrument Model",
             "Assign to Selected Instrument",
@@ -553,18 +580,19 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
     for bottom in KEY_BOTTOM_TABS {
         harness.state_mut().gui.bottom_tab = bottom;
         harness.run();
-        assert_positive_rect(
-            harness.state().gui.last_top_pane_rect,
-            &format!("font24 {bottom:?} top pane"),
-        );
-        assert_positive_rect(
-            harness.state().gui.last_bottom_pane_rect,
-            &format!("font24 {bottom:?} bottom pane"),
-        );
+        let top_rect = harness.state().gui.last_top_pane_rect;
+        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        assert_positive_rect(top_rect, &format!("font24 {bottom:?} top pane"));
+        assert_positive_rect(bottom_rect, &format!("font24 {bottom:?} bottom pane"));
+        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
     }
 
     // Stress Split directly under tight 800×600 with font_size = 24.0.
-    let mut split_rects = (egui::Rect::NOTHING, egui::Rect::NOTHING, egui::Rect::NOTHING);
+    let mut split_rects = (
+        egui::Rect::NOTHING,
+        egui::Rect::NOTHING,
+        egui::Rect::NOTHING,
+    );
     let mut split_harness = Harness::builder()
         .with_size(egui::vec2(800.0, 600.0))
         .with_accessibility_check(false)
@@ -766,7 +794,26 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
                 (win, app),
             );
         harness.run();
-        assert_button_visible_in_viewport(&harness, "Close", size, "Efficiency@24");
+        harness.get_by_label("Add Source").click();
+        harness.run();
+        let controls_rect = harness.state().0.last_controls_rect;
+        let plot_rect = harness.state().0.last_plot_rect;
+        assert_positive_rect(controls_rect, "Efficiency@24 controls");
+        assert_positive_rect(plot_rect, "Efficiency@24 plot");
+        assert_no_overlap(controls_rect, plot_rect, "eff_controls", "eff_plot");
+        assert!(
+            plot_rect.max.x <= size.x + 1.0 && plot_rect.max.y <= size.y + 1.0,
+            "Efficiency@24 plot {plot_rect:?} clipped outside viewport {size:?}"
+        );
+        for label in [
+            "Add Source",
+            "Remove Source",
+            "From JSON",
+            "To JSON",
+            "Close",
+        ] {
+            assert_button_visible_in_viewport(&harness, label, size, "Efficiency@24");
+        }
         harness.get_by_label("Close").click();
         harness.run();
         assert!(!harness.state().0.open);

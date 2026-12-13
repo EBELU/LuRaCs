@@ -57,6 +57,11 @@ impl SpectrumRoisTab {
         }
     }
 
+    #[must_use]
+    pub const fn is_modal_open(&self) -> bool {
+        self.info_open
+    }
+
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -219,7 +224,11 @@ impl SpectrumRoisTab {
                                 let label = roi_manager
                                     .get_roi(tag)
                                     .map_or_else(|| tag.clone(), |r| r.alias.clone());
-                                ui.selectable_value(&mut self.info_selected_tag, tag.clone(), label);
+                                ui.selectable_value(
+                                    &mut self.info_selected_tag,
+                                    tag.clone(),
+                                    label,
+                                );
                             }
                         });
 
@@ -748,8 +757,13 @@ mod tests {
             spectrum_name: None,
             instrument: None,
         };
-        sm.create_spectrum("VeryLongSpectrumNameForHorizontalScrollCheck", 100, None, false)
-            .unwrap();
+        sm.create_spectrum(
+            "VeryLongSpectrumNameForHorizontalScrollCheck",
+            100,
+            None,
+            false,
+        )
+        .unwrap();
         sm.set_foreground_spectrum(
             "VeryLongSpectrumNameForHorizontalScrollCheck",
             ForegroundInput::Raw(fg),

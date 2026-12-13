@@ -248,7 +248,10 @@ pub fn render_footer_bar(
 
     let right_max_rect = egui::Rect::from_min_max(
         egui::pos2(aligned_min_x, right_min_y),
-        egui::pos2(avail_rect.max.x, avail_rect.max.y.max(right_min_y + metrics.row_h)),
+        egui::pos2(
+            avail_rect.max.x,
+            avail_rect.max.y.max(right_min_y + metrics.row_h),
+        ),
     );
 
     let right_resp = ui.scope_builder(
@@ -393,9 +396,10 @@ impl<'a> ViewportShell<'a> {
                     if prev.is_some_and(|p| {
                         (p[0] - scaled[0]).abs() > 0.5 || (p[1] - scaled[1]).abs() > 0.5
                     }) {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(
-                            egui::vec2(scaled[0], scaled[1]),
-                        ));
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                                scaled[0], scaled[1],
+                            )));
                     }
                     ui.data_mut(|d| d.insert_temp(size_key, scaled));
                 }
@@ -518,6 +522,17 @@ impl<'a> ModalShell<'a> {
 
     /// Renders the modal over a dimmed click-blocking backdrop.
     pub fn show(self, ui: &egui::Ui, body: impl FnOnce(&mut egui::Ui)) -> ModalOutcome {
+        self.show_with_footer_left(ui, body, |_| {})
+    }
+
+    /// Renders the modal over a dimmed click-blocking backdrop with additional
+    /// left-aligned controls in the standardized footer bar.
+    pub fn show_with_footer_left(
+        self,
+        ui: &egui::Ui,
+        body: impl FnOnce(&mut egui::Ui),
+        footer_left: impl FnOnce(&mut egui::Ui),
+    ) -> ModalOutcome {
         let ctx = ui.ctx();
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
         let metrics = UiMetrics::from_ui(ui);
@@ -572,37 +587,32 @@ impl<'a> ModalShell<'a> {
                 ui.add_space(metrics.gap.y);
                 ui.separator();
 
-                render_footer_bar(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        if let Some(cancel) = self.cancel_label
-                            && ui.button(cancel).clicked()
-                        {
-                            outcome = ModalOutcome::Cancelled;
-                        }
+                render_footer_bar(ui, footer_left, |ui| {
+                    if let Some(cancel) = self.cancel_label
+                        && ui.button(cancel).clicked()
+                    {
+                        outcome = ModalOutcome::Cancelled;
+                    }
 
-                        let primary_button = if self.destructive {
-                            egui::Button::new(
-                                egui::RichText::new(self.primary_label)
-                                    .color(ui.visuals().error_fg_color),
-                            )
-                        } else {
-                            egui::Button::new(self.primary_label)
-                        };
-                        if ui.add(primary_button).clicked() {
-                            outcome = ModalOutcome::Confirmed;
-                        }
-                    },
-                );
+                    let primary_button = if self.destructive {
+                        egui::Button::new(
+                            egui::RichText::new(self.primary_label)
+                                .color(ui.visuals().error_fg_color),
+                        )
+                    } else {
+                        egui::Button::new(self.primary_label)
+                    };
+                    if ui.add(primary_button).clicked() {
+                        outcome = ModalOutcome::Confirmed;
+                    }
+                });
             });
 
         // Clicking an interactable Area in the same Order promotes it above the Window;
         // keep the modal window above the backdrop whenever the backdrop is interacted with
         // or currently sits on top.
         if let Some(resp) = window_resp
-            && (backdrop_interacted
-                || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id))
+            && (backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id))
         {
             ctx.move_to_top(resp.response.layer_id);
         }
@@ -798,7 +808,10 @@ mod tests {
         );
 
         let at_huge = policy.scaled_size(200.0);
-        assert!(at_huge[0] <= 1600.0 && at_huge[1] <= 1000.0, "got {at_huge:?}");
+        assert!(
+            at_huge[0] <= 1600.0 && at_huge[1] <= 1000.0,
+            "got {at_huge:?}"
+        );
     }
 
     #[test]
@@ -854,6 +867,18 @@ mod tests {
                 b.container
             );
         }
+        assert!(
+            !b.left_btn.intersects(b.cancel_btn),
+            "left button {:?} must not intersect cancel button {:?}",
+            b.left_btn,
+            b.cancel_btn
+        );
+        assert!(
+            !b.left_btn.intersects(b.apply_btn),
+            "left button {:?} must not intersect apply button {:?}",
+            b.left_btn,
+            b.apply_btn
+        );
     }
 
     #[test]
@@ -959,7 +984,10 @@ mod tests {
         // First Escape is consumed by the inner body popup, not the viewport shell.
         harness.key_press(egui::Key::Escape);
         harness.step();
-        assert!(!harness.state().popup_open, "inner popup should consume Escape");
+        assert!(
+            !harness.state().popup_open,
+            "inner popup should consume Escape"
+        );
         assert!(
             !harness.state().close_requested,
             "viewport must not close when body already consumed Escape"

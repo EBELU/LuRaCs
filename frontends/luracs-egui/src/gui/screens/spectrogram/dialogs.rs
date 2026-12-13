@@ -1,7 +1,8 @@
-use eframe::egui::{self, Color32};
+use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
 use crate::gui::events::SpectrogramCommand;
+use crate::gui::widgets::form_grid::form_grid;
 use luracs_core::{AppCommand, SpectrogramManager};
 
 use super::{ExportDialogState, MIN_SG_ROI_WIDTH, SpectrogramScreen};
@@ -41,39 +42,37 @@ impl SpectrogramScreen {
             .primary_label("OK")
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
-                egui::Grid::new("sg_start_grid")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        ui.label("Instrument:");
-                        egui::ComboBox::from_id_salt("sg_start_device")
-                            .selected_text(&dialog.device)
-                            .show_ui(ui, |ui| {
-                                for d in &dialog.devices {
-                                    ui.selectable_value(&mut dialog.device, d.clone(), d);
-                                }
-                            });
-                        ui.end_row();
-
-                        ui.label("File name:");
-                        ui.text_edit_singleline(&mut dialog.db_name);
-                        ui.end_row();
-
-                        ui.label("Interval (s):");
-                        ui.add(
-                            egui::DragValue::new(&mut dialog.interval)
-                                .speed(0.1)
-                                .range(0.001..=1_000_000.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("Channel trunc:");
-                        ui.horizontal(|ui| {
-                            for &v in &[1usize, 2, 4, 8] {
-                                ui.radio_value(&mut dialog.channel_truncation, v, v.to_string());
+                form_grid(ui, "sg_start_grid", 2, |ui| {
+                    ui.label("Instrument:");
+                    egui::ComboBox::from_id_salt("sg_start_device")
+                        .selected_text(&dialog.device)
+                        .show_ui(ui, |ui| {
+                            for d in &dialog.devices {
+                                ui.selectable_value(&mut dialog.device, d.clone(), d);
                             }
                         });
-                        ui.end_row();
+                    ui.end_row();
+
+                    ui.label("File name:");
+                    ui.text_edit_singleline(&mut dialog.db_name);
+                    ui.end_row();
+
+                    ui.label("Interval (s):");
+                    ui.add(
+                        egui::DragValue::new(&mut dialog.interval)
+                            .speed(0.1)
+                            .range(0.001..=1_000_000.0),
+                    );
+                    ui.end_row();
+
+                    ui.label("Channel trunc:");
+                    ui.horizontal(|ui| {
+                        for &v in &[1usize, 2, 4, 8] {
+                            ui.radio_value(&mut dialog.channel_truncation, v, v.to_string());
+                        }
                     });
+                    ui.end_row();
+                });
             });
 
         let keep_open = match outcome {
@@ -111,16 +110,14 @@ impl SpectrogramScreen {
             .primary_label("OK")
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
-                egui::Grid::new("sg_export_grid")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        ui.label("Name:");
-                        ui.text_edit_singleline(&mut dialog.spectrum_name);
-                        ui.end_row();
-                        ui.label("Remark:");
-                        ui.text_edit_singleline(&mut dialog.remark);
-                        ui.end_row();
-                    });
+                form_grid(ui, "sg_export_grid", 2, |ui| {
+                    ui.label("Name:");
+                    ui.text_edit_singleline(&mut dialog.spectrum_name);
+                    ui.end_row();
+                    ui.label("Remark:");
+                    ui.text_edit_singleline(&mut dialog.remark);
+                    ui.end_row();
+                });
             });
 
         let keep_open = match outcome {
@@ -164,22 +161,19 @@ impl SpectrogramScreen {
             .primary_label("Add")
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
-                egui::Grid::new("sg_add_roi_grid")
-                    .num_columns(2)
-                    .spacing([8.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Low (keV):");
-                        ui.text_edit_singleline(&mut dialog.low);
-                        ui.end_row();
+                form_grid(ui, "sg_add_roi_grid", 2, |ui| {
+                    ui.label("Low (keV):");
+                    ui.text_edit_singleline(&mut dialog.low);
+                    ui.end_row();
 
-                        ui.label("High (keV):");
-                        ui.text_edit_singleline(&mut dialog.high);
-                        ui.end_row();
+                    ui.label("High (keV):");
+                    ui.text_edit_singleline(&mut dialog.high);
+                    ui.end_row();
 
-                        ui.label("Alias (optional):");
-                        ui.text_edit_singleline(&mut dialog.alias);
-                        ui.end_row();
-                    });
+                    ui.label("Alias (optional):");
+                    ui.text_edit_singleline(&mut dialog.alias);
+                    ui.end_row();
+                });
             });
 
         let keep_open = match outcome {
@@ -226,12 +220,11 @@ impl SpectrogramScreen {
         let outcome = ModalShell::new("sg_edit_roi_dialog", "Edit Spectrogram ROI")
             .primary_label("Apply")
             .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                ui.weak(&dialog.tag);
-                egui::Grid::new("sg_edit_roi_grid")
-                    .num_columns(2)
-                    .spacing([8.0, 6.0])
-                    .show(ui, |ui| {
+            .show_with_footer_left(
+                ui,
+                |ui| {
+                    ui.weak(&dialog.tag);
+                    form_grid(ui, "sg_edit_roi_grid", 2, |ui| {
                         ui.label("Alias:");
                         ui.text_edit_singleline(&mut dialog.alias);
                         ui.end_row();
@@ -245,18 +238,19 @@ impl SpectrogramScreen {
                         ui.end_row();
                     });
 
-                if let Some(err) = &dialog.error {
-                    ui.colored_label(Color32::from_rgb(240, 100, 100), err);
-                }
-
-                ui.add_space(6.0);
-                if ui
-                    .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
-                    .clicked()
-                {
-                    delete_requested = true;
-                }
-            });
+                    if let Some(err) = &dialog.error {
+                        ui.colored_label(ui.visuals().error_fg_color, err);
+                    }
+                },
+                |ui| {
+                    if ui
+                        .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                        .clicked()
+                    {
+                        delete_requested = true;
+                    }
+                },
+            );
 
         let keep_open = if delete_requested {
             let tag = dialog.tag.clone();
@@ -277,13 +271,12 @@ impl SpectrogramScreen {
                                 && h.is_finite()
                                 && (h - l).abs() >= MIN_SG_ROI_WIDTH =>
                         {
-                            self.gui_actions.push_cmd(
-                                AppCommand::UpdateSpectrogramRoiBounds {
+                            self.gui_actions
+                                .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
                                     tag: dialog.tag.clone(),
                                     e_region: (l.min(h), l.max(h)),
                                     recompute: true,
-                                },
-                            );
+                                });
                             self.gui_actions
                                 .push_cmd(AppCommand::UpdateSpectrogramRoiAlias {
                                     tag: dialog.tag.clone(),

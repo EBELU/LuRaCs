@@ -5,6 +5,7 @@ use walkers::sources::{Attribution, TileSource};
 use walkers::{Style, TileId};
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::form_grid;
 
 // ---------------------------------------------------------------------------
 // Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
@@ -114,35 +115,32 @@ impl LoadOnlineMapDialog {
         self.open = true;
     }
     fn render_body(&mut self, ui: &mut egui::Ui) {
-        egui::Grid::new("load_online_map_grid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Source URL (+ API Key):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.url)
-                        .desired_width(360.0)
-                        .hint_text("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
-                );
-                ui.end_row();
+        form_grid(ui, "load_online_map_grid", 2, |ui| {
+            ui.label("Source URL (+ API Key):");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.url)
+                    .desired_width(360.0)
+                    .hint_text("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            );
+            ui.end_row();
 
-                ui.label("Tile Type:");
-                egui::ComboBox::from_id_salt("online_map_tile_type")
-                    .selected_text(if self.is_vector {
-                        "Vector Tiles"
-                    } else {
-                        "Raster Tiles"
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.is_vector, false, "Raster Tiles");
-                        ui.selectable_value(&mut self.is_vector, true, "Vector Tiles");
-                    });
-                ui.end_row();
+            ui.label("Tile Type:");
+            egui::ComboBox::from_id_salt("online_map_tile_type")
+                .selected_text(if self.is_vector {
+                    "Vector Tiles"
+                } else {
+                    "Raster Tiles"
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.is_vector, false, "Raster Tiles");
+                    ui.selectable_value(&mut self.is_vector, true, "Vector Tiles");
+                });
+            ui.end_row();
 
-                ui.label("");
-                ui.checkbox(&mut self.save_url, "Save URL");
-                ui.end_row();
-            });
+            ui.label("");
+            ui.checkbox(&mut self.save_url, "Save URL");
+            ui.end_row();
+        });
     }
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
         let mut submitted = None;

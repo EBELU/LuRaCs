@@ -206,10 +206,12 @@ fn render_roi_edit_modal(
         .max_width(480.0)
         .primary_label("Apply")
         .cancel_label(Some("Cancel"))
-        .show(ui, |ui| {
-            ui.strong(&draft.tag);
-            ui.separator();
-            form_grid(ui, "roi_edit_grid", 2, |ui| {
+        .show_with_footer_left(
+            ui,
+            |ui| {
+                ui.strong(&draft.tag);
+                ui.separator();
+                form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     ui.text_edit_singleline(&mut draft.alias);
                     ui.end_row();
@@ -431,20 +433,21 @@ fn render_roi_edit_modal(
                     ui.end_row();
                 });
 
-            ui.separator();
-            ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
-            if ui.checkbox(&mut movable, "Movable").changed() {
-                ui.data_mut(|d| d.insert_temp(movable_id, movable));
-            }
-
-            ui.separator();
-            if ui
-                .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
-                .clicked()
-            {
-                delete = true;
-            }
-        });
+                ui.separator();
+                ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
+                if ui.checkbox(&mut movable, "Movable").changed() {
+                    ui.data_mut(|d| d.insert_temp(movable_id, movable));
+                }
+            },
+            |ui| {
+                if ui
+                    .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                    .clicked()
+                {
+                    delete = true;
+                }
+            },
+        );
 
     if delete {
         ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
@@ -1848,8 +1851,7 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, state: &mut State| {
-                    let plot_area =
-                        Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+                    let plot_area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
                     let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
                     let ev = draw_rois(
                         ui,
@@ -1881,7 +1883,10 @@ mod tests {
         // Attempt to drag the modal title bar; modal must remain non-movable.
         let before_rect = harness.get_by_label("Edit ROI").rect();
         let start = before_rect.center();
-        harness.input_mut().events.push(egui::Event::PointerMoved(start));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(start));
         harness.input_mut().events.push(egui::Event::PointerButton {
             pos: start,
             button: egui::PointerButton::Primary,
@@ -1890,7 +1895,10 @@ mod tests {
         });
         harness.step();
         let drag_to = start + egui::vec2(80.0, 60.0);
-        harness.input_mut().events.push(egui::Event::PointerMoved(drag_to));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_to));
         harness.step();
         harness.input_mut().events.push(egui::Event::PointerButton {
             pos: drag_to,

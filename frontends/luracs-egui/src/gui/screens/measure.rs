@@ -16,6 +16,7 @@ use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::layout::{grid_2x2, toolbar};
+use crate::gui::widgets::form_grid::form_grid;
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
 use luracs_core::SpectrumManager;
@@ -185,76 +186,73 @@ impl ReportFormDialog {
         ui.heading("Enter additional report information");
         ui.add_space(6.0);
 
-        egui::Grid::new("report_form_grid")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Name:");
-                ui.text_edit_singleline(&mut self.author_name);
-                ui.end_row();
+        form_grid(ui, "report_form_grid", 2, |ui| {
+            ui.label("Name:");
+            ui.text_edit_singleline(&mut self.author_name);
+            ui.end_row();
 
-                ui.label("Location:");
-                ui.text_edit_singleline(&mut self.location);
-                ui.end_row();
+            ui.label("Location:");
+            ui.text_edit_singleline(&mut self.location);
+            ui.end_row();
 
-                ui.label("Longitude (°):");
-                ui.add(
-                    egui::DragValue::new(&mut self.longitude)
-                        .range(-180.0..=180.0)
-                        .speed(0.0001)
-                        .max_decimals(6),
-                );
-                ui.end_row();
+            ui.label("Longitude (°):");
+            ui.add(
+                egui::DragValue::new(&mut self.longitude)
+                    .range(-180.0..=180.0)
+                    .speed(0.0001)
+                    .max_decimals(6),
+            );
+            ui.end_row();
 
-                ui.label("Latitude (°):");
-                ui.add(
-                    egui::DragValue::new(&mut self.latitude)
-                        .range(-90.0..=90.0)
-                        .speed(0.0001)
-                        .max_decimals(6),
-                );
-                ui.end_row();
+            ui.label("Latitude (°):");
+            ui.add(
+                egui::DragValue::new(&mut self.latitude)
+                    .range(-90.0..=90.0)
+                    .speed(0.0001)
+                    .max_decimals(6),
+            );
+            ui.end_row();
 
-                ui.label("Weather:");
-                ui.text_edit_singleline(&mut self.weather);
-                ui.end_row();
+            ui.label("Weather:");
+            ui.text_edit_singleline(&mut self.weather);
+            ui.end_row();
 
-                ui.label("Wind Direction:");
-                egui::ComboBox::from_id_salt("report_wind_dir")
-                    .selected_text(WIND_DIRECTIONS[self.wind_direction_idx])
-                    .show_ui(ui, |ui| {
-                        for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
-                            ui.selectable_value(&mut self.wind_direction_idx, i, *dir);
-                        }
-                    });
-                ui.end_row();
+            ui.label("Wind Direction:");
+            egui::ComboBox::from_id_salt("report_wind_dir")
+                .selected_text(WIND_DIRECTIONS[self.wind_direction_idx])
+                .show_ui(ui, |ui| {
+                    for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
+                        ui.selectable_value(&mut self.wind_direction_idx, i, *dir);
+                    }
+                });
+            ui.end_row();
 
-                ui.label("Wind Speed (m/s):");
-                ui.add(
-                    egui::DragValue::new(&mut self.wind_speed)
-                        .range(0.0..=100.0)
-                        .speed(0.1)
-                        .max_decimals(1),
-                );
-                ui.end_row();
+            ui.label("Wind Speed (m/s):");
+            ui.add(
+                egui::DragValue::new(&mut self.wind_speed)
+                    .range(0.0..=100.0)
+                    .speed(0.1)
+                    .max_decimals(1),
+            );
+            ui.end_row();
 
-                ui.label("Air Temperature (°C):");
-                ui.add(
-                    egui::DragValue::new(&mut self.air_temperature)
-                        .range(-100.0..=100.0)
-                        .speed(0.1)
-                        .max_decimals(1),
-                );
-                ui.end_row();
+            ui.label("Air Temperature (°C):");
+            ui.add(
+                egui::DragValue::new(&mut self.air_temperature)
+                    .range(-100.0..=100.0)
+                    .speed(0.1)
+                    .max_decimals(1),
+            );
+            ui.end_row();
 
-                ui.label("Comments:");
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.remark)
-                        .desired_rows(3)
-                        .desired_width(240.0),
-                );
-                ui.end_row();
-            });
+            ui.label("Comments:");
+            ui.add(
+                egui::TextEdit::multiline(&mut self.remark)
+                    .desired_rows(3)
+                    .desired_width(240.0),
+            );
+            ui.end_row();
+        });
     }
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
         let mut submitted = false;

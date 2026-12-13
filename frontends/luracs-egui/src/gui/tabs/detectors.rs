@@ -7,10 +7,8 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
-use crate::gui::widgets::form_grid::MISSING_VALUE;
-use crate::gui::widgets::table_sort::{
-    SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci,
-};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use luracs_clients::{DeviceCommand, DeviceState, WrappedStatusPackage};
 use luracs_core::RunManager;
 
@@ -114,11 +112,9 @@ impl DetectorsTab {
                     (None, Some(_)) => std::cmp::Ordering::Greater,
                     (None, None) => std::cmp::Ordering::Equal,
                 },
-                DetectorCol::Voltage => cmp_opt_f64(
-                    sa.map(|s| s.voltage),
-                    sb.map(|s| s.voltage),
-                    sort.dir,
-                ),
+                DetectorCol::Voltage => {
+                    cmp_opt_f64(sa.map(|s| s.voltage), sb.map(|s| s.voltage), sort.dir)
+                }
                 DetectorCol::Status => {
                     let sta = format!(
                         "{:?}",
@@ -147,103 +143,77 @@ impl DetectorsTab {
         let mut disconnect_target: Option<String> = None;
         let mut open_settings_for: Option<String> = None;
 
-        egui::ScrollArea::both()
-            .id_salt("detectors_tab_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("detectors_tab_grid")
-                    .num_columns(9)
-                    .spacing([12.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.strong("");
-                        self.sort.header(ui, DetectorCol::Detector, "Detector");
-                        self.sort
-                            .header(ui, DetectorCol::Temperature, "Temperature");
-                        self.sort.header(ui, DetectorCol::Battery, "Battery");
-                        self.sort.header(ui, DetectorCol::Charging, "Charging");
-                        self.sort.header(ui, DetectorCol::Voltage, "Voltage");
-                        self.sort.header(ui, DetectorCol::Status, "Status");
-                        self.sort.header(ui, DetectorCol::Type, "Type");
-                        self.sort.header(ui, DetectorCol::Connection, "Connection");
-                        ui.end_row();
+        data_table(ui, "detectors_tab_table", None, |ui| {
+            ui.strong("");
+            self.sort.header(ui, DetectorCol::Detector, "Detector");
+            self.sort
+                .header(ui, DetectorCol::Temperature, "Temperature");
+            self.sort.header(ui, DetectorCol::Battery, "Battery");
+            self.sort.header(ui, DetectorCol::Charging, "Charging");
+            self.sort.header(ui, DetectorCol::Voltage, "Voltage");
+            self.sort.header(ui, DetectorCol::Status, "Status");
+            self.sort.header(ui, DetectorCol::Type, "Type");
+            self.sort.header(ui, DetectorCol::Connection, "Connection");
+            ui.end_row();
 
-                        for name in &names {
-                            let Some(dev) = run_manager.get_device(name) else {
-                                continue;
-                            };
-                            let row = self.rows.get(name);
-                            let status = row.and_then(|r| r.status.as_ref());
+            for name in &names {
+                let Some(dev) = run_manager.get_device(name) else {
+                    continue;
+                };
+                let row = self.rows.get(name);
+                let status = row.and_then(|r| r.status.as_ref());
 
-                            ui.menu_button("...", |ui| {
-                                if ui.button("Settings…").clicked() {
-                                    open_settings_for = Some(name.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Disconnect").clicked() {
-                                    disconnect_target = Some(name.clone());
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui.button("Reset Spectrum").clicked() {
-                                    run_manager.send_device_command(
-                                        name,
-                                        DeviceCommand::ResetSpectrum,
-                                    );
-                                    ui.close();
-                                }
-                                if ui.button("Start Acquisition").clicked() {
-                                    run_manager.send_device_command(
-                                        name,
-                                        DeviceCommand::StartAcquisition,
-                                    );
-                                    ui.close();
-                                }
-                                if ui.button("Stop Acquisition").clicked() {
-                                    run_manager.send_device_command(
-                                        name,
-                                        DeviceCommand::StopAcquisition,
-                                    );
-                                    ui.close();
-                                }
-                            });
+                ui.menu_button("...", |ui| {
+                    if ui.button("Settings…").clicked() {
+                        open_settings_for = Some(name.clone());
+                        ui.close();
+                    }
+                    if ui.button("Disconnect").clicked() {
+                        disconnect_target = Some(name.clone());
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Reset Spectrum").clicked() {
+                        run_manager.send_device_command(name, DeviceCommand::ResetSpectrum);
+                        ui.close();
+                    }
+                    if ui.button("Start Acquisition").clicked() {
+                        run_manager.send_device_command(name, DeviceCommand::StartAcquisition);
+                        ui.close();
+                    }
+                    if ui.button("Stop Acquisition").clicked() {
+                        run_manager.send_device_command(name, DeviceCommand::StopAcquisition);
+                        ui.close();
+                    }
+                });
 
-                            ui.label(name);
+                ui.label(name);
 
-                            let temp = status
-                                .filter(|s| s.temperature.is_finite())
-                                .map_or_else(
-                                    || MISSING_VALUE.to_string(),
-                                    |s| format!("{:.1}°C", s.temperature),
-                                );
-                            let battery = status.and_then(|s| s.battery).map_or_else(
-                                || MISSING_VALUE.to_string(),
-                                |b| format!("{b}%"),
-                            );
-                            let charging = status.map_or_else(
-                                || MISSING_VALUE.to_string(),
-                                |s| s.charging.to_string(),
-                            );
-                            let voltage = status
-                                .filter(|s| s.voltage.is_finite())
-                                .map_or_else(
-                                    || MISSING_VALUE.to_string(),
-                                    |s| format!("{:.1}V", s.voltage),
-                                );
-                            let state =
-                                row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
+                let temp = status.filter(|s| s.temperature.is_finite()).map_or_else(
+                    || MISSING_VALUE.to_string(),
+                    |s| format!("{:.1}°C", s.temperature),
+                );
+                let battery = status
+                    .and_then(|s| s.battery)
+                    .map_or_else(|| MISSING_VALUE.to_string(), |b| format!("{b}%"));
+                let charging =
+                    status.map_or_else(|| MISSING_VALUE.to_string(), |s| s.charging.to_string());
+                let voltage = status.filter(|s| s.voltage.is_finite()).map_or_else(
+                    || MISSING_VALUE.to_string(),
+                    |s| format!("{:.1}V", s.voltage),
+                );
+                let state = row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
 
-                            ui.label(temp);
-                            ui.label(battery);
-                            ui.label(charging);
-                            ui.label(voltage);
-                            ui.label(format!("{state:?}"));
-                            ui.label(&dev.model);
-                            ui.label(format!("{:?}", dev.connection_type));
-                            ui.end_row();
-                        }
-                    });
-            });
+                ui.label(temp);
+                ui.label(battery);
+                ui.label(charging);
+                ui.label(voltage);
+                ui.label(format!("{state:?}"));
+                ui.label(&dev.model);
+                ui.label(format!("{:?}", dev.connection_type));
+                ui.end_row();
+            }
+        });
 
         if let Some(dev_name) = open_settings_for {
             self.gui_actions
