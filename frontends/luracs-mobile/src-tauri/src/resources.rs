@@ -75,40 +75,20 @@ pub fn extract_bundled_resources(app_data_dir: &Path) -> std::io::Result<PathBuf
 
 /// Constructs [`Settings`] rooted at `app_data_dir` via [`Paths::with_overrides`]
 /// so `nuclide_data`, `themes`, `docs/documentation`, `docs/bibliography.md`,
-/// `config/settings.json`, and `data/*_library` all resolve deterministically on
-/// both Android and desktop Linux via `std::fs`.
+/// `settings.json`, and `*_library` all resolve deterministically under one
+/// single base directory on both Android and desktop Linux via `std::fs`.
 pub fn build_mobile_settings(app_data_dir: &Path) -> Result<Settings, String> {
     extract_bundled_resources(app_data_dir)
         .map_err(|e| format!("failed to extract bundled resources: {e}"))?;
 
-    let config_dir = app_data_dir.join("config");
-    let data_dir = app_data_dir.join("data");
-    std::fs::create_dir_all(&config_dir)
-        .map_err(|e| format!("failed to create mobile config dir: {e}"))?;
-    std::fs::create_dir_all(&data_dir)
-        .map_err(|e| format!("failed to create mobile data dir: {e}"))?;
-
     let paths = Paths::with_overrides(
         PathOverrides::new()
             .base(app_data_dir.to_path_buf())
-            .config(config_dir)
-            .appdata(data_dir)
+            .config(app_data_dir.to_path_buf())
+            .appdata(app_data_dir.to_path_buf())
             .last_opened_dir(app_data_dir.to_path_buf()),
     )
     .map_err(|e| format!("failed to configure mobile paths: {e}"))?;
-
-    for lib_dir in [
-        &paths.spectrum_library,
-        &paths.spectrogram_library,
-        &paths.roi_library,
-        &paths.datalog_library,
-        &paths.unique_instrument_library,
-        &paths.generic_instrument_library,
-        &paths.third_party_drivers_library,
-    ] {
-        std::fs::create_dir_all(lib_dir)
-            .map_err(|e| format!("failed to create library dir {}: {e}", lib_dir.display()))?;
-    }
 
     let mut settings = Settings::builder()
         .headless(true)

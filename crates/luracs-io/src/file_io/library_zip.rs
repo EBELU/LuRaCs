@@ -45,7 +45,9 @@ pub type LibraryZipResult<T> = std::result::Result<T, LibraryZipError>;
 /// Archive every file under `library_path`, preserving relative paths.
 ///
 /// Skipped:
-/// - `settings.json` anywhere in the tree (per the Python spec)
+/// - `settings.json` and `app.ron` anywhere in the tree (per-machine config & UI state)
+/// - top-level non-library directories (`resources`, `cache`, `pmtiles`) when
+///   config/resources/cache share the same root directory
 /// - directories (they are implied by their file entries)
 /// - symlinks (WalkDir is configured with `follow_links(false)`; a symlink
 ///   that pointed *outside* the library would let the archive leak files
@@ -75,13 +77,25 @@ pub fn zip_library(
 
         let path = entry.path();
 
-        if path.file_name().and_then(|n| n.to_str()) == Some("settings.json") {
+        if matches!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("settings.json" | "app.ron")
+        ) {
             continue;
         }
 
         let rel = path
             .strip_prefix(&library_path)
             .map_err(|_| LibraryZipError::NotUnderRoot(path.to_path_buf()))?;
+
+        // Skip top-level runtime/bundled directories that may live alongside
+        // the user libraries under the consolidated base directory.
+        if matches!(
+            rel.components().next(),
+            Some(Component::Normal(s)) if matches!(s.to_str(), Some("resources" | "cache" | "pmtiles"))
+        ) {
+            continue;
+        }
 
         // Zip spec requires forward slashes regardless of platform; reject
         // `ParentDir`/`RootDir` components in the arcname for good measure.
@@ -195,8 +209,15 @@ mod tests {
         let zip_path = dir.join("lib.zip");
 
         fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(src.join("resources")).unwrap();
+        fs::create_dir_all(src.join("cache")).unwrap();
+        fs::create_dir_all(src.join("pmtiles")).unwrap();
         fs::write(src.join("nuclide.json"), b"{}").unwrap();
         fs::write(src.join("settings.json"), b"secret").unwrap();
+        fs::write(src.join("app.ron"), b"ui-state").unwrap();
+        fs::write(src.join("resources").join("bundled.txt"), b"res").unwrap();
+        fs::write(src.join("cache").join("tmp.zip"), b"tmp").unwrap();
+        fs::write(src.join("pmtiles").join("map.pmtiles"), b"tiles").unwrap();
         fs::write(sub.join("det.xml"), b"<xml/>").unwrap();
 
         zip_library(&src, &zip_path).unwrap();
@@ -205,6 +226,10 @@ mod tests {
         assert!(dst.join("nuclide.json").exists());
         assert!(dst.join("sub").join("det.xml").exists());
         assert!(!dst.join("settings.json").exists());
+        assert!(!dst.join("app.ron").exists());
+        assert!(!dst.join("resources").exists());
+        assert!(!dst.join("cache").exists());
+        assert!(!dst.join("pmtiles").exists());
 
         drop(fs::remove_dir_all(&dir));
     }

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use luracs_core::logging::LogBuffer;
-use luracs_core::settings::SharedSettings;
+use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
 /// Opens a native eframe/wgpu window and runs the desktop GUI until closed.
@@ -41,11 +41,17 @@ pub fn run_gui(
     map_file: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let title = "LuRaCs";
+    let persistence_path = shared_settings
+        .read_settings()
+        .paths
+        .persistence_file
+        .clone();
 
     let options = eframe::NativeOptions {
         // rsplot needs wgpu for its paint callback. Set explicitly so that
         // `CreationContext::wgpu_render_state` is populated in `App::new`.
         renderer: eframe::Renderer::Wgpu,
+        persistence_path: Some(persistence_path),
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
             .with_inner_size([1280.0, 800.0])

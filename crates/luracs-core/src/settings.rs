@@ -490,6 +490,7 @@ pub struct Paths {
     pub generic_instrument_library: PathBuf,
     pub third_party_drivers_library: PathBuf,
     pub settings_file: PathBuf,
+    pub persistence_file: PathBuf,
 
     pub last_opened_dir: PathBuf,
 }
@@ -534,13 +535,14 @@ impl Paths {
         let base = ov.base.unwrap_or_else(runtime_base);
         let config = match ov.config {
             Some(p) => ensure_dir(p)?,
-            None => config_dir()?,
+            None => user_base_dir()?,
         };
         let appdata = match ov.appdata {
             Some(p) => ensure_dir(p)?,
-            None => app_data_dir()?,
+            None => user_base_dir()?,
         };
         let mut paths = Self::from_base_and_appdata(base, config, appdata);
+        paths.ensure_library_dirs()?;
         paths.last_opened_dir = match ov.last_opened_dir {
             Some(d) => d,
             None => {
@@ -559,10 +561,26 @@ impl Paths {
     pub fn set_config(&mut self, path: impl Into<PathBuf>) {
         self.config = path.into();
         self.settings_file = self.config.join("settings.json");
+        self.persistence_file = self.config.join("app.ron");
     }
     pub fn set_appdata(&mut self, path: impl Into<PathBuf>) {
         self.appdata = path.into();
         self.refresh_appdata_derived();
+    }
+    /// Ensure all 7 library subdirectories exist under `self.appdata`.
+    pub fn ensure_library_dirs(&self) -> SettingsResult<()> {
+        for dir in [
+            &self.spectrum_library,
+            &self.spectrogram_library,
+            &self.roi_library,
+            &self.datalog_library,
+            &self.unique_instrument_library,
+            &self.generic_instrument_library,
+            &self.third_party_drivers_library,
+        ] {
+            fs::create_dir_all(dir)?;
+        }
+        Ok(())
     }
     fn from_base_and_appdata(base: PathBuf, config: PathBuf, appdata: PathBuf) -> Self {
         let resources = base.join("resources");
@@ -581,6 +599,7 @@ impl Paths {
             generic_instrument_library: PathBuf::new(),
             third_party_drivers_library: PathBuf::new(),
             settings_file: PathBuf::new(),
+            persistence_file: PathBuf::new(),
 
             last_opened_dir: PathBuf::new(),
             base,
@@ -601,12 +620,13 @@ impl Paths {
         self.generic_instrument_library = self.appdata.join("generic_instrument_library");
         self.third_party_drivers_library = self.appdata.join("third_party_drivers_library");
         self.settings_file = self.config.join("settings.json");
+        self.persistence_file = self.config.join("app.ron");
     }
 }
 
 static APP_DATA_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Override the base application data/config directory (used on Android where
+/// Override the single base application directory (used on Android where
 /// `directories::ProjectDirs` cannot resolve `$HOME` / XDG paths).
 pub fn set_app_data_root(path: PathBuf) {
     drop(APP_DATA_ROOT_OVERRIDE.set(path));
@@ -617,21 +637,17 @@ fn ensure_dir(p: PathBuf) -> SettingsResult<PathBuf> {
     Ok(p)
 }
 
+/// Resolve the single per-user base directory for config, libraries, and UI state.
+///
+/// - Linux: `$XDG_CONFIG_HOME/luracs` (default `~/.config/luracs`)
+/// - macOS: `~/Library/Application Support/LuRaCs`
+/// - Windows: `%APPDATA%\LuRaCs\config`
+/// - Android / mobile override: `APP_DATA_ROOT_OVERRIDE`
 // Creates real per-user directories under $HOME; not exercised by unit tests.
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn app_data_dir() -> SettingsResult<PathBuf> {
+fn user_base_dir() -> SettingsResult<PathBuf> {
     if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
-        return ensure_dir(root.join("data"));
-    }
-    let proj = ProjectDirs::from("", "", "LuRaCs").ok_or(SettingsError::NoHomeDir)?;
-    ensure_dir(proj.data_local_dir().to_path_buf())
-}
-
-// Creates real per-user directories under $HOME; not exercised by unit tests.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn config_dir() -> SettingsResult<PathBuf> {
-    if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
-        return ensure_dir(root.join("config"));
+        return ensure_dir(root.clone());
     }
     let proj = ProjectDirs::from("", "", "LuRaCs").ok_or(SettingsError::NoHomeDir)?;
     ensure_dir(proj.config_dir().to_path_buf())
@@ -1240,6 +1256,44 @@ mod tests {
         // Read-only environment helpers
         assert!(home_dir().unwrap().is_absolute());
         assert!(runtime_base().exists());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_paths_consolidated_single_base_and_library_dirs() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_paths_consolidated_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let root = dir.join("luracs_root");
+
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(root.clone())
+                .appdata(root.clone())
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+
+        assert_eq!(paths.config, root);
+        assert_eq!(paths.appdata, root);
+        assert_eq!(paths.settings_file, root.join("settings.json"));
+        assert_eq!(paths.persistence_file, root.join("app.ron"));
+        for lib in [
+            &paths.spectrum_library,
+            &paths.spectrogram_library,
+            &paths.roi_library,
+            &paths.datalog_library,
+            &paths.unique_instrument_library,
+            &paths.generic_instrument_library,
+            &paths.third_party_drivers_library,
+        ] {
+            assert_eq!(lib.parent(), Some(root.as_path()));
+            assert!(lib.is_dir(), "expected library dir to be created: {}", lib.display());
+        }
 
         drop(std::fs::remove_dir_all(&dir));
     }
