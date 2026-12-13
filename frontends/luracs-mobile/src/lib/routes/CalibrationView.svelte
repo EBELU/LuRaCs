@@ -37,6 +37,7 @@
   interface CalibrationPointRow {
     id: number;
     measured: number;
+    measuredErr: number | null;
     referenceKev: number;
     enabled: boolean;
     label: string | null;
@@ -72,10 +73,12 @@
     referenceKev: number,
     label: string | null = null,
     enabled = true,
+    measuredErr: number | null = null,
   ): CalibrationPointRow {
     return {
       id: nextPointId++,
       measured: Number.isFinite(measured) ? Number(measured.toFixed(2)) : 0,
+      measuredErr: measuredErr !== null && Number.isFinite(measuredErr) && measuredErr > 0 ? measuredErr : null,
       referenceKev: Number.isFinite(referenceKev) ? Number(referenceKev.toFixed(1)) : 0,
       enabled,
       label,
@@ -380,8 +383,15 @@
         roi.emission.energyKev > 0
           ? roi.emission.energyKev
           : 0;
+      const centroidErr =
+        roi.fit?.muErr !== null &&
+        roi.fit?.muErr !== undefined &&
+        Number.isFinite(roi.fit.muErr) &&
+        roi.fit.muErr > 0
+          ? roi.fit.muErr
+          : null;
       const label = roi.emission?.parentNuclide || roi.alias || null;
-      return makePoint(centroid, refKev, label, true);
+      return makePoint(centroid, refKev, label, true, centroidErr);
     });
 
     imported.sort((a, b) => a.measured - b.measured);
@@ -460,6 +470,7 @@
         points: enabledPoints.map((p) => ({
           measured: p.measured,
           referenceKev: p.referenceKev,
+          measuredErr: p.measuredErr,
         })),
       });
       fitResult = result;
@@ -620,6 +631,29 @@
             ctx.beginPath();
             ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
             ctx.clip();
+
+            // Confidence band (±1σ around zero residual)
+            const band = fitResult?.confidenceBand;
+            if (band && band.x.length >= 2 && band.x.length === band.lower.length && band.x.length === band.upper.length) {
+              ctx.save();
+              ctx.beginPath();
+              for (let i = 0; i < band.x.length; i++) {
+                const bx = u.valToPos(band.x[i], 'x', true);
+                const bu = u.valToPos(band.upper[i], 'y', true);
+                if (i === 0) ctx.moveTo(bx, bu);
+                else ctx.lineTo(bx, bu);
+              }
+              for (let i = band.x.length - 1; i >= 0; i--) {
+                const bx = u.valToPos(band.x[i], 'x', true);
+                const bl = u.valToPos(band.lower[i], 'y', true);
+                ctx.lineTo(bx, bl);
+              }
+              ctx.closePath();
+              ctx.fillStyle = accent;
+              ctx.globalAlpha = 0.16;
+              ctx.fill();
+              ctx.restore();
+            }
 
             // Zero reference line
             const zeroY = u.valToPos(0, 'y', true);

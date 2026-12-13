@@ -289,6 +289,52 @@
         />
       {/if}
 
+      <!-- Fit Quality & Residual Diagnostics -->
+      {#if roi.fit && (roi.fit.reducedChisq != null || roi.fit.pValue != null || roi.fit.durbinWatson != null || roi.fit.runsPValue != null)}
+        {@const lowRuns = roi.fit.runsPValue != null && roi.fit.runsPValue < 0.05}
+        {@const badDw = roi.fit.durbinWatson != null && (roi.fit.durbinWatson < 1.2 || roi.fit.durbinWatson > 2.8)}
+        <div
+          class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs"
+        >
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-[var(--text-muted)]">Fit Diagnostics</span>
+            {#if roi.fit.dof}
+              <span class="num-mono text-[11px] text-[var(--text-muted)]">dof = {roi.fit.dof}</span>
+            {/if}
+          </div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+            {#if roi.fit.reducedChisq != null}
+              <div class="flex justify-between">
+                <span class="text-[var(--text-muted)]">χ²/dof</span>
+                <span class="num-mono text-[var(--text)]">{roi.fit.reducedChisq.toFixed(2)}</span>
+              </div>
+            {/if}
+            {#if roi.fit.pValue != null}
+              <div class="flex justify-between">
+                <span class="text-[var(--text-muted)]">GoF p</span>
+                <span class="num-mono text-[var(--text)]">{roi.fit.pValue.toFixed(3)}</span>
+              </div>
+            {/if}
+            {#if roi.fit.durbinWatson != null}
+              <div class="flex justify-between">
+                <span class="text-[var(--text-muted)]">Durbin–Watson</span>
+                <span class="num-mono {badDw ? 'text-[var(--warning)]' : 'text-[var(--text)]'}">
+                  {roi.fit.durbinWatson.toFixed(2)}
+                </span>
+              </div>
+            {/if}
+            {#if roi.fit.runsPValue != null}
+              <div class="flex justify-between">
+                <span class="text-[var(--text-muted)]">Runs p</span>
+                <span class="num-mono {lowRuns ? 'text-[var(--warning)]' : 'text-[var(--text)]'}">
+                  {roi.fit.runsPValue.toFixed(3)}
+                </span>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       <!-- Fit Options -->
       <div class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
         <label class="flex min-h-[34px] items-center justify-between text-[var(--text)]">

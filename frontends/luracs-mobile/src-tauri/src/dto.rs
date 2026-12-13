@@ -177,6 +177,16 @@ pub struct RoiFitDto {
     pub net_counts_err: Option<f64>,
     pub peak_area: Option<f64>,
     pub peak_area_err: Option<f64>,
+    #[serde(default)]
+    pub reduced_chisq: Option<f64>,
+    #[serde(default)]
+    pub p_value: Option<f64>,
+    #[serde(default)]
+    pub dof: usize,
+    #[serde(default)]
+    pub durbin_watson: Option<f64>,
+    #[serde(default)]
+    pub runs_p_value: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -940,6 +950,16 @@ pub struct MapTrackDto {
 pub struct CalibrationPointInputDto {
     pub measured: f64,
     pub reference_kev: f64,
+    #[serde(default)]
+    pub measured_err: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfidenceBandDto {
+    pub x: Vec<f64>,
+    pub lower: Vec<f64>,
+    pub upper: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -973,6 +993,10 @@ pub struct EnergyCalibrationResultDto {
     pub residuals: Vec<CalibrationResidualDto>,
     pub max_abs_residual_kev: f64,
     pub preview_x_kev: Vec<f64>,
+    #[serde(default)]
+    pub used_odr: bool,
+    #[serde(default)]
+    pub confidence_band: Option<ConfidenceBandDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

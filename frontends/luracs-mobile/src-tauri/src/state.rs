@@ -1503,6 +1503,11 @@ pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
         net_counts_err: finite_opt(f.n_err),
         peak_area: finite_opt(f.peak_area),
         peak_area_err: finite_opt(f.peak_area_err),
+        reduced_chisq: f.quality.reduced_chisq.and_then(finite_opt),
+        p_value: f.quality.p_value.and_then(finite_opt),
+        dof: f.quality.dof,
+        durbin_watson: f.quality.durbin_watson.and_then(finite_opt),
+        runs_p_value: f.quality.runs_p_value.and_then(finite_opt),
     });
 
     RoiDto {

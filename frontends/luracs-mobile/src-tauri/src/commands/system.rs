@@ -3,7 +3,7 @@ use std::str::FromStr;
 use luracs_core::AppCommand;
 use luracs_core::settings::{Category, SharedSettingsExt};
 use luracs_core::theme::Variant;
-use luracs_numerics::calibration::calibrate_x_axis;
+use luracs_numerics::calibration::calibrate_x_axis_with_uncertainties;
 use luracs_numerics::polyval;
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -12,9 +12,9 @@ use tauri_plugin_luracs_android::LuracsAndroidExt;
 use crate::commands::{deliver_staged_files, staging_export_dir};
 use crate::dto::{
     ApplyEnergyCalibrationRequestDto, CalcEnergyCalibrationRequestDto, CalibrationPointInputDto,
-    CalibrationResidualDto, DocTopicDto, EnergyCalibrationResultDto, ExportModeDto,
-    ExportResultDto, SettingsDto, SettingsPatchEntryDto, ThemeSummaryDto, ThemeTokensDto,
-    finite_or, sanitize_f64_vec,
+    CalibrationResidualDto, ConfidenceBandDto, DocTopicDto, EnergyCalibrationResultDto,
+    ExportModeDto, ExportResultDto, SettingsDto, SettingsPatchEntryDto, ThemeSummaryDto,
+    ThemeTokensDto, finite_or, sanitize_f64_vec,
 };
 use crate::resources::{
     list_doc_topics_from_dir, read_bibliography_file, read_doc_markdown_from_dir,
@@ -66,6 +66,7 @@ pub fn compute_energy_calibration(
 
     let mut measured = Vec::with_capacity(points.len());
     let mut refs = Vec::with_capacity(points.len());
+    let mut sigmas = Vec::with_capacity(points.len());
     for pt in points {
         if !pt.measured.is_finite() || !pt.reference_kev.is_finite() {
             return Err(
@@ -74,10 +75,19 @@ pub fn compute_energy_calibration(
         }
         measured.push(pt.measured);
         refs.push(pt.reference_kev);
+        sigmas.push(pt.measured_err.unwrap_or(0.0));
     }
 
-    let res = calibrate_x_axis(&measured, &refs, degree, channels, current_x_axis)
-        .map_err(|e| format!("energy calibration failed: {e}"))?;
+    let use_odr = !sigmas.is_empty() && sigmas.iter().all(|&s| s.is_finite() && s > 0.0);
+    let res = calibrate_x_axis_with_uncertainties(
+        &measured,
+        &refs,
+        use_odr.then_some(sigmas.as_slice()),
+        degree,
+        channels,
+        current_x_axis,
+    )
+    .map_err(|e| format!("energy calibration failed: {e}"))?;
 
     let coeffs_desc = sanitize_f64_vec(&res.coefficients);
     let mut coeffs_asc = coeffs_desc.clone();
@@ -104,6 +114,30 @@ pub fn compute_energy_calibration(
         });
     }
 
+    let confidence_band = res.confidence_band.map(|band| {
+        let mut bx = Vec::with_capacity(band.x.len());
+        let mut bl = Vec::with_capacity(band.lower.len());
+        let mut bu = Vec::with_capacity(band.upper.len());
+        for ((&ch, &lo), &hi) in band
+            .x
+            .iter()
+            .zip(band.lower.iter())
+            .zip(band.upper.iter())
+        {
+            let fitted = polyval(&coeffs_desc, ch);
+            if fitted.is_finite() && lo.is_finite() && hi.is_finite() {
+                bx.push(fitted);
+                bl.push(lo - fitted);
+                bu.push(hi - fitted);
+            }
+        }
+        ConfidenceBandDto {
+            x: bx,
+            lower: bl,
+            upper: bu,
+        }
+    });
+
     let preview_x_kev = res.x_axis.as_slice().map_or_else(
         || res.x_axis.iter().map(|&v| finite_or(v, 0.0)).collect(),
         sanitize_f64_vec,
@@ -118,6 +152,8 @@ pub fn compute_energy_calibration(
         residuals,
         max_abs_residual_kev: max_abs,
         preview_x_kev,
+        used_odr: use_odr,
+        confidence_band,
     })
 }
 
@@ -442,19 +478,23 @@ mod tests {
             CalibrationPointInputDto {
                 measured: 100.0,
                 reference_kev: 305.0,
+                measured_err: None,
             },
             CalibrationPointInputDto {
                 measured: 220.0,
                 reference_kev: 665.0,
+                measured_err: None,
             },
             CalibrationPointInputDto {
                 measured: 485.0,
                 reference_kev: 1460.0,
+                measured_err: None,
             },
         ];
 
         // Exact line E = 3.0 * ch + 5.0
         let res = compute_energy_calibration(&pts, 1, 512, None).expect("linear calibration");
+        assert!(!res.used_odr);
         assert_eq!(res.degree, 1);
         assert_eq!(res.coefficients.len(), 2);
         assert!((res.coefficients[0] - 3.0).abs() < 1e-9);
@@ -465,6 +505,20 @@ mod tests {
         assert_eq!(res.preview_x_kev.len(), 512);
         assert!((res.preview_x_kev[0] - 5.0).abs() < 1e-9);
         assert!((res.preview_x_kev[100] - 305.0).abs() < 1e-9);
+
+        // ODR path with centroid uncertainties produces confidence band
+        let odr_pts: Vec<CalibrationPointInputDto> = pts
+            .iter()
+            .map(|p| CalibrationPointInputDto {
+                measured: p.measured,
+                reference_kev: p.reference_kev,
+                measured_err: Some(0.25),
+            })
+            .collect();
+        let odr = compute_energy_calibration(&odr_pts, 1, 512, None).expect("ODR calibration");
+        assert!(odr.used_odr);
+        assert!(odr.max_abs_residual_kev < 1e-6);
+        assert!(odr.confidence_band.is_some());
 
         // Degree-2 quadratic fit
         let quad = compute_energy_calibration(&pts, 2, 512, None).expect("quadratic calibration");

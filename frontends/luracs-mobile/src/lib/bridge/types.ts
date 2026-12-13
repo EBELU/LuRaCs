@@ -241,6 +241,11 @@ export interface RoiFitDto {
   netCountsErr: number | null;
   peakArea: number | null;
   peakAreaErr: number | null;
+  reducedChisq?: number | null;
+  pValue?: number | null;
+  dof?: number;
+  durbinWatson?: number | null;
+  runsPValue?: number | null;
 }
 
 export interface RoiDto {
@@ -797,6 +802,13 @@ export interface MapTrackDto {
 export interface CalibrationPointInputDto {
   measured: number;
   referenceKev: number;
+  measuredErr?: number | null;
+}
+
+export interface ConfidenceBandDto {
+  x: number[];
+  lower: number[];
+  upper: number[];
 }
 
 export interface CalcEnergyCalibrationRequestDto {
@@ -824,6 +836,8 @@ export interface EnergyCalibrationResultDto {
   residuals: CalibrationResidualDto[];
   maxAbsResidualKev: number;
   previewXKev: number[];
+  usedOdr?: boolean;
+  confidenceBand?: ConfidenceBandDto | null;
 }
 
 export type EnergyCalResultDto = EnergyCalibrationResultDto;
