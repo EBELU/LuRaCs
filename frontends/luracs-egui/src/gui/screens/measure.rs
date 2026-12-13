@@ -1032,7 +1032,7 @@ fn draw_spectrum_plot(
             let mut fill_spec = CurveSpec::new(x, &scaled, fill_color);
             fill_spec.line_style = LineStyle::None;
             fill_spec.fill = true;
-            fill_spec.interpolation = CurveInterpolation::StepPost;
+            fill_spec.interpolation = CurveInterpolation::StepMid;
             plot.update_curve_spec(fill_h, fill_spec);
 
             plot.add_curve_with_legend_and_interpolation(
@@ -1040,7 +1040,7 @@ fn draw_spectrum_plot(
                 &scaled,
                 color,
                 label,
-                CurveInterpolation::StepPost,
+                CurveInterpolation::StepMid,
             );
         }
     }

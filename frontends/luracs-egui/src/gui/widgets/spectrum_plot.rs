@@ -356,10 +356,10 @@ fn configure_and_rebuild_plot(
 
     plot.clear();
     for curve in bg_curves {
-        add_solid_curve(plot, curve, CurveInterpolation::StepPost, log, y_bottom);
+        add_solid_curve(plot, curve, CurveInterpolation::StepMid, log, y_bottom);
     }
     for curve in primary_curves {
-        add_solid_curve(plot, curve, CurveInterpolation::StepPost, log, y_bottom);
+        add_solid_curve(plot, curve, CurveInterpolation::StepMid, log, y_bottom);
     }
     for group in roi_curves {
         add_solid_curve(
