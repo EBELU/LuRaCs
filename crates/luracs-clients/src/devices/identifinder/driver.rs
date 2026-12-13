@@ -199,10 +199,12 @@ impl IdentifinderDriver {
 
         let handle = tokio::spawn(async move {
             let record_error = |err: LinkError| {
+                let mut err_guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
                 if stream_gen.load(Ordering::SeqCst) == my_gen {
                     tracing::warn!(url = %url, error = %err, "IdentiFINDER SSE stream terminated");
-                    *stream_error.lock().unwrap_or_else(PoisonError::into_inner) = Some(err);
+                    *err_guard = Some(err);
                 }
+                drop(err_guard);
             };
 
             let resp = tokio::select! {
