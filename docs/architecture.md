@@ -2,6 +2,19 @@
 
 Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs workspace, graphed end-to-end.
 
+## Per-Crate Subsystem Maps
+
+| Crate / Frontend | Subsystem Map |
+|---|---|
+| `crates/luracs-domain` | [luracs-domain.md](architecture/luracs-domain.md) — Spectrum, ROI, Instrument, Nuclide, Quantity, Reports |
+| `crates/luracs-numerics` | [luracs-numerics.md](architecture/luracs-numerics.md) — Peak Detection, Fitting (`rslmfit`), Calibration, Deconvolution, Filters |
+| `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence |
+| `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
+| `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `Settings`, `Theme`, `Logging` |
+| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — `gui::layout`, `gui::chrome`, 4 Screens, 8 Tabs, 15 Secondary Viewports |
+| `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
+| `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
+
 ---
 
 ## 1. Whole-Workspace Crate & Dependency Graph
