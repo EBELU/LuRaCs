@@ -5,6 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
@@ -535,36 +537,69 @@ impl EfficiencyWindow {
         }
 
         let mut close_requested = false;
-        let viewport_id = egui::ViewportId::from_hash_of("efficiency_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Efficiency Window")
-            .with_inner_size([980.0, 720.0])
-            .with_resizable(false);
+        let mut do_assign_one = false;
+        let mut do_assign_model = false;
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+        let status_text = self.status_msg.clone();
+        let status = efficiency_status_message(&status_text);
+
+        let outcome = ViewportShell::new(
+            "efficiency_window",
+            "Efficiency Window",
+            WindowPolicy::Resizable {
+                default: [1120.0, 760.0],
+                min: [860.0, 580.0],
+            },
+        )
+        .status(status)
+        .show(
+            ui,
+            |ui| {
+                self.render_contents(ui, spectrum_manager, io_manager);
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
                     close_requested = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    if self.render_contents(ui, spectrum_manager, io_manager) {
-                        close_requested = true;
-                    }
-                });
-            });
+                if ui
+                    .button("Assign to Instrument Model")
+                    .on_hover_text(
+                        "Assign the calculation to all instruments of the same model as the selected instrument",
+                    )
+                    .clicked()
+                {
+                    do_assign_model = true;
+                }
+                if ui
+                    .button("Assign to Selected Instrument")
+                    .on_hover_text("Assign the calculation to only the selected Instrument")
+                    .clicked()
+                {
+                    do_assign_one = true;
+                }
+            },
+        );
+        close_requested |= outcome.close_requested;
 
+        if do_assign_one {
+            self.assign_to_instruments(io_manager, false);
+        }
+        if do_assign_model {
+            self.assign_to_instruments(io_manager, true);
+        }
         if close_requested {
             self.open = false;
         }
     }
 
-    /// Render the window body. Returns `true` if the user clicked the Close button.
+    /// Render the window body inside the `ViewportShell` central panel.
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
-    ) -> bool {
+    ) {
         let peaks = Self::collect_peaks(spectrum_manager);
         let mut generic_instruments = io_manager.generic_instrument_library.get_instrument_names();
         generic_instruments.sort();
@@ -599,32 +634,27 @@ impl EfficiencyWindow {
 
         self.poll_json_dialogs(spectrum_manager);
 
-        let mut close_clicked = false;
-        egui::ScrollArea::vertical()
-            .id_salt("eff_window_main_scroll")
-            .show(ui, |ui| {
-                self.render_peaks_table(ui, &peaks);
-                ui.separator();
-                self.render_sources_toolbar(ui);
-                self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-                ui.separator();
-                self.render_instrument_and_calc(
-                    ui,
-                    &generic_instruments,
-                    &unique_instruments,
-                    &peaks,
-                );
+        self.render_peaks_table(ui, &peaks);
+        ui.separator();
+        self.render_sources_toolbar(ui);
+        self.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
+        ui.separator();
+        self.render_instrument_and_calc(
+            ui,
+            &generic_instruments,
+            &unique_instruments,
+            &peaks,
+        );
 
-                ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
-                    }
-                });
-
-                ui.separator();
-                close_clicked = self.render_bottom_buttons(ui, io_manager);
-            });
-        close_clicked
+        let plot_h = ui.available_height().max(180.0);
+        let plot_w = ui.available_width().max(1.0);
+        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            } else {
+                ui.allocate_space(egui::vec2(plot_w, plot_h));
+            }
+        });
     }
 
     fn with_plot(plot: Option<Plot1D>) -> Self {
@@ -1212,78 +1242,86 @@ impl EfficiencyWindow {
             ord.then_with(|| a.tag.cmp(&b.tag))
         });
 
-        egui::ScrollArea::vertical()
-            .id_salt("eff_peaks_scroll")
-            .max_height(140.0)
-            .show(ui, |ui| {
-                egui::Grid::new("eff_peaks_grid")
-                    .striped(true)
-                    .num_columns(8)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("");
-                        self.sort.header(ui, EffPeakCol::Source, "Source");
-                        self.sort.header(ui, EffPeakCol::Roi, "ROI");
-                        self.sort.header(ui, EffPeakCol::Spectrum, "Spectrum");
-                        self.sort.header(ui, EffPeakCol::Counts, "Counts");
-                        self.sort.header(ui, EffPeakCol::Yield, "Yield");
-                        self.sort.header(ui, EffPeakCol::Energy, "Energy");
-                        self.sort.header(ui, EffPeakCol::Nuclide, "Nuclide");
-                        ui.end_row();
-                        for row in sorted {
-                            let selectable = row.is_selectable();
-                            let mut checked = selectable && self.selected_peaks.contains(&row.tag);
-                            ui.add_enabled_ui(selectable, |ui| {
-                                if ui.checkbox(&mut checked, "").changed() {
-                                    if checked {
-                                        self.selected_peaks.insert(row.tag.clone());
-                                    } else {
-                                        self.selected_peaks.remove(&row.tag);
-                                    }
-                                }
-                            });
+        let table_max_h = (ui.available_height() * 0.22).clamp(90.0, 140.0);
+        data_table(ui, "eff_peaks_table", Some(table_max_h), |ui| {
+            let selectable_peaks: Vec<&PeakRow> =
+                peaks.iter().filter(|row| row.is_selectable()).collect();
+            let selected_count = selectable_peaks
+                .iter()
+                .filter(|row| self.selected_peaks.contains(&row.tag))
+                .count();
+            if let Some(select_all) =
+                select_all_checkbox(ui, selected_count, selectable_peaks.len())
+            {
+                if select_all {
+                    for row in &selectable_peaks {
+                        self.selected_peaks.insert(row.tag.clone());
+                    }
+                } else {
+                    self.selected_peaks.clear();
+                }
+            }
+            self.sort.header(ui, EffPeakCol::Source, "Source");
+            self.sort.header(ui, EffPeakCol::Roi, "ROI");
+            self.sort.header(ui, EffPeakCol::Spectrum, "Spectrum");
+            self.sort.header(ui, EffPeakCol::Counts, "Counts");
+            self.sort.header(ui, EffPeakCol::Yield, "Yield");
+            self.sort.header(ui, EffPeakCol::Energy, "Energy");
+            self.sort.header(ui, EffPeakCol::Nuclide, "Nuclide");
+            ui.end_row();
+            for row in sorted {
+                let selectable = row.is_selectable();
+                let mut checked = selectable && self.selected_peaks.contains(&row.tag);
+                ui.add_enabled_ui(selectable, |ui| {
+                    if ui.checkbox(&mut checked, "").changed() {
+                        if checked {
+                            self.selected_peaks.insert(row.tag.clone());
+                        } else {
+                            self.selected_peaks.remove(&row.tag);
+                        }
+                    }
+                });
 
-                            let current_src_idx = self.peak_sources.get(&row.tag).copied().or({
-                                if source_labels.is_empty() {
-                                    None
-                                } else {
-                                    Some(0)
-                                }
-                            });
-                            let selected_text = current_src_idx
-                                .and_then(|i| source_labels.get(i))
-                                .map_or("—", String::as_str);
-                            egui::ComboBox::from_id_salt(("eff_peak_src", &row.tag))
-                                .selected_text(selected_text)
-                                .show_ui(ui, |ui| {
-                                    for (si, label) in source_labels.iter().enumerate() {
-                                        let is_sel = current_src_idx == Some(si);
-                                        if ui.selectable_label(is_sel, label).clicked() {
-                                            self.peak_sources.insert(row.tag.clone(), si);
-                                        }
-                                    }
-                                });
-
-                            ui.label(&row.roi_alias);
-                            ui.label(&row.spectrum);
-                            if let Some(cps) = row.display_cps {
-                                ui.label(format!("{cps:.3} CPS"));
-                            } else {
-                                ui.label("-");
+                let current_src_idx = self.peak_sources.get(&row.tag).copied().or({
+                    if source_labels.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    }
+                });
+                let selected_text = current_src_idx
+                    .and_then(|i| source_labels.get(i))
+                    .map_or(MISSING_VALUE, String::as_str);
+                egui::ComboBox::from_id_salt(("eff_peak_src", &row.tag))
+                    .selected_text(selected_text)
+                    .show_ui(ui, |ui| {
+                        for (si, label) in source_labels.iter().enumerate() {
+                            let is_sel = current_src_idx == Some(si);
+                            if ui.selectable_label(is_sel, label).clicked() {
+                                self.peak_sources.insert(row.tag.clone(), si);
                             }
-                            if row.has_fit && row.has_emission {
-                                ui.label(format!("{:.2} %", row.yield_frac * 100.0));
-                                ui.label(format!("{:.2} keV", row.energy_kev));
-                                ui.label(&row.nuclide);
-                            } else {
-                                ui.label("-");
-                                ui.label("-");
-                                ui.label("-");
-                            }
-                            ui.end_row();
                         }
                     });
-            });
+
+                ui.label(&row.roi_alias);
+                ui.label(&row.spectrum);
+                if let Some(cps) = row.display_cps {
+                    ui.label(format!("{cps:.3} CPS"));
+                } else {
+                    ui.label(MISSING_VALUE);
+                }
+                if row.has_fit && row.has_emission {
+                    ui.label(format!("{:.2} %", row.yield_frac * 100.0));
+                    ui.label(format!("{:.2} keV", row.energy_kev));
+                    ui.label(&row.nuclide);
+                } else {
+                    ui.label(MISSING_VALUE);
+                    ui.label(MISSING_VALUE);
+                    ui.label(MISSING_VALUE);
+                }
+                ui.end_row();
+            }
+        });
     }
 
     fn render_sources_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -1294,7 +1332,13 @@ impl EfficiencyWindow {
             if ui.button("Add Source").clicked() {
                 add_clicked = true;
             }
-            if ui.button("Remove Source").clicked() {
+            if ui
+                .add_enabled(
+                    self.selected_source.is_some(),
+                    egui::Button::new("Remove Source"),
+                )
+                .clicked()
+            {
                 remove_clicked = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1351,15 +1395,21 @@ impl EfficiencyWindow {
                 ui.set_max_width(220.0);
                 ui.label("Sources:");
                 let mut clicked_idx = None;
-                for (i, src) in self.sources.iter().enumerate() {
-                    let label = src.display_label();
-                    if ui
-                        .selectable_label(self.selected_source == Some(i), label)
-                        .clicked()
-                    {
-                        clicked_idx = Some(i);
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("eff_sources_list_scroll")
+                    .max_height(180.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (i, src) in self.sources.iter().enumerate() {
+                            let label = src.display_label();
+                            if ui
+                                .selectable_label(self.selected_source == Some(i), label)
+                                .clicked()
+                            {
+                                clicked_idx = Some(i);
+                            }
+                        }
+                    });
                 if let Some(i) = clicked_idx {
                     self.sync_draft_to_selected();
                     self.selected_source = Some(i);
@@ -1400,36 +1450,34 @@ impl EfficiencyWindow {
         let (act_start_txt, act_end_txt) = d.live_activity_texts();
         let meas_dur_txt = d.measurement_duration_text();
 
-        egui::Grid::new("eff_source_form")
-            .num_columns(6)
-            .spacing([8.0, 5.0])
-            .show(ui, |ui| {
-                // Row 1: Nuclide + Half Life
-                ui.label("Nuclide:");
-                let prev_nuc = d.nuclide.clone();
-                egui::ComboBox::from_id_salt("eff_src_nuc")
-                    .selected_text(&d.nuclide)
-                    .show_ui(ui, |ui| {
-                        for n in nuclides {
-                            ui.selectable_value(&mut d.nuclide, n.clone(), n);
-                        }
-                    });
-                if d.nuclide != prev_nuc {
-                    if d.nuclide == "Other" {
-                        d.half_life_val = 0.0;
-                    } else if let Some(nuc) = spectrum_manager
-                        .nuclide_library
-                        .get_nuclide_by_name(&d.nuclide)
-                    {
-                        let hl = nuc.half_life_s().value;
-                        if hl.is_finite() && hl > 0.0 {
-                            let (v, u) = TimeUnit::scale(hl);
-                            d.half_life_val = v;
-                            d.half_life_unit = u;
-                        }
+        form_grid(ui, "eff_source_form", 4, |ui| {
+            // Row 1: Nuclide + Half Life
+            ui.label("Nuclide:");
+            let prev_nuc = d.nuclide.clone();
+            egui::ComboBox::from_id_salt("eff_src_nuc")
+                .selected_text(&d.nuclide)
+                .show_ui(ui, |ui| {
+                    for n in nuclides {
+                        ui.selectable_value(&mut d.nuclide, n.clone(), n);
+                    }
+                });
+            if d.nuclide != prev_nuc {
+                if d.nuclide == "Other" {
+                    d.half_life_val = 0.0;
+                } else if let Some(nuc) = spectrum_manager
+                    .nuclide_library
+                    .get_nuclide_by_name(&d.nuclide)
+                {
+                    let hl = nuc.half_life_s().value;
+                    if hl.is_finite() && hl > 0.0 {
+                        let (v, u) = TimeUnit::scale(hl);
+                        d.half_life_val = v;
+                        d.half_life_unit = u;
                     }
                 }
-                ui.label("Half Life:");
+            }
+            ui.label("Half Life:");
+            ui.horizontal(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut d.half_life_val)
                         .range(0.0..=1e14)
@@ -1443,24 +1491,23 @@ impl EfficiencyWindow {
                             ui.selectable_value(&mut d.half_life_unit, u, u.symbol());
                         }
                     });
-                ui.label("");
-                ui.end_row();
+            });
+            ui.end_row();
 
-                // Row 2: Ref Activity
-                ui.label("Ref Activity:");
+            // Row 2: Ref Activity + Spectrum
+            ui.label("Ref Activity:");
+            ui.horizontal(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut d.activity_val)
                         .range(0.0..=1e9)
                         .speed(1.0),
                 );
-                ui.horizontal(|ui| {
-                    ui.label("±");
-                    ui.add(
-                        egui::DragValue::new(&mut d.activity_uncert)
-                            .range(0.0..=1e9)
-                            .speed(0.5),
-                    );
-                });
+                ui.label("±");
+                ui.add(
+                    egui::DragValue::new(&mut d.activity_uncert)
+                        .range(0.0..=1e9)
+                        .speed(0.5),
+                );
                 egui::ComboBox::from_id_salt("eff_act_u")
                     .width(60.0)
                     .selected_text(d.activity_unit.symbol())
@@ -1469,62 +1516,62 @@ impl EfficiencyWindow {
                             ui.selectable_value(&mut d.activity_unit, u, u.symbol());
                         }
                     });
-                ui.label("");
-                ui.label("");
-                ui.end_row();
+            });
+            ui.label("Spectrum:");
+            let prev_spec = d.spectrum.clone();
+            egui::ComboBox::from_id_salt("eff_src_spec")
+                .selected_text(&d.spectrum)
+                .show_ui(ui, |ui| {
+                    for s in spectra {
+                        ui.selectable_value(&mut d.spectrum, s.clone(), s);
+                    }
+                });
+            if d.spectrum != prev_spec {
+                d.apply_spectrum_timestamps(spectrum_manager);
+            }
+            ui.end_row();
 
-                // Row 3: Spectrum + Measurement Duration
-                ui.label("Spectrum:");
-                let prev_spec = d.spectrum.clone();
-                egui::ComboBox::from_id_salt("eff_src_spec")
-                    .selected_text(&d.spectrum)
-                    .show_ui(ui, |ui| {
-                        for s in spectra {
-                            ui.selectable_value(&mut d.spectrum, s.clone(), s);
-                        }
-                    });
-                if d.spectrum != prev_spec {
-                    d.apply_spectrum_timestamps(spectrum_manager);
-                }
-                ui.label("Measurement Duration:");
-                let mut dur_ro = meas_dur_txt;
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut dur_ro).desired_width(130.0),
-                );
-                ui.label("");
-                ui.label("");
-                ui.end_row();
+            // Row 3: Calibration + Measurement Duration
+            ui.label("Calibration:");
+            ui.add(egui::TextEdit::singleline(&mut d.calibration_str).desired_width(140.0));
+            ui.label("Measurement Duration:");
+            let mut dur_ro = meas_dur_txt;
+            ui.add_enabled(
+                false,
+                egui::TextEdit::singleline(&mut dur_ro).desired_width(140.0),
+            );
+            ui.end_row();
 
-                // Row 4: Dates (Calibration, Measurement Start, Measurement End)
-                ui.label("Calibration:");
-                ui.add(egui::TextEdit::singleline(&mut d.calibration_str).desired_width(140.0));
-                ui.label("Measurement Start:");
-                ui.add(egui::TextEdit::singleline(&mut d.meas_start_str).desired_width(140.0));
-                ui.label("Measurement End:");
-                ui.add(egui::TextEdit::singleline(&mut d.meas_end_str).desired_width(140.0));
-                ui.end_row();
+            // Row 4: Measurement Start + Measurement End
+            ui.label("Measurement Start:");
+            ui.add(egui::TextEdit::singleline(&mut d.meas_start_str).desired_width(140.0));
+            ui.label("Measurement End:");
+            ui.add(egui::TextEdit::singleline(&mut d.meas_end_str).desired_width(140.0));
+            ui.end_row();
 
-                // Row 5: Decay Correction + Live Activity Start / Activity End
-                ui.label("");
-                ui.checkbox(&mut d.measurement_decay_compensate, "Decay Correction");
-                ui.label("Activity Start:");
-                let mut start_ro = act_start_txt;
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut start_ro).desired_width(140.0),
-                );
-                ui.label("Activity End:");
-                let mut end_ro = act_end_txt;
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut end_ro).desired_width(140.0),
-                );
-                ui.end_row();
+            // Row 5: Activity Start + Activity End
+            ui.label("Activity Start:");
+            let mut start_ro = act_start_txt;
+            ui.add_enabled(
+                false,
+                egui::TextEdit::singleline(&mut start_ro).desired_width(140.0),
+            );
+            ui.label("Activity End:");
+            let mut end_ro = act_end_txt;
+            ui.add_enabled(
+                false,
+                egui::TextEdit::singleline(&mut end_ro).desired_width(140.0),
+            );
+            ui.end_row();
 
-                // Row 6: Distance + Manual Ω + Solid Angle
-                ui.label("Distance:");
-                let dist_changed = ui
+            // Row 6: Decay Correction + Distance
+            ui.label("");
+            ui.checkbox(&mut d.measurement_decay_compensate, "Decay Correction");
+            ui.label("Distance:");
+            let mut dist_changed = false;
+            let mut dist_u_changed = false;
+            ui.horizontal(|ui| {
+                dist_changed = ui
                     .add(
                         egui::DragValue::new(&mut d.distance_cm)
                             .range(0.0..=1e6)
@@ -1532,7 +1579,7 @@ impl EfficiencyWindow {
                             .suffix(" cm"),
                     )
                     .changed();
-                let dist_u_changed = ui
+                dist_u_changed = ui
                     .add(
                         egui::DragValue::new(&mut d.distance_uncert_cm)
                             .range(0.0..=1e6)
@@ -1541,12 +1588,19 @@ impl EfficiencyWindow {
                             .suffix(" cm"),
                     )
                     .changed();
-                let manual_changed = ui.checkbox(&mut d.manual_solid_angle, "Manual Ω").changed();
-                if (dist_changed || dist_u_changed || (manual_changed && !d.manual_solid_angle))
-                    && !d.manual_solid_angle
-                {
-                    d.recompute_auto_solid_angle(detector_area_cm2, detector_area_unc_cm2);
-                }
+            });
+            ui.end_row();
+
+            // Row 7: Manual Ω + Solid Angle
+            ui.label("");
+            let manual_changed = ui.checkbox(&mut d.manual_solid_angle, "Manual Ω").changed();
+            if (dist_changed || dist_u_changed || (manual_changed && !d.manual_solid_angle))
+                && !d.manual_solid_angle
+            {
+                d.recompute_auto_solid_angle(detector_area_cm2, detector_area_unc_cm2);
+            }
+            ui.label("Solid Angle:");
+            ui.horizontal(|ui| {
                 ui.add_enabled(
                     d.manual_solid_angle,
                     egui::DragValue::new(&mut d.solid_angle)
@@ -1564,8 +1618,9 @@ impl EfficiencyWindow {
                         .prefix("± ")
                         .suffix(" sr"),
                 );
-                ui.end_row();
             });
+            ui.end_row();
+        });
     }
 
     fn render_instrument_and_calc(
@@ -1576,7 +1631,7 @@ impl EfficiencyWindow {
         peaks: &[PeakRow],
     ) {
         let mut area_changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
             egui::ComboBox::from_id_salt("eff_instr_combo")
                 .selected_text(&self.selected_instrument)
@@ -1630,49 +1685,29 @@ impl EfficiencyWindow {
                     "Apply a 1/s² weight to each point where s is the \nstandard deviation during optimization",
                 );
         });
-        if !self.status_msg.is_empty() {
-            ui.add(egui::Label::new(&self.status_msg).wrap());
-        }
-
         if do_calc {
             self.calculate(peaks);
         }
     }
+}
 
-    fn render_bottom_buttons(&mut self, ui: &mut egui::Ui, io_manager: &IoManager) -> bool {
-        let mut do_assign_one = false;
-        let mut do_assign_model = false;
-        let mut close_clicked = false;
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Close").clicked() {
-                close_clicked = true;
-            }
-            if ui
-                .button("Assign to Selected Instrument")
-                .on_hover_text("Assign the calculation to only the selected Instrument")
-                .clicked()
-            {
-                do_assign_one = true;
-            }
-            if ui
-                .button("Assign to Instrument Model")
-                .on_hover_text(
-                    "Assign the calculation to all instruments of the same model as the selected instrument",
-                )
-                .clicked()
-            {
-                do_assign_model = true;
-            }
-        });
-
-        if do_assign_one {
-            self.assign_to_instruments(io_manager, false);
-        }
-        if do_assign_model {
-            self.assign_to_instruments(io_manager, true);
-        }
-        close_clicked
+fn efficiency_status_message(text: &str) -> Option<StatusMessage<'_>> {
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with("Efficiency fit failed")
+        || text.starts_with("Load failed")
+        || text.starts_with("Save failed")
+    {
+        Some(StatusMessage::error(text))
+    } else if text.starts_with("Calculate a valid")
+        || text.starts_with("Calculated ")
+        || text.starts_with("No sources")
+        || text.starts_with("JSON contained no")
+    {
+        Some(StatusMessage::warning(text))
+    } else {
+        Some(StatusMessage::info(text))
     }
 }
 
@@ -1681,7 +1716,7 @@ mod tests {
     use std::path::Path;
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use luracs_numerics::Quantity;
     use ndarray::Array1;
 
@@ -1984,15 +2019,14 @@ mod tests {
             noop(),
         );
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 720.0))
+            .with_size(egui::vec2(1120.0, 760.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, state: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    if state.win.render_contents(ui, &state.sm, &state.io) {
-                        state.closed = true;
-                    }
+                    state.win.render(ui, &state.sm, &state.io);
+                    state.closed = !state.win.open;
                 },
                 State {
                     win,
@@ -2109,5 +2143,82 @@ mod tests {
         harness.get_by_label("Close").click();
         harness.run();
         assert!(harness.state().closed);
+    }
+
+    #[test]
+    fn efficiency_source_form_fits_horizontally_at_default_size() {
+        let mut win = EfficiencyWindow::new(None);
+        win.open();
+        let sm = make_spectrum_manager_with_peaks();
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let io = IoManager::new(
+            std::path::Path::new("."),
+            std::path::PathBuf::from("."),
+            false,
+            noop(),
+            noop(),
+            noop(),
+            noop(),
+        );
+
+        let width = 1120.0_f32;
+        let height = 760.0_f32;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, height))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, sm, io): &mut (EfficiencyWindow, SpectrumManager, IoManager)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    w.render(ui, sm, io);
+                },
+                (win, sm, io),
+            );
+        harness.run();
+
+        // Column 4 labels and controls must fit inside [1120, 760].
+        for label in ["Measurement End:", "Activity End:"] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width + 1.0,
+                "Label '{label}' overflowed horizontally at width {width}: rect={rect:?}"
+            );
+        }
+
+        // Every text input (including Measurement End and Activity End) and button/control
+        // in the form must stay within the viewport width.
+        for node in harness.query_all_by_role(egui::accesskit::Role::TextInput) {
+            let rect = node.rect();
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width + 1.0,
+                "TextInput overflowed horizontally at width {width}: rect={rect:?}"
+            );
+        }
+        // Check `± sr` DragValue fits horizontally.
+        let sr_nodes: Vec<_> = harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.contains("± ") && l.contains(" sr"))
+            })
+            .collect();
+        for node in &sr_nodes {
+            let rect = node.rect();
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width + 1.0,
+                "± sr control overflowed horizontally at width {width}: rect={rect:?}"
+            );
+        }
+
+        // Remove the auto-created source so selected_source becomes None -> Remove Source must be disabled.
+        harness.get_by_label("Remove Source").click();
+        harness.run();
+        assert!(harness.state().0.selected_source.is_none());
+        let remove_btn = harness.get_by_label("Remove Source");
+        assert!(
+            remove_btn.accesskit_node().is_disabled(),
+            "Remove Source must be disabled when selected_source is None"
+        );
     }
 }

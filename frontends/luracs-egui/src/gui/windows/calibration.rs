@@ -2,6 +2,8 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
@@ -123,56 +125,61 @@ impl CalibrationWindow {
         let mut do_assign_instr = false;
         let mut do_get_instr = false;
 
-        let viewport_id = egui::ViewportId::from_hash_of("calibration_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Calibration Window")
-            .with_inner_size([840.0, 565.0])
-            .with_resizable(false);
+        let status_text = self.status_msg.clone();
+        let status = calibration_status_message(&status_text);
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+        let outcome = ViewportShell::new(
+            "calibration_window",
+            "Calibration Window",
+            WindowPolicy::Resizable {
+                default: [880.0, 600.0],
+                min: [720.0, 480.0],
+            },
+        )
+        .status(status)
+        .show(
+            ui,
+            |ui| {
+                self.render_spectrum_bar(ui, spectrum_manager, &spectra);
+                ui.separator();
+                self.render_points_table(ui);
+                ui.separator();
+                self.render_coeff_controls(ui);
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Instrument: {instr_name}"));
+                    if ui.button("Get calibration from instrument").clicked() {
+                        do_get_instr = true;
+                    }
+                    if ui.button("Calculate").clicked() {
+                        do_calc = true;
+                    }
+                });
+
+                let plot_h = ui.available_height().max(180.0);
+                let plot_w = ui.available_width().max(1.0);
+                ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+                    if let Some(plot) = &mut self.plot {
+                        plot.show(ui);
+                    } else {
+                        ui.allocate_space(egui::vec2(plot_w, plot_h));
+                    }
+                });
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
                     close_requested = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    self.render_spectrum_bar(ui, spectrum_manager, &spectra);
-                    ui.separator();
-                    self.render_points_table(ui);
-                    ui.separator();
-                    self.render_coeff_controls(ui);
-
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Instrument: {instr_name}"));
-                        if ui.button("Get calibration from instrument").clicked() {
-                            do_get_instr = true;
-                        }
-                        if ui.button("Calculate").clicked() {
-                            do_calc = true;
-                        }
-                    });
-
-                    ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                        if let Some(plot) = &mut self.plot {
-                            plot.show(ui);
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        if ui.button("Assign to spectrum").clicked() {
-                            do_assign_spec = true;
-                        }
-                        if ui.button("Assign to instrument").clicked() {
-                            do_assign_instr = true;
-                        }
-                        if ui.button("Close").clicked() {
-                            close_requested = true;
-                        }
-                        if !self.status_msg.is_empty() {
-                            ui.label(&self.status_msg);
-                        }
-                    });
-                });
-            });
+                if ui.button("Assign to spectrum").clicked() {
+                    do_assign_spec = true;
+                }
+                if ui.button("Assign to instrument").clicked() {
+                    do_assign_instr = true;
+                }
+            },
+        );
+        close_requested |= outcome.close_requested;
 
         if do_get_instr {
             self.load_instrument_calibration(spectrum_manager);
@@ -450,41 +457,54 @@ impl CalibrationWindow {
     }
     fn render_points_table(&mut self, ui: &mut egui::Ui) {
         let mut sort_changed = false;
-        egui::ScrollArea::vertical()
-            .id_salt("cal_roi_scroll")
-            .max_height(150.0)
-            .show(ui, |ui| {
-                egui::Grid::new("cal_roi_grid")
-                    .striped(true)
-                    .num_columns(6)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("");
-                        sort_changed |= self.sort.header(ui, CalRowCol::Roi, "ROI");
-                        sort_changed |= self.sort.header(ui, CalRowCol::Nuclide, "Nuclide");
-                        sort_changed |= self.sort.header(ui, CalRowCol::Measured, "Measured");
-                        sort_changed |= self.sort.header(ui, CalRowCol::Reference, "Reference");
-                        sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
-                        ui.end_row();
-                        for row in &mut self.rows {
-                            ui.checkbox(&mut row.checked, "");
-                            ui.label(&row.roi_name);
-                            ui.label(&row.nuclide);
-                            ui.add(
-                                egui::DragValue::new(&mut row.measured)
-                                    .speed(0.5)
-                                    .max_decimals(2),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut row.reference)
-                                    .speed(0.5)
-                                    .max_decimals(2),
-                            );
-                            ui.label(format!("{:.2}", row.reference - row.measured));
-                            ui.end_row();
-                        }
-                    });
-            });
+        let mut delete_idx: Option<usize> = None;
+        let table_max_h = (ui.available_height() * 0.30).clamp(90.0, 150.0);
+        data_table(ui, "cal_roi_table", Some(table_max_h), |ui| {
+            let selected_count = self.rows.iter().filter(|row| row.checked).count();
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, self.rows.len()) {
+                for row in &mut self.rows {
+                    row.checked = select_all;
+                }
+            }
+            sort_changed |= self.sort.header(ui, CalRowCol::Roi, "ROI");
+            sort_changed |= self.sort.header(ui, CalRowCol::Nuclide, "Nuclide");
+            sort_changed |= self.sort.header(ui, CalRowCol::Measured, "Measured");
+            sort_changed |= self.sort.header(ui, CalRowCol::Reference, "Reference");
+            sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
+            ui.strong("");
+            ui.end_row();
+            for (idx, row) in self.rows.iter_mut().enumerate() {
+                ui.checkbox(&mut row.checked, "");
+                ui.label(&row.roi_name);
+                ui.label(&row.nuclide);
+                ui.add(
+                    egui::DragValue::new(&mut row.measured)
+                        .speed(0.5)
+                        .max_decimals(2),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut row.reference)
+                        .speed(0.5)
+                        .max_decimals(2),
+                );
+                ui.label(format!("{:.2}", row.reference - row.measured));
+                if row.tag.is_none() {
+                    if ui
+                        .small_button("Delete")
+                        .on_hover_text("Delete manual calibration point")
+                        .clicked()
+                    {
+                        delete_idx = Some(idx);
+                    }
+                } else {
+                    ui.label("");
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(idx) = delete_idx {
+            self.rows.remove(idx);
+        }
         if sort_changed {
             let sort = self.sort;
             self.rows.sort_by(|a, b| {
@@ -508,7 +528,7 @@ impl CalibrationWindow {
         }
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
             ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
             for i in 0..4 {
@@ -540,6 +560,22 @@ impl CalibrationWindow {
         } else {
             self.status_msg = "No instrument calibration found.".into();
         }
+    }
+}
+
+fn calibration_status_message(text: &str) -> Option<StatusMessage<'_>> {
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with("Calibration failed")
+        || text.starts_with("Assign failed")
+        || text.starts_with("Instrument assign failed")
+    {
+        Some(StatusMessage::error(text))
+    } else if text.starts_with("No ") || text.starts_with("Select at least") {
+        Some(StatusMessage::warning(text))
+    } else {
+        Some(StatusMessage::info(text))
     }
 }
 
@@ -764,5 +800,87 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn calibration_manual_point_can_be_deleted_and_plot_expands() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_core::theme::ColorScheme;
+        use std::path::Path;
+
+        let make_state = |tag: &str| {
+            let dir = std::env::temp_dir().join(format!("luracs_test_cal_del_{tag}"));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut sm = SpectrumManager::new(
+                ColorScheme::default(),
+                dir.clone(),
+                Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../resources/nuclide_data"
+                )),
+            )
+            .unwrap();
+            sm.create_spectrum("CalSpec", 1024, None, false).unwrap();
+            let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+            let io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+            let mut win = CalibrationWindow::new(None);
+            win.open();
+            (dir, win, sm, io)
+        };
+
+        let (dir1, win1, sm1, io1) = make_state("480");
+        let mut h_min = Harness::builder()
+            .with_size(egui::vec2(880.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
+                    w.render(ui, sm, io);
+                },
+                (win1, sm1, io1),
+            );
+        h_min.run();
+
+        // Add a manual point and delete it via its delete button.
+        h_min.get_by_label("Add New Point").click();
+        h_min.run();
+        assert_eq!(h_min.state().0.rows.len(), 1);
+        assert!(h_min.state().0.rows[0].tag.is_none());
+
+        h_min.get_by_label("Delete").click();
+        h_min.run();
+        assert!(
+            h_min.state().0.rows.is_empty(),
+            "manual point should be removed after clicking Delete"
+        );
+
+        let calc_min = h_min.get_by_label("Calculate").rect();
+        let assign_min = h_min.get_by_label("Assign to spectrum").rect();
+        let plot_span_min = assign_min.min.y - calc_min.max.y;
+
+        let (dir2, win2, sm2, io2) = make_state("600");
+        let mut h_default = Harness::builder()
+            .with_size(egui::vec2(880.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
+                    w.render(ui, sm, io);
+                },
+                (win2, sm2, io2),
+            );
+        h_default.run();
+
+        let calc_default = h_default.get_by_label("Calculate").rect();
+        let assign_default = h_default.get_by_label("Assign to spectrum").rect();
+        let plot_span_default = assign_default.min.y - calc_default.max.y;
+
+        assert!(
+            plot_span_min >= 180.0 && plot_span_default > plot_span_min + 60.0,
+            "plot area should expand dynamically with viewport height: min={plot_span_min}, default={plot_span_default}"
+        );
+
+        drop(std::fs::remove_dir_all(&dir1));
+        drop(std::fs::remove_dir_all(&dir2));
     }
 }

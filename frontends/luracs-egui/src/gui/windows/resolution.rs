@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::widgets::form_grid::{data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui::{self, Color32};
@@ -120,70 +122,75 @@ impl ResolutionWindow {
         let mut do_assign_one = false;
         let mut do_assign_model = false;
 
-        let viewport_id = egui::ViewportId::from_hash_of("resolution_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Resolution Window")
-            .with_inner_size([840.0, 540.0])
-            .with_resizable(false);
+        let status_text = self.status_msg.clone();
+        let status = resolution_status_message(&status_text);
 
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+        let outcome = ViewportShell::new(
+            "resolution_window",
+            "Resolution Window",
+            WindowPolicy::Resizable {
+                default: [900.0, 620.0],
+                min: [720.0, 480.0],
+            },
+        )
+        .status(status)
+        .show(
+            ui,
+            |ui| {
+                self.render_peaks_table(ui, &peaks);
+                ui.separator();
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Instrument:");
+                    egui::ComboBox::from_id_salt("res_instr_combo")
+                        .selected_text(&self.selected_instrument)
+                        .show_ui(ui, |ui| {
+                            for k in &instruments {
+                                ui.selectable_value(
+                                    &mut self.selected_instrument,
+                                    k.clone(),
+                                    k,
+                                );
+                            }
+                        });
+                    if ui.button("Calculate").clicked() {
+                        do_calc = true;
+                    }
+                });
+
+                self.render_plot_mode_bar(ui);
+
+                if !self.result_text.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Result fn:");
+                        ui.monospace(&self.result_text);
+                    });
+                }
+
+                let plot_h = ui.available_height().max(180.0);
+                let plot_w = ui.available_width().max(1.0);
+                ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+                    if let Some(plot) = &mut self.plot {
+                        plot.show(ui);
+                    } else {
+                        ui.allocate_space(egui::vec2(plot_w, plot_h));
+                    }
+                });
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
                     close_requested = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    self.render_peaks_table(ui, &peaks);
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Instrument:");
-                        egui::ComboBox::from_id_salt("res_instr_combo")
-                            .selected_text(&self.selected_instrument)
-                            .show_ui(ui, |ui| {
-                                for k in &instruments {
-                                    ui.selectable_value(
-                                        &mut self.selected_instrument,
-                                        k.clone(),
-                                        k,
-                                    );
-                                }
-                            });
-                        if ui.button("Calculate").clicked() {
-                            do_calc = true;
-                        }
-                    });
-
-                    self.render_plot_mode_bar(ui);
-
-                    if !self.result_text.is_empty() {
-                        ui.horizontal(|ui| {
-                            ui.label("Result fn:");
-                            ui.monospace(&self.result_text);
-                        });
-                    }
-
-                    ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                        if let Some(plot) = &mut self.plot {
-                            plot.show(ui);
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        if ui.button("Assign to Instrument Model").clicked() {
-                            do_assign_model = true;
-                        }
-                        if ui.button("Assign to Selected Instrument").clicked() {
-                            do_assign_one = true;
-                        }
-                        if ui.button("Close").clicked() {
-                            close_requested = true;
-                        }
-                        if !self.status_msg.is_empty() {
-                            ui.label(&self.status_msg);
-                        }
-                    });
-                });
-            });
+                if ui.button("Assign to Instrument Model").clicked() {
+                    do_assign_model = true;
+                }
+                if ui.button("Assign to Selected Instrument").clicked() {
+                    do_assign_one = true;
+                }
+            },
+        );
+        close_requested |= outcome.close_requested;
 
         if do_calc {
             self.calculate(&peaks);
@@ -440,45 +447,49 @@ impl ResolutionWindow {
             ord.then_with(|| a.tag.cmp(&b.tag))
         });
 
-        egui::ScrollArea::vertical()
-            .id_salt("res_peaks_scroll")
-            .max_height(150.0)
-            .show(ui, |ui| {
-                egui::Grid::new("res_peaks_grid")
-                    .striped(true)
-                    .num_columns(7)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("");
-                        self.sort.header(ui, ResPeakCol::Roi, "ROI");
-                        self.sort.header(ui, ResPeakCol::Spectrum, "Spectrum");
-                        self.sort.header(ui, ResPeakCol::Nuclide, "Nuclide");
-                        self.sort.header(ui, ResPeakCol::Energy, "Energy");
-                        self.sort.header(ui, ResPeakCol::Fwhm, "FWHM");
-                        self.sort.header(ui, ResPeakCol::Resolution, "Resolution");
-                        ui.end_row();
-                        for row in sorted {
-                            let mut checked = self.selected_peaks.contains(&row.tag);
-                            if ui.checkbox(&mut checked, "").changed() {
-                                if checked {
-                                    self.selected_peaks.insert(row.tag.clone());
-                                } else {
-                                    self.selected_peaks.remove(&row.tag);
-                                }
-                            }
-                            ui.label(&row.roi_alias);
-                            ui.label(&row.spectrum);
-                            ui.label(&row.nuclide);
-                            ui.label(format!("{:.2} keV", row.energy_kev));
-                            ui.label(format!("{:.2} keV", row.fwhm_kev));
-                            ui.label(format!("{:.2}%", row.resolution * 100.0));
-                            ui.end_row();
-                        }
-                    });
-            });
+        let table_max_h = (ui.available_height() * 0.30).clamp(90.0, 150.0);
+        data_table(ui, "res_peaks_table", Some(table_max_h), |ui| {
+            let selected_count = peaks
+                .iter()
+                .filter(|row| self.selected_peaks.contains(&row.tag))
+                .count();
+            if let Some(select_all) = select_all_checkbox(ui, selected_count, peaks.len()) {
+                if select_all {
+                    for row in peaks {
+                        self.selected_peaks.insert(row.tag.clone());
+                    }
+                } else {
+                    self.selected_peaks.clear();
+                }
+            }
+            self.sort.header(ui, ResPeakCol::Roi, "ROI");
+            self.sort.header(ui, ResPeakCol::Spectrum, "Spectrum");
+            self.sort.header(ui, ResPeakCol::Nuclide, "Nuclide");
+            self.sort.header(ui, ResPeakCol::Energy, "Energy");
+            self.sort.header(ui, ResPeakCol::Fwhm, "FWHM");
+            self.sort.header(ui, ResPeakCol::Resolution, "Resolution");
+            ui.end_row();
+            for row in sorted {
+                let mut checked = self.selected_peaks.contains(&row.tag);
+                if ui.checkbox(&mut checked, "").changed() {
+                    if checked {
+                        self.selected_peaks.insert(row.tag.clone());
+                    } else {
+                        self.selected_peaks.remove(&row.tag);
+                    }
+                }
+                ui.label(&row.roi_alias);
+                ui.label(&row.spectrum);
+                ui.label(&row.nuclide);
+                ui.label(format!("{:.2} keV", row.energy_kev));
+                ui.label(format!("{:.2} keV", row.fwhm_kev));
+                ui.label(format!("{:.2}%", row.resolution * 100.0));
+                ui.end_row();
+            }
+        });
     }
     fn render_plot_mode_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Plot option:");
             let prev_mode = self.plot_mode;
             ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::FwhmVsE, "FWHM / E");
@@ -492,6 +503,19 @@ impl ResolutionWindow {
                 self.rebuild_plot();
             }
         });
+    }
+}
+
+fn resolution_status_message(text: &str) -> Option<StatusMessage<'_>> {
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with("Resolution fit failed") {
+        Some(StatusMessage::error(text))
+    } else if text.starts_with("Select at least") || text.starts_with("Calculate a resolution") {
+        Some(StatusMessage::warning(text))
+    } else {
+        Some(StatusMessage::info(text))
     }
 }
 
@@ -722,5 +746,120 @@ mod tests {
         assert!(!harness.state().0.open);
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn resolution_footer_buttons_visible_at_default_and_min_size() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_core::theme::ColorScheme;
+        use luracs_core::{ForegroundInput, NewRoi};
+        use luracs_domain::{GenericInstrument, SpectrumData};
+        use luracs_numerics::FitType;
+        use ndarray::Array1;
+        use std::path::Path;
+
+        for [width, height] in [[900.0_f32, 620.0], [720.0, 480.0]] {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_test_res_footer_{}_{}",
+                width as u32, height as u32
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).unwrap();
+
+            let mut sm = SpectrumManager::new(
+                ColorScheme::default(),
+                dir.clone(),
+                Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../resources/nuclide_data"
+                )),
+            )
+            .unwrap();
+            sm.create_spectrum("ResSpec", 200, None, false).unwrap();
+            let y: Array1<f64> = (0..200)
+                .map(|i| {
+                    let mut val = 10.0;
+                    for peak_idx in 0..8 {
+                        let center = (peak_idx as f64).mul_add(20.0, 20.0);
+                        let d = i as f64 - center;
+                        val = 300.0f64.mul_add((-0.5 * d * d / 4.0).exp(), val);
+                    }
+                    val
+                })
+                .collect();
+            sm.set_foreground_spectrum(
+                "ResSpec",
+                ForegroundInput::Raw(SpectrumData {
+                    y_axis: y,
+                    channels: 200,
+                    total_counts: 10_000,
+                    live_time: 10.0,
+                    real_time: Some(10.0),
+                    avg_dose_rate: None,
+                    avg_cps: None,
+                    start_date: None,
+                    end_date: None,
+                    spectrum_name: None,
+                    instrument: None,
+                }),
+            )
+            .unwrap();
+
+            let mut roi_mgr = luracs_core::RoiManager::new();
+            for peak_idx in 0..8 {
+                let center = (peak_idx as f64).mul_add(20.0, 20.0);
+                let mut roi = NewRoi::new(center - 8.0, center + 8.0);
+                roi.alias = Some(format!("Peak{peak_idx}"));
+                roi.fit_type = FitType::Gaussian;
+                let tag = roi_mgr.add_roi(roi);
+                roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+            }
+
+            let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+            let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+            let g = GenericInstrument {
+                model: "ResGeneric".into(),
+                ..GenericInstrument::default()
+            };
+            io.generic_instrument_library
+                .add_instrument(luracs_core::Instrument::Generic(g))
+                .unwrap();
+
+            let mut win = ResolutionWindow::new(None);
+            win.result_text = "R(E) = 1.8000/SQRT(E)   R² = 0.9999".into();
+            win.open();
+
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width, height))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
+                        ui.ctx().set_missing_glyph_policy(
+                            egui::epaint::text::MissingGlyphPolicy::Tofu,
+                        );
+                        w.render(ui, sm, io);
+                    },
+                    (win, sm, io),
+                );
+            harness.run();
+
+            for label in [
+                "Assign to Instrument Model",
+                "Assign to Selected Instrument",
+                "Close",
+            ] {
+                let rect = harness.get_by_label(label).rect();
+                assert!(
+                    rect.min.x >= 0.0
+                        && rect.max.x <= width + 1.0
+                        && rect.min.y >= height - 100.0
+                        && rect.max.y <= height + 1.0,
+                    "Button '{label}' must be pinned inside footer of viewport [{width}, {height}]: rect={rect:?}"
+                );
+            }
+
+            drop(std::fs::remove_dir_all(&dir));
+        }
     }
 }
