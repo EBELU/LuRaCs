@@ -310,7 +310,7 @@ impl RunManager {
             .get(name)
             .and_then(|e| e.last_setting_feedback.clone())
     }
-    pub fn send_device_command(&self, name: &str, cmd: DeviceCommand) {
+    pub fn send_device_command(&mut self, name: &str, cmd: DeviceCommand) {
         let send_err = {
             let devices = self.shared.lock_devices();
             match devices.get(name) {
@@ -340,7 +340,7 @@ impl RunManager {
     pub fn list_devices(&self) -> Vec<String> {
         self.shared.lock_devices().keys().cloned().collect()
     }
-    pub fn set_poll_config(&self, cfg: PollConfig) {
+    pub fn set_poll_config(&mut self, cfg: PollConfig) {
         *self.shared.write_poll_config() = cfg;
     }
     pub fn poll_config_get(&self) -> PollConfig {
@@ -483,7 +483,7 @@ impl RunManager {
     /// Fire-and-forget device addition with default [`ConnectOptions`].
     /// Returns the JoinHandle the caller may ignore.
     pub fn add_device(
-        &self,
+        &mut self,
         address: DeviceAddress,
         kind: DeviceKind,
         conn_type: ConnectionType,
@@ -492,7 +492,7 @@ impl RunManager {
     }
     /// Fire-and-forget device addition with explicit [`ConnectOptions`].
     pub fn add_device_with_options(
-        &self,
+        &mut self,
         address: DeviceAddress,
         kind: DeviceKind,
         conn_type: ConnectionType,
@@ -504,13 +504,13 @@ impl RunManager {
         })
     }
     /// Fire-and-forget device removal.
-    pub fn remove_device(&self, name: String, remove_spectrum: bool) {
+    pub fn remove_device(&mut self, name: String, remove_spectrum: bool) {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
             remove_device_async(shared, name, remove_spectrum).await;
         });
     }
-    pub fn remove_all_devices(&self) {
+    pub fn remove_all_devices(&mut self) {
         for name in self.list_devices() {
             self.remove_device(name, false);
         }
@@ -534,13 +534,13 @@ impl RunManager {
             self.shared.emit(RunManagerEvent::DeviceError { name, error });
         }
     }
-    pub fn reset_all_spectra(&self) {
+    pub fn reset_all_spectra(&mut self) {
         self.send_command_to_all(|| DeviceCommand::ResetSpectrum, "ResetSpectrum");
     }
-    pub fn start_acquisition_all(&self) {
+    pub fn start_acquisition_all(&mut self) {
         self.send_command_to_all(|| DeviceCommand::StartAcquisition, "StartAcquisition");
     }
-    pub fn stop_acquisition_all(&self) {
+    pub fn stop_acquisition_all(&mut self) {
         self.send_command_to_all(|| DeviceCommand::StopAcquisition, "StopAcquisition");
     }
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
@@ -590,7 +590,7 @@ impl RunManager {
         drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
     }
     #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn find_bluetooth(&self, timeout: Duration) -> Result<()> {
+    pub fn find_bluetooth(&mut self, timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
             if shared.cancel.is_cancelled() {
@@ -605,7 +605,7 @@ impl RunManager {
         Ok(())
     }
     #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn connect_bluetooth_list(&self, targets: &[String], timeout: Duration) -> Result<()> {
+    pub fn connect_bluetooth_list(&mut self, targets: &[String], timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
         let targets = targets.to_vec();
         self.shared.handle.spawn(async move {

@@ -475,7 +475,13 @@ impl SettingsDialog {
                                 );
                                 ui.add_space(metrics.gap.y);
                                 let draft = self.device_drafts.entry(name).or_default();
-                                render_detector_settings_pane(ui, &dev, draft, run_manager);
+                                render_detector_settings_pane(
+                                    ui,
+                                    &dev,
+                                    draft,
+                                    run_manager,
+                                    &mut self.gui_actions,
+                                );
                             } else {
                                 ui.weak("Detector disconnected.");
                             }
@@ -1316,7 +1322,7 @@ mod tests {
             })
         });
 
-        let rm = RunManager::new(8, PollConfig::default()).unwrap();
+        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
         let j1 = rm.add_device(
             DeviceAddress::Other("DigiA".into()),
             DeviceKind::Custom("TwoPaneDigiBase".into()),
@@ -1352,6 +1358,20 @@ mod tests {
         assert!(harness.query_by_label("DigiB (digiBase)").is_some());
         assert!(harness.query_by_label("High Voltage").is_some());
 
+        // Initial render of DigiA's settings pane queues RefreshSettings via AppCommand.
+        let initial_cmds = harness.state_mut().0.gui_actions.drain();
+        assert!(initial_cmds.iter().any(|act| matches!(
+            act,
+            crate::gui::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    luracs_core::AppCommand::SendDeviceCommand {
+                        name,
+                        command: luracs_clients::DeviceCommand::RefreshSettings,
+                    } if name == "DigiA"
+                )
+        )));
+
         // Mutate DigiA's draft and switch to DigiB -> DigiB must remain isolated at default.
         harness
             .state_mut()
@@ -1375,7 +1395,10 @@ mod tests {
         );
 
         // Disconnecting the active detector cleanly falls back to Application(Theme) and prunes draft.
-        harness.state().2.remove_device("DigiB".to_string(), false);
+        harness
+            .state_mut()
+            .2
+            .remove_device("DigiB".to_string(), false);
         harness.run();
         assert_eq!(
             harness.state().0.selected_nav,

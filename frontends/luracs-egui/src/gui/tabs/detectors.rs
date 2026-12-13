@@ -10,7 +10,7 @@ use eframe::egui;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use luracs_clients::{DeviceCommand, DeviceState, WrappedStatusPackage};
-use luracs_core::RunManager;
+use luracs_core::{AppCommand, RunManager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DetectorCol {
@@ -142,6 +142,7 @@ impl DetectorsTab {
 
         let mut disconnect_target: Option<String> = None;
         let mut open_settings_for: Option<String> = None;
+        let mut pending_cmds: Vec<AppCommand> = Vec::new();
 
         data_table(ui, "detectors_tab_table", None, |ui| {
             ui.strong("");
@@ -174,15 +175,24 @@ impl DetectorsTab {
                     }
                     ui.separator();
                     if ui.button("Reset Spectrum").clicked() {
-                        run_manager.send_device_command(name, DeviceCommand::ResetSpectrum);
+                        pending_cmds.push(AppCommand::SendDeviceCommand {
+                            name: name.clone(),
+                            command: DeviceCommand::ResetSpectrum,
+                        });
                         ui.close();
                     }
                     if ui.button("Start Acquisition").clicked() {
-                        run_manager.send_device_command(name, DeviceCommand::StartAcquisition);
+                        pending_cmds.push(AppCommand::SendDeviceCommand {
+                            name: name.clone(),
+                            command: DeviceCommand::StartAcquisition,
+                        });
                         ui.close();
                     }
                     if ui.button("Stop Acquisition").clicked() {
-                        run_manager.send_device_command(name, DeviceCommand::StopAcquisition);
+                        pending_cmds.push(AppCommand::SendDeviceCommand {
+                            name: name.clone(),
+                            command: DeviceCommand::StopAcquisition,
+                        });
                         ui.close();
                     }
                 });
@@ -215,13 +225,20 @@ impl DetectorsTab {
             }
         });
 
+        for cmd in pending_cmds {
+            self.gui_actions.push_cmd(cmd);
+        }
+
         if let Some(dev_name) = open_settings_for {
             self.gui_actions
                 .push(crate::gui::GuiAction::OpenDetectorSettings(dev_name));
         }
 
         if let Some(name) = disconnect_target {
-            run_manager.remove_device(name, false);
+            self.gui_actions.push_cmd(AppCommand::DisconnectDevice {
+                name,
+                remove_spectrum: false,
+            });
         }
     }
 }
@@ -293,7 +310,7 @@ mod tests {
 
         // 2. Add device and update status
         {
-            let rm = &harness.state().1;
+            let rm = &mut harness.state_mut().1;
             let jh = rm.add_device(
                 DeviceAddress::Other("det_1".into()),
                 luracs_clients::DeviceKind::Custom("DetTabDummy".into()),
@@ -352,6 +369,45 @@ mod tests {
             harness.get_by_label(action).click();
             harness.run();
         }
+
+        let queued = harness.state_mut().0.gui_actions.drain();
+        assert_eq!(queued.len(), 4);
+        assert!(matches!(
+            &queued[0],
+            crate::gui::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand { name, command: DeviceCommand::ResetSpectrum }
+                        if name == &dev_name
+                )
+        ));
+        assert!(matches!(
+            &queued[1],
+            crate::gui::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand { name, command: DeviceCommand::StartAcquisition }
+                        if name == &dev_name
+                )
+        ));
+        assert!(matches!(
+            &queued[2],
+            crate::gui::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand { name, command: DeviceCommand::StopAcquisition }
+                        if name == &dev_name
+                )
+        ));
+        assert!(matches!(
+            &queued[3],
+            crate::gui::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::DisconnectDevice { name, remove_spectrum: false }
+                        if name == &dev_name
+                )
+        ));
 
         harness.state_mut().0.on_device_removed(&dev_name);
         assert!(harness.state().0.rows.is_empty());

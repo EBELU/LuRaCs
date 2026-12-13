@@ -448,7 +448,7 @@ mod tests {
 
         let (mut core, dir) = make_core("send_device_cmd");
 
-        let jh = core.run_manager().add_device(
+        let jh = core.run_manager.add_device(
             DeviceAddress::Other("cmd_dev_0".into()),
             DeviceKind::Custom("AppCoreCmdDev".into()),
             ConnectionType::Network,

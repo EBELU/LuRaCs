@@ -8,11 +8,12 @@
 use std::collections::HashMap;
 
 use eframe::egui;
+use crate::gui::GuiActionQueue;
 use luracs_clients::{
     DeviceCommand, DeviceInfo, DeviceKind, DeviceState, SettingDescriptor, SettingKind,
     SettingValue,
 };
-use luracs_core::RunManager;
+use luracs_core::{AppCommand, RunManager};
 
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
@@ -83,6 +84,7 @@ pub fn render_detector_settings_pane(
     dev: &DeviceInfo,
     draft: &mut DeviceSettingsDraft,
     run_manager: &RunManager,
+    gui_actions: &mut GuiActionQueue,
 ) {
     let status = run_manager.device_status(&dev.name);
     let state = run_manager
@@ -92,7 +94,10 @@ pub fn render_detector_settings_pane(
     let live_voltage = status.as_ref().map(|s| s.voltage).filter(|v| v.is_finite());
 
     if !draft.requested_initial_refresh && !dev.settings_schema.is_empty() {
-        run_manager.send_device_command(&dev.name, DeviceCommand::RefreshSettings);
+        gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+            name: dev.name.clone(),
+            command: DeviceCommand::RefreshSettings,
+        });
         draft.requested_initial_refresh = true;
     }
 
@@ -109,7 +114,10 @@ pub fn render_detector_settings_pane(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !dev.settings_schema.is_empty() && ui.button("Refresh").clicked() {
                 draft.local_note = Some("Requested hardware settings refresh.".to_string());
-                run_manager.send_device_command(&dev.name, DeviceCommand::RefreshSettings);
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: dev.name.clone(),
+                    command: DeviceCommand::RefreshSettings,
+                });
             }
         });
     });
@@ -148,15 +156,24 @@ pub fn render_detector_settings_pane(
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui.button("Start Acquisition").clicked() {
-            run_manager.send_device_command(&dev.name, DeviceCommand::StartAcquisition);
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev.name.clone(),
+                command: DeviceCommand::StartAcquisition,
+            });
             draft.local_note = Some("Sent Start Acquisition.".to_string());
         }
         if ui.button("Stop Acquisition").clicked() {
-            run_manager.send_device_command(&dev.name, DeviceCommand::StopAcquisition);
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev.name.clone(),
+                command: DeviceCommand::StopAcquisition,
+            });
             draft.local_note = Some("Sent Stop Acquisition.".to_string());
         }
         if ui.button("Reset Spectrum").clicked() {
-            run_manager.send_device_command(&dev.name, DeviceCommand::ResetSpectrum);
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev.name.clone(),
+                command: DeviceCommand::ResetSpectrum,
+            });
             draft.local_note = Some("Sent Reset Spectrum.".to_string());
         }
     });
@@ -191,7 +208,7 @@ pub fn render_detector_settings_pane(
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     for desc in group_descs {
-                        render_setting_row(ui, &dev.name, desc, draft, run_manager);
+                        render_setting_row(ui, &dev.name, desc, draft, gui_actions);
                     }
                 });
         }
@@ -225,7 +242,7 @@ fn render_setting_row(
     device_name: &str,
     desc: &SettingDescriptor,
     draft: &mut DeviceSettingsDraft,
-    run_manager: &RunManager,
+    gui_actions: &mut GuiActionQueue,
 ) {
     let val = draft
         .values
@@ -238,13 +255,13 @@ fn render_setting_row(
             let text = if *flag { "Enabled" } else { "Disabled" };
             if ui.checkbox(flag, text).changed() {
                 let next = *flag;
-                run_manager.send_device_command(
-                    device_name,
-                    DeviceCommand::SetSetting {
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: device_name.to_string(),
+                    command: DeviceCommand::SetSetting {
                         id: desc.id.to_string(),
                         value: SettingValue::Bool(next),
                     },
-                );
+                });
                 draft.local_note = Some(format!(
                     "Sent {} = {}.",
                     desc.label,
@@ -271,13 +288,13 @@ fn render_setting_row(
             ui.add(dv);
             if ui.button("Set").clicked() {
                 let v = *num;
-                run_manager.send_device_command(
-                    device_name,
-                    DeviceCommand::SetSetting {
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: device_name.to_string(),
+                    command: DeviceCommand::SetSetting {
                         id: desc.id.to_string(),
                         value: SettingValue::Float(v),
                     },
-                );
+                });
                 draft.local_note = Some(if unit.is_empty() {
                     format!("Sent {} = {v:.3}.", desc.label)
                 } else {
@@ -295,13 +312,13 @@ fn render_setting_row(
             ui.add(dv);
             if ui.button("Set").clicked() {
                 let v = *num;
-                run_manager.send_device_command(
-                    device_name,
-                    DeviceCommand::SetSetting {
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: device_name.to_string(),
+                    command: DeviceCommand::SetSetting {
                         id: desc.id.to_string(),
                         value: SettingValue::Int(v),
                     },
-                );
+                });
                 draft.local_note = Some(if unit.is_empty() {
                     format!("Sent {} = {v}.", desc.label)
                 } else {
@@ -321,13 +338,13 @@ fn render_setting_row(
                 });
             if ui.button("Set").clicked() {
                 let chosen = selected.clone();
-                run_manager.send_device_command(
-                    device_name,
-                    DeviceCommand::SetSetting {
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: device_name.to_string(),
+                    command: DeviceCommand::SetSetting {
                         id: desc.id.to_string(),
                         value: SettingValue::Choice(chosen.clone()),
                     },
-                );
+                });
                 draft.local_note = Some(format!("Sent {} = {chosen}.", desc.label));
             }
             ui.end_row();
@@ -348,13 +365,13 @@ fn render_setting_row(
             });
             if ui.button("Write").clicked() {
                 let vec = coeffs[..needed].to_vec();
-                run_manager.send_device_command(
-                    device_name,
-                    DeviceCommand::SetSetting {
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: device_name.to_string(),
+                    command: DeviceCommand::SetSetting {
                         id: desc.id.to_string(),
                         value: SettingValue::CalibrationPoly(vec),
                     },
-                );
+                });
                 draft.local_note = Some("Sent energy calibration coefficients.".to_string());
             }
             ui.end_row();

@@ -302,7 +302,7 @@ impl EventDispatcher {
         spectrum_mgr: &mut SpectrumManager,
         roi_mgr: &mut RoiManager,
         spectrogram_mgr: &mut SpectrogramManager,
-        run_mgr: &RunManager,
+        run_mgr: &mut RunManager,
         io_mgr: &mut IoManager,
         settings: &SharedSettings,
         use_chi2: bool,
