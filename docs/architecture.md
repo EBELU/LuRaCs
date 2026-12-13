@@ -1,0 +1,277 @@
+# LuRaCs — Complete System Architecture Map
+
+Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs workspace, graphed end-to-end.
+
+---
+
+## 1. Whole-Workspace Crate & Dependency Graph
+
+```mermaid
+flowchart TD
+    BIN["LuRaCs Binary (src/main.rs · clap CLI)"]
+
+    subgraph FRONTENDS["Frontends"]
+        EGUI["frontends/luracs-egui (Desktop · eframe/wgpu · rsplot · walkers)"]
+        HEADLESS["frontends/luracs-headless (CLI REPL & Script Engine)"]
+        MOBILE["frontends/luracs-mobile (Svelte 5 + Tauri 2 + Android Kotlin Plugin)"]
+    end
+
+    subgraph CORE_CRATES["Core Workspace Crates"]
+        CORE["crates/luracs-core (AppCore · EventDispatcher · 7 Managers · Settings · Theme)"]
+        CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan)"]
+        IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP)"]
+        DOMAIN["crates/luracs-domain (Spectrum · ROI · Instrument · Nuclide · Quantity)"]
+        NUM["crates/luracs-numerics (Peak Search · Fitting · Calibration · Deconv · Filters)"]
+    end
+
+    subgraph EXT["Key External Engines"]
+        IRIDIUM["iridium (Nuclide & Emission DB)"]
+        RSLMFIT["rslmfit (Levenberg-Marquardt / ODR)"]
+        RSPLOT["rsplot + walkers (GPU Plots & Offline PMTiles Maps)"]
+    end
+
+    BIN --> EGUI
+    BIN --> HEADLESS
+    BIN --> CORE
+
+    EGUI --> CORE
+    EGUI --> CLIENTS
+    EGUI --> IO
+    EGUI --> DOMAIN
+    EGUI --> NUM
+    EGUI --> RSPLOT
+
+    HEADLESS --> CORE
+    HEADLESS --> CLIENTS
+
+    MOBILE --> CORE
+    MOBILE --> CLIENTS
+    MOBILE --> IO
+    MOBILE --> DOMAIN
+    MOBILE --> NUM
+
+    CORE --> CLIENTS
+    CORE --> IO
+    CORE --> DOMAIN
+    CORE --> NUM
+
+    CLIENTS --> DOMAIN
+    IO --> DOMAIN
+    IO --> NUM
+    IO --> IRIDIUM
+    DOMAIN --> NUM
+    DOMAIN --> IRIDIUM
+    NUM --> RSLMFIT
+```
+
+---
+
+## 2. `crates/luracs-core` — Application Engine, Managers & Event Loop
+
+```mermaid
+flowchart LR
+    FE["Any Frontend (holds read-only &AppCore)"]
+    CMD["AppCommand Queue"]
+    ED["EventDispatcher"]
+    EV["AppEvent Stream"]
+
+    subgraph MANAGERS["Owned by AppCore"]
+        RM["RunManager (Tokio Runtime · Devices · GPS · Scans)"]
+        SM["SpectrumManager (Live & Loaded Spectra · Background Sub)"]
+        ROIM["RoiManager (ROI CRUD · Peak Fitting · Auto-ID)"]
+        SGM["SpectrogramManager (Time-Series Waterfall · SQLite DB · Dose)"]
+        IOM["IoManager (Importer · Exporter · Library Indexer)"]
+        ILIB["InstrumentLibrary (Calibration & Efficiency Curves)"]
+        NLIB["NuclideLibrary (Iridium Chains & Emissions)"]
+    end
+
+    subgraph SUPPORT["Shared Core Services"]
+        SET["SharedSettings (Unified .config/luracs Paths · Categories)"]
+        THM["ThemeManager + ColorRotator"]
+        LOG["LogBuffer (Tracing Ring Buffer)"]
+    end
+
+    FE -- "1. emit AppCommand" --> CMD
+    CMD --> ED
+    ED -- "2. mutate managers" --> RM
+    ED --> SM
+    ED --> ROIM
+    ED --> SGM
+    ED --> IOM
+    ED --> ILIB
+    ED --> NLIB
+    ED --> SET
+
+    RM -- "RunManagerEvent" --> ED
+    SM -- "SpectrumEvent" --> ED
+    ROIM -- "RoiEvent" --> ED
+    SGM -- "SpectrogramEvent" --> ED
+    IOM -- "IoEvent" --> ED
+    SET -- "SettingsEvent (live PollConfig sync)" --> ED
+
+    ED -- "3. fan-out AppEvent" --> EV
+    EV --> FE
+
+    SUPPORT --- MANAGERS
+```
+
+**Key files:**
+- `crates/luracs-core/src/core/app_core.rs`
+- `crates/luracs-core/src/core/dispatcher.rs`
+- `crates/luracs-core/src/core/events.rs`
+- `crates/luracs-core/src/core/run_manager.rs`
+- `crates/luracs-core/src/core/spectrum_manager.rs`
+- `crates/luracs-core/src/core/roi_manager.rs`
+- `crates/luracs-core/src/core/spectrogram_manager.rs`
+- `crates/luracs-core/src/settings.rs`
+
+---
+
+## 3. Data, Physics & File I/O Pipeline (`luracs-io` · `luracs-domain` · `luracs-numerics`)
+
+```mermaid
+flowchart LR
+    subgraph IN["File Import (crates/luracs-io)"]
+        N42IN["ANSI N42 XML (xml_parser/n42.rs)"]
+        VEND["Vendor XML (xml_parser/vendor.rs)"]
+        SPE["ORTEC SPE (spe_parser.rs)"]
+        TKA["Canberra TKA (tka_parser.rs)"]
+        DBIN["SQLite Spectrogram DB (db_parser.rs · db_converter.rs)"]
+        ZIPIN["Library ZIP & Nuclide Loader"]
+    end
+
+    subgraph DOM["Domain Models (crates/luracs-domain)"]
+        SPEC["Spectrum (counts · live/real time · calibration · metadata)"]
+        ROI["Roi & RoiViewState (bounds · fit · nuclide assignment)"]
+        INST["UniqueInstrument / InstrumentModel (energy · FWHM · efficiency)"]
+        NUC["Nuclide & Emission (iridium + decay chains)"]
+        QTY["Quantity & Uncertain Values (ricemath-uncertain)"]
+    end
+
+    subgraph MATH["Numerics & Physics (crates/luracs-numerics)"]
+        FILT["Filters (Gaussian · Savitzky-Golay · Simple · Edge)"]
+        PEAK["Peak Detection (Multiscale · Cash Solver · Doublets · Discriminator)"]
+        FIT["Fitting (Gaussian Fitter · Polyfit · rslmfit)"]
+        CAL["Calibration (Energy ODR · Resolution FWHM · Efficiency Physics Models)"]
+        DECONV["Deconvolution (Richardson-Lucy · ML-EM · CSR Process Matrix)"]
+    end
+
+    subgraph OUT["File Export (crates/luracs-io)"]
+        N42OUT["N42 Writer & N42 Report Writer"]
+        TABOUT["CSV & Excel XLSX Export"]
+        SAVE["Internal Library Store & ZIP Export"]
+    end
+
+    IN --> DOM
+    DOM <--> MATH
+    DOM --> OUT
+```
+
+---
+
+## 4. Hardware & Telemetry Stack (`crates/luracs-clients`)
+
+```mermaid
+flowchart TD
+    subgraph DISCOVERY["Discovery & Links"]
+        USBS["usb_scan.rs (scan_usb_devices · VID/PID/BLE heuristics)"]
+        POL["ReconnectPolicy & BackoffStrategy (Linear · Exponential)"]
+        BLE["BleLink (BtleplugBackend / KotlinBleBackend · addr->name->substr)"]
+        USB["UsbLink (nusb bulk_in / bulk_out + timeouts)"]
+        TCP["TcpLink (policy backoff + write timeout)"]
+        HTTP["Arc<HttpLink> (network_default + health probe)"]
+        MOCKL["MockLink"]
+    end
+
+    subgraph DRIVERS["DeviceDriver (+ HvControl) & Shared Helpers"]
+        HELP["driver/helpers.rs + CpsEstimator (HvRampingGuard · dead_time · SI dose)"]
+        RC["RadiaCode (USB/BLE · io_lock · coalesced rx_buf)"]
+        RS["RaySID (BLE · rx/ping workers + StreamHealth)"]
+        DB["digiBASE (USB · 640-bit status reg · HV/Amp)"]
+        DD["digiDART (USB · strict send_recv · HV/Amp)"]
+        DX["Detective X (HTTP · SI units · ISO-8601 · GPS)"]
+        IF["identiFINDER R400 (HTTP + SSE · idle timeout · batched SignalR)"]
+        MK["MockDevice (in-memory HV/Calib/Settings · time-scaled counts)"]
+        GPS["Gps / MockGps (4 KiB NMEA + XOR · poll_checked)"]
+    end
+
+    subgraph RUN["Async Execution"]
+        CAN["CancelToken (zero-dep watch<bool> tree)"]
+        RUNNER["DeviceRunner (poll loop · 3-strike transient · reconnect · cleanup)"]
+        HANDLE["DeviceHandle (command_tx · cancel · JoinHandle)"]
+    end
+
+    USBS --> BLE
+    USBS --> USB
+    POL --> BLE
+    POL --> TCP
+    POL --> HTTP
+
+    BLE --> RC
+    USB --> RC
+    BLE --> RS
+    USB --> DB
+    USB --> DD
+    HTTP --> DX
+    HTTP --> IF
+    MOCKL --> MK
+
+    HELP --- RC
+    HELP --- RS
+    HELP --- DB
+    HELP --- DD
+    HELP --- DX
+    HELP --- IF
+
+    RC --> RUNNER
+    RS --> RUNNER
+    DB --> RUNNER
+    DD --> RUNNER
+    DX --> RUNNER
+    IF --> RUNNER
+    MK --> RUNNER
+
+    CAN --> RUNNER
+    CAN --> BLE
+    CAN --> TCP
+    CAN --> HTTP
+    HANDLE <--> RUNNER
+```
+
+---
+
+## 5. All Three Frontends (`luracs-egui` · `luracs-mobile` · `luracs-headless`)
+
+```mermaid
+flowchart TD
+    subgraph EGUI["Desktop GUI (frontends/luracs-egui)"]
+        EAPP["EguiApp / Gui (app.rs · Split::vertical main shell + dock toggle)"]
+        ECHROME["Shared Abstraction: gui::layout (Split · UiMetrics · toolbar) + gui::chrome (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
+        ESCR["4 Screens: Spectrum · Spectrogram · Map · Measure"]
+        ETAB["8 Bottom Tabs: Spectrum Info · Spectrum ROIs · Spectrogram ROIs · Real Time Values · Detectors · Isotopics · Console · System Log"]
+        EWIN["15 Secondary Viewports: 7 Resizable (Calibration · Resolution · Efficiency · Data Library · Settings · Docs · Bibliography) + 8 Fixed Utility Dialogs"]
+        EAPP --> ECHROME
+        ECHROME --> ESCR
+        ECHROME --> ETAB
+        ECHROME --> EWIN
+    end
+
+    subgraph MOBILE["Android / Mobile App (frontends/luracs-mobile)"]
+        SVELTE["Svelte 5 UI + 9 Reactive Stores (app · spectra · rois · spectrogram · devices · nuclides · library · map · measure)"]
+        BRIDGE["TS Bridge (bridge/runtime.ts · codec.ts · types.ts)"]
+        TAURI["Tauri 2 Rust Backend (state.rs · dto.rs · frames.rs · pmtiles.rs · commands/*)"]
+        ANDROID["Android Kotlin Plugin (tauri-plugin-luracs-android · KotlinBleBackend · USB FD opener)"]
+        SVELTE <--> BRIDGE
+        BRIDGE <--> TAURI
+        TAURI <--> ANDROID
+    end
+
+    subgraph HEAD["Headless CLI (frontends/luracs-headless)"]
+        REPL["Interactive rustyline REPL & Batch Script Engine (script_engine.rs)"]
+    end
+
+    CORE_REF["crates/luracs-core (AppCore + EventDispatcher)"]
+    EGUI --> CORE_REF
+    TAURI --> CORE_REF
+    REPL --> CORE_REF
+```
