@@ -21,6 +21,7 @@ use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, 
 use serde_json::Value;
 use walkers::{HttpTiles, Map, MapMemory, PmTiles, Style, Tiles, lat_lon};
 
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_clients::{GpsData, format_gps};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
@@ -274,7 +275,8 @@ impl MapScreen {
         let mut action_export_geojson = false;
 
         // --- 1. Top Toolbar ---
-        ui.horizontal(|ui| {
+        let metrics = UiMetrics::from_ui(ui);
+        toolbar(ui, |ui| {
             ui.menu_button("Map Options", |ui| {
                 if ui.button("Load Offline Map (.pmtiles)").clicked() {
                     action_load_offline = true;
@@ -304,109 +306,141 @@ impl MapScreen {
                 self.loaded_map_name
             ));
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let curr_label = self
-                    .data_kinds
-                    .iter()
-                    .find(|(_, k)| k == &self.selected_data_key)
-                    .map_or("Count Rate [/s]", |(l, _)| l.as_str())
-                    .to_string();
-                let prev_key = self.selected_data_key.clone();
-                egui::ComboBox::from_id_salt("map_data_kind_combo")
-                    .selected_text(curr_label)
-                    .show_ui(ui, |ui| {
-                        for (label, key) in &self.data_kinds {
-                            ui.selectable_value(&mut self.selected_data_key, key.clone(), label);
-                        }
-                    });
-                if self.selected_data_key != prev_key {
-                    self.recompute_auto_levels();
-                }
+            let prev_track = self.selected_track.clone();
+            egui::ComboBox::from_id_salt("map_track_combo")
+                .width(metrics.clamp_em(11.0, 130.0, 180.0))
+                .selected_text(if prev_track.is_empty() {
+                    "(no track)"
+                } else {
+                    &prev_track
+                })
+                .show_ui(ui, |ui| {
+                    for name in &self.track_names {
+                        ui.selectable_value(&mut self.selected_track, name.clone(), name);
+                    }
+                });
+            if self.selected_track != prev_track {
+                self.recompute_auto_levels();
+            }
 
-                let prev_track = self.selected_track.clone();
-                egui::ComboBox::from_id_salt("map_track_combo")
-                    .width(160.0)
-                    .selected_text(if prev_track.is_empty() {
-                        "(no track)"
-                    } else {
-                        &prev_track
-                    })
-                    .show_ui(ui, |ui| {
-                        for name in &self.track_names {
-                            ui.selectable_value(&mut self.selected_track, name.clone(), name);
-                        }
-                    });
-                if self.selected_track != prev_track {
-                    self.recompute_auto_levels();
-                }
-            });
+            let curr_label = self
+                .data_kinds
+                .iter()
+                .find(|(_, k)| k == &self.selected_data_key)
+                .map_or("Count Rate [/s]", |(l, _)| l.as_str())
+                .to_string();
+            let prev_key = self.selected_data_key.clone();
+            egui::ComboBox::from_id_salt("map_data_kind_combo")
+                .selected_text(curr_label)
+                .show_ui(ui, |ui| {
+                    for (label, key) in &self.data_kinds {
+                        ui.selectable_value(&mut self.selected_data_key, key.clone(), label);
+                    }
+                });
+            if self.selected_data_key != prev_key {
+                self.recompute_auto_levels();
+            }
         });
 
         ui.separator();
 
-        // --- 2. Bottom GPS status bar, Right LUT Bar, Central Walkers Map ---
+        // --- 2. Walkers Map + Right LUT Bar + Bottom GPS / Attribution Status Strip ---
         let gps_text = self
             .latest_gps
             .as_ref()
             .map_or_else(|| "GPS: Disconnected".to_string(), format_gps);
         let tile_attribution = self.tiles.as_mut().map(|t| t.as_tiles_mut().attribution());
-        egui::Panel::bottom("map_gps_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(gps_text);
+        let lut_w = metrics.clamp_em(10.5, 136.0, 180.0);
+        let status_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
+        let screen_cell = std::cell::RefCell::new(&mut *self);
+
+        Split::vertical("map_main_split")
+            .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
+                Split::horizontal("map_canvas_and_lut")
+                    .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                        let screen = &mut *screen_cell.borrow_mut();
+                        let gps_pos = if screen.gps_connected {
+                            screen
+                                .latest_gps
+                                .as_ref()
+                                .filter(|g| g.valid)
+                                .and_then(|g| Some(lat_lon(g.latitude?, g.longitude?)))
+                        } else {
+                            None
+                        };
+                        let my_position =
+                            gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
+                        let mut tiles = screen.tiles.take();
+
+                        let has_map = tiles.is_some();
+                        let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
+                        let mut map_widget =
+                            Map::new(tiles_ref, &mut screen.map_state, my_position)
+                                .zoom_with_ctrl(false);
+                        if has_map {
+                            let active_track = screen.tracks.get(&screen.selected_track);
+                            let plugin = TrackOverlayPlugin {
+                                track: active_track,
+                                data_key: &screen.selected_data_key,
+                                lut_state: &screen.lut_state,
+                                alpha: point_alpha,
+                                gps_pos,
+                                hover_out: &mut screen.hover_lat_lon,
+                            };
+                            map_widget = map_widget.with_plugin(plugin);
+                        }
+
+                        ui.add(map_widget);
+                        screen.tiles = tiles;
+                    })
+                    .pane(SizeSpec::Fixed(lut_w), ScrollMode::None, |ui| {
+                        let screen = &mut *screen_cell.borrow_mut();
+                        draw_lut_sidebar(screen, ui);
+                    })
+                    .show(ui);
+            })
+            .pane(SizeSpec::Fixed(status_h), ScrollMode::None, |ui| {
                 if let Some(attr) = tile_attribution
                     && !attr.text.is_empty()
                 {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if attr.url.is_empty() {
-                            ui.small(attr.text);
-                        } else {
-                            ui.hyperlink_to(egui::RichText::new(attr.text).small(), attr.url);
-                        }
-                    });
+                    Split::horizontal("map_status_bar")
+                        .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
+                            ui.add(egui::Label::new(&gps_text).truncate());
+                        })
+                        .pane(
+                            SizeSpec::Fraction {
+                                ratio: 0.4,
+                                min: 100.0,
+                                max: Some(360.0),
+                            },
+                            ScrollMode::None,
+                            |ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if attr.url.is_empty() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(attr.text).small(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        } else {
+                                            ui.hyperlink_to(
+                                                egui::RichText::new(attr.text).small(),
+                                                attr.url,
+                                            );
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .show(ui);
+                } else {
+                    ui.add(egui::Label::new(&gps_text).truncate());
                 }
-            });
-        });
-
-        egui::Panel::right("map_lut_bar")
-            .exact_size(142.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                let h = ui.available_height();
-                draw_lut_sidebar(self, h, ui);
-            });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            let gps_pos = if self.gps_connected {
-                self.latest_gps
-                    .as_ref()
-                    .filter(|g| g.valid)
-                    .and_then(|g| Some(lat_lon(g.latitude?, g.longitude?)))
-            } else {
-                None
-            };
-            let my_position = gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
-            let mut tiles = self.tiles.take();
-
-            let has_map = tiles.is_some();
-            let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
-            let mut map_widget =
-                Map::new(tiles_ref, &mut self.map_state, my_position).zoom_with_ctrl(false);
-            if has_map {
-                let active_track = self.tracks.get(&self.selected_track);
-                let plugin = TrackOverlayPlugin {
-                    track: active_track,
-                    data_key: &self.selected_data_key,
-                    lut_state: &self.lut_state,
-                    alpha: point_alpha,
-                    gps_pos,
-                    hover_out: &mut self.hover_lat_lon,
-                };
-                map_widget = map_widget.with_plugin(plugin);
-            }
-
-            ui.add(map_widget);
-            self.tiles = tiles;
-        });
+            })
+            .show(ui);
 
         (
             action_load_offline,
@@ -561,14 +595,16 @@ impl MapScreen {
     }
 }
 
-fn draw_lut_sidebar(screen: &mut MapScreen, height: f32, ui: &mut egui::Ui) {
+fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
+    let metrics = UiMetrics::from_ui(ui);
+    let avail_w = ui.available_width().max(100.0);
     let selected_label = screen
         .lut_state
         .gradient
         .preset
         .map_or("custom", GradientPreset::label);
     egui::ComboBox::from_id_salt("map_colormap_preset")
-        .width(124.0)
+        .width(avail_w)
         .selected_text(selected_label)
         .show_ui(ui, |ui| {
             for preset in GradientPreset::ALL {
@@ -584,10 +620,11 @@ fn draw_lut_sidebar(screen: &mut MapScreen, height: f32, ui: &mut egui::Ui) {
             }
         });
 
-    let lut_h = (height - 110.0).max(120.0);
+    let footer_reserve = metrics.row_h.mul_add(3.5, metrics.gap.y * 4.0);
+    let lut_h = (ui.available_height() - footer_reserve).max(80.0);
     let resp = HistogramLutWidget::new("map_lut_widget")
         .orientation(Orientation::Vertical)
-        .size(egui::vec2(128.0, lut_h))
+        .size(egui::vec2(avail_w, lut_h))
         .show(ui, &mut screen.lut_state);
     if resp.levels_changed {
         screen.auto_levels = false;

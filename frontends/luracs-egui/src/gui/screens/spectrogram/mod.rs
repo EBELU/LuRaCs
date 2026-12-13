@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -234,6 +235,12 @@ pub struct SpectrogramScreen {
     active_lut_spectrogram: Option<String>,
     lut_states: HashMap<String, SavedLutState>,
     pub gui_actions: GuiActionQueue,
+    #[cfg(test)]
+    pub(super) last_bar_rect: egui::Rect,
+    #[cfg(test)]
+    pub(super) last_waterfall_rect: egui::Rect,
+    #[cfg(test)]
+    pub(super) last_lut_rect: egui::Rect,
 }
 
 impl SpectrogramScreen {
@@ -254,7 +261,7 @@ impl SpectrogramScreen {
             waterfall_plot.set_y_min_pos(Some(0.0));
             waterfall_plot.set_y_inverted(false);
             waterfall_plot.set_y_tick_count(Some(0));
-            waterfall_plot.set_graph_grid(false);
+            waterfall_plot.set_graph_grid(true);
             waterfall_plot.set_show_colorbar(false);
 
             bar_plot.set_interaction_mode(PlotInteractionMode::Select);
@@ -300,6 +307,12 @@ impl SpectrogramScreen {
             active_lut_spectrogram: None,
             lut_states: HashMap::new(),
             gui_actions: GuiActionQueue::new(),
+            #[cfg(test)]
+            last_bar_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_waterfall_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_lut_rect: egui::Rect::NOTHING,
         }
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
@@ -427,93 +440,128 @@ impl SpectrogramScreen {
             }
         }
 
-        // ---- Left column: controls + info ----
-        egui::Panel::left("spectrogram_controls")
-            .resizable(true)
-            .default_size(280.0)
-            .show(ui, |ui| {
-                self.render_controls(spectrogram_manager, &mut commands, devices, ui);
+        // ---- Proportional split: scrollable left controls/info + right bar/waterfall/LUT ----
+        let metrics = UiMetrics::from_ui(ui);
+        let sidebar_w = metrics.clamp_em(16.5, 200.0, 280.0);
+        let lut_h = metrics.clamp_em(7.0, 96.0, 130.0);
+        let auto_w = metrics.clamp_em(4.5, 58.0, 96.0);
+        let time_sel_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
+        let state_cell = std::cell::RefCell::new((&mut *self, &mut commands));
+
+        Split::horizontal("spectrogram_main_split")
+            .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                let (screen, cmds) = &mut *state_cell.borrow_mut();
+                screen.render_controls(spectrogram_manager, cmds, devices, ui);
                 ui.separator();
-                self.render_info_pane(spectrogram_data, ui);
-            });
+                screen.render_info_pane(spectrogram_data, ui);
+                // Save/restore per-spectrogram LUT state after any selection change in controls.
+                screen.sync_active_lut_state(spectrogram_manager);
+            })
+            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                let time_selector_enabled = {
+                    let (screen, _) = &mut *state_cell.borrow_mut();
+                    // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+                    if let (Some(wf), Some(bar)) =
+                        (&mut screen.waterfall_plot, &mut screen.bar_plot)
+                    {
+                        screen.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
+                    }
+                    screen.time_selector_enabled
+                };
 
-        // Save/restore per-spectrogram LUT state after any selection change in controls.
-        self.sync_active_lut_state(spectrogram_manager);
-
-        // ---- Central column: resizable bar plot (1:4) + waterfall + bottom horizontal LUT ----
-        egui::CentralPanel::default().show(ui, |ui| {
-            // Compact horizontal LUT strip directly below the waterfall (Python: row=1, col=0).
-            // Chrome (axis + ticks + gradient + gaps) takes ~68px, so 116px leaves ~40px for the
-            // interactive histogram/pan/zoom region.
-            egui::Panel::bottom("spectrogram_lut_panel")
-                .exact_size(116.0)
-                .resizable(false)
-                .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        let avail_w = (ui.available_width() - 62.0).max(120.0);
-                        let resp = HistogramLutWidget::new("spectrogram_lut_widget")
-                            .orientation(Orientation::Horizontal)
-                            .size(egui::vec2(avail_w, 108.0))
-                            .show(ui, &mut self.lut_state);
-                        if resp.levels_changed {
-                            if !self.lut_state.is_at_auto_level() {
-                                self.lut_auto = false;
+                let mut right_split = Split::vertical("spectrogram_right_split")
+                    .pane(
+                        SizeSpec::Fraction {
+                            ratio: 0.22,
+                            min: 100.0,
+                            max: Some(220.0),
+                        },
+                        ScrollMode::None,
+                        |ui| {
+                            let (screen, cmds) = &mut *state_cell.borrow_mut();
+                            #[cfg(test)]
+                            {
+                                screen.last_bar_rect = ui.max_rect();
                             }
-                            self.lut_dirty = true;
+                            screen.draw_bar_plot(spectrogram_manager, spectrogram_data, cmds, ui);
+                        },
+                    )
+                    .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
+                        let (screen, cmds) = &mut *state_cell.borrow_mut();
+                        #[cfg(test)]
+                        {
+                            screen.last_waterfall_rect = ui.max_rect();
                         }
-                        if resp.levels_drag_stopped {
-                            if self.lut_state.is_at_auto_level() {
-                                self.lut_auto = true;
-                                self.lut_state.auto_level();
-                                self.lut_dirty = true;
-                            } else {
-                                self.lut_auto = false;
-                            }
-                        }
-                        if resp.gradient_changed {
-                            self.lut_dirty = true;
-                        }
-                        if ui.checkbox(&mut self.lut_auto, "Auto").changed() && self.lut_auto {
-                            self.lut_state.auto_level();
-                            self.lut_dirty = true;
-                        }
+                        screen.draw_waterfall_plot(
+                            spectrogram_manager,
+                            spectrogram_data,
+                            theme_def,
+                            settings,
+                            cmds,
+                            ui,
+                        );
                     });
-                });
 
-            // Optional time-selector numeric controls (in their own bottom panel so they never overflow).
-            if self.time_selector_enabled {
-                egui::Panel::bottom("spectrogram_time_selector_panel")
-                    .resizable(false)
-                    .show(ui, |ui| {
-                        self.render_time_selector(spectrogram_data, ui);
-                    });
-            }
+                if time_selector_enabled {
+                    right_split =
+                        right_split.pane(SizeSpec::Fixed(time_sel_h), ScrollMode::None, |ui| {
+                            let (screen, _) = &mut *state_cell.borrow_mut();
+                            screen.render_time_selector(spectrogram_data, ui);
+                        });
+                }
 
-            // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
-            if let (Some(wf), Some(bar)) = (&mut self.waterfall_plot, &mut self.bar_plot) {
-                self.x_sync.sync(&mut [wf.plot_mut(), bar.plot_mut()]);
-            }
-
-            // Resizable top bar plot (~1:4 split vs waterfall, matching Python's right_splitter).
-            let default_bar_h = (ui.available_height() * 0.22).max(80.0);
-            egui::Panel::top("spectrogram_bar_panel")
-                .resizable(true)
-                .default_size(default_bar_h)
-                .min_size(70.0)
-                .show(ui, |ui| {
-                    self.draw_bar_plot(spectrogram_manager, spectrogram_data, &mut commands, ui);
-                });
-
-            // Waterfall occupies the remaining space of this CentralPanel directly.
-            self.draw_waterfall_plot(
-                spectrogram_manager,
-                spectrogram_data,
-                theme_def,
-                settings,
-                &mut commands,
-                ui,
-            );
-        });
+                right_split
+                    .pane(SizeSpec::Fixed(lut_h), ScrollMode::None, |ui| {
+                        #[cfg(test)]
+                        {
+                            state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
+                        }
+                        Split::horizontal("spectrogram_lut_strip")
+                            .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
+                                let (screen, _) = &mut *state_cell.borrow_mut();
+                                let avail = ui.available_size();
+                                let resp = HistogramLutWidget::new("spectrogram_lut_widget")
+                                    .orientation(Orientation::Horizontal)
+                                    .size(egui::vec2(avail.x.max(80.0), avail.y.max(60.0)))
+                                    .show(ui, &mut screen.lut_state);
+                                if resp.levels_changed {
+                                    if !screen.lut_state.is_at_auto_level() {
+                                        screen.lut_auto = false;
+                                    }
+                                    screen.lut_dirty = true;
+                                }
+                                if resp.levels_drag_stopped {
+                                    if screen.lut_state.is_at_auto_level() {
+                                        screen.lut_auto = true;
+                                        screen.lut_state.auto_level();
+                                        screen.lut_dirty = true;
+                                    } else {
+                                        screen.lut_auto = false;
+                                    }
+                                }
+                                if resp.gradient_changed {
+                                    screen.lut_dirty = true;
+                                }
+                            })
+                            .pane(SizeSpec::Fixed(auto_w), ScrollMode::None, |ui| {
+                                let (screen, _) = &mut *state_cell.borrow_mut();
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.checkbox(&mut screen.lut_auto, "Auto").changed()
+                                            && screen.lut_auto
+                                        {
+                                            screen.lut_state.auto_level();
+                                            screen.lut_dirty = true;
+                                        }
+                                    },
+                                );
+                            })
+                            .show(ui);
+                    })
+                    .show(ui);
+            })
+            .show(ui);
 
         // ---- Modals ----
         self.render_start_dialog(&mut commands, ui);
@@ -565,7 +613,7 @@ impl SpectrogramScreen {
             .unwrap_or_else(|| "(none)".into());
         egui::ComboBox::from_id_salt("spectrogram_selection")
             .selected_text(current_label)
-            .width(240.0)
+            .width(ui.available_width().max(120.0))
             .show_ui(ui, |ui| {
                 for name in &available {
                     let is_sel = self.selected_spectrogram.as_deref() == Some(name.as_str());
@@ -656,18 +704,13 @@ impl SpectrogramScreen {
             .map(|p| self.build_info_text(p))
             .unwrap_or_default();
 
-        egui::ScrollArea::vertical()
-            .id_salt("spectrogram_info_pane")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut view = text.as_str();
-                ui.add(
-                    egui::TextEdit::multiline(&mut view)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace)
-                        .interactive(false),
-                );
-            });
+        let mut view = text.as_str();
+        ui.add(
+            egui::TextEdit::multiline(&mut view)
+                .desired_width(f32::INFINITY)
+                .font(egui::TextStyle::Monospace)
+                .interactive(false),
+        );
     }
     fn build_info_text(&self, p: &WrappedSpectrogramData) -> String {
         let (dose, dose_unit) = format_dose(p.estimated_dose);

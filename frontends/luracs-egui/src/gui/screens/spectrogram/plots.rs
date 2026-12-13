@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gui::events::SpectrogramCommand;
+use crate::gui::layout::UiMetrics;
 use eframe::egui::{self, Color32};
 use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
 
@@ -15,6 +16,13 @@ use super::helpers::{
     square_pixel_y_limits,
 };
 use super::{SgRoiPlot, SpectrogramScreen};
+
+pub(super) fn waterfall_y_tick_count(plot_height: f32, em: f32) -> usize {
+    if !plot_height.is_finite() || plot_height <= 0.0 || !em.is_finite() || em <= 0.0 {
+        return 3;
+    }
+    (plot_height / (em * 2.2)).floor().clamp(3.0, 10.0) as usize
+}
 
 impl SpectrogramScreen {
     pub(super) fn draw_bar_plot(
@@ -413,7 +421,8 @@ impl SpectrogramScreen {
         let text_color = ui.visuals().text_color();
         let tick_stroke = egui::Stroke::new(1.0, text_color.gamma_multiply(0.5));
         let font = egui::FontId::proportional(10.5);
-        let n_ticks = 10usize;
+        let metrics = UiMetrics::from_ui(ui);
+        let n_ticks = waterfall_y_tick_count(area.height(), metrics.em);
         let y_lo_vis = y_vis_min.min(y_vis_max);
         let y_hi_vis = y_vis_min.max(y_vis_max);
         let y_span = (y_hi_vis - y_lo_vis).max(1e-6);

@@ -47,6 +47,7 @@ use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 use super::{VLine, add_vline};
 
 use crate::gui::draw_rois;
+use crate::gui::layout::{UiMetrics, toolbar};
 use luracs_core::NewRoi;
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
@@ -496,7 +497,10 @@ fn render_toolbar(
     ui: &mut egui::Ui,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let metrics = UiMetrics::from_ui(ui);
+    let combo_w = metrics.clamp_em(14.0, 150.0, 220.0);
+    let cursor_w = metrics.clamp_em(20.0, 160.0, 320.0);
+    toolbar(ui, |ui| {
         if ui.button("Reset Zoom").clicked() {
             state.request_reset();
         }
@@ -545,7 +549,7 @@ fn render_toolbar(
         let mut new_mode = state.bkg_mode;
         egui::ComboBox::from_id_salt("spectrum_bkg_mode")
             .selected_text(state.bkg_mode.label())
-            .width(200.0)
+            .width(combo_w)
             .show_ui(ui, |ui| {
                 for m in [
                     BkgDisplayMode::None,
@@ -574,7 +578,7 @@ fn render_toolbar(
         let mut info = state.cursor_info.clone();
         ui.add(
             egui::TextEdit::singleline(&mut info)
-                .desired_width(320.0)
+                .desired_width(cursor_w)
                 .interactive(false)
                 .hint_text("Cursor"),
         );
@@ -1370,16 +1374,24 @@ fn draw_live_drag_readout(
     );
 
     let painter = ui.painter_at(plot_area);
-    let pos = plot_area.left_top() + egui::vec2(10.0, 10.0);
-    let galley = painter.layout_no_wrap(
+    let pad = egui::vec2(6.0, 4.0);
+    let margin = egui::vec2(6.0, 6.0);
+    let max_text_w = (pad.x + margin.x).mul_add(-2.0, plot_area.width()).max(40.0);
+    let galley = painter.layout(
         text,
         egui::FontId::monospace(11.5),
         ui.visuals().text_color(),
+        max_text_w,
     );
-    let bg_rect = egui::Rect::from_min_size(
-        pos - egui::vec2(6.0, 4.0),
-        galley.size() + egui::vec2(12.0, 8.0),
+    let bg_size = galley.size() + pad * 2.0;
+    let max_x = (plot_area.right() - bg_size.x - margin.x).max(plot_area.left() + margin.x);
+    let max_y = (plot_area.bottom() - bg_size.y - margin.y).max(plot_area.top() + margin.y);
+    let bg_min = egui::pos2(
+        (plot_area.left() + margin.x).clamp(plot_area.left(), max_x),
+        (plot_area.top() + margin.y).clamp(plot_area.top(), max_y),
     );
+    let bg_rect = egui::Rect::from_min_size(bg_min, bg_size).intersect(plot_area);
+    let text_pos = bg_rect.min + pad;
     painter.rect_filled(bg_rect, 4.0, ui.visuals().window_fill.gamma_multiply(0.92));
     painter.rect_stroke(
         bg_rect,
@@ -1387,7 +1399,7 @@ fn draw_live_drag_readout(
         ui.visuals().window_stroke(),
         egui::StrokeKind::Inside,
     );
-    painter.galley(pos, galley, ui.visuals().text_color());
+    painter.galley(text_pos, galley, ui.visuals().text_color());
 }
 
 fn handle_plot_shortcuts(

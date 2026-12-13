@@ -42,6 +42,7 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
+use crate::gui::layout::{UiMetrics, toolbar};
 use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
@@ -53,31 +54,53 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
 
-    let card_size = egui::vec2(440.0_f32.min(rect.width()), 120.0_f32.min(rect.height()));
-    let card_rect = egui::Rect::from_center_size(rect.center(), card_size);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
-        egui::Frame::group(ui.style())
-            .inner_margin(egui::Margin::same(20))
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.heading("No spectra loaded");
-                    ui.add_space(4.0);
-                    ui.weak("Drop .n42 / .spe / .tka / .csv files onto the window, or:");
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Import Spectrum…").clicked() {
-                            gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
-                        }
-                        if ui.button("Open Data Library").clicked() {
-                            gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
-                        }
-                        if ui.button("Connect Detector…").clicked() {
-                            gui_actions.push(crate::gui::GuiAction::OpenUsbConnect);
-                        }
+    let metrics = UiMetrics::from_ui(ui);
+    let card_w = metrics
+        .clamp_em(32.0, 260.0, 480.0)
+        .min((rect.width() - 16.0).max(0.0));
+    let height_id = ui.scope_id().with("spectrum_empty_card_h");
+    let prev_h: f32 = ui
+        .data(|d| d.get_temp(height_id))
+        .unwrap_or_else(|| metrics.em(10.0));
+    let top_y = prev_h.mul_add(-0.5, rect.center().y).max(rect.min.y + 8.0);
+    let left_x = card_w.mul_add(-0.5, rect.center().x).max(rect.min.x);
+    let avail_card_rect = egui::Rect::from_min_max(
+        egui::pos2(left_x, top_y),
+        egui::pos2((left_x + card_w).min(rect.max.x), rect.max.y),
+    );
+
+    let card_rect = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(avail_card_rect), |ui| {
+            egui::Frame::group(ui.style())
+                .inner_margin(egui::Margin::same(20))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading("No spectra loaded");
+                        ui.add_space(4.0);
+                        ui.weak("Drop .n42 / .spe / .tka / .csv files onto the window, or:");
+                        ui.add_space(10.0);
+                        toolbar(ui, |ui| {
+                            if ui.button("Import Spectrum…").clicked() {
+                                gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
+                            }
+                            if ui.button("Open Data Library").clicked() {
+                                gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
+                            }
+                            if ui.button("Connect Detector…").clicked() {
+                                gui_actions.push(crate::gui::GuiAction::OpenUsbConnect);
+                            }
+                        });
                     });
-                });
-            });
-    });
+                })
+                .response
+                .rect
+        })
+        .inner;
+
+    if (card_rect.height() - prev_h).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(height_id, card_rect.height()));
+        ui.ctx().request_repaint();
+    }
 }
 
 // ===========================================================================
@@ -492,14 +515,19 @@ impl SpectrumScreen {
 fn render_tab_strip(tab_order: &[String], current_tab: &mut Option<String>, ui: &mut egui::Ui) {
     let mut clicked: Option<String> = None;
 
-    ui.horizontal_wrapped(|ui| {
-        for tab_name in tab_order {
-            let is_current = current_tab.as_deref() == Some(tab_name.as_str());
-            if ui.selectable_label(is_current, tab_name).clicked() {
-                clicked = Some(tab_name.clone());
-            }
-        }
-    });
+    egui::ScrollArea::horizontal()
+        .id_salt("spectrum_tab_strip_scroll")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for tab_name in tab_order {
+                    let is_current = current_tab.as_deref() == Some(tab_name.as_str());
+                    if ui.selectable_label(is_current, tab_name).clicked() {
+                        clicked = Some(tab_name.clone());
+                    }
+                }
+            });
+        });
 
     if let Some(name) = clicked {
         *current_tab = Some(name);
@@ -573,6 +601,84 @@ mod tests {
         harness.get_by_label("SpecB").click();
         harness.run();
         assert_eq!(harness.state().1.as_deref(), Some("SpecB"));
+    }
+
+    #[test]
+    fn spectrum_empty_state_and_tabs_do_not_clip_at_800x600() {
+        // 1. Empty state card at 800x600 must fit cleanly without clipping its action buttons.
+        struct EmptyState {
+            actions: crate::gui::GuiActionQueue,
+            viewport_rect: egui::Rect,
+        }
+        let mut empty_harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut EmptyState| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    st.viewport_rect = ui.available_rect_before_wrap();
+                    render_empty_state(ui, &mut st.actions);
+                },
+                EmptyState {
+                    actions: crate::gui::GuiActionQueue::new(),
+                    viewport_rect: egui::Rect::NOTHING,
+                },
+            );
+        empty_harness.run();
+
+        let vp = empty_harness.state().viewport_rect;
+        let heading_rect = empty_harness.get_by_label("No spectra loaded").rect();
+        for label in ["Import Spectrum…", "Open Data Library", "Connect Detector…"] {
+            let btn_rect = empty_harness.get_by_label(label).rect();
+            assert!(
+                vp.contains_rect(btn_rect),
+                "empty state button '{label}' ({btn_rect:?}) must fit inside viewport ({vp:?})"
+            );
+            // Content spans from heading top to button bottom + Frame inner margin (40px);
+            // ensure it is not clipped to an old 120px card box.
+            assert!(
+                btn_rect.max.y - heading_rect.min.y > 40.0,
+                "empty state layout should have natural vertical spacing"
+            );
+        }
+
+        // 2. 20 spectrum tabs must scroll inside a bounded single-row strip at 800x600.
+        let tabs: Vec<String> = (1..=20)
+            .map(|i| format!("Spectrum_Long_Sample_Name_{i:02}"))
+            .collect();
+        struct TabState {
+            tabs: Vec<String>,
+            cur: Option<String>,
+            strip_rect: egui::Rect,
+        }
+        let mut tab_harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut TabState| {
+                    let top = ui.cursor().min.y;
+                    let left = ui.available_rect_before_wrap().min.x;
+                    let right = ui.available_rect_before_wrap().max.x;
+                    render_tab_strip(&st.tabs, &mut st.cur, ui);
+                    let bottom = ui.cursor().min.y;
+                    st.strip_rect = egui::Rect::from_min_max(
+                        egui::pos2(left, top),
+                        egui::pos2(right, bottom),
+                    );
+                },
+                TabState {
+                    tabs,
+                    cur: Some("Spectrum_Long_Sample_Name_01".to_string()),
+                    strip_rect: egui::Rect::NOTHING,
+                },
+            );
+        tab_harness.run();
+        let strip_h = tab_harness.state().strip_rect.height();
+        assert!(
+            strip_h <= 48.0,
+            "20 spectrum tabs must stay in a bounded horizontal scroll strip (height <= 48px), got {strip_h}"
+        );
     }
 
     fn fit_roi_tags(actions: &[crate::gui::GuiAction]) -> Vec<String> {

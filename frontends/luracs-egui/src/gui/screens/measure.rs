@@ -14,6 +14,8 @@ use ndarray::Array1;
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::layout::{grid_2x2, toolbar};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
 use luracs_core::SpectrumManager;
@@ -179,10 +181,7 @@ impl ReportFormDialog {
     pub const fn open(&mut self) {
         self.open = true;
     }
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
-        let mut submitted = false;
-        let mut close_requested = false;
-
+    fn render_body(&mut self, ui: &mut egui::Ui) {
         ui.heading("Enter additional report information");
         ui.add_space(6.0);
 
@@ -256,6 +255,12 @@ impl ReportFormDialog {
                 );
                 ui.end_row();
             });
+    }
+    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
+        let mut submitted = false;
+        let mut close_requested = false;
+
+        self.render_body(ui);
 
         ui.add_space(10.0);
         ui.separator();
@@ -280,26 +285,29 @@ impl ReportFormDialog {
         let mut submitted = false;
         let mut close_requested = false;
 
-        let viewport_id = egui::ViewportId::from_hash_of("measure_report_form_dialog");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Measurement Report Details")
-            .with_inner_size([430.0, 385.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+        let outcome = ViewportShell::new(
+            "measure_report_form_dialog",
+            "Measurement Report Details",
+            WindowPolicy::Fixed {
+                base_size: [440.0, 410.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| self.render_body(ui),
+            |_| {},
+            |ui| {
+                if ui.button("Cancel").clicked() {
                     close_requested = true;
                 }
+                if ui.button("Next →").clicked() {
+                    submitted = true;
+                    close_requested = true;
+                }
+            },
+        );
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (sub, close) = self.render_contents(ui);
-                    submitted |= sub;
-                    close_requested |= close;
-                });
-            });
-
-        if close_requested {
+        if outcome.close_requested || close_requested {
             self.open = false;
         }
 
@@ -343,6 +351,10 @@ pub struct MeasureScreen {
     report_dialog: ReportFormDialog,
     report_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     completed_notified: bool,
+    #[cfg(test)]
+    last_grid_rect: egui::Rect,
+    #[cfg(test)]
+    last_quadrant_rects: [egui::Rect; 4],
 }
 
 impl MeasureScreen {
@@ -394,6 +406,10 @@ impl MeasureScreen {
             report_dialog: ReportFormDialog::default(),
             report_slot: PendingFileSlot::default(),
             completed_notified: false,
+            #[cfg(test)]
+            last_grid_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_quadrant_rects: [egui::Rect::NOTHING; 4],
         }
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
@@ -785,7 +801,7 @@ impl MeasureScreen {
     }
     fn render_detector_status_row(&self, ui: &mut egui::Ui) -> Option<String> {
         let mut pending_detector_change = None;
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             ui.label("Detector:");
             let current_det = self.selected_detector.clone();
             let mut chosen = current_det.clone();
@@ -833,7 +849,7 @@ impl MeasureScreen {
         pending_detector_change
     }
     fn render_timer_row(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             ui.strong("Timer");
             ui.label("Hours:");
             ui.add(egui::DragValue::new(&mut self.hours).range(0..=100));
@@ -865,7 +881,7 @@ impl MeasureScreen {
         let mut request_clear = false;
         let mut request_report = false;
 
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             ui.strong("Controls");
 
             let prev_kind = self.active_kind;
@@ -909,96 +925,95 @@ impl MeasureScreen {
         (request_start, request_clear, request_report)
     }
     fn render_central_grid(&mut self, ui: &mut egui::Ui, spectrum_update_delay: f64) {
-        let avail = ui.available_size();
-        let col_w = ((avail.x - 16.0) / 2.0).max(200.0);
-        let row_h = ((avail.y - 12.0) / 2.0).max(200.0);
+        #[cfg(test)]
+        {
+            self.last_grid_rect = ui.available_rect_before_wrap();
+        }
+        #[cfg(test)]
+        let (mut q0, mut q1, mut q2, mut q3) = (
+            egui::Rect::NOTHING,
+            egui::Rect::NOTHING,
+            egui::Rect::NOTHING,
+            egui::Rect::NOTHING,
+        );
 
-        egui::ScrollArea::vertical()
-            .id_salt("measure_grid_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // Top-left: Summary text
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, row_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            ui.set_max_height(row_h);
-                            egui::Frame::group(ui.style()).show(ui, |ui| {
-                                let inner_h = (row_h - 16.0).max(40.0);
-                                ui.set_min_size(egui::vec2((col_w - 16.0).max(120.0), inner_h));
-                                egui::ScrollArea::vertical()
-                                    .id_salt("measure_summary_scroll")
-                                    .max_height(inner_h)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.monospace(format_summary(
-                                            &self.fg,
-                                            &self.bg,
-                                            spectrum_update_delay,
-                                        ));
-                                    });
-                            });
-                        },
-                    );
+        let fg = &self.fg;
+        let bg = &self.bg;
+        let fg_color = self.fg_color;
+        let bg_color = self.bg_color;
+        let spectrum_plot = &mut self.spectrum_plot;
+        let count_rate_plot = &mut self.count_rate_plot;
+        let dose_rate_plot = &mut self.dose_rate_plot;
 
-                    // Top-right: Measured Spectrum Plot
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, row_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            draw_spectrum_plot(
-                                &mut self.spectrum_plot,
-                                &self.fg,
-                                &self.bg,
-                                self.fg_color,
-                                self.bg_color,
-                                ui,
-                            );
-                        },
-                    );
+        grid_2x2(
+            ui,
+            "measure_central_grid",
+            |ui| {
+                #[cfg(test)]
+                {
+                    q0 = ui.max_rect();
+                }
+                let avail = ui.available_size();
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    let inner_w = (avail.x - 16.0).max(40.0);
+                    let inner_h = (avail.y - 16.0).max(40.0);
+                    ui.set_min_size(egui::vec2(inner_w, inner_h));
+                    egui::ScrollArea::vertical()
+                        .id_salt("measure_summary_scroll")
+                        .max_height(inner_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.monospace(format_summary(fg, bg, spectrum_update_delay));
+                        });
                 });
+            },
+            |ui| {
+                #[cfg(test)]
+                {
+                    q1 = ui.max_rect();
+                }
+                draw_spectrum_plot(spectrum_plot, fg, bg, fg_color, bg_color, ui);
+            },
+            |ui| {
+                #[cfg(test)]
+                {
+                    q2 = ui.max_rect();
+                }
+                draw_rate_plot(
+                    count_rate_plot,
+                    &fg.rate_axis,
+                    &fg.count_rate_data,
+                    &bg.rate_axis,
+                    &bg.count_rate_data,
+                    fg_color,
+                    bg_color,
+                    spectrum_update_delay,
+                    ui,
+                );
+            },
+            |ui| {
+                #[cfg(test)]
+                {
+                    q3 = ui.max_rect();
+                }
+                draw_rate_plot(
+                    dose_rate_plot,
+                    &fg.rate_axis,
+                    &fg.dose_rate_data,
+                    &bg.rate_axis,
+                    &bg.dose_rate_data,
+                    fg_color,
+                    bg_color,
+                    spectrum_update_delay,
+                    ui,
+                );
+            },
+        );
 
-                ui.horizontal(|ui| {
-                    // Bottom-left: Count Rate Plot
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, row_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            draw_rate_plot(
-                                &mut self.count_rate_plot,
-                                &self.fg.rate_axis,
-                                &self.fg.count_rate_data,
-                                &self.bg.rate_axis,
-                                &self.bg.count_rate_data,
-                                self.fg_color,
-                                self.bg_color,
-                                spectrum_update_delay,
-                                ui,
-                            );
-                        },
-                    );
-
-                    // Bottom-right: Dose Rate Plot
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, row_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            draw_rate_plot(
-                                &mut self.dose_rate_plot,
-                                &self.fg.rate_axis,
-                                &self.fg.dose_rate_data,
-                                &self.bg.rate_axis,
-                                &self.bg.dose_rate_data,
-                                self.fg_color,
-                                self.bg_color,
-                                spectrum_update_delay,
-                                ui,
-                            );
-                        },
-                    );
-                });
-            });
+        #[cfg(test)]
+        {
+            self.last_quadrant_rects = [q0, q1, q2, q3];
+        }
     }
 }
 
@@ -1362,5 +1377,58 @@ mod tests {
         ms_harness.get_by_label("Make Report").click();
         ms_harness.run();
         assert!(ms_harness.state().report);
+    }
+
+    #[test]
+    fn measure_2x2_grid_fills_pane_without_nested_scroll() {
+        use egui_kittest::Harness;
+
+        for (w, h) in [(800.0, 600.0), (1600.0, 900.0)] {
+            let mut ms = MeasureScreen::new(None, ColorScheme::default());
+            ms.on_device_connected("DetA");
+
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(w, h))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, screen: &mut MeasureScreen| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        drop(screen.render_screen(ui, 1.0));
+                    },
+                    ms,
+                );
+            harness.run();
+
+            let grid = harness.state().last_grid_rect;
+            let quads = harness.state().last_quadrant_rects;
+            for (idx, q) in quads.iter().enumerate() {
+                assert!(
+                    q.width() > 0.0 && q.height() > 0.0,
+                    "at {w}x{h}, quadrant {idx} must have positive size, got {q:?}"
+                );
+                assert!(
+                    q.min.x >= grid.min.x - 1.0
+                        && q.max.x <= grid.max.x + 1.0
+                        && q.min.y >= grid.min.y - 1.0
+                        && q.max.y <= grid.max.y + 1.0,
+                    "at {w}x{h}, quadrant {idx} ({q:?}) must fit inside grid rect ({grid:?})"
+                );
+            }
+            for idx in 1..4 {
+                assert!(
+                    (quads[idx].width() - quads[0].width()).abs() <= 1.0,
+                    "at {w}x{h}, quadrant {idx} width ({}) must equal quadrant 0 width ({})",
+                    quads[idx].width(),
+                    quads[0].width()
+                );
+                assert!(
+                    (quads[idx].height() - quads[0].height()).abs() <= 1.0,
+                    "at {w}x{h}, quadrant {idx} height ({}) must equal quadrant 0 height ({})",
+                    quads[idx].height(),
+                    quads[0].height()
+                );
+            }
+        }
     }
 }

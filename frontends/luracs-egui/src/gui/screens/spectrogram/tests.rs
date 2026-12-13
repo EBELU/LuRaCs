@@ -447,5 +447,94 @@ fn test_square_pixel_waterfall_padding_and_y_limits() {
     );
     assert!((z_hi - z_lo - 128.0).abs() < 1e-9);
     // Preserves Y center (300.0) when not pinned to top.
-    assert!(f64::mul_add((z_lo + z_hi), 0.5, -300.0).abs() < 1e-9);
+    assert!(f64::mul_add(z_lo + z_hi, 0.5, -300.0).abs() < 1e-9);
+}
+
+#[test]
+fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
+    let dir = std::env::temp_dir().join("luracs_sg_proportional_test");
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let theme = theme::dark();
+
+    let mut mgr = SpectrogramManager::new();
+    mgr.spectrogram_registry.insert("sg_tall".to_string());
+    let mut data_map = HashMap::new();
+    data_map.insert("sg_tall".to_string(), make_sample_data("sg_tall"));
+
+    struct State {
+        screen: SpectrogramScreen,
+        mgr: SpectrogramManager,
+        data: HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: Settings,
+        theme: ThemeDefinition,
+        devices: Vec<String>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 900.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                st.screen
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+            },
+            State {
+                screen: SpectrogramScreen::new(None),
+                mgr,
+                data: data_map,
+                settings,
+                theme,
+                devices: vec!["Det1".into()],
+            },
+        );
+
+    harness.run();
+
+    let bar_rect = harness.state().screen.last_bar_rect;
+    let waterfall_rect = harness.state().screen.last_waterfall_rect;
+    let lut_rect = harness.state().screen.last_lut_rect;
+
+    assert!(
+        (100.0..=220.0).contains(&bar_rect.height()),
+        "bar plot height ({}) must be in [100.0, 220.0]",
+        bar_rect.height()
+    );
+    assert!(
+        waterfall_rect.height() >= 160.0,
+        "waterfall height ({}) must be >= 160.0",
+        waterfall_rect.height()
+    );
+
+    let auto_node = harness.get_by_label("Auto");
+    let auto_rect = auto_node.rect();
+    assert!(
+        auto_rect.min.x >= lut_rect.min.x - 1.0
+            && auto_rect.max.x <= lut_rect.max.x + 1.0
+            && auto_rect.min.y >= lut_rect.min.y - 1.0
+            && auto_rect.max.y <= lut_rect.max.y + 1.0,
+        "Auto checkbox ({auto_rect:?}) must stay inside LUT rect ({lut_rect:?})"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn spectrogram_waterfall_ticks_adapt_to_plot_height() {
+    let short_ticks = super::plots::waterfall_y_tick_count(180.0, 14.0);
+    assert!(
+        short_ticks <= 5,
+        "short waterfall (180px) must emit <= 5 Y-axis ticks, got {short_ticks}"
+    );
+    assert!(
+        short_ticks >= 3,
+        "short waterfall must emit at least 3 ticks, got {short_ticks}"
+    );
+    let tall_ticks = super::plots::waterfall_y_tick_count(600.0, 14.0);
+    assert!(
+        (6..=10).contains(&tall_ticks),
+        "tall waterfall (600px) should emit 6..=10 ticks, got {tall_ticks}"
+    );
 }

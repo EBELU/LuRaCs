@@ -4,6 +4,8 @@ use eframe::egui;
 use walkers::sources::{Attribution, TileSource};
 use walkers::{Style, TileId};
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+
 // ---------------------------------------------------------------------------
 // Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
 // ---------------------------------------------------------------------------
@@ -111,10 +113,7 @@ impl LoadOnlineMapDialog {
         }
         self.open = true;
     }
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
-        let mut submitted = None;
-        let mut close_requested = false;
-
+    fn render_body(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("load_online_map_grid")
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -144,6 +143,12 @@ impl LoadOnlineMapDialog {
                 ui.checkbox(&mut self.save_url, "Save URL");
                 ui.end_row();
             });
+    }
+    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
+        let mut submitted = None;
+        let mut close_requested = false;
+
+        self.render_body(ui);
 
         ui.add_space(10.0);
         ui.separator();
@@ -170,29 +175,35 @@ impl LoadOnlineMapDialog {
 
         let mut submitted = None;
         let mut close_requested = false;
+        let dialog_cell = std::cell::RefCell::new(&mut *self);
 
-        let viewport_id = egui::ViewportId::from_hash_of("map_load_online_dialog");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Load Online Map")
-            .with_inner_size([560.0, 175.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
+        let outcome = ViewportShell::new(
+            "map_load_online_dialog",
+            "Load Online Map",
+            WindowPolicy::Fixed {
+                base_size: [560.0, 195.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| dialog_cell.borrow_mut().render_body(ui),
+            |_| {},
+            |ui| {
+                let dlg = dialog_cell.borrow();
+                if ui.button("Cancel").clicked() {
                     close_requested = true;
                 }
+                if ui
+                    .add_enabled(!dlg.url.trim().is_empty(), egui::Button::new("OK"))
+                    .clicked()
+                {
+                    submitted = Some((dlg.url.trim().to_string(), dlg.is_vector, dlg.save_url));
+                    close_requested = true;
+                }
+            },
+        );
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let (sub, close) = self.render_contents(ui);
-                    if sub.is_some() {
-                        submitted = sub;
-                    }
-                    close_requested |= close;
-                });
-            });
-
-        if close_requested {
+        if outcome.close_requested || close_requested {
             self.open = false;
         }
 

@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32};
 
+use crate::gui::chrome::{ModalOutcome, ModalShell};
 use crate::gui::events::SpectrogramCommand;
 use luracs_core::{AppCommand, SpectrogramManager};
 
@@ -36,16 +37,10 @@ impl SpectrogramScreen {
         // App fills the device list when it detects the dialog is open;
         // see the App-side handler for that plumbing.
 
-        let mut open = true;
-        let mut accepted = false;
-        let mut close_requested = false;
-
-        egui::Window::new("Start Spectrogram")
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ui.ctx(), |ui| {
+        let outcome = ModalShell::new("sg_start_dialog", "Start Spectrogram")
+            .primary_label("OK")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
                 egui::Grid::new("sg_start_grid")
                     .num_columns(2)
                     .show(ui, |ui| {
@@ -79,33 +74,27 @@ impl SpectrogramScreen {
                         });
                         ui.end_row();
                     });
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        accepted = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        close_requested = true;
-                    }
-                });
             });
 
-        if accepted && !dialog.device.is_empty() {
-            commands.push(SpectrogramCommand::Start {
-                db_name: dialog.db_name.replace(':', "-"),
-                device: dialog.device.clone(),
-                interval: dialog.interval,
-                channel_truncation: dialog.channel_truncation,
-            });
-            close_requested = true;
-        }
+        let keep_open = match outcome {
+            ModalOutcome::Confirmed => {
+                if !dialog.device.is_empty() {
+                    commands.push(SpectrogramCommand::Start {
+                        db_name: dialog.db_name.replace(':', "-"),
+                        device: dialog.device.clone(),
+                        interval: dialog.interval,
+                        channel_truncation: dialog.channel_truncation,
+                    });
+                    false
+                } else {
+                    true
+                }
+            }
+            ModalOutcome::Cancelled => false,
+            ModalOutcome::None => true,
+        };
 
-        if close_requested {
-            open = false;
-        }
-
-        if open {
+        if keep_open {
             self.start_dialog = Some(dialog);
         }
     }
@@ -117,16 +106,11 @@ impl SpectrogramScreen {
         let Some(mut dialog) = self.export_dialog.take() else {
             return;
         };
-        let mut open = true;
-        let mut accepted = false;
-        let mut cancel_requested = false;
 
-        egui::Window::new("Export Spectrum from Spectrogram")
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ui.ctx(), |ui| {
+        let outcome = ModalShell::new("sg_export_dialog", "Export Spectrum from Spectrogram")
+            .primary_label("OK")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
                 egui::Grid::new("sg_export_grid")
                     .num_columns(2)
                     .show(ui, |ui| {
@@ -137,42 +121,33 @@ impl SpectrogramScreen {
                         ui.text_edit_singleline(&mut dialog.remark);
                         ui.end_row();
                     });
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        accepted = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel_requested = true;
-                    }
-                });
             });
 
-        if cancel_requested {
-            open = false;
-        }
-
-        if accepted {
-            if dialog.spectrum_name.trim().is_empty() {
-                self.pending_message = Some("Invalid name".into());
-            } else if let Some(range) = dialog.row_range {
-                commands.push(SpectrogramCommand::ExportSelection {
-                    db_name: dialog.db_name.clone(),
-                    spectrum_name: dialog.spectrum_name.clone(),
-                    remark: dialog.remark.clone(),
-                    row_range: range,
-                });
-            } else {
-                commands.push(SpectrogramCommand::ExportAccumulated {
-                    db_name: dialog.db_name.clone(),
-                    spectrum_name: dialog.spectrum_name.clone(),
-                    remark: dialog.remark.clone(),
-                });
+        let keep_open = match outcome {
+            ModalOutcome::Confirmed => {
+                if dialog.spectrum_name.trim().is_empty() {
+                    self.pending_message = Some("Invalid name".into());
+                } else if let Some(range) = dialog.row_range {
+                    commands.push(SpectrogramCommand::ExportSelection {
+                        db_name: dialog.db_name.clone(),
+                        spectrum_name: dialog.spectrum_name.clone(),
+                        remark: dialog.remark.clone(),
+                        row_range: range,
+                    });
+                } else {
+                    commands.push(SpectrogramCommand::ExportAccumulated {
+                        db_name: dialog.db_name.clone(),
+                        spectrum_name: dialog.spectrum_name.clone(),
+                        remark: dialog.remark.clone(),
+                    });
+                }
+                false
             }
-            open = false;
-        }
+            ModalOutcome::Cancelled => false,
+            ModalOutcome::None => true,
+        };
 
-        if open {
+        if keep_open {
             self.export_dialog = Some(dialog);
         }
     }
@@ -185,15 +160,10 @@ impl SpectrogramScreen {
             return;
         };
 
-        let mut open = true;
-        let mut accepted = false;
-        let mut cancel_requested = false;
-
-        egui::Window::new("Add Spectrogram ROI")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
+        let outcome = ModalShell::new("sg_add_roi_dialog", "Add Spectrogram ROI")
+            .primary_label("Add")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
                 egui::Grid::new("sg_add_roi_grid")
                     .num_columns(2)
                     .spacing([8.0, 6.0])
@@ -210,49 +180,40 @@ impl SpectrogramScreen {
                         ui.text_edit_singleline(&mut dialog.alias);
                         ui.end_row();
                     });
-
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Add").clicked() {
-                        accepted = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel_requested = true;
-                    }
-                });
             });
 
-        if cancel_requested {
-            open = false;
-        }
-
-        if accepted {
-            let low = dialog.low.trim().parse::<f64>();
-            let high = dialog.high.trim().parse::<f64>();
-            match (low, high) {
-                (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() > 0.0 => {
-                    let alias = {
-                        let t = dialog.alias.trim();
-                        if t.is_empty() {
-                            None
-                        } else {
-                            Some(t.to_string())
-                        }
-                    };
-                    commands.push(SpectrogramCommand::AddRoi {
-                        e_region: (l.min(h), l.max(h)),
-                        alias,
-                    });
-                    open = false;
-                }
-                _ => {
-                    self.pending_message =
-                        Some("Enter valid distinct low/high energies (keV)".into());
+        let keep_open = match outcome {
+            ModalOutcome::Confirmed => {
+                let low = dialog.low.trim().parse::<f64>();
+                let high = dialog.high.trim().parse::<f64>();
+                match (low, high) {
+                    (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() > 0.0 => {
+                        let alias = {
+                            let t = dialog.alias.trim();
+                            if t.is_empty() {
+                                None
+                            } else {
+                                Some(t.to_string())
+                            }
+                        };
+                        commands.push(SpectrogramCommand::AddRoi {
+                            e_region: (l.min(h), l.max(h)),
+                            alias,
+                        });
+                        false
+                    }
+                    _ => {
+                        self.pending_message =
+                            Some("Enter valid distinct low/high energies (keV)".into());
+                        true
+                    }
                 }
             }
-        }
+            ModalOutcome::Cancelled => false,
+            ModalOutcome::None => true,
+        };
 
-        if open {
+        if keep_open {
             self.add_roi_dialog = Some(dialog);
         }
     }
@@ -261,16 +222,11 @@ impl SpectrogramScreen {
             return;
         };
 
-        let mut open = true;
-        let mut apply_requested = false;
         let mut delete_requested = false;
-        let mut cancel_requested = false;
-
-        egui::Window::new("Edit Spectrogram ROI")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
+        let outcome = ModalShell::new("sg_edit_roi_dialog", "Edit Spectrogram ROI")
+            .primary_label("Apply")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
                 ui.weak(&dialog.tag);
                 egui::Grid::new("sg_edit_roi_grid")
                     .num_columns(2)
@@ -294,58 +250,60 @@ impl SpectrogramScreen {
                 }
 
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        apply_requested = true;
-                    }
-                    if ui.button("Delete").clicked() {
-                        delete_requested = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel_requested = true;
-                    }
-                });
+                if ui
+                    .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                    .clicked()
+                {
+                    delete_requested = true;
+                }
             });
 
-        if cancel_requested {
-            open = false;
-        }
-
-        if delete_requested {
+        let keep_open = if delete_requested {
             let tag = dialog.tag.clone();
             if self.selected_roi.as_deref() == Some(tag.as_str()) {
                 self.selected_roi = None;
             }
             self.gui_actions
                 .push_cmd(AppCommand::RemoveSpectrogramRoi { tag });
-            open = false;
-        } else if apply_requested {
-            let low = dialog.low.trim().parse::<f64>();
-            let high = dialog.high.trim().parse::<f64>();
-            match (low, high) {
-                (Ok(l), Ok(h))
-                    if l.is_finite() && h.is_finite() && (h - l).abs() >= MIN_SG_ROI_WIDTH =>
-                {
-                    self.gui_actions
-                        .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
-                            tag: dialog.tag.clone(),
-                            e_region: (l.min(h), l.max(h)),
-                            recompute: true,
-                        });
-                    self.gui_actions
-                        .push_cmd(AppCommand::UpdateSpectrogramRoiAlias {
-                            tag: dialog.tag.clone(),
-                            alias: dialog.alias.clone(),
-                        });
-                    open = false;
+            false
+        } else {
+            match outcome {
+                ModalOutcome::Confirmed => {
+                    let low = dialog.low.trim().parse::<f64>();
+                    let high = dialog.high.trim().parse::<f64>();
+                    match (low, high) {
+                        (Ok(l), Ok(h))
+                            if l.is_finite()
+                                && h.is_finite()
+                                && (h - l).abs() >= MIN_SG_ROI_WIDTH =>
+                        {
+                            self.gui_actions.push_cmd(
+                                AppCommand::UpdateSpectrogramRoiBounds {
+                                    tag: dialog.tag.clone(),
+                                    e_region: (l.min(h), l.max(h)),
+                                    recompute: true,
+                                },
+                            );
+                            self.gui_actions
+                                .push_cmd(AppCommand::UpdateSpectrogramRoiAlias {
+                                    tag: dialog.tag.clone(),
+                                    alias: dialog.alias.clone(),
+                                });
+                            false
+                        }
+                        _ => {
+                            dialog.error =
+                                Some("Enter valid distinct low/high energies (keV).".into());
+                            true
+                        }
+                    }
                 }
-                _ => {
-                    dialog.error = Some("Enter valid distinct low/high energies (keV).".into());
-                }
+                ModalOutcome::Cancelled => false,
+                ModalOutcome::None => true,
             }
-        }
+        };
 
-        if open {
+        if keep_open {
             self.edit_roi_dialog = Some(dialog);
         }
     }
@@ -358,29 +316,22 @@ impl SpectrogramScreen {
         if !self.pending_clear_rois_confirm {
             return;
         }
-        let mut decision: Option<bool> = None;
-        egui::Window::new("Clear ROIs")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ui.ctx(), |ui| {
+        let outcome = ModalShell::new("sg_clear_rois_confirm", "Clear ROIs")
+            .destructive(true)
+            .primary_label("Yes")
+            .cancel_label(Some("No"))
+            .show(ui, |ui| {
                 ui.label("Clear all spectrogram ROIs?");
-                ui.horizontal(|ui| {
-                    if ui.button("Yes").clicked() {
-                        decision = Some(true);
-                    }
-                    if ui.button("No").clicked() {
-                        decision = Some(false);
-                    }
-                });
             });
-        match decision {
-            Some(true) => {
+        match outcome {
+            ModalOutcome::Confirmed => {
                 commands.push(SpectrogramCommand::ClearRois);
                 self.pending_clear_rois_confirm = false;
             }
-            Some(false) => self.pending_clear_rois_confirm = false,
-            None => {}
+            ModalOutcome::Cancelled => {
+                self.pending_clear_rois_confirm = false;
+            }
+            ModalOutcome::None => {}
         }
     }
 }
