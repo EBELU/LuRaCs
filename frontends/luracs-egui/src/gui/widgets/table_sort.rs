@@ -66,8 +66,9 @@ impl<C: Copy + PartialEq> SortState<C> {
         }
     }
 
-    /// Render a clickable, frameless bold column header cell with a vector
-    /// up/down arrow painted beside the active sort column (font-independent).
+    /// Render a clickable, frameless bold column header cell with a fixed `8×10px`
+    /// arrow slot reserved even when inactive (eliminating column width jitter),
+    /// painting a vector up/down arrow beside the active sort column.
     ///
     /// Returns `true` if the user clicked the header (updating `self`).
     pub fn header(&mut self, ui: &mut egui::Ui, column: C, label: &str) -> bool {
@@ -78,9 +79,9 @@ impl<C: Copy + PartialEq> SortState<C> {
                 let resp = ui
                     .add(egui::Button::new(egui::RichText::new(label).strong()).frame(false))
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rect, arrow_resp) =
+                    ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
                 if is_active {
-                    let (rect, arrow_resp) =
-                        ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
                     let c = rect.center();
                     let dx = 3.5;
                     let dy = 2.5;
@@ -99,10 +100,11 @@ impl<C: Copy + PartialEq> SortState<C> {
                     let color = ui.visuals().strong_text_color();
                     ui.painter()
                         .add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-                    resp.clicked() || arrow_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                } else {
-                    resp.clicked()
                 }
+                resp.clicked()
+                    || arrow_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
             })
             .inner;
         if clicked {
@@ -280,6 +282,47 @@ mod tests {
         assert_eq!(
             rois,
             ["ROI_20", "ROI_19", "ROI_10", "ROI_3", "ROI_2", "ROI_1", "ROI_0"]
+        );
+    }
+
+    #[test]
+    fn header_width_is_identical_when_active_or_inactive() {
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(400.0, 200.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut active_width = 0.0_f32;
+        let mut inactive_width = 0.0_f32;
+        let mut sort = SortState::new(Col::Name, SortDir::Asc);
+
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                active_width = ui
+                    .scope(|ui| {
+                        sort.header(ui, Col::Name, "Energy (keV)");
+                    })
+                    .response
+                    .rect
+                    .width();
+                inactive_width = ui
+                    .scope(|ui| {
+                        sort.header(ui, Col::Value, "Energy (keV)");
+                    })
+                    .response
+                    .rect
+                    .width();
+            });
+        });
+        output.textures_delta.clear();
+
+        assert!(
+            (active_width - inactive_width).abs() < 0.5,
+            "active header width ({active_width}) differed from inactive ({inactive_width})"
         );
     }
 }

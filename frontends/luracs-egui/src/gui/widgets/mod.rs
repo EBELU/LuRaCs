@@ -1,4 +1,5 @@
 mod file_dialog;
+pub mod form_grid;
 pub mod menu_bar;
 pub mod modals;
 mod plot_lines;
@@ -10,6 +11,7 @@ pub use file_dialog::{
     PendingFileSlot, build_export_library_dialog, build_import_library_dialog,
     build_pick_files_dialog, pick_file,
 };
+pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
 pub use modals::*;
 pub use plot_lines::{VLine, add_vline};
