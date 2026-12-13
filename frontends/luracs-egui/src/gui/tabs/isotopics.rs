@@ -4,8 +4,8 @@
 //! `ColorCellWidget` pair collapses into a per-frame `render_row`; the
 //! `sigViewCheckChanged` signal becomes a direct
 //! `NuclideLibrary::track_selected_nuclide` call. The `SpectrumDebugViewWidget`
-//! (three side-by-side plots with peak markers) becomes a single
-//! `egui::Window` rendered from the tab's own `DebugViewState`.
+//! (three plots with peak markers) becomes a `ViewportShell::Resizable`
+//! rendered from the tab's own `DebugViewState`.
 //!
 //! ## Deviations
 //!
@@ -30,6 +30,8 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str};
 use rsplot::{Plot1D, YAxis};
 
+use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::{VLine, add_vline};
 
 use luracs_core::settings::Settings;
@@ -156,6 +158,8 @@ pub struct DebugViewState {
     spectrum_y: Option<Vec<f64>>,
     diagnostics: Option<PeakSearchDiagnostics>,
     peaks: Option<Vec<(usize, usize, usize)>>,
+    #[cfg(test)]
+    last_plot_rects: [egui::Rect; 3],
 }
 
 impl DebugViewState {
@@ -167,6 +171,8 @@ impl DebugViewState {
             spectrum_y: None,
             diagnostics: None,
             peaks: None,
+            #[cfg(test)]
+            last_plot_rects: [egui::Rect::NOTHING; 3],
         }
     }
 
@@ -187,19 +193,55 @@ impl DebugViewState {
             let (a, b) = diag.traces();
             (Some(a), Some(b))
         });
-        ui.label("Spectrum");
-        if let Some(p) = &mut self.spectrum_plot {
-            render_one_plot(p, self.spectrum_y.as_deref(), self.peaks.as_deref(), ui);
-        }
-        ui.separator();
-        ui.label(d1_label);
-        if let Some(p) = &mut self.d1_plot {
-            render_one_plot(p, d1, self.peaks.as_deref(), ui);
-        }
-        ui.separator();
-        ui.label(d2_label);
-        if let Some(p) = &mut self.d2_plot {
-            render_one_plot(p, d2, self.peaks.as_deref(), ui);
+        let spectrum_y = self.spectrum_y.as_deref();
+        let peaks = self.peaks.as_deref();
+        let spectrum_plot = &mut self.spectrum_plot;
+        let d1_plot = &mut self.d1_plot;
+        let d2_plot = &mut self.d2_plot;
+
+        #[cfg(test)]
+        let mut r0 = egui::Rect::NOTHING;
+        #[cfg(test)]
+        let mut r1 = egui::Rect::NOTHING;
+        #[cfg(test)]
+        let mut r2 = egui::Rect::NOTHING;
+
+        Split::vertical("spectrum_derivatives_split")
+            .pane(SizeSpec::Fill { min: 100.0 }, ScrollMode::None, |ui| {
+                #[cfg(test)]
+                {
+                    r0 = ui.max_rect();
+                }
+                ui.label("Spectrum");
+                if let Some(p) = spectrum_plot {
+                    render_one_plot(p, spectrum_y, peaks, ui);
+                }
+            })
+            .pane(SizeSpec::Fill { min: 100.0 }, ScrollMode::None, |ui| {
+                #[cfg(test)]
+                {
+                    r1 = ui.max_rect();
+                }
+                ui.label(d1_label);
+                if let Some(p) = d1_plot {
+                    render_one_plot(p, d1, peaks, ui);
+                }
+            })
+            .pane(SizeSpec::Fill { min: 100.0 }, ScrollMode::None, |ui| {
+                #[cfg(test)]
+                {
+                    r2 = ui.max_rect();
+                }
+                ui.label(d2_label);
+                if let Some(p) = d2_plot {
+                    render_one_plot(p, d2, peaks, ui);
+                }
+            })
+            .show(ui);
+
+        #[cfg(test)]
+        {
+            self.last_plot_rects = [r0, r1, r2];
         }
     }
 }
@@ -483,6 +525,10 @@ pub struct IsotopicsTab {
     pub debug: DebugViewState,
     pub debug_open: bool,
     pub gui_actions: crate::gui::GuiActionQueue,
+    #[cfg(test)]
+    last_left_pane_rect: egui::Rect,
+    #[cfg(test)]
+    last_filter_popover_rect: egui::Rect,
 }
 
 impl IsotopicsTab {
@@ -507,6 +553,10 @@ impl IsotopicsTab {
             debug: DebugViewState::new(render_state),
             debug_open: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
+            #[cfg(test)]
+            last_left_pane_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_filter_popover_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -541,25 +591,47 @@ impl IsotopicsTab {
             self.resolve_default_search_spectrum(spectrum_manager);
         }
 
-        ui.horizontal_top(|ui| {
-            let spacing = ui.spacing().item_spacing.x + ui.spacing().item_spacing.x + 16.0;
-            let total_w = (ui.available_width() - spacing).max(100.0);
-            let total_h = ui.available_height();
-
-            self.render_nuclide_list_pane(spectrum_manager, total_w * 0.30, total_h, ui);
-            ui.separator();
-            self.render_info_pane(spectrum_manager, total_w * 0.45, total_h, ui);
-            ui.separator();
-            self.render_peak_search_pane(
-                spectrum_manager,
-                roi_manager,
-                settings,
-                active_tab_spectrum,
-                total_w * 0.25,
-                total_h,
-                ui,
-            );
-        });
+        let state_cell = std::cell::RefCell::new(&mut *self);
+        Split::horizontal("isotopics_main_split")
+            .pane(
+                SizeSpec::Fraction {
+                    ratio: 0.30,
+                    min: 180.0,
+                    max: None,
+                },
+                ScrollMode::None,
+                |ui| {
+                    let tab = &mut *state_cell.borrow_mut();
+                    #[cfg(test)]
+                    {
+                        tab.last_left_pane_rect = ui.max_rect();
+                    }
+                    tab.render_nuclide_list_pane(spectrum_manager, ui);
+                },
+            )
+            .pane(SizeSpec::Fill { min: 220.0 }, ScrollMode::None, |ui| {
+                state_cell
+                    .borrow_mut()
+                    .render_info_pane(spectrum_manager, ui);
+            })
+            .pane(
+                SizeSpec::Fraction {
+                    ratio: 0.25,
+                    min: 180.0,
+                    max: None,
+                },
+                ScrollMode::Vertical,
+                |ui| {
+                    state_cell.borrow_mut().render_peak_search_pane(
+                        spectrum_manager,
+                        roi_manager,
+                        settings,
+                        active_tab_spectrum,
+                        ui,
+                    );
+                },
+            )
+            .show(ui);
 
         self.render_debug_window(ui);
     }
@@ -575,79 +647,137 @@ impl IsotopicsTab {
         }
     }
 
-    fn render_nuclide_list_pane(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        width: f32,
-        height: f32,
-        ui: &mut egui::Ui,
-    ) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, height),
-            egui::Layout::top_down(egui::Align::Min),
+    fn render_nuclide_list_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
+        let metrics = UiMetrics::from_ui(ui);
+        let row_h = metrics.row_h.max(ROW_HEIGHT);
+        let filters_active = self.filter_options.is_active();
+        let filter_btn_w = row_h + 4.0;
+        let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
+        let clear_btn_w = if has_selected {
+            let font_id = egui::TextStyle::Button.resolve(ui.style());
+            let text_w = ui
+                .painter()
+                .layout_no_wrap("Clear Selected".to_owned(), font_id, Color32::WHITE)
+                .size()
+                .x;
+            ui.spacing()
+                .button_padding
+                .x
+                .mul_add(2.0, text_w + 4.0)
+                .max(metrics.em(6.5))
+        } else {
+            0.0
+        };
+
+        let mut search_changed = false;
+        let mut toggle_filter_menu = false;
+        let mut clear_selected = false;
+
+        let bar_resp = ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), row_h),
+            egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
-                let filters_active = self.filter_options.is_active();
-                let spacing = ui.spacing().item_spacing.x;
-                let btn_w = ROW_HEIGHT + 4.0;
-                let search_w = (ui.available_width() - btn_w - spacing).max(60.0);
-
-                let bar_resp = ui.horizontal(|ui| {
-                    let filter_response = ui.add_sized(
-                        [search_w, ROW_HEIGHT],
-                        egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text("Search nuclide, element, or keV..."),
-                    );
-                    if filter_response.changed() || self.filter != self.last_filter {
-                        self.update_filter(&spectrum_manager.nuclide_library);
-                    }
-
-                    let btn_label = if self.filter_menu_open { "×" } else { "+" };
-                    let mut btn = egui::Button::new(btn_label);
-                    if filters_active && !self.filter_menu_open {
-                        btn = btn.fill(ui.visuals().selection.bg_fill);
-                    }
-                    let toggle_resp = ui
-                        .add_sized([btn_w, ROW_HEIGHT], btn)
-                        .on_hover_text("Toggle nuclide filter menu");
-                    if toggle_resp.clicked() {
-                        self.filter_menu_open = !self.filter_menu_open;
-                    }
-
-                    // Add a clear selected button if a nuclide is selected and make the search bar smaller to fit it in without spilling over onto the info panel.
-                    if !spectrum_manager.nuclide_library.selected().is_empty() {
-                        let clear_resp = ui
-                            .add_sized([btn_w, ROW_HEIGHT], egui::Button::new("Clear Selected"))
-                            .on_hover_text("Clear selected nuclides");
-                        if clear_resp.clicked() {}
-                    }
-                });
-
-                if self.filter_menu_open {
-                    let anchor = egui::pos2(
-                        bar_resp.response.rect.left(),
-                        bar_resp.response.rect.bottom() + 4.0,
-                    );
-                    let popup_w = bar_resp.response.rect.width().max(230.0);
-                    self.render_filter_overlay(
-                        ui.ctx(),
-                        anchor,
-                        popup_w,
-                        &spectrum_manager.nuclide_library,
-                    );
-                }
-
-                egui::ScrollArea::vertical()
-                    .id_salt("isotopics_nuclide_list")
-                    .auto_shrink([false, false])
-                    .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
-                        for idx in row_range {
-                            let row_idx = self.filtered_rows[idx];
-                            let row = self.all_rows[row_idx].clone();
-                            self.render_row(&row, spectrum_manager, ui);
+                let filter_text = &mut self.filter;
+                let filter_menu_open = self.filter_menu_open;
+                let mut bar_split = Split::horizontal("isotopics_search_bar")
+                    .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
+                        let resp = ui.add_sized(
+                            [ui.available_width(), row_h],
+                            egui::TextEdit::singleline(filter_text)
+                                .hint_text("Search nuclide, element, or keV..."),
+                        );
+                        if resp.changed() {
+                            search_changed = true;
+                        }
+                    })
+                    .pane(SizeSpec::Fixed(filter_btn_w), ScrollMode::None, |ui| {
+                        let btn_label = if filter_menu_open { "×" } else { "+" };
+                        let mut btn = egui::Button::new(btn_label);
+                        if filters_active && !filter_menu_open {
+                            btn = btn.fill(ui.visuals().selection.bg_fill);
+                        }
+                        if ui
+                            .add_sized([ui.available_width(), row_h], btn)
+                            .on_hover_text("Toggle nuclide filter menu")
+                            .clicked()
+                        {
+                            toggle_filter_menu = true;
                         }
                     });
+
+                if has_selected {
+                    bar_split =
+                        bar_split.pane(SizeSpec::Fixed(clear_btn_w), ScrollMode::None, |ui| {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), row_h],
+                                    egui::Button::new("Clear Selected"),
+                                )
+                                .on_hover_text("Clear selected nuclides")
+                                .clicked()
+                            {
+                                clear_selected = true;
+                            }
+                        });
+                }
+
+                bar_split.show(ui);
             },
         );
+
+        if search_changed || self.filter != self.last_filter {
+            self.update_filter(&spectrum_manager.nuclide_library);
+        }
+        if toggle_filter_menu {
+            self.filter_menu_open = !self.filter_menu_open;
+        }
+        if clear_selected {
+            let selected_ids: Vec<NuclideId> = spectrum_manager
+                .nuclide_library
+                .selected()
+                .iter()
+                .copied()
+                .collect();
+            for id in selected_ids {
+                let color = self
+                    .nuclide_colors
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(DEFAULT_ROW_COLOR);
+                self.gui_actions
+                    .push_cmd(luracs_core::AppCommand::TrackSelectedNuclide {
+                        id,
+                        show: false,
+                        color: color.to_domain(),
+                    });
+            }
+            self.chain_checked.clear();
+        }
+
+        if self.filter_menu_open {
+            let anchor = egui::pos2(
+                bar_resp.response.rect.left(),
+                bar_resp.response.rect.bottom() + 4.0,
+            );
+            let popup_w = bar_resp.response.rect.width().max(230.0);
+            self.render_filter_overlay(
+                ui.ctx(),
+                anchor,
+                popup_w,
+                &spectrum_manager.nuclide_library,
+            );
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("isotopics_nuclide_list")
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
+                for idx in row_range {
+                    let row_idx = self.filtered_rows[idx];
+                    let row = self.all_rows[row_idx].clone();
+                    self.render_row(&row, spectrum_manager, ui);
+                }
+            });
     }
 
     fn render_filter_overlay(
@@ -666,139 +796,159 @@ impl IsotopicsTab {
         let mut force_apply = false;
         let mut close_menu = false;
 
-        egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
+        let viewport_height = ctx.input(egui::InputState::viewport_rect).height();
+        let max_popover_height = (viewport_height - anchor.y - 16.0).max(120.0);
+        let frame_margin: i8 = 10;
+        let frame_inset = f32::from(frame_margin) * 2.0;
+        let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
+
+        let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
-                    .inner_margin(egui::Margin::same(10))
+                    .inner_margin(egui::Margin::same(frame_margin))
                     .show(ui, |ui| {
-                        ui.set_width(width - 20.0);
+                        ui.set_width((width - frame_inset).max(180.0));
+                        egui::ScrollArea::vertical()
+                            .id_salt("isotopics_filter_overlay_scroll")
+                            .max_height(scroll_max_height)
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new("NUCLIDE FILTERS")
+                                        .small()
+                                        .strong()
+                                        .weak(),
+                                );
+                                ui.separator();
+                                ui.add_space(4.0);
 
-                        ui.label(
-                            egui::RichText::new("NUCLIDE FILTERS")
-                                .small()
-                                .strong()
-                                .weak(),
-                        );
-                        ui.separator();
-                        ui.add_space(4.0);
+                                // Dataset filter
+                                ui.label(egui::RichText::new("Dataset").small().weak());
+                                egui::ComboBox::from_id_salt("isotopics_filter_source")
+                                    .selected_text(self.filter_options.source.label())
+                                    .width(ui.available_width())
+                                    .show_ui(ui, |ui| {
+                                        for opt in [
+                                            SourceFilter::All,
+                                            SourceFilter::DdepOnly,
+                                            SourceFilter::EnsdfWithEmissions,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.filter_options.source,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
 
-                        // Dataset filter
-                        ui.label(egui::RichText::new("Dataset").small().weak());
-                        egui::ComboBox::from_id_salt("isotopics_filter_source")
-                            .selected_text(self.filter_options.source.label())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for opt in [
-                                    SourceFilter::All,
-                                    SourceFilter::DdepOnly,
-                                    SourceFilter::EnsdfWithEmissions,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.filter_options.source,
-                                        opt,
-                                        opt.label(),
-                                    );
+                                ui.add_space(6.0);
+
+                                // Radiation filter
+                                ui.label(egui::RichText::new("Radiation").small().weak());
+                                egui::ComboBox::from_id_salt("isotopics_filter_radiation")
+                                    .selected_text(self.filter_options.radiation.label())
+                                    .width(ui.available_width())
+                                    .show_ui(ui, |ui| {
+                                        for opt in [
+                                            RadiationFilter::All,
+                                            RadiationFilter::Photons,
+                                            RadiationFilter::Gamma,
+                                            RadiationFilter::XRay,
+                                            RadiationFilter::Alpha,
+                                            RadiationFilter::Beta,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.filter_options.radiation,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
+
+                                ui.add_space(6.0);
+
+                                // Min half-life filter
+                                ui.label(egui::RichText::new("Min Half-Life").small().weak());
+                                egui::ComboBox::from_id_salt("isotopics_filter_halflife")
+                                    .selected_text(self.filter_options.min_half_life.label())
+                                    .width(ui.available_width())
+                                    .show_ui(ui, |ui| {
+                                        for opt in [
+                                            MinHalfLifeFilter::Any,
+                                            MinHalfLifeFilter::OneSecond,
+                                            MinHalfLifeFilter::OneMinute,
+                                            MinHalfLifeFilter::OneHour,
+                                            MinHalfLifeFilter::OneDay,
+                                            MinHalfLifeFilter::OneYear,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.filter_options.min_half_life,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
+
+                                ui.add_space(6.0);
+
+                                ui.checkbox(
+                                    &mut self.filter_options.include_isomers,
+                                    "Include isomers (m)",
+                                );
+                                ui.checkbox(
+                                    &mut self.filter_options.include_chains,
+                                    "Include decay chains",
+                                );
+                                ui.checkbox(
+                                    &mut self.filter_options.hide_no_emissions,
+                                    "Hide nuclides without emissions",
+                                );
+
+                                if self.filter_options != prev_options {
+                                    self.update_filter(nuclide_library);
                                 }
-                            });
 
-                        ui.add_space(6.0);
+                                ui.add_space(6.0);
+                                ui.separator();
 
-                        // Radiation filter
-                        ui.label(egui::RichText::new("Radiation").small().weak());
-                        egui::ComboBox::from_id_salt("isotopics_filter_radiation")
-                            .selected_text(self.filter_options.radiation.label())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for opt in [
-                                    RadiationFilter::All,
-                                    RadiationFilter::Photons,
-                                    RadiationFilter::Gamma,
-                                    RadiationFilter::XRay,
-                                    RadiationFilter::Alpha,
-                                    RadiationFilter::Beta,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.filter_options.radiation,
-                                        opt,
-                                        opt.label(),
-                                    );
-                                }
-                            });
+                                ui.label(egui::RichText::new("Matching:").small().weak());
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} entries",
+                                        self.filtered_rows.len()
+                                    ))
+                                    .strong(),
+                                );
 
-                        ui.add_space(6.0);
-
-                        // Min half-life filter
-                        ui.label(egui::RichText::new("Min Half-Life").small().weak());
-                        egui::ComboBox::from_id_salt("isotopics_filter_halflife")
-                            .selected_text(self.filter_options.min_half_life.label())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for opt in [
-                                    MinHalfLifeFilter::Any,
-                                    MinHalfLifeFilter::OneSecond,
-                                    MinHalfLifeFilter::OneMinute,
-                                    MinHalfLifeFilter::OneHour,
-                                    MinHalfLifeFilter::OneDay,
-                                    MinHalfLifeFilter::OneYear,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.filter_options.min_half_life,
-                                        opt,
-                                        opt.label(),
-                                    );
-                                }
-                            });
-
-                        ui.add_space(6.0);
-
-                        ui.checkbox(
-                            &mut self.filter_options.include_isomers,
-                            "Include isomers (m)",
-                        );
-                        ui.checkbox(
-                            &mut self.filter_options.include_chains,
-                            "Include decay chains",
-                        );
-                        ui.checkbox(
-                            &mut self.filter_options.hide_no_emissions,
-                            "Hide nuclides without emissions",
-                        );
-
-                        if self.filter_options != prev_options {
-                            self.update_filter(nuclide_library);
-                        }
-
-                        ui.add_space(6.0);
-                        ui.separator();
-
-                        ui.label(egui::RichText::new("Matching:").small().weak());
-                        ui.label(
-                            egui::RichText::new(format!("{} entries", self.filtered_rows.len()))
-                                .strong(),
-                        );
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Reset").clicked() {
-                                self.filter_options = NuclideFilterOptions::default();
-                                self.update_filter(nuclide_library);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Apply").clicked() {
-                                        force_apply = true;
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Reset").clicked() {
+                                        self.filter_options = NuclideFilterOptions::default();
+                                        self.update_filter(nuclide_library);
                                     }
-                                    if ui.button("Close").clicked() {
-                                        close_menu = true;
-                                    }
-                                },
-                            );
-                        });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("Apply").clicked() {
+                                                force_apply = true;
+                                            }
+                                            if ui.button("Close").clicked() {
+                                                close_menu = true;
+                                            }
+                                        },
+                                    );
+                                });
+                            });
                     });
             });
+
+        #[cfg(test)]
+        {
+            self.last_filter_popover_rect = area_resp.response.rect;
+        }
+        #[cfg(not(test))]
+        drop(area_resp);
 
         if force_apply {
             self.update_filter(nuclide_library);
@@ -808,180 +958,169 @@ impl IsotopicsTab {
         }
     }
 
-    fn render_info_pane(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        width: f32,
-        height: f32,
-        ui: &mut egui::Ui,
-    ) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, height),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                if self.cached_info_id != self.selected_info {
-                    self.cached_info_id = self.selected_info;
-                    self.cached_info_text = self.selected_info.map_or_else(
-                        || "Click a nuclide to see its details.".into(),
-                        |id| {
-                            spectrum_manager
-                                .nuclide_library
-                                .get_nuclide(id)
-                                .map_or_else(|| "No nuclide selected.".into(), format_nuclide_info)
-                        },
-                    );
-                }
+    fn render_info_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
+        if self.cached_info_id != self.selected_info {
+            self.cached_info_id = self.selected_info;
+            self.cached_info_text = self.selected_info.map_or_else(
+                || "Click a nuclide to see its details.".into(),
+                |id| {
+                    spectrum_manager
+                        .nuclide_library
+                        .get_nuclide(id)
+                        .map_or_else(|| "No nuclide selected.".into(), format_nuclide_info)
+                },
+            );
+        }
 
-                egui::ScrollArea::vertical()
-                    .id_salt("isotopics_info_pane")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let mut view = self.cached_info_text.as_str();
-                        ui.add(
-                            egui::TextEdit::multiline(&mut view)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(30)
-                                .font(egui::TextStyle::Monospace)
-                                .interactive(false),
-                        );
-                    });
-            },
-        );
+        egui::ScrollArea::vertical()
+            .id_salt("isotopics_info_pane")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut view = self.cached_info_text.as_str();
+                ui.add(
+                    egui::TextEdit::multiline(&mut view)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(30)
+                        .font(egui::TextStyle::Monospace)
+                        .interactive(false),
+                );
+            });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_peak_search_pane(
         &mut self,
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
         active_tab_spectrum: Option<&str>,
-        width: f32,
-        height: f32,
         ui: &mut egui::Ui,
     ) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, height),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                if ui.button("Auto Set Emissions").clicked() {
-                    self.gui_actions
-                        .push(crate::gui::GuiAction::AutoSetIsotopicEmissions);
-                }
+        if ui.button("Auto Set Emissions").clicked() {
+            self.gui_actions
+                .push(crate::gui::GuiAction::AutoSetIsotopicEmissions);
+        }
 
-                ui.add_space(4.0);
-                if ui.button("Search peaks").clicked() {
-                    self.run_peak_search(
-                        spectrum_manager,
-                        roi_manager,
-                        settings,
-                        active_tab_spectrum,
-                    );
-                }
+        ui.add_space(4.0);
+        if ui.button("Search peaks").clicked() {
+            self.run_peak_search(
+                spectrum_manager,
+                roi_manager,
+                settings,
+                active_tab_spectrum,
+            );
+        }
 
-                ui.add_space(4.0);
-                ui.label("Spectrum");
-                let names: Vec<(String, String)> = spectrum_manager
-                    .spectrum_registry
-                    .iter()
-                    .map(|(k, v)| (v.name.clone(), k.clone()))
-                    .collect();
-                let selected_name = self
-                    .search_spectrum
-                    .as_ref()
-                    .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
-                    .unwrap_or_else(|| "(none)".into());
-                let is_tabbed_synced = active_tab_spectrum.is_some();
-                ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-                    egui::ComboBox::from_id_salt("isotopics_search_spectrum")
-                        .selected_text(selected_name)
-                        .width(200.0)
-                        .show_ui(ui, |ui| {
-                            for (name, key) in &names {
-                                let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
-                                if ui.selectable_label(is_sel, name).clicked() {
-                                    self.search_spectrum = Some(key.clone());
-                                }
-                            }
-                        });
-                })
-                .response
-                .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
+        ui.add_space(4.0);
+        ui.label("Spectrum");
+        let names: Vec<(String, String)> = spectrum_manager
+            .spectrum_registry
+            .iter()
+            .map(|(k, v)| (v.name.clone(), k.clone()))
+            .collect();
+        let selected_name = self
+            .search_spectrum
+            .as_ref()
+            .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
+            .unwrap_or_else(|| "(none)".into());
+        let is_tabbed_synced = active_tab_spectrum.is_some();
+        let combo_w = ui.available_width().max(80.0);
+        ui.add_enabled_ui(!is_tabbed_synced, |ui| {
+            egui::ComboBox::from_id_salt("isotopics_search_spectrum")
+                .selected_text(selected_name)
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for (name, key) in &names {
+                        let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
+                        if ui.selectable_label(is_sel, name).clicked() {
+                            self.search_spectrum = Some(key.clone());
+                        }
+                    }
+                });
+        })
+        .response
+        .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
 
-                ui.add_space(4.0);
-                ui.label("Sensitivity (σ)");
-                ui.add(
-                    egui::DragValue::new(&mut self.sensitivity_sigma)
-                        .range(SENSITIVITY_RANGE)
-                        .speed(0.05)
-                        .fixed_decimals(1),
-                )
-                .on_hover_text(
-                    "Detection threshold in standard deviations above the local continuum. \
-                     Lower finds weaker peaks (and more false positives).",
-                );
-
-                ui.add_space(4.0);
-                egui::CollapsingHeader::new("Advanced")
-                    .id_salt("isotopics_peak_search_advanced")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.checkbox(&mut self.split_blends, "Split blended peaks")
-                            .on_hover_text(
-                                "Try to resolve broadened two-peak blends (scintillator spectra).",
-                            );
-                        ui.checkbox(&mut self.manual_window_enabled, "Manual search window")
-                            .on_hover_text(
-                                "Use a fixed Savitzky-Golay window instead of the automatic \
-                                 multi-scale search.",
-                            );
-                        ui.add_enabled_ui(self.manual_window_enabled, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label("Channels");
-                                let wl = &mut self.search_window_length;
-                                ui.add(
-                                    egui::DragValue::from_get_set(|v| {
-                                        if let Some(v) = v {
-                                            *wl = snap_odd_window(v, *wl);
-                                        }
-                                        *wl as f64
-                                    })
-                                    .range(MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW)
-                                    .speed(1)
-                                    .fixed_decimals(0),
-                                )
-                                .on_hover_text("Odd channel count, at least 5");
-                            });
-                        });
-                    });
-
-                ui.add_space(4.0);
-                if ui.button("View Derivatives").clicked() {
-                    self.debug_open = true;
-                }
-            },
+        ui.add_space(4.0);
+        ui.label("Sensitivity (σ)");
+        ui.add(
+            egui::DragValue::new(&mut self.sensitivity_sigma)
+                .range(SENSITIVITY_RANGE)
+                .speed(0.05)
+                .fixed_decimals(1),
+        )
+        .on_hover_text(
+            "Detection threshold in standard deviations above the local continuum. \
+             Lower finds weaker peaks (and more false positives).",
         );
+
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("Advanced")
+            .id_salt("isotopics_peak_search_advanced")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.checkbox(&mut self.split_blends, "Split blended peaks")
+                    .on_hover_text(
+                        "Try to resolve broadened two-peak blends (scintillator spectra).",
+                    );
+                ui.checkbox(&mut self.manual_window_enabled, "Manual search window")
+                    .on_hover_text(
+                        "Use a fixed Savitzky-Golay window instead of the automatic \
+                         multi-scale search.",
+                    );
+                ui.add_enabled_ui(self.manual_window_enabled, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Channels");
+                        let wl = &mut self.search_window_length;
+                        ui.add(
+                            egui::DragValue::from_get_set(|v| {
+                                if let Some(v) = v {
+                                    *wl = snap_odd_window(v, *wl);
+                                }
+                                *wl as f64
+                            })
+                            .range(MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW)
+                            .speed(1)
+                            .fixed_decimals(0),
+                        )
+                        .on_hover_text("Odd channel count, at least 5");
+                    });
+                });
+            });
+
+        ui.add_space(4.0);
+        if ui.button("View Derivatives").clicked() {
+            self.debug_open = true;
+        }
     }
 
     fn render_debug_window(&mut self, ui: &egui::Ui) {
         if !self.debug_open {
             return;
         }
-        let viewport_id = egui::ViewportId::from_hash_of("spectrum_derivatives_debug");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Spectrum Derivatives")
-            .with_inner_size([900.0, 700.0])
-            .with_resizable(false);
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    self.debug_open = false;
+        let mut close_clicked = false;
+        let outcome = ViewportShell::new(
+            "spectrum_derivatives_debug",
+            "Spectrum Derivatives",
+            WindowPolicy::Resizable {
+                default: [860.0, 620.0],
+                min: [640.0, 460.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| {
+                self.debug.render(ui);
+            },
+            |_| {},
+            |ui| {
+                if ui.button("Close").clicked() {
+                    close_clicked = true;
                 }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    self.debug.render(ui);
-                });
-            });
+            },
+        );
+        if outcome.close_requested || close_clicked {
+            self.debug_open = false;
+        }
     }
 
     fn ensure_rows(&mut self, spectrum_manager: &SpectrumManager) {
@@ -1826,6 +1965,210 @@ mod tests {
         harness.state_mut().4 = None;
         harness.run();
         assert_eq!(harness.state().0.search_spectrum.as_deref(), Some("SpecB"));
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    fn make_test_env(
+        suffix: &str,
+    ) -> (
+        std::path::PathBuf,
+        SpectrumManager,
+        luracs_core::RoiManager,
+        Settings,
+    ) {
+        use luracs_core::settings::{PathOverrides, Paths};
+        use luracs_core::theme::ColorScheme;
+        use std::path::Path;
+
+        let dir = std::env::temp_dir().join(format!("luracs_test_isotopics_{suffix}"));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(std::path::PathBuf::from(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../.."
+                )))
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Settings::builder().paths(paths).build().unwrap();
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        (dir, sm, luracs_core::RoiManager::new(), settings)
+    }
+
+    #[test]
+    fn isotopics_clear_selected_clears_selection_and_fits_pane() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let (dir, mut sm, roi_mgr, settings) = make_test_env("clear_selected");
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+        let co60 = NuclideId::from_name("Co-60").unwrap();
+        sm.nuclide_library
+            .track_selected_nuclide(cs137, true, DEFAULT_ROW_COLOR.to_domain());
+        sm.nuclide_library
+            .track_selected_nuclide(co60, true, DEFAULT_ROW_COLOR.to_domain());
+        assert_eq!(sm.nuclide_library.selected().len(), 2);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        tab.render(ui, sm, rm, settings, None);
+                    });
+                },
+                (IsotopicsTab::new(None), sm, roi_mgr, settings),
+            );
+
+        harness.run();
+
+        let clear_rect = harness.get_by_label("Clear Selected").rect();
+        let left_pane_rect = harness.state().0.last_left_pane_rect;
+        assert!(
+            left_pane_rect.is_positive(),
+            "left pane rect should be recorded"
+        );
+        assert!(
+            clear_rect.max.x <= left_pane_rect.max.x + 1.0,
+            "Clear Selected button ({clear_rect:?}) overflowed left pane ({left_pane_rect:?})"
+        );
+
+        harness.get_by_label("Clear Selected").click();
+        harness.run();
+
+        let actions = harness.state_mut().0.gui_actions.drain();
+        for action in actions {
+            if let crate::gui::GuiAction::Command(cmd) = action {
+                harness.state_mut().1.handle_command(&cmd, false);
+            }
+        }
+        assert!(
+            harness.state().1.nuclide_library.selected().is_empty(),
+            "clicking Clear Selected must clear all selected nuclides"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn isotopics_filter_popover_clamps_to_viewport_height() {
+        use egui_kittest::Harness;
+
+        let (dir, sm, roi_mgr, settings) = make_test_env("filter_popover");
+        let mut tab = IsotopicsTab::new(None);
+        tab.filter_menu_open = true;
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        // Simulate Isotopics living in the bottom dock of a 600px viewport.
+                        ui.add_space(320.0);
+                        tab.render(ui, sm, rm, settings, None);
+                    });
+                },
+                (tab, sm, roi_mgr, settings),
+            );
+
+        harness.run();
+
+        let popover_rect = harness.state().0.last_filter_popover_rect;
+        assert!(
+            popover_rect.is_positive(),
+            "filter popover should have positive size"
+        );
+        assert!(
+            popover_rect.min.y >= 320.0,
+            "filter popover ({popover_rect:?}) should stay anchored below search bar instead of overflowing and shifting upward"
+        );
+        assert!(
+            popover_rect.max.y <= 600.0,
+            "filter popover bottom ({}) must stay inside 600px viewport",
+            popover_rect.max.y
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn isotopics_derivatives_splits_three_plots_proportionally() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let (dir, sm, roi_mgr, settings) = make_test_env("derivatives_split");
+        let mut tab = IsotopicsTab::new(None);
+        tab.debug_open = true;
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    tab.render(ui, sm, rm, settings, None);
+                },
+                (tab, sm, roi_mgr, settings),
+            );
+
+        harness.run();
+
+        let rects = harness.state().0.debug.last_plot_rects;
+        for (i, r) in rects.iter().enumerate() {
+            assert!(
+                r.height() > 100.0,
+                "derivative plot {i} must have positive proportional height, got {r:?}"
+            );
+        }
+        let h0 = rects[0].height();
+        let h1 = rects[1].height();
+        let h2 = rects[2].height();
+        assert!(
+            (h0 - h1).abs() <= 1.0 && (h1 - h2).abs() <= 1.0,
+            "derivative plots must have equal heights, got [{h0}, {h1}, {h2}]"
+        );
+        assert!(
+            harness.query_by_label("Close").is_some(),
+            "ViewportShell footer Close button must be present"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }
