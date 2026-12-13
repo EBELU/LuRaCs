@@ -19,7 +19,7 @@ use crate::settings::SettingsEvent;
 use crate::spectrogram::{Spectrogram, SpectrogramConfig, WrappedSpectrogramData};
 use crate::theme::ThemeManagerEvent;
 use luracs_clients::{
-    ConnectionType, DeviceAddress, DeviceCommand, DeviceKind, DeviceState, GpsData,
+    ConnectionType, DeviceAddress, DeviceCommand, DeviceKind, DeviceState, GpsData, SettingValue,
     WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use luracs_domain::{Emission, Roi, SpectrumData, UniqueInstrument};
@@ -202,6 +202,15 @@ pub enum RunManagerEvent {
     DeviceError {
         name: String,
         error: String,
+    },
+    DeviceSettingsUpdated {
+        name: String,
+        values: HashMap<String, SettingValue>,
+    },
+    DeviceSettingApplied {
+        name: String,
+        id: String,
+        result: Result<(), String>,
     },
 
     /// Emitted after a device connects so `SpectrumManager` can create the

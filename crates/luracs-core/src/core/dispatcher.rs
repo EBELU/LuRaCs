@@ -11,7 +11,7 @@ use crate::core::roi_manager::RoiManager;
 use crate::core::run_manager::RunManager;
 use crate::core::spectrogram_manager::{SpectrogramManager, energy_axis_for};
 use crate::core::spectrum_manager::{ForegroundInput, SpectrumManager};
-use crate::settings::{Category, SharedSettings, SharedSettingsExt};
+use crate::settings::{Category, SettingsEvent, SharedSettings, SharedSettingsExt};
 use crate::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
 use luracs_io::InstrumentData;
@@ -211,6 +211,17 @@ impl EventDispatcher {
 
             // Spectrogram manager ingests device/GPS updates
             spectrogram_mgr.handle_event(ev);
+
+            // Propagate live Scanning settings changes to RunManager's PollConfig
+            if let AppEvent::Settings(SettingsEvent::SettingChanged(change)) = ev
+                && change.category == Category::Scanning
+            {
+                let s = settings.read_settings();
+                run_mgr.set_poll_config(luracs_clients::PollConfig {
+                    update_loop_delay: s.scanning.update_loop_delay_s,
+                    spectrum_update_delay: s.scanning.spectrum_update_delay_s,
+                });
+            }
 
             // Theme persistence
             if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
@@ -497,7 +508,8 @@ impl EventDispatcher {
                 };
 
                 match Spectrogram::open(&db_name, &library_dir, config, mode) {
-                    Ok(sp) => {
+                    Ok(mut sp) => {
+                        sp.set_connection_key(device);
                         spectrogram_mgr.add_spectrogram(db_name.clone(), sp);
                         tracing::info!(name = %db_name, "spectrogram started");
                     }
@@ -1387,6 +1399,89 @@ mod tests {
                 .any(|ev| matches!(ev, IoManagerEvent::Error { .. }))
         );
 
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn dispatcher_propagates_live_scanning_poll_config_to_run_manager() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_disp_poll_cfg_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut dispatcher = EventDispatcher::new();
+        let mut spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut roi_mgr = RoiManager::new();
+        let mut sg_mgr = SpectrogramManager::new();
+        let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let paths = crate::settings::Paths::with_overrides(
+            crate::settings::PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = std::sync::Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        let mut run_mgr = RunManager::from_settings(&settings.read_settings()).unwrap();
+
+        {
+            let mut s = settings.write_settings();
+            s.update(
+                Category::Scanning,
+                "update_loop_delay_s",
+                serde_json::json!(0.25),
+            )
+            .unwrap();
+            s.update(
+                Category::Scanning,
+                "spectrum_update_delay_s",
+                serde_json::json!(2.5),
+            )
+            .unwrap();
+        }
+
+        dispatcher.dispatch(
+            &mut spec_mgr,
+            &mut roi_mgr,
+            &mut sg_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            None,
+            &settings,
+        );
+
+        let cfg = run_mgr.poll_config_get();
+        assert!(
+            (cfg.update_loop_delay - 0.25).abs() < 1e-9,
+            "expected update_loop_delay 0.25, got {}",
+            cfg.update_loop_delay
+        );
+        assert!(
+            (cfg.spectrum_update_delay - 2.5).abs() < 1e-9,
+            "expected spectrum_update_delay 2.5, got {}",
+            cfg.spectrum_update_delay
+        );
+
+        run_mgr.shutdown();
         drop(std::fs::remove_dir_all(&dir));
     }
 }

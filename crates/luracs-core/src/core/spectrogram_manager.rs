@@ -179,28 +179,28 @@ impl SpectrogramManager {
             }
             AppEvent::Run(RunManagerEvent::DeviceGpsUpdated { name, data }) => {
                 for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
+                    if sp.connection_key() == name {
                         sp.receive_gps(data);
                     }
                 }
             }
             AppEvent::Run(RunManagerEvent::RealTimeUpdated { name, data }) => {
                 for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
+                    if sp.connection_key() == name {
                         sp.receive_current(name, data);
                     }
                 }
             }
             AppEvent::Run(RunManagerEvent::StatusUpdated { name, data }) => {
                 for sp in self.spectrograms.values_mut() {
-                    if sp.device_id() == name {
+                    if sp.connection_key() == name {
                         sp.receive_status(name, data);
                     }
                 }
             }
             AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
                 for (db_name, sp) in &mut self.spectrograms {
-                    if sp.device_id() == name
+                    if sp.connection_key() == name
                         && let Err(e) = sp.receive_spectrum(name, data)
                     {
                         tracing::warn!(spectrogram = %db_name, device = %name, error = %e, "Spectrogram receive_spectrum failed");
@@ -640,5 +640,199 @@ mod tests {
         mgr.remove_energy_axis("sg0");
         mgr.unregister_logger("sg0");
         assert!(!mgr.spectrogram_registry.contains("sg0"));
+    }
+
+    #[test]
+    fn spectrogram_manager_ingests_data_when_instrument_name_differs_from_device_key() {
+        use crate::core::dispatcher::EventDispatcher;
+        use crate::core::io_manager::{IoManager, SaveFn};
+        use crate::core::roi_manager::RoiManager;
+        use crate::core::run_manager::RunManager;
+        use crate::core::spectrum_manager::SpectrumManager;
+        use crate::settings::{PathOverrides, Paths, Settings};
+        use crate::theme::ColorScheme;
+        use luracs_clients::link::MockLink;
+        use luracs_clients::{
+            ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
+            DeviceKind, PollConfig, WrappedRealTimePackage, WrappedSpectrumPackage,
+            WrappedStatusPackage, register_driver,
+        };
+        use luracs_domain::{GenericInstrument, UniqueInstrument};
+
+        struct SgKeyTestDriver;
+
+        #[async_trait::async_trait]
+        impl DeviceDriver for SgKeyTestDriver {
+            fn info(&self) -> DeviceInfo {
+                DeviceInfo {
+                    name: "raw_device_key_123".into(),
+                    model: "SgKeyTest".into(),
+                    kind: DeviceKind::Mock,
+                    channels: 4,
+                    connection_type: ConnectionType::Network,
+                    supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
+                }
+            }
+            async fn read_realtime(
+                &self,
+            ) -> std::result::Result<WrappedRealTimePackage, DeviceError> {
+                Ok(WrappedRealTimePackage::default())
+            }
+            async fn read_status(&self) -> std::result::Result<WrappedStatusPackage, DeviceError> {
+                Ok(WrappedStatusPackage::default())
+            }
+            async fn read_spectrum(
+                &self,
+            ) -> std::result::Result<WrappedSpectrumPackage, DeviceError> {
+                Ok(WrappedSpectrumPackage {
+                    y_axis: Array1::zeros(4),
+                    live_time: 1.0,
+                    ..Default::default()
+                })
+            }
+        }
+
+        register_driver("SgKeyTestDriver", |_, _| {
+            Ok(ConnectedDriver {
+                driver: Box::new(SgKeyTestDriver),
+                link: Box::new(MockLink::usb_mock("MOCK:SgKey")),
+            })
+        });
+
+        let dir = std::env::temp_dir().join(format!("luracs_test_sg_key_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut dispatcher = EventDispatcher::new();
+        let mut spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut roi_mgr = RoiManager::new();
+        let mut sg_mgr = SpectrogramManager::new();
+        let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = std::sync::Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        let mut run_mgr = RunManager::new(
+            8,
+            PollConfig {
+                update_loop_delay: 10.0,
+                spectrum_update_delay: 10.0,
+            },
+        )
+        .unwrap();
+
+        let jh = run_mgr.add_device(
+            DeviceAddress::Other("raw_device_key_123".into()),
+            DeviceKind::Custom("SgKeyTestDriver".into()),
+            ConnectionType::Network,
+        );
+        run_mgr.runtime_handle().block_on(jh).unwrap();
+
+        // Create spectrum connected to raw_device_key_123, but attach a UniqueInstrument
+        // with a DIFFERENT display name.
+        spec_mgr
+            .create_spectrum(
+                "raw_device_key_123",
+                4,
+                Some("raw_device_key_123"),
+                false,
+            )
+            .unwrap();
+        let mut instr =
+            UniqueInstrument::from_template("PrettyInstrumentAlias", &GenericInstrument::default());
+        instr.name = "PrettyInstrumentAlias".into();
+        spec_mgr
+            .set_spectrum_instrument("raw_device_key_123", instr)
+            .unwrap();
+
+        dispatcher.dispatch_with_commands(
+            &mut spec_mgr,
+            &mut roi_mgr,
+            &mut sg_mgr,
+            &mut run_mgr,
+            &mut io_mgr,
+            None,
+            &settings,
+            [AppCommand::StartSpectrogram {
+                db_name: "sg_mismatch_test".into(),
+                device: "raw_device_key_123".into(),
+                interval: 1.0,
+                channel_truncation: 1,
+            }],
+        );
+
+        assert!(sg_mgr.get_spectrogram("sg_mismatch_test").is_some());
+        assert_eq!(
+            sg_mgr
+                .get_spectrogram("sg_mismatch_test")
+                .unwrap()
+                .device_id(),
+            "PrettyInstrumentAlias"
+        );
+
+        // Send RunManager events keyed by the RunManager device name ("raw_device_key_123").
+        let before_values = sg_mgr
+            .get_spectrogram("sg_mismatch_test")
+            .unwrap()
+            .buffers
+            .received_values;
+        sg_mgr.handle_event(&AppEvent::Run(RunManagerEvent::RealTimeUpdated {
+            name: "raw_device_key_123".into(),
+            data: WrappedRealTimePackage {
+                cps: 12.5,
+                dr: 0.25,
+                ..Default::default()
+            },
+        }));
+        assert_eq!(
+            sg_mgr
+                .get_spectrogram("sg_mismatch_test")
+                .unwrap()
+                .buffers
+                .received_values,
+            before_values + 1,
+            "SpectrogramManager must route RealTimeUpdated by connection_key even when device_id differs"
+        );
+
+        sg_mgr.handle_event(&AppEvent::Run(RunManagerEvent::SpectrumUpdated {
+            name: "raw_device_key_123".into(),
+            data: WrappedSpectrumPackage {
+                y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
+                live_time: 1.0,
+                timestamp: 100.0,
+                ..Default::default()
+            },
+        }));
+
+        let sp = sg_mgr.get_spectrogram("sg_mismatch_test").unwrap();
+        assert!(
+            sp.buffers.latest_spectrum.is_some(),
+            "SpectrogramManager must route SpectrumUpdated by connection_key even when device_id differs"
+        );
+
+        run_mgr.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

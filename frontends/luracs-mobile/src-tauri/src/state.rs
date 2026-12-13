@@ -724,6 +724,8 @@ impl MobileState {
                         }
                         RunManagerEvent::DeviceSpectrumRequested { .. }
                         | RunManagerEvent::DeviceSpectrumRemovalRequested { .. }
+                        | RunManagerEvent::DeviceSettingsUpdated { .. }
+                        | RunManagerEvent::DeviceSettingApplied { .. }
                         | RunManagerEvent::UsbFound(..)
                         | RunManagerEvent::ShutdownStarted
                         | RunManagerEvent::ShutdownFinished => {}

@@ -306,6 +306,10 @@ pub struct Spectrogram {
 
     // Fixed metadata (set at construction or load)
     device_id: String,
+    /// `RunManager` device key used to route live events to this spectrogram.
+    /// Defaults to `device_id`, and can be overridden when the display/instrument
+    /// name differs from the live `RunManager` connection key.
+    connection_key: String,
     spect_channels: usize,
     concat_factor: usize,
     save_interval: f64,
@@ -342,6 +346,7 @@ impl Spectrogram {
             paused: false,
             state: SpectrogramState::Loaded,
             device_id: String::new(),
+            connection_key: String::new(),
             spect_channels: 0,
             concat_factor: 1,
             save_interval: 1.0,
@@ -355,6 +360,7 @@ impl Spectrogram {
         match mode {
             SpectrogramMode::Resume => {
                 sp.load_from_db()?;
+                sp.connection_key.clone_from(&sp.device_id);
                 sp.paused = true;
                 sp.state = SpectrogramState::Loaded;
                 tracing::info!(
@@ -381,6 +387,7 @@ impl Spectrogram {
                 sp.save_interval = save_interval;
                 sp.concat_factor = concat_factor;
                 sp.spect_channels = (spect_channels as f64 / concat_factor as f64).round() as usize;
+                sp.connection_key.clone_from(&device_id);
                 sp.device_id = device_id;
                 sp.calibration_coeff = calibration_coeff;
                 sp.header_meta = header_meta;
@@ -414,6 +421,12 @@ impl Spectrogram {
     }
     pub fn device_id(&self) -> &str {
         &self.device_id
+    }
+    pub fn connection_key(&self) -> &str {
+        &self.connection_key
+    }
+    pub fn set_connection_key(&mut self, key: impl Into<String>) {
+        self.connection_key = key.into();
     }
     pub const fn spect_channels(&self) -> usize {
         self.spect_channels
@@ -453,7 +466,7 @@ impl Spectrogram {
         // Drop closes the SQLite handle.
     }
     pub fn receive_current(&mut self, name: &str, current: &WrappedRealTimePackage) {
-        if name != self.device_id || self.paused {
+        if name != self.connection_key || self.paused {
             return;
         }
         self.buffers.cps += current.cps;
@@ -461,7 +474,7 @@ impl Spectrogram {
         self.buffers.received_values += 1;
     }
     pub fn receive_status(&mut self, name: &str, status: &WrappedStatusPackage) {
-        if name != self.device_id || self.paused {
+        if name != self.connection_key || self.paused {
             return;
         }
         self.buffers.temperature = status.temperature;
@@ -474,7 +487,7 @@ impl Spectrogram {
         }
     }
     pub fn receive_spectrum(&mut self, name: &str, package: &WrappedSpectrumPackage) -> Result<()> {
-        if name != self.device_id || self.paused {
+        if name != self.connection_key || self.paused {
             return Ok(());
         }
 
