@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
+use crate::gui::layout::{UiMetrics, toolbar};
 use luracs_core::logging::LogBuffer;
 
 pub struct SystemLogTab {
@@ -28,11 +29,12 @@ impl SystemLogTab {
     }
 
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
-        ui.horizontal(|ui| {
+        let metrics = UiMetrics::from_ui(ui);
+        toolbar(ui, |ui| {
             ui.label("Filter:");
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(220.0)
+                    .desired_width(metrics.clamp_em(14.0, 140.0, 240.0))
                     .hint_text("Search logs…"),
             );
             if !self.filter.is_empty() && ui.button("×").clicked() {

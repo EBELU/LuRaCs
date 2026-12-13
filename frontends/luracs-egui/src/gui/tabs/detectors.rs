@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
+use crate::gui::widgets::form_grid::MISSING_VALUE;
 use crate::gui::widgets::table_sort::{
     SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci,
 };
@@ -146,7 +147,7 @@ impl DetectorsTab {
         let mut disconnect_target: Option<String> = None;
         let mut open_settings_for: Option<String> = None;
 
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .id_salt("detectors_tab_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -209,35 +210,26 @@ impl DetectorsTab {
 
                             ui.label(name);
 
-                            let temp = status.map_or_else(
-                                || "None".to_string(),
-                                |s| {
-                                    if s.temperature.is_finite() {
-                                        format!("{:.1}°C", s.temperature)
-                                    } else {
-                                        "nan".to_string()
-                                    }
-                                },
+                            let temp = status
+                                .filter(|s| s.temperature.is_finite())
+                                .map_or_else(
+                                    || MISSING_VALUE.to_string(),
+                                    |s| format!("{:.1}°C", s.temperature),
+                                );
+                            let battery = status.and_then(|s| s.battery).map_or_else(
+                                || MISSING_VALUE.to_string(),
+                                |b| format!("{b}%"),
                             );
-                            let battery = status.map_or_else(
-                                || "None".to_string(),
-                                |s| {
-                                    s.battery
-                                        .map_or_else(|| "nan".to_string(), |b| format!("{b}%"))
-                                },
+                            let charging = status.map_or_else(
+                                || MISSING_VALUE.to_string(),
+                                |s| s.charging.to_string(),
                             );
-                            let charging = status
-                                .map_or_else(|| "None".to_string(), |s| s.charging.to_string());
-                            let voltage = status.map_or_else(
-                                || "None".to_string(),
-                                |s| {
-                                    if s.voltage.is_finite() {
-                                        format!("{:.1}V", s.voltage)
-                                    } else {
-                                        "nan".to_string()
-                                    }
-                                },
-                            );
+                            let voltage = status
+                                .filter(|s| s.voltage.is_finite())
+                                .map_or_else(
+                                    || MISSING_VALUE.to_string(),
+                                    |s| format!("{:.1}V", s.voltage),
+                                );
                             let state =
                                 row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
 
@@ -376,7 +368,7 @@ mod tests {
             },
         );
         harness.run();
-        assert!(harness.query_all_by_label("nan").next().is_some());
+        assert!(harness.query_all_by_label(MISSING_VALUE).next().is_some());
 
         // Open "..." menu and trigger acquisition + disconnect actions
         for action in [

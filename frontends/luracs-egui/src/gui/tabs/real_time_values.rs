@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use crate::gui::layout::{ScrollMode, SizeSpec, Split};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -148,13 +150,6 @@ impl RealTimeValuesTab {
             plot.plot_mut().limits = (0.0, x_max, 0.0, y_max_dr * 1.10);
         }
 
-        // Two plots share 2/3 of the row; table gets the remaining 1/3.
-        let total_w = ui.available_width();
-        let total_h = ui.available_height();
-        let plots_w = (total_w * 0.66).max(200.0);
-        let half = (plots_w - 6.0) * 0.5;
-        let table_w = (total_w - plots_w - 12.0).max(160.0);
-
         // Split borrows so the closures can each take a disjoint field.
         let cps_plot = &mut self.cps_plot;
         let dr_plot = &mut self.dr_plot;
@@ -162,34 +157,48 @@ impl RealTimeValuesTab {
         let cps_bufs = &self.cps_buffers;
         let dr_bufs = &self.dr_buffers;
 
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(half, total_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    if let Some(plot) = cps_plot {
-                        draw_strip_plot(plot, &x_axis, cps_bufs, colors, show_mean_lines, ui);
-                    }
+        // Two plots share ~2/3 of the row; table gets the remaining ~1/3.
+        Split::horizontal("realtime_values_split")
+            .pane(
+                SizeSpec::Fraction {
+                    ratio: 0.66,
+                    min: 300.0,
+                    max: None,
                 },
-            );
-            ui.allocate_ui_with_layout(
-                egui::vec2(half, total_h),
-                egui::Layout::top_down(egui::Align::Min),
+                ScrollMode::None,
                 |ui| {
-                    if let Some(plot) = dr_plot {
-                        draw_strip_plot(plot, &x_axis, dr_bufs, colors, show_mean_lines, ui);
-                    }
+                    Split::horizontal("realtime_plots_split")
+                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
+                            if let Some(plot) = cps_plot {
+                                draw_strip_plot(
+                                    plot,
+                                    &x_axis,
+                                    cps_bufs,
+                                    colors,
+                                    show_mean_lines,
+                                    ui,
+                                );
+                            }
+                        })
+                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
+                            if let Some(plot) = dr_plot {
+                                draw_strip_plot(
+                                    plot,
+                                    &x_axis,
+                                    dr_bufs,
+                                    colors,
+                                    show_mean_lines,
+                                    ui,
+                                );
+                            }
+                        })
+                        .show(ui);
                 },
-            );
-            ui.separator();
-            ui.allocate_ui_with_layout(
-                egui::vec2(table_w, total_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    draw_table(cps_bufs, dr_bufs, ui);
-                },
-            );
-        });
+            )
+            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                draw_table(cps_bufs, dr_bufs, ui);
+            })
+            .show(ui);
     }
     fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
         Self {
@@ -287,50 +296,41 @@ fn draw_table(
     dr_buffers: &HashMap<String, Vec<f64>>,
     ui: &mut egui::Ui,
 ) {
-    egui::ScrollArea::vertical()
-        .id_salt("realtime_values_table")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new("realtime_values_grid")
-                .num_columns(3)
-                .spacing([10.0, 4.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.strong("Device");
-                    ui.strong("Count Rate\n[s⁻¹]");
-                    ui.strong("Dose Rate\n[μSv/h]");
-                    ui.end_row();
+    data_table(ui, "realtime_values_table", None, |ui| {
+        ui.strong("Device");
+        ui.strong("Count Rate\n[s⁻¹]");
+        ui.strong("Dose Rate\n[μSv/h]");
+        ui.end_row();
 
-                    let mut names: Vec<&String> = cps_buffers.keys().collect();
-                    names.sort();
-                    for name in names {
-                        // Python: cps_array[-1] / dr_array[-1] — the most
-                        // recent sample.
-                        let cps = cps_buffers
-                            .get(name)
-                            .and_then(|v| v.last())
-                            .copied()
-                            .unwrap_or(f64::NAN);
-                        let dr = dr_buffers
-                            .get(name)
-                            .and_then(|v| v.last())
-                            .copied()
-                            .unwrap_or(f64::NAN);
+        let mut names: Vec<&String> = cps_buffers.keys().collect();
+        names.sort();
+        for name in names {
+            // Python: cps_array[-1] / dr_array[-1] — the most
+            // recent sample.
+            let cps = cps_buffers
+                .get(name)
+                .and_then(|v| v.last())
+                .copied()
+                .unwrap_or(f64::NAN);
+            let dr = dr_buffers
+                .get(name)
+                .and_then(|v| v.last())
+                .copied()
+                .unwrap_or(f64::NAN);
 
-                        ui.label(name);
-                        ui.monospace(format_cell(cps, 2));
-                        ui.monospace(format_cell(dr, 3));
-                        ui.end_row();
-                    }
-                });
-        });
+            ui.label(name);
+            ui.monospace(format_cell(cps, 2));
+            ui.monospace(format_cell(dr, 3));
+            ui.end_row();
+        }
+    });
 }
 
 fn format_cell(v: f64, decimals: usize) -> String {
     if v.is_finite() {
         format!("{:.*}", decimals, v)
     } else {
-        "—".into()
+        MISSING_VALUE.into()
     }
 }
 

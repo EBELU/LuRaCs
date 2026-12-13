@@ -5,6 +5,9 @@
 
 use eframe::egui;
 
+use crate::gui::chrome::{ModalOutcome, ModalShell};
+use crate::gui::layout::toolbar;
+use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::SpectrumManager;
@@ -112,7 +115,7 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             if ui.button("Clear ROIs").clicked() {
                 modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
                     "Clear ROIs",
@@ -160,39 +163,30 @@ impl SpectrumRoisTab {
         }
         sort_roi_rows(&mut rows, self.sort, self.cps);
 
-        egui::ScrollArea::both()
-            .id_salt("spectrum_rois_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("spectrum_rois_grid")
-                    .num_columns(13)
-                    .spacing([10.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (col, label) in [
-                            (RoiTableCol::Roi, "ROI"),
-                            (RoiTableCol::Spectrum, "Spectrum"),
-                            (RoiTableCol::Lower, "Lower"),
-                            (RoiTableCol::Upper, "Upper"),
-                            (RoiTableCol::PeakCenter, "Peak Center"),
-                            (RoiTableCol::Fwhm, "FWHM"),
-                            (RoiTableCol::PeakArea, "Peak Area"),
-                            (RoiTableCol::RoiCounts, "ROI Counts"),
-                            (RoiTableCol::NCounts, "N Counts"),
-                            (RoiTableCol::BCounts, "B Counts"),
-                            (RoiTableCol::Nuclide, "Nuclide"),
-                            (RoiTableCol::PhotoPeak, "Photo Peak"),
-                            (RoiTableCol::PeakDiff, "Peak Difference"),
-                        ] {
-                            self.sort.header(ui, col, label);
-                        }
-                        ui.end_row();
+        data_table(ui, "spectrum_rois_table", None, |ui| {
+            for (col, label) in [
+                (RoiTableCol::Roi, "ROI"),
+                (RoiTableCol::Spectrum, "Spectrum"),
+                (RoiTableCol::Lower, "Lower"),
+                (RoiTableCol::Upper, "Upper"),
+                (RoiTableCol::PeakCenter, "Peak Center"),
+                (RoiTableCol::Fwhm, "FWHM"),
+                (RoiTableCol::PeakArea, "Peak Area"),
+                (RoiTableCol::RoiCounts, "ROI Counts"),
+                (RoiTableCol::NCounts, "N Counts"),
+                (RoiTableCol::BCounts, "B Counts"),
+                (RoiTableCol::Nuclide, "Nuclide"),
+                (RoiTableCol::PhotoPeak, "Photo Peak"),
+                (RoiTableCol::PeakDiff, "Peak Difference"),
+            ] {
+                self.sort.header(ui, col, label);
+            }
+            ui.end_row();
 
-                        for (spec_name, show_in_plot, roi) in &rows {
-                            render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps);
-                        }
-                    });
-            });
+            for (spec_name, show_in_plot, roi) in &rows {
+                render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps);
+            }
+        });
     }
 
     fn render_info_dialog(
@@ -201,44 +195,53 @@ impl SpectrumRoisTab {
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
     ) {
-        let mut open = self.info_open;
         let mut tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
         tags.sort();
         if !tags.contains(&self.info_selected_tag) {
             self.info_selected_tag = tags.first().cloned().unwrap_or_default();
         }
 
-        egui::Window::new("ROI Info Viewer")
-            .open(&mut open)
-            .fixed_size([480.0, 360.0])
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
+        let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
+        let outcome = ModalShell::new("roi_info_viewer_modal", "ROI Info Viewer")
+            .max_width(560.0)
+            .primary_label("Close")
+            .cancel_label(None)
+            .show(ui, |ui| {
                 let selected_label = roi_manager
                     .get_roi(&self.info_selected_tag)
-                    .map_or_else(|| "(none)".to_string(), |r| r.alias.clone());
+                    .map_or_else(|| MISSING_VALUE.to_string(), |r| r.alias.clone());
 
-                egui::ComboBox::from_id_salt("roi_info_combo")
-                    .selected_text(selected_label)
-                    .show_ui(ui, |ui| {
-                        for tag in &tags {
-                            let label = roi_manager
-                                .get_roi(tag)
-                                .map_or_else(|| tag.clone(), |r| r.alias.clone());
-                            ui.selectable_value(&mut self.info_selected_tag, tag.clone(), label);
-                        }
-                    });
+                toolbar(ui, |ui| {
+                    egui::ComboBox::from_id_salt("roi_info_combo")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
+                            for tag in &tags {
+                                let label = roi_manager
+                                    .get_roi(tag)
+                                    .map_or_else(|| tag.clone(), |r| r.alias.clone());
+                                ui.selectable_value(&mut self.info_selected_tag, tag.clone(), label);
+                            }
+                        });
+
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(text.clone());
+                    }
+                });
 
                 ui.separator();
 
-                let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
-                egui::ScrollArea::vertical()
+                egui::ScrollArea::both()
                     .id_salt("roi_info_text_scroll")
                     .auto_shrink([false, false])
+                    .max_height(280.0)
                     .show(ui, |ui| {
-                        ui.monospace(text);
+                        ui.monospace(&text);
                     });
             });
-        self.info_open = open;
+
+        if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
+            self.info_open = false;
+        }
     }
 }
 
@@ -395,9 +398,9 @@ fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String
                 format!(
                     "Region: [{}, {}]",
                     f.region_lower
-                        .map_or_else(|| "None".into(), |v| format!("{v:.5}")),
+                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
                     f.region_upper
-                        .map_or_else(|| "None".into(), |v| format!("{v:.5}")),
+                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
                 ),
                 format!("Bounds: [{:.5}, {:.5}]", f.lower, f.upper),
                 format!("A = {:.5} ± {:.5}", f.a(), f.a_err()),
@@ -436,7 +439,7 @@ fn render_roi_row(
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
         ui.label("Spectrum Hidden");
         for _ in 0..8 {
-            ui.label("None");
+            ui.label(MISSING_VALUE);
         }
         ui.end_row();
         return;
@@ -462,7 +465,13 @@ fn render_roi_row(
         );
 
         let (nuc_name, photo_peak, diff_str) = roi.emission.as_ref().map_or_else(
-            || ("None".into(), "None".into(), "None".into()),
+            || {
+                (
+                    MISSING_VALUE.into(),
+                    MISSING_VALUE.into(),
+                    MISSING_VALUE.into(),
+                )
+            },
             |em| {
                 let n = em
                     .parent_nuclide
@@ -472,7 +481,7 @@ fn render_roi_row(
                     let e = ekev.value.mean();
                     (n, format!("{e:.2} keV"), format!("{:.3} keV", fit.mu() - e))
                 } else {
-                    (n, "None".into(), "None".into())
+                    (n, MISSING_VALUE.into(), MISSING_VALUE.into())
                 }
             },
         );
@@ -496,11 +505,11 @@ fn render_roi_row(
         ui.label(format!("{:.0} keV", roi.roi_bound.0));
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
         ui.label("No Fit");
-        ui.label("None");
-        ui.label("None");
+        ui.label(MISSING_VALUE);
+        ui.label(MISSING_VALUE);
         ui.label(roi_counts);
         for _ in 0..5 {
-            ui.label("None");
+            ui.label(MISSING_VALUE);
         }
     }
     ui.end_row();
@@ -510,7 +519,7 @@ fn format_count(val: Option<f64>, cps: bool) -> String {
     match val {
         Some(v) if cps => format!("{v:.4} CPS"),
         Some(v) => format_grouped_int(v.round() as i64),
-        None => "None".to_string(),
+        None => MISSING_VALUE.to_string(),
     }
 }
 
@@ -522,7 +531,7 @@ fn format_val_err(val: Option<f64>, err: Option<f64>, cps: bool) -> String {
             format_grouped_int(v.round() as i64),
             format_grouped_int(e.round() as i64)
         ),
-        _ => "None".to_string(),
+        _ => MISSING_VALUE.to_string(),
     }
 }
 
@@ -558,13 +567,13 @@ mod tests {
     fn test_spectrum_rois_tab_kittest_and_formatters() {
         assert_eq!(format_count(Some(1234.0), false), "1 234");
         assert_eq!(format_count(Some(1.25), true), "1.2500 CPS");
-        assert_eq!(format_count(None, false), "None");
+        assert_eq!(format_count(None, false), MISSING_VALUE);
         assert_eq!(format_val_err(Some(10.0), Some(2.0), false), "10 ± 2");
         assert_eq!(
             format_val_err(Some(1.5), Some(0.25), true),
             "1.5000 ± 0.2500 CPS"
         );
-        assert_eq!(format_val_err(None, Some(1.0), false), "None");
+        assert_eq!(format_val_err(None, Some(1.0), false), MISSING_VALUE);
         assert_eq!(format_grouped_int(-1234), "-1 234");
 
         let dir = std::env::temp_dir().join("luracs_test_spec_rois_tab");
@@ -706,6 +715,87 @@ mod tests {
         assert!(body.iter().any(|l| l.starts_with("VisSpec,Gauss50,")));
         assert!(body.iter().any(|l| l.starts_with("HiddenSpec,Plain15,")));
         assert_eq!(harness.state().3.len(), 2, "success modal pushed");
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn roi_info_viewer_has_copy_and_horizontal_scroll() {
+        let dir = std::env::temp_dir().join("luracs_test_roi_info_viewer_modal");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut rm = luracs_core::RoiManager::new();
+        let fg = SpectrumData {
+            y_axis: Array1::from_vec(vec![10.0; 100]),
+            channels: 100,
+            total_counts: 1000,
+            live_time: 10.0,
+            real_time: Some(10.0),
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        };
+        sm.create_spectrum("VeryLongSpectrumNameForHorizontalScrollCheck", 100, None, false)
+            .unwrap();
+        sm.set_foreground_spectrum(
+            "VeryLongSpectrumNameForHorizontalScrollCheck",
+            ForegroundInput::Raw(fg),
+        )
+        .unwrap();
+        let mut roi = NewRoi::new(40.0, 60.0);
+        roi.alias = Some("RoiInfoModalTest".into());
+        let tag = rm.add_roi(roi);
+        rm.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, modals): &mut (
+                    SpectrumRoisTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Vec<Modal>,
+                )| {
+                    tab.render(ui, sm, rm, modals, false);
+                },
+                (SpectrumRoisTab::default(), sm, rm, Vec::new()),
+            );
+
+        harness.run();
+        harness.get_by_label("ROI Info").click();
+        harness.run();
+
+        assert!(harness.state().0.info_open);
+        assert!(harness.query_by_label("ROI Info Viewer").is_some());
+        assert!(
+            harness.query_by_label("Copy").is_some(),
+            "ROI Info Viewer must have a Copy button"
+        );
+        harness.get_by_label("Copy").click();
+        harness.step();
+
+        // Escape dismisses ModalShell
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            !harness.state().0.info_open,
+            "Escape must dismiss ROI Info Viewer"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

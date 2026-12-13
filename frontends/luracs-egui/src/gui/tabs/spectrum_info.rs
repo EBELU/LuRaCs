@@ -3,6 +3,7 @@
 //!
 //! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
 
+use crate::gui::widgets::form_grid::MISSING_VALUE;
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
@@ -101,8 +102,12 @@ impl SpectrumInfoTab {
                     ),
                     SpectrumInfoCol::Calibrated => cmp_bool(sa.calibrated, sb.calibrated, sort.dir),
                     SpectrumInfoCol::Instrument => cmp_str_ci(
-                        sa.instrument.as_ref().map_or("None", |i| i.name.as_str()),
-                        sb.instrument.as_ref().map_or("None", |i| i.name.as_str()),
+                        sa.instrument
+                            .as_ref()
+                            .map_or(MISSING_VALUE, |i| i.name.as_str()),
+                        sb.instrument
+                            .as_ref()
+                            .map_or(MISSING_VALUE, |i| i.name.as_str()),
                         sort.dir,
                     ),
                 },
@@ -125,7 +130,7 @@ impl SpectrumInfoTab {
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, Color32)> = None;
 
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .id_salt("spectrum_info_table")
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -153,7 +158,7 @@ impl SpectrumInfoTab {
                             let instr_name = spect
                                 .instrument
                                 .as_ref()
-                                .map_or_else(|| "None".to_string(), |i| i.name.clone());
+                                .map_or_else(|| MISSING_VALUE.to_string(), |i| i.name.clone());
                             let calibrated_str = if spect.calibrated { "True" } else { "False" };
                             let show_in_plot = spect.show_in_plot;
                             let connection = spect.connection.clone();
@@ -199,7 +204,8 @@ impl SpectrumInfoTab {
                                 ui.label(format_large_u64(fg.total_counts));
                                 ui.label(format_hms(fg.live_time));
                                 ui.label(
-                                    fg.real_time.map_or_else(|| "None".to_string(), format_hms),
+                                    fg.real_time
+                                        .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
                                 );
                                 ui.label(calibrated_str);
                                 ui.label(&instr_name);
@@ -231,7 +237,8 @@ impl SpectrumInfoTab {
                                 ui.label(format_large_u64(bg.total_counts));
                                 ui.label(format_hms(bg.live_time));
                                 ui.label(
-                                    bg.real_time.map_or_else(|| "None".to_string(), format_hms),
+                                    bg.real_time
+                                        .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
                                 );
                                 ui.label(calibrated_str);
                                 ui.label(&instr_name);

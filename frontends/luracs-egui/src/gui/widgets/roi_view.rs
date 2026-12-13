@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 use iridium::{EmissionKind, NuclideId};
 
+use crate::gui::chrome::{ModalOutcome, ModalShell};
+use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 use luracs_core::{NuclideLibrary, RoiManager, RoiSettingsPatch};
 use luracs_domain::{
     Edge, Emission, NuclideView, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState,
@@ -79,7 +81,7 @@ pub fn draw_rois(
 
     if editable {
         render_roi_edit_modal(
-            ui.ctx(),
+            ui,
             roi_manager,
             nuclide_library,
             view,
@@ -176,7 +178,7 @@ fn sorted_emissions_for_nuclide(nuclide: NuclideView<'_>) -> Vec<Emission> {
 }
 
 fn render_roi_edit_modal(
-    ctx: &egui::Context,
+    ui: &Ui,
     roi_manager: &RoiManager,
     nuclide_library: &NuclideLibrary,
     view: &mut RoiViewState,
@@ -187,30 +189,27 @@ fn render_roi_edit_modal(
         return;
     };
 
-    let mut open = true;
-    let mut apply = false;
     let mut delete = false;
-    let mut cancel = false;
 
     let original_roi = roi_manager.get_roi(&draft.tag);
-    let mut movable = original_roi.is_none_or(|r| r.movable);
-    let mut movable_changed = false;
+    let movable_id = egui::Id::unique(("edit_roi_draft_movable", &draft.tag));
+    let initial_movable = original_roi.is_none_or(|r| r.movable);
+    let mut movable = ui
+        .data(|d| d.get_temp::<bool>(movable_id))
+        .unwrap_or(initial_movable);
     let target_energy = original_roi
         .and_then(|r| r.fit.as_ref().map(luracs_numerics::Fit::mu))
         .filter(|v| v.is_finite())
         .unwrap_or(0.5 * (draft.roi_bound.0 + draft.roi_bound.1));
 
-    egui::Window::new("Edit ROI")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
+    let outcome = ModalShell::new("edit_roi_modal", "Edit ROI")
+        .max_width(480.0)
+        .primary_label("Apply")
+        .cancel_label(Some("Cancel"))
+        .show(ui, |ui| {
             ui.strong(&draft.tag);
             ui.separator();
-            egui::Grid::new("roi_edit_grid")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
+            form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     ui.text_edit_singleline(&mut draft.alias);
                     ui.end_row();
@@ -374,7 +373,7 @@ fn render_roi_edit_modal(
                             if selected_nuclide_rec.is_some() {
                                 "None".to_string()
                             } else {
-                                "—".to_string()
+                                MISSING_VALUE.to_string()
                             }
                         },
                         format_emission_label,
@@ -435,39 +434,26 @@ fn render_roi_edit_modal(
             ui.separator();
             ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
             if ui.checkbox(&mut movable, "Movable").changed() {
-                movable_changed = true;
+                ui.data_mut(|d| d.insert_temp(movable_id, movable));
             }
 
             ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Apply").clicked() {
-                    apply = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    cancel = true;
-                }
-                if ui.button("Delete").clicked() {
-                    delete = true;
-                }
-            });
+            if ui
+                .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                .clicked()
+            {
+                delete = true;
+            }
         });
 
-    if movable_changed && !apply && !delete {
-        commands.push(luracs_core::AppCommand::UpdateRoiSettings {
-            tag: draft.tag.clone(),
-            patch: RoiSettingsPatch {
-                alias: None,
-                fit_type: None,
-                bkg_type: None,
-                bkg_est_channels: None,
-                merge: None,
-                movable: Some(movable),
-                weighting: None,
-            },
-        });
-    }
-
-    if apply {
+    if delete {
+        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
+        if let Some(draft) = view.edit_draft.take() {
+            events.push(RoiEvent::DeleteRequested(draft.tag));
+        }
+        view.interaction = RoiInteraction::Idle;
+    } else if outcome == ModalOutcome::Confirmed {
+        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
         let original_emission = roi_manager
             .get_roi(&draft.tag)
             .and_then(|r| r.emission.clone());
@@ -500,12 +486,8 @@ fn render_roi_edit_modal(
             events.push(RoiEvent::SettingsUpdated(draft.tag));
         }
         view.interaction = RoiInteraction::Idle;
-    } else if delete {
-        if let Some(draft) = view.edit_draft.take() {
-            events.push(RoiEvent::DeleteRequested(draft.tag));
-        }
-        view.interaction = RoiInteraction::Idle;
-    } else if cancel || !open {
+    } else if outcome == ModalOutcome::Cancelled {
+        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
         view.edit_draft = None;
         view.interaction = RoiInteraction::Idle;
     }
@@ -1834,5 +1816,125 @@ mod tests {
 
         let label = format_emission_label(&em_hi);
         assert!(label.contains("661.66 keV") && label.contains("85.10%") && label.contains('γ'));
+    }
+
+    #[test]
+    fn edit_roi_modal_escape_cancels_without_mutating() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let mut mgr = RoiManager::default();
+        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
+        spec.alias = Some("OriginalAlias".into());
+        let tag = mgr.add_roi(spec);
+        let original_roi = mgr.get_roi(&tag).unwrap().clone();
+
+        let view = RoiViewState {
+            interaction: RoiInteraction::Editing { tag: tag.clone() },
+            edit_draft: Some(RoiEditDraft::from_roi(&original_roi)),
+            ..Default::default()
+        };
+
+        struct State {
+            mgr: RoiManager,
+            lib: NuclideLibrary,
+            view: RoiViewState,
+            events: Vec<RoiEvent>,
+            commands: Vec<luracs_core::AppCommand>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    let plot_area =
+                        Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+                    let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
+                    let ev = draw_rois(
+                        ui,
+                        &resp,
+                        plot_area,
+                        &state.mgr,
+                        &state.lib,
+                        None,
+                        &mut state.view,
+                        |x| x as f32,
+                        f64::from,
+                        true,
+                        &mut state.commands,
+                    );
+                    state.events.extend(ev);
+                },
+                State {
+                    mgr,
+                    lib: NuclideLibrary::empty(),
+                    view,
+                    events: Vec::new(),
+                    commands: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.query_by_label("Edit ROI").is_some());
+
+        // Attempt to drag the modal title bar; modal must remain non-movable.
+        let before_rect = harness.get_by_label("Edit ROI").rect();
+        let start = before_rect.center();
+        harness.input_mut().events.push(egui::Event::PointerMoved(start));
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let drag_to = start + egui::vec2(80.0, 60.0);
+        harness.input_mut().events.push(egui::Event::PointerMoved(drag_to));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let after_rect = harness.get_by_label("Edit ROI").rect();
+        assert!(
+            (after_rect.min - before_rect.min).length() < 1.0,
+            "Edit ROI modal must be non-movable: before={before_rect:?}, after={after_rect:?}"
+        );
+
+        // Mutate draft fields then press Escape.
+        if let Some(draft) = harness.state_mut().view.edit_draft.as_mut() {
+            draft.alias = "MutatedAlias".into();
+            draft.roi_bound = (120.0, 220.0);
+        }
+        harness.step();
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+
+        assert!(
+            harness.state().view.edit_draft.is_none(),
+            "Escape should close Edit ROI modal"
+        );
+        assert!(
+            harness.state().commands.is_empty(),
+            "Escape must not emit mutating commands: {:?}",
+            harness.state().commands
+        );
+        assert!(
+            harness.state().events.is_empty(),
+            "Escape must not emit ROI events: {:?}",
+            harness.state().events
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().alias,
+            "OriginalAlias"
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().roi_bound,
+            (100.0, 200.0)
+        );
     }
 }

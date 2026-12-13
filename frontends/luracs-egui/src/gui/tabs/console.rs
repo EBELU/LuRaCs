@@ -8,6 +8,7 @@ use luracs_core::AppCore;
 use luracs_headless::ScriptEngine;
 
 use crate::gui::GuiActionQueue;
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 
 const MAX_HISTORY: usize = 200;
 
@@ -48,73 +49,102 @@ impl ConsoleTab {
         egui::Panel::bottom("console_input_bar")
             .resizable(false)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.input)
-                            .desired_width(ui.available_width() - 70.0)
-                            .hint_text("Enter command…")
-                            .font(egui::TextStyle::Monospace)
-                            .lock_focus(true),
-                    );
+                let metrics = UiMetrics::from_ui(ui);
+                let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
+                let mut enter_clicked = false;
+                let mut enter_pressed = false;
+                let mut input_id: Option<egui::Id> = None;
 
-                    if resp.has_focus() {
-                        let mut input_updated = false;
-                        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
-                            && !self.history.is_empty()
-                        {
-                            self.history_idx = self.history_idx.saturating_sub(1);
-                            if let Some(cmd) = self.history.get(self.history_idx) {
-                                self.input = cmd.clone();
-                                input_updated = true;
-                            }
-                        } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
-                            && !self.history.is_empty()
-                        {
-                            let len = self.history.len();
-                            self.history_idx = (self.history_idx + 1).min(len);
-                            self.input = self
-                                .history
-                                .get(self.history_idx)
-                                .cloned()
-                                .unwrap_or_default();
-                            input_updated = true;
-                        } else if ui
-                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
-                        {
-                            let matches = self.engine.complete(&self.input, core);
-                            if matches.len() == 1 {
-                                self.input = format!("{} ", matches[0]);
-                                input_updated = true;
-                            } else if matches.len() > 1 {
-                                let lcp = longest_common_prefix(&matches);
-                                if lcp.len() > self.input.len() {
-                                    self.input = lcp;
-                                    input_updated = true;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), metrics.row_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        Split::horizontal("console_input_split")
+                            .pane(SizeSpec::Fill { min: 80.0 }, ScrollMode::None, |ui| {
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.input)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("Enter command…")
+                                        .font(egui::TextStyle::Monospace)
+                                        .lock_focus(true),
+                                );
+                                input_id = Some(resp.id);
+
+                                if resp.has_focus() {
+                                    let mut input_updated = false;
+                                    if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
+                                        && !self.history.is_empty()
+                                    {
+                                        self.history_idx = self.history_idx.saturating_sub(1);
+                                        if let Some(cmd) = self.history.get(self.history_idx) {
+                                            self.input = cmd.clone();
+                                            input_updated = true;
+                                        }
+                                    } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
+                                        && !self.history.is_empty()
+                                    {
+                                        let len = self.history.len();
+                                        self.history_idx = (self.history_idx + 1).min(len);
+                                        self.input = self
+                                            .history
+                                            .get(self.history_idx)
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        input_updated = true;
+                                    } else if ui.input_mut(|i| {
+                                        i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                                    }) {
+                                        let matches = self.engine.complete(&self.input, core);
+                                        if matches.len() == 1 {
+                                            self.input = format!("{} ", matches[0]);
+                                            input_updated = true;
+                                        } else if matches.len() > 1 {
+                                            let lcp = longest_common_prefix(&matches);
+                                            if lcp.len() > self.input.len() {
+                                                self.input = lcp;
+                                                input_updated = true;
+                                            }
+                                            self.output.push(matches.join("  "));
+                                        }
+                                    }
+                                    if input_updated
+                                        && let Some(mut state) =
+                                            egui::TextEdit::load_state(ui.ctx(), resp.id)
+                                    {
+                                        let ccursor =
+                                            egui::text::CCursor::new(self.input.chars().count());
+                                        state.cursor.set_char_range(Some(
+                                            egui::text::CCursorRange::one(ccursor),
+                                        ));
+                                        state.store(ui.ctx(), resp.id);
+                                    }
                                 }
-                                self.output.push(matches.join("  "));
-                            }
-                        }
-                        if input_updated
-                            && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), resp.id)
-                        {
-                            let ccursor = egui::text::CCursor::new(self.input.chars().count());
-                            state
-                                .cursor
-                                .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
-                            state.store(ui.ctx(), resp.id);
-                        }
-                    }
 
-                    let enter_pressed =
-                        resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (ui.button("Enter").clicked() || enter_pressed)
-                        && !self.input.trim().is_empty()
-                    {
-                        submitted = Some(self.input.trim().to_string());
-                        self.input.clear();
-                        resp.request_focus();
+                                enter_pressed = resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            })
+                            .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
+                                if ui
+                                    .add_sized(
+                                        egui::vec2(ui.available_width(), metrics.row_h),
+                                        egui::Button::new("Enter"),
+                                    )
+                                    .clicked()
+                                {
+                                    enter_clicked = true;
+                                }
+                            })
+                            .show(ui);
+                    },
+                );
+
+                if (enter_clicked || enter_pressed) && !self.input.trim().is_empty() {
+                    submitted = Some(self.input.trim().to_string());
+                    self.input.clear();
+                    if let Some(id) = input_id {
+                        ui.ctx().memory_mut(|m| m.request_focus(id));
                     }
-                });
+                }
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -328,5 +358,54 @@ mod tests {
 
         harness.state_mut().1.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn console_input_and_send_button_stay_within_bounds() {
+        for (width, font_size) in [(400.0_f32, 14.0_f32), (1200.0, 14.0), (400.0, 22.0)] {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_test_console_bounds_{}_{}",
+                width as u32, font_size as u32
+            ));
+            let core = make_test_core(&dir);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width, 260.0))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    move |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
+                        ui.style_mut()
+                            .text_styles
+                            .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
+                        ui.style_mut().text_styles.insert(
+                            egui::TextStyle::Button,
+                            egui::FontId::proportional(font_size),
+                        );
+                        tab.render(ui, core);
+                    },
+                    (ConsoleTab::default(), core),
+                );
+            harness.run();
+
+            let input_rect = harness
+                .get_by_role(egui::accesskit::Role::TextInput)
+                .rect();
+            let button_rect = harness.get_by_label("Enter").rect();
+
+            assert!(
+                input_rect.min.x >= 0.0 && input_rect.max.x <= width + 0.5,
+                "input out of bounds at width={width}, font={font_size}: {input_rect:?}"
+            );
+            assert!(
+                button_rect.min.x >= input_rect.max.x - 0.5,
+                "button overlapped input at width={width}, font={font_size}: input={input_rect:?}, btn={button_rect:?}"
+            );
+            assert!(
+                button_rect.max.x <= width + 0.5,
+                "button overflowed viewport at width={width}, font={font_size}: {button_rect:?}"
+            );
+
+            harness.state_mut().1.shutdown();
+            drop(std::fs::remove_dir_all(&dir));
+        }
     }
 }
