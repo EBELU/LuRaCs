@@ -1,5 +1,6 @@
 //! Connection command types and pure resolution into [`AppCommand`]s.
 
+use luracs_clients::usb_scan::{identify_ble_device, identify_usb_device};
 use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 
 use super::{AppCommand, AppCore};
@@ -28,16 +29,11 @@ impl BleDeviceKind {
     #[must_use]
     pub fn resolve(self, device_name: &str) -> Option<Self> {
         match self {
-            Self::Auto => {
-                let lower = device_name.to_ascii_lowercase();
-                if lower.contains("radiacode") {
-                    Some(Self::Radiacode)
-                } else if lower.contains("raysid") {
-                    Some(Self::Raysid)
-                } else {
-                    None
-                }
-            }
+            Self::Auto => match identify_ble_device(device_name)? {
+                DeviceKind::Radiacode => Some(Self::Radiacode),
+                DeviceKind::Raysid => Some(Self::Raysid),
+                _ => None,
+            },
             other => Some(other),
         }
     }
@@ -76,23 +72,17 @@ impl UsbDeviceKind {
     #[must_use]
     pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
         match self {
-            Self::Auto => match (vendor_id, product_id) {
-                (0x0483, 0xF123) => Some(Self::Radiacode),
-                (0x0A2D, 0x001F) => Some(Self::DigiBaseRh),
-                (0x0A2D, 0x0005) => Some(Self::DigiDart),
-                (0x0A2D, _) => Some(Self::DigiBase),
-                _ => {
-                    let lower = product_name.to_ascii_lowercase();
-                    if lower.contains("radiacode") {
-                        Some(Self::Radiacode)
-                    } else if lower.contains("digibase") {
-                        Some(Self::DigiBase)
-                    } else if lower.contains("digidart") {
-                        Some(Self::DigiDart)
+            Self::Auto => match identify_usb_device(vendor_id, product_id, product_name)? {
+                DeviceKind::Radiacode => Some(Self::Radiacode),
+                DeviceKind::DigiBase => {
+                    if product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH {
+                        Some(Self::DigiBaseRh)
                     } else {
-                        None
+                        Some(Self::DigiBase)
                     }
                 }
+                DeviceKind::DigiDart => Some(Self::DigiDart),
+                _ => None,
             },
             other => Some(other),
         }
@@ -151,10 +141,10 @@ pub fn resolve_connection_command(
     core: &AppCore,
     req: ConnectionCommand,
 ) -> Result<Option<AppCommand>, (&'static str, String)> {
-    let (address, kind, connection) = match req {
+    let (address, kind, connection, use_gps) = match req {
         ConnectionCommand::Ble {
             name,
-            address: _,
+            address,
             kind,
         } => {
             let Some(resolved) = kind.resolve(&name) else {
@@ -175,13 +165,15 @@ pub fn resolve_connection_command(
                 .write_settings()
                 .connections
                 .push(name.clone());
+            let ble_address = (!address.is_empty()).then_some(address);
             (
                 DeviceAddress::Ble {
                     name,
-                    address: None,
+                    address: ble_address,
                 },
                 kind,
                 ConnectionType::Ble,
+                false,
             )
         }
         ConnectionCommand::Usb {
@@ -219,6 +211,7 @@ pub fn resolve_connection_command(
                 },
                 kind,
                 ConnectionType::Usb,
+                false,
             )
         }
         ConnectionCommand::Network {
@@ -238,6 +231,7 @@ pub fn resolve_connection_command(
                 DeviceAddress::from_network_str(&address),
                 kind,
                 ConnectionType::Network,
+                use_gps,
             )
         }
         ConnectionCommand::SerialGps { port, baud_rate } => {
@@ -251,6 +245,7 @@ pub fn resolve_connection_command(
         address,
         kind,
         connection,
+        use_gps,
     }))
 }
 
@@ -370,10 +365,38 @@ mod tests {
         assert!(matches!(
             ble_cmd,
             AppCommand::ConnectDevice {
+                address: DeviceAddress::Ble {
+                    ref name,
+                    address: Some(ref mac),
+                },
                 kind: DeviceKind::Radiacode,
                 connection: ConnectionType::Ble,
-                ..
-            }
+                use_gps: false,
+            } if name == "RadiaCode-103" && mac == "AA:BB"
+        ));
+
+        // BLE with empty address string maps to `address: None`
+        let ble_empty_addr = resolve_connection_command(
+            &core,
+            ConnectionCommand::Ble {
+                name: "RaySID-02".into(),
+                address: String::new(),
+                kind: BleDeviceKind::Auto,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            ble_empty_addr,
+            AppCommand::ConnectDevice {
+                address: DeviceAddress::Ble {
+                    ref name,
+                    address: None,
+                },
+                kind: DeviceKind::Raysid,
+                connection: ConnectionType::Ble,
+                use_gps: false,
+            } if name == "RaySID-02"
         ));
         assert!(
             core.settings
@@ -428,6 +451,7 @@ mod tests {
             AppCommand::ConnectDevice {
                 kind: DeviceKind::DetectiveX,
                 connection: ConnectionType::Network,
+                use_gps: true,
                 ..
             }
         ));

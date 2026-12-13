@@ -31,6 +31,7 @@ use luracs_numerics::{BkgType, FitType};
 // ===========================================================================
 
 pub use luracs_clients::link::ble::BleDeviceInfo;
+pub use luracs_clients::usb_scan::UsbDeviceInfo;
 
 /// New ROI specification.
 #[derive(Debug, Clone)]
@@ -234,6 +235,9 @@ pub enum RunManagerEvent {
     // ---- Bluetooth -----------------------------------------------------
     BluetoothFound(Vec<BleDeviceInfo>),
     BluetoothError(String),
+
+    // ---- USB -----------------------------------------------------------
+    UsbFound(Vec<UsbDeviceInfo>),
 }
 
 #[derive(Debug, Clone)]
@@ -511,6 +515,7 @@ pub enum AppCommand {
         address: DeviceAddress,
         kind: DeviceKind,
         connection: ConnectionType,
+        use_gps: bool,
     },
     /// Attach a simulated mock detector device.
     AddMockDevice,

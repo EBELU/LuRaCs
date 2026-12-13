@@ -525,7 +525,7 @@ impl ScriptEngine {
                 ListTarget::Spectrograms => list_spectrograms(core, &mut out),
             },
             ConsoleCmd::Roi { action } => handle_roi(action, &mut out),
-            ConsoleCmd::Device { action } => handle_device(action, core, &mut out),
+            ConsoleCmd::Device { action } => handle_device(action, &mut out),
             ConsoleCmd::Gps { action } => handle_gps(action, &mut out),
             ConsoleCmd::Spectrogram { action } => handle_spectrogram(action, &mut out),
             ConsoleCmd::Index { scope } => {
@@ -782,19 +782,19 @@ fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
     }
 }
 
-fn handle_device(action: DeviceCmd, core: &AppCore, out: &mut ScriptOutput) {
+fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
     match action {
         DeviceCmd::Scan {
             target: ScanTarget::Usb,
         } => {
-            let found = core.run_manager().scan_all_usb();
+            let found = luracs_clients::scan_usb_devices();
             if found.is_empty() {
                 out.line("(no USB devices found)");
             } else {
                 for dev in found {
                     out.line(format!(
                         "{:04x}:{:04x} (bus {}, addr {})",
-                        dev.vendor_id, dev.product_id, dev.bus, dev.address
+                        dev.vendor_id, dev.product_id, dev.bus_id, dev.device_address
                     ));
                 }
             }
@@ -805,6 +805,7 @@ fn handle_device(action: DeviceCmd, core: &AppCore, out: &mut ScriptOutput) {
                     address: DeviceAddress::Other("None".into()),
                     kind: DeviceKind::Mock,
                     connection: ConnectionType::Ble,
+                    use_gps: false,
                 });
                 out.line("Connecting mock device…");
             }
@@ -817,6 +818,7 @@ fn handle_device(action: DeviceCmd, core: &AppCore, out: &mut ScriptOutput) {
                     address: DeviceAddress::from_network_str(&addr),
                     kind,
                     connection: ConnectionType::Network,
+                    use_gps: false,
                 });
                 out.line(format!("Connecting network device at {addr}…"));
             }

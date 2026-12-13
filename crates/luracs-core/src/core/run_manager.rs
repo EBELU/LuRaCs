@@ -27,19 +27,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-#[cfg(not(target_os = "android"))]
-use nusb::MaybeFuture;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
 pub use luracs_clients::link::ble::scan_ble_peripherals;
+pub use luracs_clients::scan_usb_devices;
 
 use crate::core::events::RunManagerEvent;
 use crate::settings::Settings;
 use crate::spectrogram::BoundedDeque;
 use luracs_clients::{
-    ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent, DeviceHandle,
-    DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig, connect_device,
+    ConnectOptions, ConnectionType, DeviceAddress, DeviceCommand, DeviceError, DeviceEvent,
+    DeviceHandle, DeviceInfo, DeviceKind, DeviceRunner, DeviceState, PollConfig,
+    connect_device_with_options,
 };
 use luracs_clients::{Gps, GpsError};
 
@@ -62,18 +62,6 @@ pub enum RunManagerError {
 }
 
 pub type Result<T> = std::result::Result<T, RunManagerError>;
-
-// ---------------------------------------------------------------------------
-// Public events (replace Qt signals)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct UsbDeviceInfo {
-    pub vendor_id: u16,
-    pub product_id: u16,
-    pub bus: u8,
-    pub address: u8,
-}
 
 // ---------------------------------------------------------------------------
 // Shared state (async + sync)
@@ -284,11 +272,29 @@ impl RunManager {
     /// accumulated UI events. Call once per frame.
     pub fn poll(&mut self) -> Vec<RunManagerEvent> {
         // 1. GPS
-        if let Some(gps) = self.gps.as_mut()
-            && gps.poll()
-        {
-            let data = gps.data().clone();
-            drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
+        let mut gps_fatal_err: Option<String> = None;
+        if let Some(gps) = self.gps.as_mut() {
+            match gps.poll_checked() {
+                Ok(Some(data)) => {
+                    drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    gps_fatal_err = Some(err);
+                }
+            }
+        }
+        if let Some(err) = gps_fatal_err {
+            tracing::error!(error = %err, "Serial GPS disconnected with fatal I/O error");
+            if let Some(mut gps) = self.gps.take() {
+                gps.close();
+            }
+            self.has_gps = false;
+            self.shared.emit(RunManagerEvent::GpsConnection(false));
+            self.shared.emit(RunManagerEvent::GpsError {
+                title: "Serial GPS Disconnected".into(),
+                message: err,
+            });
         }
 
         // 2. Device events
@@ -325,8 +331,14 @@ impl RunManager {
                 address,
                 kind,
                 connection,
+                use_gps,
             } => {
-                drop(self.add_device(address.clone(), kind.clone(), *connection));
+                drop(self.add_device_with_options(
+                    address.clone(),
+                    kind.clone(),
+                    *connection,
+                    ConnectOptions { use_gps: *use_gps },
+                ));
             }
             AppCommand::AddMockDevice => self.add_mock_device(),
             AppCommand::RetryBluetooth { name } => {
@@ -356,7 +368,7 @@ impl RunManager {
                 }
             }
             AppCommand::DisconnectGps => {
-                self.set_gps(false);
+                self.disconnect_gps();
             }
             AppCommand::PushExternalGpsData(data) => {
                 self.push_external_gps_data(data.clone());
@@ -364,17 +376,27 @@ impl RunManager {
             _ => {}
         }
     }
-    /// Fire-and-forget device addition. Returns the JoinHandle the caller
-    /// may ignore.
+    /// Fire-and-forget device addition with default [`ConnectOptions`].
+    /// Returns the JoinHandle the caller may ignore.
     pub fn add_device(
         &self,
         address: DeviceAddress,
         kind: DeviceKind,
         conn_type: ConnectionType,
     ) -> tokio::task::JoinHandle<()> {
+        self.add_device_with_options(address, kind, conn_type, ConnectOptions::default())
+    }
+    /// Fire-and-forget device addition with explicit [`ConnectOptions`].
+    pub fn add_device_with_options(
+        &self,
+        address: DeviceAddress,
+        kind: DeviceKind,
+        conn_type: ConnectionType,
+        options: ConnectOptions,
+    ) -> tokio::task::JoinHandle<()> {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
-            add_device_async(shared, address, kind, conn_type).await;
+            add_device_async(shared, address, kind, conn_type, options).await;
         })
     }
     /// Fire-and-forget device removal.
@@ -416,14 +438,11 @@ impl RunManager {
         }
     }
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
-        // (Follow-up: iterate devices and clear any `use_gps` flag when the
-        // DeviceWrapper trait gains that method.)
-        if let Some(mut gps) = self.gps.take() {
-            gps.close();
+        let mut new_gps = Gps::new();
+        new_gps.open(port, baud_rate)?;
+        if let Some(mut old_gps) = self.gps.replace(new_gps) {
+            old_gps.close();
         }
-        let mut gps = Gps::new();
-        gps.open(port, baud_rate)?;
-        self.gps = Some(gps);
         self.has_gps = true;
         tracing::info!(port = %port, baud_rate, "Connected GPS");
         drop(
@@ -439,17 +458,15 @@ impl RunManager {
     pub const fn has_gps(&self) -> bool {
         self.has_gps
     }
-    pub fn set_gps(&mut self, state: bool) {
-        if self.has_gps
-            && let Some(mut gps) = self.gps.take()
-        {
+    pub fn disconnect_gps(&mut self) {
+        if let Some(mut gps) = self.gps.take() {
             gps.close();
         }
-        self.has_gps = state;
+        self.has_gps = false;
         drop(
             self.shared
                 .event_tx
-                .send(RunManagerEvent::GpsConnection(state)),
+                .send(RunManagerEvent::GpsConnection(false)),
         );
     }
     /// Inject a GPS fix obtained from an external platform source (e.g. Android
@@ -504,9 +521,13 @@ impl RunManager {
                         let kind = DeviceKind::from_name(dev_name);
                         add_device_async(
                             Arc::clone(&shared),
-                            DeviceAddress::Other(dev.address.clone()),
+                            DeviceAddress::Ble {
+                                name: dev_name.to_string(),
+                                address: Some(dev.address.clone()),
+                            },
                             kind,
                             ConnectionType::Ble,
+                            ConnectOptions::default(),
                         )
                         .await;
                     }
@@ -516,32 +537,19 @@ impl RunManager {
         });
         Ok(())
     }
-    pub fn scan_all_usb(&self) -> Vec<UsbDeviceInfo> {
-        #[cfg(not(target_os = "android"))]
-        {
-            let devices = match nusb::list_devices().wait() {
-                Ok(d) => d,
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed to enumerate USB devices");
-                    return Vec::new();
+    /// Scan connected USB devices on a blocking worker thread and emit
+    /// [`RunManagerEvent::UsbFound`].
+    pub fn find_usb(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            match tokio::task::spawn_blocking(luracs_clients::scan_usb_devices).await {
+                Ok(devices) => shared.emit(RunManagerEvent::UsbFound(devices)),
+                Err(err) => {
+                    tracing::warn!(error = %err, "USB scan task failed");
+                    shared.emit(RunManagerEvent::UsbFound(Vec::new()));
                 }
-            };
-            let list: Vec<UsbDeviceInfo> = devices
-                .map(|d| UsbDeviceInfo {
-                    vendor_id: d.vendor_id(),
-                    product_id: d.product_id(),
-                    bus: d.busnum(),
-                    address: d.device_address(),
-                })
-                .collect();
-            tracing::debug!(count = list.len(), "Enumerated USB devices");
-            list
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            Vec::new()
-        }
+            }
+        });
     }
     pub fn shutdown(&mut self) {
         drop(self.shared.event_tx.send(RunManagerEvent::ShutdownStarted));
@@ -719,6 +727,7 @@ async fn add_device_async(
     address: DeviceAddress,
     kind: DeviceKind,
     conn_type: ConnectionType,
+    options: ConnectOptions,
 ) {
     let addr_key = address.display_name();
     {
@@ -729,7 +738,7 @@ async fn add_device_async(
         }
     }
 
-    let connect_res = connect_device(address, kind, conn_type).await;
+    let connect_res = connect_device_with_options(kind, conn_type, address, options).await;
     shared.lock_pending_adds().remove(&addr_key);
 
     let connected = match connect_res {
@@ -915,7 +924,7 @@ mod tests {
         rm.connect_mock_gps().unwrap();
         assert!(rm.has_gps());
         drop(rm.poll());
-        rm.set_gps(false);
+        rm.disconnect_gps();
         assert!(!rm.has_gps());
 
         // Add & manage a TestDriver via the internal runtime
@@ -1027,6 +1036,58 @@ mod tests {
 
         // remove_device with delete = false
         rm.remove_device("u_extra".into(), false);
+        rm.shutdown();
+    }
+
+    #[test]
+    fn gps_reconnect_failure_preserves_existing_gps_and_has_gps() {
+        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+        rm.connect_mock_gps().unwrap();
+        assert!(rm.has_gps());
+        drop(rm.poll());
+
+        // Attempting to open a non-existent serial port must fail WITHOUT
+        // closing the active GPS or clearing `has_gps`.
+        let err = rm.connect_serial_gps("/dev/nonexistent_tty_luracs_task7_xyz", 9600);
+        assert!(err.is_err());
+        assert!(rm.has_gps());
+        assert!(
+            rm.gps.as_ref().is_some_and(Gps::is_open),
+            "existing GPS handle must remain open when replacement open fails"
+        );
+
+        rm.disconnect_gps();
+        assert!(!rm.has_gps());
+        let evs = rm.poll();
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::GpsConnection(false))),
+            "disconnect_gps must emit GpsConnection(false)"
+        );
+
+        rm.shutdown();
+    }
+
+    #[test]
+    fn find_usb_emits_usb_found_event() {
+        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+        rm.find_usb();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_usb_found = false;
+        while Instant::now() < deadline {
+            if rm
+                .poll()
+                .iter()
+                .any(|e| matches!(e, RunManagerEvent::UsbFound(_)))
+            {
+                saw_usb_found = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(saw_usb_found, "find_usb must emit RunManagerEvent::UsbFound");
+
         rm.shutdown();
     }
 }

@@ -193,7 +193,7 @@ fn dispatch_cli_args(
     }
 
     if cli.usb.is_some() {
-        let devices = run_manager.scan_all_usb();
+        let devices = luracs_core::scan_usb_devices();
         tracing::info!(count = devices.len(), "--usb: scanned USB devices");
         for dev in devices {
             // Match by product name against registered wrapper types…

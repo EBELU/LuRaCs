@@ -12,6 +12,7 @@ pub mod link;
 mod mock_client;
 mod mock_gps;
 pub mod runner;
+pub mod usb_scan;
 
 #[allow(unused_imports)]
 pub use device_wrapper_base::{
@@ -32,3 +33,4 @@ pub use mock_client::*;
 #[allow(unused_imports)]
 pub use mock_gps::*;
 pub use runner::{CancelToken, DeviceCommand, DeviceEvent, DeviceHandle, DeviceRunner};
+pub use usb_scan::{UsbDeviceInfo, identify_ble_device, identify_usb_device, scan_usb_devices};

@@ -229,29 +229,20 @@ pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDev
 }
 
 async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
-    let list = nusb::list_devices()
+    let list = tokio::task::spawn_blocking(luracs_clients::usb_scan::try_scan_usb_devices)
         .await
-        .map_err(|e| format!("USB enumeration failed: {e}"))?;
+        .map_err(|e| format!("USB scan task failed: {e}"))??;
 
-    let mut out = Vec::new();
-    for dev in list {
-        let vid = dev.vendor_id();
-        let pid = dev.product_id();
-        let is_priority = matches!(vid, 0x0483 | 0x0A2D);
-        let product = dev
-            .product_string()
-            .map_or_else(|| format!("USB {vid:04x}:{pid:04x}"), str::to_string);
-        let serial = dev.serial_number().map(str::to_string);
-        out.push(UsbScannedDevice {
-            vendor_id: vid,
-            product_id: pid,
-            serial,
-            product,
-            bus_id: dev.bus_id().to_string(),
-            device_address: dev.device_address(),
-            is_priority,
-        });
-    }
-
-    Ok(out)
+    Ok(list
+        .into_iter()
+        .map(|dev| UsbScannedDevice {
+            vendor_id: dev.vendor_id,
+            product_id: dev.product_id,
+            serial: dev.serial,
+            product: dev.product,
+            bus_id: dev.bus_id,
+            device_address: dev.device_address,
+            is_priority: dev.is_priority,
+        })
+        .collect())
 }
