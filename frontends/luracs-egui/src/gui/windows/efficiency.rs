@@ -2185,9 +2185,16 @@ mod tests {
             );
         }
 
-        // Every text input (including Measurement End and Activity End) and button/control
-        // in the form must stay within the viewport width.
-        for node in harness.query_all_by_role(egui::accesskit::Role::TextInput) {
+        // Every text input (including Measurement End and Activity End) in the form
+        // must stay within the viewport width.
+        let text_inputs: Vec<_> = harness
+            .query_all_by_role(egui::accesskit::Role::TextInput)
+            .collect();
+        assert!(
+            !text_inputs.is_empty(),
+            "expected source form TextInput controls to be present"
+        );
+        for node in &text_inputs {
             let rect = node.rect();
             assert!(
                 rect.min.x >= 0.0 && rect.max.x <= width + 1.0,
@@ -2196,13 +2203,18 @@ mod tests {
         }
         // Check `± sr` DragValue fits horizontally.
         let sr_nodes: Vec<_> = harness
-            .query_all_by_role(egui::accesskit::Role::Button)
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
             .filter(|n| {
-                n.accesskit_node()
-                    .label()
-                    .is_some_and(|l| l.contains("± ") && l.contains(" sr"))
+                let ak = n.accesskit_node();
+                ak.value()
+                    .or_else(|| ak.label())
+                    .is_some_and(|text| text.contains("± ") && text.contains(" sr"))
             })
             .collect();
+        assert!(
+            !sr_nodes.is_empty(),
+            "expected at least one `± sr` DragValue node to be matched"
+        );
         for node in &sr_nodes {
             let rect = node.rect();
             assert!(
