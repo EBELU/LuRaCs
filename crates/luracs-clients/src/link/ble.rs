@@ -504,6 +504,14 @@ struct BleLinkInner {
     notify_rx: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl BleLink {
     /// Construct a new BLE link with a composable reconnection policy.
     #[must_use]
@@ -611,12 +619,12 @@ impl BleLink {
                 self.set_status(LinkStatus::Disconnected);
                 return Err(LinkError::Disconnected("BLE link closed".into()));
             }
+            self.set_status(LinkStatus::Connected);
             guard.replace(new_inner)
         };
         if let Some(old_inner) = old {
             old_inner.peripheral.disconnect().await;
         }
-        self.set_status(LinkStatus::Connected);
         tracing::info!(device = %self.name, "Connected BLE link");
         Ok(())
     }
@@ -748,16 +756,17 @@ impl DeviceLink for BleLink {
             }
 
             // Combine caller cancel and close token so `close()` also aborts in-flight scans.
+            // Wrapped in `AbortOnDrop` so dropping/cancelling `reconnect()` never leaks the task.
             let attempt_cancel = cancel.child();
             let attempt_cancel_for_close = attempt_cancel.clone();
             let close_tok_watcher = close_tok.clone();
-            let close_bridge = tokio::spawn(async move {
+            let close_bridge = AbortOnDrop(tokio::spawn(async move {
                 close_tok_watcher.cancelled().await;
                 attempt_cancel_for_close.cancel();
-            });
+            }));
 
             let connect_res = self.connect_internal(Some(&attempt_cancel)).await;
-            close_bridge.abort();
+            drop(close_bridge);
 
             match connect_res {
                 Ok(new_inner) => {
@@ -769,12 +778,12 @@ impl DeviceLink for BleLink {
                             self.set_status(LinkStatus::Disconnected);
                             return Err(LinkError::Disconnected("BLE link closed".into()));
                         }
+                        self.set_status(LinkStatus::Connected);
                         guard.replace(new_inner)
                     };
                     if let Some(old_inner) = old {
                         old_inner.peripheral.disconnect().await;
                     }
-                    self.set_status(LinkStatus::Connected);
                     tracing::info!(device = %self.name, attempt, "Reconnected BLE link");
                     return Ok(());
                 }
