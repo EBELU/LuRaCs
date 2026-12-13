@@ -150,8 +150,10 @@ pub fn cmp_opt_usize(a: Option<usize>, b: Option<usize>, dir: SortDir) -> Orderi
     }
 }
 
-/// Compare two strings case-insensitively, always placing empty / placeholder `"—"` / `"None"`
-/// strings at the bottom when `empty_last` is `true`.
+/// Compare two strings naturally and case-insensitively (embedded ASCII digit
+/// runs are compared numerically, so `"ROI_2" < "ROI_10"`), always placing
+/// empty / placeholder `"—"` / `"None"` strings at the bottom regardless of
+/// sort direction.
 #[must_use]
 pub fn cmp_str_ci(a: &str, b: &str, dir: SortDir) -> Ordering {
     let is_missing = |s: &str| {
@@ -163,10 +165,49 @@ pub fn cmp_str_ci(a: &str, b: &str, dir: SortDir) -> Ordering {
         (true, false) => Ordering::Greater,
         (true, true) => Ordering::Equal,
         (false, false) => {
-            let ord = a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b));
+            let ord = cmp_natural_ci(a, b).then_with(|| a.cmp(b));
             dir.apply(ord)
         }
     }
+}
+
+/// Natural, case-insensitive comparison of two non-missing strings.
+///
+/// Compares contiguous ASCII digit runs by numeric value (without overflow)
+/// and non-digit characters case-insensitively.
+fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
+    while !a.is_empty() && !b.is_empty() {
+        let a_digit = a.as_bytes()[0].is_ascii_digit();
+        let b_digit = b.as_bytes()[0].is_ascii_digit();
+        if a_digit && b_digit {
+            let a_end = a
+                .bytes()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(a.len());
+            let b_end = b
+                .bytes()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(b.len());
+            let a_num = a[..a_end].trim_start_matches('0');
+            let b_num = b[..b_end].trim_start_matches('0');
+            let ord = a_num.len().cmp(&b_num.len()).then_with(|| a_num.cmp(b_num));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[a_end..];
+            b = &b[b_end..];
+        } else {
+            let ca = a.chars().next().unwrap();
+            let cb = b.chars().next().unwrap();
+            let ord = ca.to_lowercase().cmp(cb.to_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[ca.len_utf8()..];
+            b = &b[cb.len_utf8()..];
+        }
+    }
+    a.len().cmp(&b.len())
 }
 
 /// Compare two booleans (`false < true` in ascending order).
@@ -224,5 +265,21 @@ mod tests {
 
         items.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Desc));
         assert_eq!(&items[..3], &["gamma", "beta", "Alpha"]);
+    }
+
+    #[test]
+    fn cmp_str_ci_sorts_roi_numbers_naturally_in_both_directions() {
+        let mut rois = ["ROI_10", "ROI_2", "ROI_0", "ROI_19", "ROI_1", "ROI_20", "ROI_3"];
+        rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Asc));
+        assert_eq!(
+            rois,
+            ["ROI_0", "ROI_1", "ROI_2", "ROI_3", "ROI_10", "ROI_19", "ROI_20"]
+        );
+
+        rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Desc));
+        assert_eq!(
+            rois,
+            ["ROI_20", "ROI_19", "ROI_10", "ROI_3", "ROI_2", "ROI_1", "ROI_0"]
+        );
     }
 }
