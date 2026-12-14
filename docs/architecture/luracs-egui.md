@@ -14,14 +14,14 @@ flowchart TD
 
     subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
         RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
-        APP["app.rs (EguiApp / Gui · Frontend impl · Bar(Options) + ToolRail + DockArea + Bar(Status) · AppCommand queue)"]
+        APP["app.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + ToolRail + DockArea + Bar(Status) · AppCommand queue)"]
         THM["theme_egui.rs (Scheme/Brightness bridge · apply_craft_appearance · font_size 8..=48 scaling)"]
     end
 
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
         WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json v2 · WorkbenchState)"]
         WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalFlags)"]
-        WB_CHROME["ribbon.rs & rail.rs (Craft Options Bar · 40 px ToolRail · Craft Status Bar)"]
+        WB_CHROME["ribbon.rs & rail.rs (Craft Menu Bar · Craft Options/Telemetry Bar · 40 px ToolRail · Craft Status Bar)"]
         WB_OVR["command_palette.rs & connections_hub.rs (CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub Overlay)"]
         WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext · SectionStack)"]
     end

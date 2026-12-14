@@ -1087,6 +1087,12 @@ fn workbench_large_font_24_presets_and_ribbon() {
             for label in ["File", "View", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
                 assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
             }
+            let help_rect = harness.get_by_label("Help").rect();
+            let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+            assert!(
+                help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
+                "{ctx_label}: Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+            );
         }
 
         // Also verify locked SI mode at 24 pt font scale.
@@ -1110,6 +1116,12 @@ fn workbench_large_font_24_presets_and_ribbon() {
                 &format!("font24/{vp_label}/si_mode"),
             );
         }
+        let help_rect = harness.get_by_label("Help").rect();
+        let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+        assert!(
+            help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+        );
     }
 }
 

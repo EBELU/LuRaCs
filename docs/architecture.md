@@ -13,7 +13,7 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `CommandRegistry`, `Settings`, `Theme`, `Logging` |
 | `crates/luracs-ui-theme` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Semantic `Tokens`, 8 `Scheme × Brightness` Palettes, `egui` Styling Bridge, `atomic_write` |
 | `crates/luracs-ui-kit` | [luracs-egui.md](architecture/luracs-egui.md) — Craft UI Kit (38 Vector Icons, `ToolRail`, `Bar`, `Section`, `Badge`, `CraftDialog`, `AppShell`, Native `DockWorkspace`) |
-| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (20 Panels · `layouts.json` v2 · `Bar(Options)` + `ToolRail` + `DockArea` + `Bar(Status)` · `CommandRegistry` Palette · Connections Hub · Inspector) |
+| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (20 Panels · `layouts.json` v2 · `Bar(Menu)` + `Bar(Options)` + `ToolRail` + `DockArea` + `Bar(Status)` · `CommandRegistry` Palette · Connections Hub · Inspector) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
 | `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
 | `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
@@ -282,7 +282,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui + luracs-ui-kit + luracs-ui-theme)"]
-        EAPP["EguiApp / Gui (app.rs · Bar(Options) + 40 px ToolRail + DockArea + Bar(Status))"]
+        EAPP["EguiApp / Gui (app.rs · Bar(Menu) + Bar(Options) + 40 px ToolRail + DockArea + Bar(Status))"]
         EWB["Craft Workbench (DockWorkspace · layouts.json v2 5 presets · CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub · Inspector)"]
         EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes) + luracs-ui-kit (38 Vector Icons · DockArea · Section · Badge · reusable AppShell & CraftDialog)"]
         ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · ModalShell styled via Tokens · FooterBar)"]

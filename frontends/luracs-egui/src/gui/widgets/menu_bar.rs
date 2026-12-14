@@ -225,13 +225,28 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &mut MenuBarViewState, cmds: &mut Ve
     ui.menu_button("View", |ui| {
         ui.menu_button("Map", |ui| {
             ui.checkbox(&mut state.track_current_location, "Track Current Location");
-            if ui.button("Move to Current Location").clicked() {
+            if gated_button(
+                ui,
+                "Move to Current Location",
+                "view.map.move_current",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::MapMoveToCurrent);
             }
-            if ui.button("Move to Track Start").clicked() {
+            if gated_button(
+                ui,
+                "Move to Track Start",
+                "view.map.move_start",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::MapMoveToStart);
             }
-            if ui.button("Move to Track End").clicked() {
+            if gated_button(
+                ui,
+                "Move to Track End",
+                "view.map.move_end",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::MapMoveToEnd);
             }
         });

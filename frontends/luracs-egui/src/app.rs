@@ -2921,7 +2921,7 @@ pub mod tests {
         harness.run();
         assert!(harness.query_by_label("imported_new_driver.so").is_none());
 
-        // Simulate MenuFileResult::ImportDrivers arriving during render_ribbon_panel:
+        // Simulate MenuFileResult::ImportDrivers arriving during render_top_chrome:
         // push ImportDriverFiles + arm pending_driver_refresh; post-render tick copies
         // the file, and the next frame's Gui::render invalidates & reloads the list.
         harness

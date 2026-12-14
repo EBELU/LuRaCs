@@ -12,9 +12,9 @@ use crate::widgets::BadgeTone;
 /// Semantic kind of a Craft [`Bar`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BarKind {
-    /// Top menu bar (`max(26.0, body + 10.0)` tall, `surface.chrome`, 1 px bottom hairline divider).
+    /// Top menu bar (`max(26.0, body + 12.0)` tall, `surface.chrome`, 1 px bottom hairline divider).
     Menu,
-    /// Top options / command bar (`36 px` tall, `surface.panel`, 1 px bottom hairline divider).
+    /// Top options / command bar (`max(36.0, body + 16.0)` tall, `surface.panel`, 1 px bottom hairline divider).
     Options,
     /// Bottom status bar (`24 px` tall, `surface.chrome`, 1 px top hairline divider).
     Status,
@@ -42,11 +42,11 @@ impl Bar {
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
         match self.kind {
             BarKind::Menu => {
-                let scaled = tokens.typography.body + 10.0;
+                let scaled = tokens.typography.body + 12.0;
                 if scaled > 26.0 { scaled } else { 26.0 }
             }
             BarKind::Options => {
-                let scaled = tokens.typography.body + 12.0;
+                let scaled = tokens.typography.body + 16.0;
                 if tokens.size.bar_height > scaled {
                     tokens.size.bar_height
                 } else {
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 36.0);
 
         tokens.typography = TypeTokens::from_base(24.0);
-        assert_eq!(Bar::new("m", BarKind::Menu).height(&tokens), 34.0);
-        assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 36.0);
+        assert_eq!(Bar::new("m", BarKind::Menu).height(&tokens), 36.0);
+        assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 40.0);
     }
 }

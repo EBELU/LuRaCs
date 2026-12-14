@@ -96,7 +96,7 @@ pub fn render_menu_bar(
     let total_width = ui.available_width();
     let em = ui.text_style_height(&egui::TextStyle::Body);
     let compact = total_width < 960.0 || em >= 18.0;
-    let ultra_compact = total_width < 880.0 && em >= 18.0;
+    let ultra_compact = total_width < (em * 42.0).max(580.0);
 
     let bar = Bar::new("top_menu_bar", BarKind::Menu);
     let btn_h = (bar.height(&tokens) - 4.0).max(20.0);
@@ -162,7 +162,10 @@ pub fn render_options_bar(
         MAX_INLINE_PRESETS
     };
 
-    Bar::new("top_options_bar", BarKind::Options).show(ui, |ui| {
+    let bar = Bar::new("top_options_bar", BarKind::Options);
+    let ctrl_h = (bar.height(&tokens) - 8.0).max(24.0);
+
+    bar.show(ui, |ui| {
         if compact {
             ui.spacing_mut().item_spacing.x = 4.0;
         }
@@ -176,7 +179,7 @@ pub fn render_options_bar(
             Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
             if IconButton::new(IconId::SiMode)
                 .label("Exit SI Mode…")
-                .size(24.0)
+                .size(ctrl_h)
                 .show(ui)
                 .clicked()
             {
@@ -196,7 +199,7 @@ pub fn render_options_bar(
                     .map(|(idx, p)| (Some(idx), p.name.as_str()))
                     .collect();
                 let seg_resp = Segmented::new("workbench_preset_pills")
-                    .height(24.0)
+                    .height(ctrl_h)
                     .show(ui, &mut current_idx, &items);
                 if seg_resp.changed()
                     && let Some(idx) = current_idx
@@ -374,7 +377,7 @@ pub fn render_options_bar(
                 .accent(has_devices && !telemetry.acquiring)
                 .danger(telemetry.acquiring)
                 .enabled(has_devices)
-                .size(24.0)
+                .size(ctrl_h)
                 .tooltip(acq_tooltip)
                 .show(ui)
                 .clicked()
@@ -412,7 +415,7 @@ pub fn render_options_bar(
             if IconButton::new(IconId::Detectors)
                 .label(dev_label)
                 .active(has_devices)
-                .size(24.0)
+                .size(ctrl_h)
                 .tooltip(dev_tip)
                 .show(ui)
                 .clicked()
@@ -987,6 +990,12 @@ mod tests {
                 "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
             );
         }
+        let help_rect = harness.get_by_label("Help").rect();
+        let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+        assert!(
+            help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
+            "Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+        );
 
         // Overflow '...' menu exposes all 4 folded instrument menus.
         harness.get_by_label("...").click();
