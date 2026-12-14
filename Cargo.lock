@@ -3308,6 +3308,7 @@ dependencies = [
 [[package]]
 name = "nuclide"
 version = "0.3.0"
+source = "git+https://github.com/elongatedsquid/Iridium.git#ab110a47f6bfbe58a2ac736735f57b8fea956dbe"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",

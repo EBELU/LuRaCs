@@ -73,7 +73,7 @@ variant_size_differences = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }
 
 [workspace.dependencies]
-iridium = { package = "nuclide", path = "../Iridium/Nuclide", features = ["emissions", "serde"] }
+iridium = { package = "nuclide", git = "https://github.com/elongatedsquid/Iridium.git", features = ["emissions", "serde"] }
 async-trait = "0.1.92"
 base64 = "0.23.1"
 clap = "4.6.10"
