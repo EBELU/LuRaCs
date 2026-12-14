@@ -1147,6 +1147,7 @@ fn workbench_large_font_24_presets_and_ribbon() {
             .get_by_label("Search commands & panels (Ctrl+K)")
             .rect();
         let si_badge_rect = harness.get_by_label("SI Mode").rect();
+        let exit_si_rect = harness.get_by_label("Exit SI Mode…").rect();
         assert!(
             start_rect.max.x <= search_rect.min.x + 1.0,
             "font24/{vp_label}/si_mode: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
@@ -1154,6 +1155,10 @@ fn workbench_large_font_24_presets_and_ribbon() {
         assert!(
             search_rect.max.x <= si_badge_rect.min.x + 1.0,
             "font24/{vp_label}/si_mode: Search ({search_rect:?}) must not overlap SI Mode ({si_badge_rect:?})"
+        );
+        assert!(
+            si_badge_rect.max.x <= exit_si_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: SI Mode ({si_badge_rect:?}) must not overlap Exit SI Mode… ({exit_si_rect:?})"
         );
     }
 }

@@ -282,9 +282,9 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui + luracs-ui-kit + luracs-ui-theme)"]
-        EAPP["EguiApp / Gui (app.rs · Bar(Menu) + Bar(Options) + 40 px ToolRail + DockArea + Bar(Status))"]
-        EWB["Craft Workbench (DockWorkspace · layouts.json v2 5 presets · CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub · Inspector)"]
-        EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes) + luracs-ui-kit (38 Vector Icons · DockArea · Section · Badge · reusable AppShell & CraftDialog)"]
+        EAPP["EguiApp / Gui (app.rs · Flat Menu Bar + Options/Telemetry Bar with right-end Search & Workspace Switcher + 40 px ToolRail + DockArea + Status Bar)"]
+        EWB["Craft Workbench (DockWorkspace · layouts.json v2 5 presets + Workspace Switcher dropdown · CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub · Inspector)"]
+        EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes) + luracs-ui-kit (38 Vector Icons · DockArea · Section · Badge · Clickable StatusPill · reusable AppShell & CraftDialog)"]
         ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · ModalShell styled via Tokens · FooterBar)"]
         EPAN["20 Dockable Panels: 4 Screens · 8 Tabs · 6 Analytical/Library Panels · SpectrumDerivatives · Inspector"]
         EWIN["Secondary Viewports: Settings (Craft Scheme/Brightness · Layouts) · Documentation · Bibliography"]

@@ -9,6 +9,7 @@ use luracs_ui_kit::{
 use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::WorkspacePreset;
+use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
 use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
 
 /// Actions emitted by [`render_menu_bar`], [`render_options_bar`], and [`render_ribbon`].
@@ -42,7 +43,17 @@ pub struct RibbonState {
     pub save_as_name: String,
     pub renaming_preset_id: Option<String>,
     pub rename_buffer: String,
+    pub rename_focus_requested: bool,
     pub command_palette_open: bool,
+}
+
+impl RibbonState {
+    fn clear_popup_drafts(&mut self) {
+        self.renaming_preset_id = None;
+        self.rename_buffer.clear();
+        self.rename_focus_requested = false;
+        self.save_as_name.clear();
+    }
 }
 
 /// Summary fields rendered in the slim bottom status strip.
@@ -116,6 +127,26 @@ pub fn render_menu_bar(
     actions
 }
 
+fn layout_truncated_singleline(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_width.max(1.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
 fn draw_workspace_switcher_button(
     ui: &mut egui::Ui,
     active_name: &str,
@@ -124,31 +155,46 @@ fn draw_workspace_switcher_button(
     is_open: bool,
 ) -> egui::Response {
     let tokens = tokens_from_ctx(ui.ctx());
+    let enabled = ui.is_enabled();
+    let em = tokens.typography.body;
     let height = height.max(20.0);
     let icon_side = (height * 0.56).clamp(12.0, 20.0);
     let chevron_side = (height * 0.38).clamp(9.0, 14.0);
-    let font = egui::FontId::proportional(tokens.typography.body);
+    let font = egui::FontId::proportional(em);
     let pad_x = tokens.size.pad_sm + 2.0;
     let gap = tokens.size.gap_sm;
+    let max_label_w = (em * 14.0).max(180.0);
 
     let galley = (!compact_icon_only).then(|| {
-        ui.painter()
-            .layout_no_wrap(active_name.to_owned(), font.clone(), tokens.colors.text.primary)
+        layout_truncated_singleline(
+            ui.painter(),
+            active_name,
+            font.clone(),
+            tokens.colors.text.primary,
+            max_label_w,
+        )
     });
     let width = galley.as_ref().map_or_else(
         || 2.0f32.mul_add(pad_x, gap.mul_add(0.5, icon_side) + chevron_side),
         |g| 2.0f32.mul_add(pad_x, icon_side + gap + g.size().x + gap + chevron_side),
     );
 
-    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Choose a Workspace")
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Choose a Workspace")
     });
 
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let pressed = response.is_pointer_button_down_on();
-        let (bg, icon_fg, text_fg) = if pressed {
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let (bg, icon_fg, text_fg) = if !enabled {
+            (
+                egui::Color32::TRANSPARENT,
+                tokens.colors.text.disabled,
+                tokens.colors.text.disabled,
+            )
+        } else if pressed {
             (
                 tokens.colors.state.pressed,
                 tokens.colors.text.primary,
@@ -180,6 +226,14 @@ fn draw_workspace_switcher_button(
         if bg != egui::Color32::TRANSPARENT {
             ui.painter().rect_filled(rect, cr, bg);
         }
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                cr,
+                egui::Stroke::new(1.5, tokens.colors.accent.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
 
         let icon_box = egui::Rect::from_min_size(
             egui::pos2(rect.left() + pad_x, icon_side.mul_add(-0.5, rect.center().y)),
@@ -190,10 +244,19 @@ fn draw_workspace_switcher_button(
         let chevron_x = galley.map_or_else(
             || gap.mul_add(0.5, icon_box.right()),
             |g| {
-                let text_pos = egui::pos2(icon_box.right() + gap, rect.center().y);
-                ui.painter()
-                    .text(text_pos, egui::Align2::LEFT_CENTER, active_name, font, text_fg);
-                text_pos.x + g.size().x + gap
+                let text_w = g.size().x;
+                let text_h = g.size().y;
+                let text_pos =
+                    egui::pos2(icon_box.right() + gap, text_h.mul_add(-0.5, rect.center().y));
+                let paint_galley = layout_truncated_singleline(
+                    ui.painter(),
+                    active_name,
+                    font,
+                    text_fg,
+                    max_label_w,
+                );
+                ui.painter().galley(text_pos, paint_galley, text_fg);
+                text_pos.x + text_w + gap
             },
         );
 
@@ -204,16 +267,16 @@ fn draw_workspace_switcher_button(
         paint_icon(ui.painter(), chevron_box, IconId::ChevronDown, icon_fg);
     }
 
-    response = response.on_hover_text("Choose a Workspace");
+    let tooltip = if compact_icon_only {
+        format!("Workspace: {active_name} — Choose a Workspace")
+    } else {
+        "Choose a Workspace".to_owned()
+    };
+    response = response.on_hover_text(tooltip);
     response
 }
 
-fn draw_workspace_menu_item(
-    ui: &mut egui::Ui,
-    name: &str,
-    selected: bool,
-    full_width: bool,
-) -> egui::Response {
+fn draw_workspace_menu_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
     let tokens = tokens_from_ctx(ui.ctx());
     let font = egui::FontId::proportional(tokens.typography.body);
     let fg = if selected {
@@ -221,18 +284,12 @@ fn draw_workspace_menu_item(
     } else {
         tokens.colors.text.primary
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), font.clone(), fg);
     let pad_x = tokens.size.pad_sm;
     let dot_room = 12.0;
+    let width = ui.available_width().max(2.0f32.mul_add(pad_x, dot_room + 24.0));
+    let max_text_w = (width - 2.0f32.mul_add(pad_x, dot_room)).max(16.0);
+    let galley = layout_truncated_singleline(ui.painter(), name, font, fg, max_text_w);
     let height = (galley.size().y + 6.0).max(24.0);
-    let min_w = 2.0f32.mul_add(pad_x, dot_room + galley.size().x);
-    let width = if full_width {
-        ui.available_width().max(min_w)
-    } else {
-        min_w
-    };
 
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
@@ -262,13 +319,11 @@ fn draw_workspace_menu_item(
                 tokens.colors.accent.accent,
             );
         }
-        ui.painter().text(
-            egui::pos2(rect.left() + pad_x + dot_room, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            name,
-            font,
-            fg,
+        let text_pos = egui::pos2(
+            rect.left() + pad_x + dot_room,
+            galley.size().y.mul_add(-0.5, rect.center().y),
         );
+        ui.painter().galley(text_pos, galley, fg);
     }
 
     response
@@ -291,9 +346,12 @@ pub fn render_options_bar(
     let mut actions = Vec::new();
     let tokens = tokens_from_ctx(ui.ctx());
     let total_width = ui.available_width();
-    let em = ui.text_style_height(&egui::TextStyle::Body);
+    let em = tokens.typography.body;
     let compact = total_width < 960.0 || em >= 18.0;
-    let compact_ws = total_width < 700.0;
+    let compact_ws = total_width < 700.0 || (em >= 18.0 && total_width < 960.0);
+    let popup_min_w = (em * 20.0).max(260.0);
+    let rename_edit_w = (em * 10.0).max(120.0);
+    let save_edit_w = (em * 13.0).max(160.0);
 
     let bar = Bar::new("top_options_bar", BarKind::Options);
     let ctrl_h = (bar.height(&tokens) - 8.0).max(24.0);
@@ -380,10 +438,7 @@ pub fn render_options_bar(
             }
 
             if active_locked {
-                if ribbon_state.renaming_preset_id.is_some() {
-                    ribbon_state.renaming_preset_id = None;
-                    ribbon_state.rename_buffer.clear();
-                }
+                ribbon_state.clear_popup_drafts();
                 if IconButton::new(IconId::SiMode)
                     .label("Exit SI Mode…")
                     .size(ctrl_h)
@@ -408,21 +463,18 @@ pub fn render_options_bar(
                     is_open,
                 );
 
-                let mut menu_rendered = false;
                 egui::Popup::menu(&btn_resp)
                     .id(popup_id)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .align(egui::RectAlign::BOTTOM_END)
                     .show(|ui| {
-                        menu_rendered = true;
-                        ui.set_min_width(250.0);
+                        ui.set_min_width(popup_min_w);
                         ui.spacing_mut().item_spacing.y = 4.0;
 
                         // 1. Built-in presets
                         for preset in presets.iter().filter(|p| p.built_in && !p.locked) {
                             let selected = preset.id == active_preset_id;
-                            if draw_workspace_menu_item(ui, &preset.name, selected, true).clicked()
-                            {
+                            if draw_workspace_menu_item(ui, &preset.name, selected).clicked() {
                                 if !selected {
                                     actions.push(RibbonAction::SelectPreset(preset.id.clone()));
                                 }
@@ -430,7 +482,7 @@ pub fn render_options_bar(
                             }
                         }
 
-                        // 2. User presets (select + inline Rename / Delete)
+                        // 2. User presets (full-row clickable select + inline Rename / Delete)
                         let user_presets: Vec<&WorkspacePreset> =
                             presets.iter().filter(|p| !p.built_in && !p.locked).collect();
                         if !user_presets.is_empty() {
@@ -440,27 +492,51 @@ pub fn render_options_bar(
                                 let selected = preset.id == active_preset_id;
                                 let is_renaming = ribbon_state.renaming_preset_id.as_deref()
                                     == Some(preset.id.as_str());
-                                ui.horizontal(|ui| {
-                                    if is_renaming {
+                                if is_renaming {
+                                    let trimmed = ribbon_state.rename_buffer.trim();
+                                    let is_dup = preset_name_exists_case_insensitive(
+                                        presets,
+                                        trimmed,
+                                        Some(&preset.id),
+                                    );
+                                    let can_apply = !trimmed.is_empty() && !is_dup;
+                                    ui.horizontal(|ui| {
                                         let edit = ui.add(
                                             egui::TextEdit::singleline(
                                                 &mut ribbon_state.rename_buffer,
                                             )
-                                            .desired_width(115.0)
+                                            .desired_width(rename_edit_w)
                                             .hint_text("New name…"),
                                         );
+                                        if ribbon_state.rename_focus_requested {
+                                            edit.request_focus();
+                                            ribbon_state.rename_focus_requested = false;
+                                        }
+                                        let escape_pressed = (edit.has_focus() || edit.lost_focus())
+                                            && ui.input_mut(|i| {
+                                                i.consume_key(
+                                                    egui::Modifiers::NONE,
+                                                    egui::Key::Escape,
+                                                )
+                                            });
+                                        if escape_pressed {
+                                            ribbon_state.renaming_preset_id = None;
+                                            ribbon_state.rename_buffer.clear();
+                                            return;
+                                        }
                                         let enter_pressed = edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        let can_apply =
-                                            !ribbon_state.rename_buffer.trim().is_empty();
-                                        if ui
+                                        let apply_resp = ui
                                             .add_enabled(
                                                 can_apply,
                                                 egui::Button::new("Apply").small(),
                                             )
-                                            .clicked()
-                                            || (enter_pressed && can_apply)
-                                        {
+                                            .on_disabled_hover_text(if is_dup {
+                                                "A workspace with this name already exists"
+                                            } else {
+                                                "Enter a workspace name"
+                                            });
+                                        if apply_resp.clicked() || (enter_pressed && can_apply) {
                                             let new_name =
                                                 ribbon_state.rename_buffer.trim().to_owned();
                                             ribbon_state.renaming_preset_id = None;
@@ -475,22 +551,16 @@ pub fn render_options_bar(
                                             ribbon_state.renaming_preset_id = None;
                                             ribbon_state.rename_buffer.clear();
                                         }
-                                    } else {
-                                        if draw_workspace_menu_item(
-                                            ui,
-                                            &preset.name,
-                                            selected,
-                                            false,
-                                        )
-                                        .clicked()
-                                        {
-                                            if !selected {
-                                                actions.push(RibbonAction::SelectPreset(
-                                                    preset.id.clone(),
-                                                ));
-                                            }
-                                            ui.close();
-                                        }
+                                    });
+                                    if is_dup {
+                                        ui.label(
+                                            egui::RichText::new("Name already exists")
+                                                .small()
+                                                .color(tokens.colors.status.warning),
+                                        );
+                                    }
+                                } else {
+                                    ui.horizontal(|ui| {
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
@@ -511,11 +581,35 @@ pub fn render_options_bar(
                                                         Some(preset.id.clone());
                                                     ribbon_state.rename_buffer =
                                                         preset.name.clone();
+                                                    ribbon_state.rename_focus_requested = true;
                                                 }
+                                                ui.with_layout(
+                                                    egui::Layout::left_to_right(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        if draw_workspace_menu_item(
+                                                            ui,
+                                                            &preset.name,
+                                                            selected,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            if !selected {
+                                                                actions.push(
+                                                                    RibbonAction::SelectPreset(
+                                                                        preset.id.clone(),
+                                                                    ),
+                                                                );
+                                                            }
+                                                            ui.close();
+                                                        }
+                                                    },
+                                                );
                                             },
                                         );
-                                    }
-                                });
+                                    });
+                                }
                             }
                         }
 
@@ -535,29 +629,43 @@ pub fn render_options_bar(
                         // 4. New Workspace…
                         Divider::horizontal().show(ui);
                         ui.label(egui::RichText::new("New Workspace…").small().weak());
+                        let save_trimmed = ribbon_state.save_as_name.trim();
+                        let save_is_dup =
+                            preset_name_exists_case_insensitive(presets, save_trimmed, None);
+                        let can_save = !save_trimmed.is_empty() && !save_is_dup;
                         ui.horizontal(|ui| {
                             let edit = ui.add(
                                 egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
-                                    .desired_width(155.0)
+                                    .desired_width(save_edit_w)
                                     .hint_text("Workspace name…"),
                             );
                             let enter_pressed =
                                 edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            let can_save = !ribbon_state.save_as_name.trim().is_empty();
-                            if ui.add_enabled(can_save, egui::Button::new("Save")).clicked()
-                                || (enter_pressed && can_save)
-                            {
+                            let save_resp = ui
+                                .add_enabled(can_save, egui::Button::new("Save"))
+                                .on_disabled_hover_text(if save_is_dup {
+                                    "A workspace with this name already exists"
+                                } else {
+                                    "Enter a workspace name"
+                                });
+                            if save_resp.clicked() || (enter_pressed && can_save) {
                                 let name = ribbon_state.save_as_name.trim().to_owned();
                                 ribbon_state.save_as_name.clear();
                                 actions.push(RibbonAction::SavePresetAs(name));
                                 ui.close();
                             }
                         });
+                        if save_is_dup {
+                            ui.label(
+                                egui::RichText::new("Name already exists")
+                                    .small()
+                                    .color(tokens.colors.status.warning),
+                            );
+                        }
                     });
 
-                if !menu_rendered && ribbon_state.renaming_preset_id.is_some() {
-                    ribbon_state.renaming_preset_id = None;
-                    ribbon_state.rename_buffer.clear();
+                if !egui::Popup::is_id_open(ui.ctx(), popup_id) {
+                    ribbon_state.clear_popup_drafts();
                 }
             }
 
@@ -981,9 +1089,18 @@ mod tests {
                 .contains(&RibbonAction::SelectPreset(user_id.clone()))
         );
 
-        // Workspace Switcher dropdown: New Workspace… -> Save
-        harness.state_mut().ribbon_state.save_as_name = "Lab Bench".into();
+        // Workspace Switcher dropdown: New Workspace… duplicate validation + Save
         harness.get_by_label("Choose a Workspace").click();
+        harness.run();
+        harness.state_mut().ribbon_state.save_as_name = "survey".into();
+        harness.run();
+        assert!(
+            harness.get_by_label("Save").accesskit_node().is_disabled(),
+            "Save must be disabled when name duplicates built-in preset case-insensitively"
+        );
+        assert!(harness.query_by_label("Name already exists").is_some());
+
+        harness.state_mut().ribbon_state.save_as_name = "Lab Bench".into();
         harness.run();
         harness.get_by_label("Save").click();
         harness.run();
@@ -1006,9 +1123,37 @@ mod tests {
                 .contains(&RibbonAction::ResetActivePreset)
         );
 
-        // Workspace Switcher dropdown: Rename first user preset inline
+        // Workspace Switcher dropdown: Rename first user preset inline (duplicate check + Escape + Apply)
         harness.get_by_label("Choose a Workspace").click();
         harness.run();
+        harness
+            .get_all_by_label("Rename")
+            .next()
+            .expect("Rename button for user preset")
+            .click();
+        harness.run();
+        // Duplicate against sibling user preset disables Apply.
+        harness.state_mut().ribbon_state.rename_buffer = "night shift".into();
+        harness.run();
+        assert!(
+            harness.get_by_label("Apply").accesskit_node().is_disabled(),
+            "Apply must be disabled when rename duplicates another preset"
+        );
+        // Escape cancels inline rename cleanly while keeping the popup open.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        harness.run();
+        assert!(
+            harness.state().ribbon_state.renaming_preset_id.is_none(),
+            "Escape must cancel inline rename"
+        );
+        assert_eq!(
+            harness.query_all_by_label("Rename").count(),
+            2,
+            "Escape during inline rename must keep Workspace Switcher popup open"
+        );
+
+        // Re-enter Rename and apply a valid unique name.
         harness
             .get_all_by_label("Rename")
             .next()
@@ -1043,6 +1188,112 @@ mod tests {
                 .state()
                 .actions
                 .contains(&RibbonAction::DeleteUserPreset(user_id))
+        );
+    }
+
+    #[test]
+    fn options_bar_800x600_font24_with_live_telemetry_and_long_user_preset_no_overlap() {
+        struct State {
+            store: LayoutStore,
+            menu_state: MenuBarViewState,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let long_name = "Super Long Gamma Field Survey Configuration 2026";
+        let mut store = LayoutStore::default();
+        let long_id = store.save_current_as(long_name);
+        assert!(store.select_preset(&long_id));
+
+        let size = egui::vec2(800.0, 600.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                        });
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let locked = st.store.active_preset().locked;
+                            let active_id = st.store.active_preset_id().to_owned();
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store,
+                    menu_state: MenuBarViewState::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry {
+                        connected_devices: vec!["RadiaCode-102".into()],
+                        cps: Some(1234.5),
+                        dose_rate_usv_h: Some(0.42),
+                        gps_connected: true,
+                        acquiring: false,
+                    },
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+
+        for label in [
+            "1 dev",
+            "GPS",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "Choose a Workspace",
+        ] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(
+                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
+                "800x600@24pt live telemetry control '{label}' ({rect:?}) must remain inside viewport"
+            );
+        }
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
+        assert!(
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "Start ({start_rect:?}) must not overlap Search ({search_rect:?}) with live telemetry"
+        );
+        assert!(
+            search_rect.max.x <= ws_rect.min.x + 1.0,
+            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
+        );
+
+        // Open Workspace Switcher popup at 24 pt and verify long preset name does not collide with Rename/Delete.
+        harness.get_by_label("Choose a Workspace").click();
+        harness.run();
+        let preset_rect = harness.get_by_label(long_name).rect();
+        let rename_rect = harness.get_by_label("Rename").rect();
+        let delete_rect = harness.get_by_label("Delete").rect();
+        assert!(
+            preset_rect.max.x <= rename_rect.min.x + 1.0,
+            "long preset name ({preset_rect:?}) must not overlap Rename ({rename_rect:?}) at 24 pt"
+        );
+        assert!(
+            rename_rect.max.x <= delete_rect.min.x + 1.0,
+            "Rename ({rename_rect:?}) must not overlap Delete ({delete_rect:?}) at 24 pt"
         );
     }
 

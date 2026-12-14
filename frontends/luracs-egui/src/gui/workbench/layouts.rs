@@ -159,6 +159,24 @@ impl Default for LayoutStore {
     }
 }
 
+/// Returns `true` if any preset in `presets` (built-in or user) already has `name`
+/// (trimmed, case-insensitive), optionally ignoring the preset with `exclude_id`.
+#[must_use]
+pub fn preset_name_exists_case_insensitive(
+    presets: &[WorkspacePreset],
+    name: &str,
+    exclude_id: Option<&str>,
+) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    presets.iter().any(|preset| {
+        exclude_id.is_none_or(|excluded| preset.id != excluded)
+            && preset.name.trim().eq_ignore_ascii_case(trimmed)
+    })
+}
+
 impl LayoutStore {
     /// Derives the `layouts.json` sibling path from `settings.paths.persistence_file`.
     #[must_use]
@@ -316,10 +334,19 @@ impl LayoutStore {
         id
     }
 
-    /// Renames a user-created preset. Returns `false` for built-ins, missing IDs, or empty names.
+    /// Returns `true` if any preset (built-in or user) already has `name` (trimmed,
+    /// case-insensitive), optionally ignoring `exclude_id`.
+    #[must_use]
+    pub fn name_exists_case_insensitive(&self, name: &str, exclude_id: Option<&str>) -> bool {
+        preset_name_exists_case_insensitive(&self.presets, name, exclude_id)
+    }
+
+    /// Renames a user-created preset. Returns `false` for built-ins, missing IDs, empty names,
+    /// or names that duplicate another preset (case-insensitive; case-only rename of the same
+    /// preset is allowed).
     pub fn rename_user_preset(&mut self, id: &str, new_name: &str) -> bool {
         let trimmed = new_name.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || self.name_exists_case_insensitive(trimmed, Some(id)) {
             return false;
         }
         let Some(preset) = self
@@ -853,5 +880,25 @@ mod tests {
             std::fs::read_to_string(&legacy_path).expect("read back legacy v1"),
             legacy_raw
         );
+    }
+
+    #[test]
+    fn duplicate_name_check_is_case_insensitive_and_allows_self_case_rename() {
+        let mut store = LayoutStore::default();
+        let id_a = store.save_current_as("Field Run");
+        let id_b = store.save_current_as("Night Shift");
+
+        assert!(store.name_exists_case_insensitive("analysis", None));
+        assert!(store.name_exists_case_insensitive("  FIELD RUN  ", None));
+        assert!(!store.name_exists_case_insensitive("field run", Some(&id_a)));
+        assert!(store.name_exists_case_insensitive("field run", Some(&id_b)));
+        assert!(!store.name_exists_case_insensitive("Brand New", None));
+
+        // Duplicate against built-in or sibling user preset is rejected.
+        assert!(!store.rename_user_preset(&id_a, "Survey"));
+        assert!(!store.rename_user_preset(&id_a, "night shift"));
+        // Case-only rename of the same preset is allowed.
+        assert!(store.rename_user_preset(&id_a, "FIELD RUN"));
+        assert_eq!(store.preset(&id_a).map(|p| p.name.as_str()), Some("FIELD RUN"));
     }
 }

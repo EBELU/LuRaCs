@@ -705,6 +705,7 @@ impl Gui {
         {
             self.command_palette.toggle();
             if self.command_palette.is_open() {
+                egui::Popup::close_all(ui.ctx());
                 self.close_connections_hub();
             }
         }
@@ -1035,6 +1036,7 @@ impl Gui {
                 }
             }
             RibbonAction::OpenCommandPalette => {
+                egui::Popup::close_all(ctx);
                 self.close_connections_hub();
                 self.command_palette.open();
             }

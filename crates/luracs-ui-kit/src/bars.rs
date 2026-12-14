@@ -3,7 +3,7 @@
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, InnerResponse, Layout, Pos2, Rect, Response,
-    Sense, Ui, UiBuilder, Vec2,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 use luracs_ui_theme::tokens_from_ctx;
 
@@ -235,14 +235,26 @@ impl StatusPill {
         let tokens = tokens_from_ctx(ui.ctx());
         let font = FontId::proportional(tokens.typography.small);
 
-        let (base_bg, fg, default_dot) = self.tone.map_or(
+        let enabled = ui.is_enabled();
+        let (base_bg, base_fg, default_dot) = self.tone.map_or(
             (Color32::TRANSPARENT, tokens.colors.text.primary, None),
             |tone| {
                 let (bg, fg) = tone.colors(&tokens);
                 (bg, fg, Some(fg))
             },
         );
-        let dot_color = self.dot.or(default_dot);
+        let fg = if enabled {
+            base_fg
+        } else {
+            tokens.colors.text.disabled
+        };
+        let dot_color = self.dot.or(default_dot).map(|c| {
+            if enabled {
+                c
+            } else {
+                tokens.colors.text.disabled
+            }
+        });
 
         let galley = ui
             .painter()
@@ -271,18 +283,26 @@ impl StatusPill {
         } else {
             egui::Role::Label
         };
-        response.widget_info(|| egui::WidgetInfo::labeled(role, ui.is_enabled(), &self.text));
+        response.widget_info(|| egui::WidgetInfo::labeled(role, enabled, &self.text));
         if ui.is_rect_visible(rect) {
-            let bg = if self.clickable && response.is_pointer_button_down_on() {
+            let bg = if self.clickable && enabled && response.is_pointer_button_down_on() {
                 tokens.colors.state.pressed
-            } else if self.clickable && response.hovered() {
+            } else if self.clickable && enabled && response.hovered() {
                 tokens.colors.state.hover
             } else {
                 base_bg
             };
+            let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
             if bg != Color32::TRANSPARENT {
-                let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
                 ui.painter().rect_filled(rect, cr, bg);
+            }
+            if self.clickable && enabled && response.has_focus() {
+                ui.painter().rect_stroke(
+                    rect,
+                    cr,
+                    Stroke::new(1.5, tokens.colors.accent.accent),
+                    StrokeKind::Inside,
+                );
             }
             let mut text_x = rect.left() + pad_x;
             if let Some(color) = dot_color {
@@ -305,7 +325,9 @@ impl StatusPill {
 
 #[cfg(test)]
 mod tests {
-    use luracs_ui_theme::{Brightness, Scheme, TypeTokens, resolve_tokens};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use luracs_ui_theme::{Brightness, Scheme, TypeTokens, apply_tokens_to_ctx, resolve_tokens};
 
     use super::*;
 
@@ -318,5 +340,103 @@ mod tests {
         tokens.typography = TypeTokens::from_base(24.0);
         assert_eq!(Bar::new("m", BarKind::Menu).height(&tokens), 36.0);
         assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 40.0);
+    }
+
+    #[test]
+    fn status_pill_clickable_vs_static_role_click_height_and_disabled() {
+        #[derive(Default)]
+        struct State {
+            font_size: f32,
+            enabled: bool,
+            static_clicked: bool,
+            clickable_clicked: bool,
+            static_height: f32,
+            clickable_height: f32,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(400.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let tokens = resolve_tokens(Scheme::Flat, Brightness::MediumDark);
+                    apply_tokens_to_ctx(ui.ctx(), &tokens, st.font_size);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.add_enabled_ui(st.enabled, |ui| {
+                            ui.horizontal(|ui| {
+                                let s = StatusPill::new("Static Pill")
+                                    .dot(tokens.colors.status.success)
+                                    .show(ui);
+                                st.static_height = s.rect.height();
+                                if s.clicked() {
+                                    st.static_clicked = true;
+                                }
+
+                                let c = StatusPill::new("0 dev")
+                                    .dot(tokens.colors.text.disabled)
+                                    .clickable(true)
+                                    .show(ui);
+                                st.clickable_height = c.rect.height();
+                                if c.clicked() {
+                                    st.clickable_clicked = true;
+                                }
+                            });
+                        });
+                    });
+                },
+                State {
+                    font_size: 13.5,
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+
+        harness.run();
+
+        // Role::Label vs Role::Button and default heights.
+        assert_eq!(
+            harness.get_by_label("Static Pill").accesskit_node().role(),
+            egui::accesskit::Role::Label
+        );
+        assert_eq!(
+            harness.get_by_label("0 dev").accesskit_node().role(),
+            egui::accesskit::Role::Button
+        );
+        assert!(harness.state().static_height >= 18.0);
+        assert!(harness.state().clickable_height >= 22.0);
+        assert!(
+            harness.state().clickable_height > harness.state().static_height,
+            "clickable pill ({}) should be taller than static pill ({})",
+            harness.state().clickable_height,
+            harness.state().static_height
+        );
+
+        // Clicking clickable pill emits click; static pill does not.
+        harness.get_by_label("Static Pill").click();
+        harness.run();
+        assert!(!harness.state().static_clicked);
+
+        harness.get_by_label("0 dev").click();
+        harness.run();
+        assert!(harness.state().clickable_clicked);
+
+        // Scaling at 24 pt font increases both heights.
+        let prev_static_h = harness.state().static_height;
+        let prev_clickable_h = harness.state().clickable_height;
+        harness.state_mut().font_size = 24.0;
+        harness.run();
+        assert!(harness.state().static_height > prev_static_h);
+        assert!(harness.state().clickable_height > prev_clickable_h);
+
+        // Disabled state marks node disabled and suppresses clicks.
+        harness.state_mut().enabled = false;
+        harness.state_mut().clickable_clicked = false;
+        harness.run();
+        assert!(harness.get_by_label("0 dev").accesskit_node().is_disabled());
+        harness.get_by_label("0 dev").click();
+        harness.run();
+        assert!(!harness.state().clickable_clicked);
     }
 }

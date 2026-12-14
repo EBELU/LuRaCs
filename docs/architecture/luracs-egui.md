@@ -6,7 +6,7 @@ Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`,
 flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
         CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · WCAG AA · egui Bridge · atomic_write)"]
-        CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar · ToolRail · TabStrip + GripMarks · reusable CraftDialog & AppShell)"]
+        CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + GripMarks · reusable CraftDialog & AppShell)"]
         CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · Tear-Off FloatingGroup · Locked SI Mode)"]
         CKIT --> CTHM
         CDOCK --> CKIT
@@ -21,7 +21,7 @@ flowchart TD
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
         WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json v2 · WorkbenchState)"]
         WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalFlags)"]
-        WB_CHROME["ribbon.rs & rail.rs (Craft Menu Bar · Craft Options/Telemetry Bar · 40 px ToolRail · Craft Status Bar)"]
+        WB_CHROME["ribbon.rs & rail.rs (Row 1 Flat Menu Bar · Row 2 Telemetry/Acquisition + right-end Search Ctrl+K & Workspace Switcher Dropdown · 40 px ToolRail · Craft Status Bar)"]
         WB_OVR["command_palette.rs & connections_hub.rs (CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub Overlay)"]
         WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext · SectionStack)"]
     end
