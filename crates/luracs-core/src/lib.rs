@@ -7,6 +7,7 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
+pub mod command_registry;
 pub mod core;
 pub mod logging;
 pub mod settings;

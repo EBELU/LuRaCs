@@ -10,6 +10,7 @@ use std::path::Path;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
+use luracs_core::command_registry::{CommandCategory, CommandRegistry};
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, AppCore, NewRoi};
 use rgb::RGB8;
@@ -129,6 +130,11 @@ enum ConsoleCmd {
         /// Plot counts per second (counts / live_time)
         #[arg(long)]
         cps: bool,
+    },
+    /// List canonical LuRaCs commands (optionally filtered by category or substring)
+    Commands {
+        /// Optional category name (e.g. file, detector, panel) or substring filter
+        filter: Option<String>,
     },
     /// Execute commands from a script file
     Exec { script_path: String },
@@ -548,6 +554,7 @@ impl ScriptEngine {
                 log,
                 cps,
             } => handle_plot(&target, emin, emax, log, cps, core, &mut out),
+            ConsoleCmd::Commands { filter } => list_commands(filter.as_deref(), &mut out),
             ConsoleCmd::Exec { script_path } => {
                 self.handle_exec(&script_path, core, depth, &mut out);
             }
@@ -676,12 +683,61 @@ fn dynamic_candidates(
         (["spectrogram", "start"], 1) => snapshot.devices.clone(),
         (["index"], 0) => vec!["all".into()],
         (["theme"], 0) => snapshot.themes.clone(),
+        (["commands"], 0) => {
+            let mut opts: Vec<String> = CommandCategory::ALL
+                .iter()
+                .map(|c| c.slug().to_string())
+                .collect();
+            opts.extend(CommandRegistry::all().iter().map(|s| s.id.to_string()));
+            opts
+        }
         (["plot"], 0) => {
             let mut opts = vec!["all".to_string()];
             opts.extend(snapshot.spectra.iter().cloned());
             opts
         }
         _ => Vec::new(),
+    }
+}
+
+fn list_commands(filter: Option<&str>, out: &mut ScriptOutput) {
+    let matches: Vec<_> = filter.map(str::trim).filter(|f| !f.is_empty()).map_or_else(
+        || CommandRegistry::all().iter().collect(),
+        |query| {
+            CommandCategory::parse(query).map_or_else(
+                || {
+                    let needle = query.to_ascii_lowercase();
+                    CommandRegistry::all()
+                        .iter()
+                        .filter(|spec| {
+                            spec.id.to_ascii_lowercase().contains(&needle)
+                                || spec.label.to_ascii_lowercase().contains(&needle)
+                                || spec.category.label().to_ascii_lowercase().contains(&needle)
+                        })
+                        .collect()
+                },
+                |cat| CommandRegistry::by_category(cat).collect(),
+            )
+        },
+    );
+
+    if matches.is_empty() {
+        let query = filter.unwrap_or_default().trim();
+        out.line(format!("(no matching commands for '{query}')"));
+        return;
+    }
+
+    for spec in matches {
+        let shortcut = spec
+            .shortcut
+            .map_or_else(String::new, |s| format!(" ({s})"));
+        out.line(format!(
+            "{:<30} [{:<11}] {}{}",
+            spec.id,
+            spec.category.label(),
+            spec.label,
+            shortcut
+        ));
     }
 }
 
@@ -1275,6 +1331,79 @@ mod tests {
             "expected recursion limit message, got: {:?}",
             looped.lines
         );
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_commands_lists_canonical_registry_filters_and_completes() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_script_commands_{}",
+            std::process::id()
+        ));
+        let mut core = make_test_core(&dir);
+        let headless = ScriptEngine::headless();
+        let gui = ScriptEngine::gui_console();
+
+        let all_out = headless.eval("commands", &core);
+        assert_eq!(all_out.lines.len(), CommandRegistry::all().len());
+        assert!(all_out.lines.iter().any(|l| l.contains("file.import")));
+        assert!(
+            all_out
+                .lines
+                .iter()
+                .any(|l| l.contains("detector.acquisition.start"))
+        );
+        assert!(
+            all_out
+                .lines
+                .iter()
+                .any(|l| l.contains("panel.calibration.focus"))
+        );
+
+        let gui_all = gui.eval("commands", &core);
+        assert_eq!(gui_all.lines.len(), CommandRegistry::all().len());
+
+        let det_out = headless.eval("commands detector", &core);
+        assert_eq!(
+            det_out.lines.len(),
+            CommandRegistry::by_category(CommandCategory::Detector).count()
+        );
+        assert!(
+            det_out
+                .lines
+                .iter()
+                .any(|l| l.contains("detector.acquisition.start"))
+        );
+        assert!(!det_out.lines.iter().any(|l| l.contains("file.import")));
+
+        let sub_out = headless.eval("commands calibration", &core);
+        assert!(
+            sub_out
+                .lines
+                .iter()
+                .any(|l| l.contains("gamma.calibration.open"))
+        );
+        assert!(
+            sub_out
+                .lines
+                .iter()
+                .any(|l| l.contains("panel.calibration.focus"))
+        );
+
+        let empty_out = headless.eval("commands zzz_no_such_cmd", &core);
+        assert_eq!(empty_out.lines.len(), 1);
+        assert!(empty_out.lines[0].contains("no matching commands"));
+
+        assert!(
+            headless
+                .complete("com", &core)
+                .contains(&"commands".to_string())
+        );
+        let det_completions = headless.complete("commands det", &core);
+        assert!(det_completions.contains(&"commands detector".to_string()));
+        assert!(det_completions.contains(&"commands detector.acquisition.start".to_string()));
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
