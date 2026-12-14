@@ -3665,10 +3665,21 @@ mod tests {
             Some(TabContextAction::ReturnInApp)
         );
 
-        // 4. When interactive(false), native toggle button is hidden.
+        // 4. When interactive(false), native toggle button stays visible (no layout jump)
+        //    but ignores clicks.
         harness.state_mut().interactive = false;
+        harness.state_mut().last_action = None;
         harness.run();
-        assert!(harness.state().native_toggle_rect.is_none());
+        let nt_rect = harness
+            .state()
+            .native_toggle_rect
+            .expect("native toggle should stay rendered when interactive(false) to avoid layout jump");
+        click_at(&mut harness, nt_rect.center());
+        assert_eq!(
+            harness.state().last_action,
+            None,
+            "interactive(false) must not emit native toggle actions on click"
+        );
     }
 
     #[test]
@@ -3781,8 +3792,8 @@ mod tests {
             "Return to in-app window from grip context menu must set native = false"
         );
 
-        // 5. Pop out to native again, then simulate OS window close request -> must re-dock group
-        //    back into the main workspace so panels are never lost!
+        // 5. Pop out to native again: in embedded mode, a ROOT viewport close event must NOT
+        //    spuriously re-dock the floating group (close_requested is gated on non-embedded OS viewports).
         harness.state_mut().ws.set_floating_native(LeafId(10), true);
         harness.run();
         assert!(harness.state().ws.floating[0].native);
@@ -3797,11 +3808,275 @@ mod tests {
         harness.step();
         harness.run();
 
+        assert_eq!(
+            harness.state().ws.floating.len(),
+            1,
+            "ROOT close event in EmbeddedWindow mode must not spuriously re-dock native floating group"
+        );
+        assert!(harness.state().ws.floating[0].native);
+
+        // 6. Double-clicking the native floating group's grip band re-docks it back into the main workspace.
+        let return_btn_rect = harness.get_by_label("Return to in-app window").rect();
+        double_click_at(
+            &mut harness,
+            Pos2::new(return_btn_rect.right() + 18.0, return_btn_rect.center().y),
+        );
         assert!(
             harness.state().ws.floating.is_empty(),
-            "closing native OS window must re-dock the floating group"
+            "double-clicking native floating grip band must re-dock the floating group"
         );
         assert!(harness.state().ws.is_panel_open(&TestTab::Inspector));
         assert!(harness.state().ws.is_panel_open(&TestTab::Console));
+    }
+
+    #[test]
+    fn floating_group_sanitize_preserves_native_flag_while_clamping_geometry() {
+        let mut ws = DockWorkspace {
+            root: DockNode::Empty,
+            focused_leaf: Some(LeafId(1)),
+            next_leaf_id: 2,
+            floating: vec![FloatingGroup {
+                id: LeafId(1),
+                tabs: vec![TestTab::Inspector],
+                active: 5,
+                pos: [f32::NAN, f32::INFINITY],
+                size: [30.0, f32::NEG_INFINITY],
+                native: true,
+            }],
+        };
+
+        ws.sanitize();
+
+        assert_eq!(ws.floating.len(), 1);
+        assert!(
+            ws.floating[0].native,
+            "sanitize() must preserve FloatingGroup.native = true"
+        );
+        assert_eq!(ws.floating[0].active, 0);
+        assert_eq!(ws.floating[0].pos, [0.0, 0.0]);
+        assert_eq!(ws.floating[0].size, [120.0, 280.0]);
+    }
+
+    #[test]
+    fn tab_strip_floating_narrow_edge_widths_never_overlap() {
+        for width in [40.0_f32, 48.0, 64.0, 82.0, 96.0, 104.0, 140.0] {
+            struct State {
+                tab_rects: Vec<Rect>,
+                overflow_rect: Option<Rect>,
+                native_toggle_rect: Option<Rect>,
+                grip_rect: Option<Rect>,
+            }
+            let mut harness = Harness::builder()
+                .with_size(Vec2::new(width + 16.0, 60.0))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, st: &mut State| {
+                        init_craft_ctx(ui.ctx());
+                        ui.set_max_width(width);
+                        let tabs = [
+                            TabItem::new("Spectrum"),
+                            TabItem::new("Inspector"),
+                            TabItem::new("Console"),
+                        ];
+                        let out = TabStrip::new("narrow_float_strip", &tabs, 0)
+                            .floating(true)
+                            .native_window(false)
+                            .show(ui);
+                        st.tab_rects = out.tab_rects;
+                        st.overflow_rect = out.overflow_rect;
+                        st.native_toggle_rect = out.native_toggle_rect;
+                        st.grip_rect = out.grip_rect;
+                    },
+                    State {
+                        tab_rects: Vec::new(),
+                        overflow_rect: None,
+                        native_toggle_rect: None,
+                        grip_rect: None,
+                    },
+                );
+            harness.run();
+
+            let mut ordered: Vec<Rect> = harness.state().tab_rects.clone();
+            if let Some(r) = harness.state().overflow_rect {
+                ordered.push(r);
+            }
+            if let Some(r) = harness.state().native_toggle_rect {
+                ordered.push(r);
+            }
+            if let Some(r) = harness.state().grip_rect {
+                ordered.push(r);
+            }
+            for pair in ordered.windows(2) {
+                assert!(
+                    pair[0].right() <= pair[1].left() + 0.01,
+                    "width={width}: adjacent strip rects overlapped: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dock_area_native_drag_isolation_mid_gesture_popout_and_return_in_app_clamp() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            interactive: bool,
+            body_enabled_in_native: bool,
+        }
+
+        struct EnableTrackingViewer {
+            inner: TestViewer,
+            last_inspector_enabled: bool,
+        }
+
+        impl DockTabViewer for EnableTrackingViewer {
+            type Tab = TestTab;
+            fn title(&mut self, tab: &Self::Tab) -> String {
+                self.inner.title(tab)
+            }
+            fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
+                self.inner.icon(tab)
+            }
+            fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+                if *tab == TestTab::Inspector {
+                    self.last_inspector_enabled = ui.is_enabled();
+                }
+                self.inner.ui(ui, tab);
+            }
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        ws.floating.push(FloatingGroup {
+            id: LeafId(10),
+            tabs: vec![TestTab::Inspector, TestTab::Console],
+            active: 0,
+            pos: [140.0, 90.0],
+            size: [300.0, 200.0],
+            native: false,
+        });
+        ws.next_leaf_id = 11;
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(720.0, 440.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut (State, EnableTrackingViewer)| {
+                    init_craft_ctx(ui.ctx());
+                    st.1.inner.rendered_bodies.clear();
+                    DockArea::new("native_edge_cases_dock")
+                        .interactive(st.0.interactive)
+                        .show(ui, &mut st.0.ws, &mut st.1);
+                    st.0.body_enabled_in_native = st.1.last_inspector_enabled;
+                },
+                (
+                    State {
+                        ws,
+                        interactive: true,
+                        body_enabled_in_native: true,
+                    },
+                    EnableTrackingViewer {
+                        inner: TestViewer::new(),
+                        last_inspector_enabled: true,
+                    },
+                ),
+            );
+
+        // 1. Render in-app first so egui records AreaState at (140, 90).
+        harness.run();
+        assert!(!harness.state().0.ws.floating[0].native);
+
+        // 2. Start an in-app grip drag on the floating window, then pop it out mid-gesture via
+        //    set_floating_native(id, true): stale active_drag must be cleared cleanly.
+        let fl_pos = harness.state().0.ws.floating[0].pos;
+        let fl_size = harness.state().0.ws.floating[0].size;
+        let grip = Pos2::new(fl_pos[0] + fl_size[0] - 18.0, fl_pos[1] + 14.0);
+        harness.input_mut().events.push(Event::PointerMoved(grip));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: grip,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness
+            .input_mut()
+            .events
+            .push(Event::PointerMoved(Pos2::new(grip.x + 25.0, grip.y + 15.0)));
+        harness.step();
+
+        // Pop out mid-gesture and release pointer over docked root.
+        assert!(
+            harness
+                .state_mut()
+                .0
+                .ws
+                .set_floating_native(LeafId(10), true)
+        );
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: Pos2::new(40.0, 200.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(
+            harness.state().0.ws.floating.len(),
+            1,
+            "mid-gesture pop-out must clear stale active_drag instead of dropping onto docked leaf"
+        );
+        assert!(harness.state().0.ws.floating[0].native);
+
+        // 3. Dragging a tab inside the native floating window must NOT trigger main-viewport
+        //    active_drag or mutate the docked Spectrum leaf.
+        let return_btn_rect = harness.get_by_label("Return to in-app window").rect();
+        let native_tab_pos = Pos2::new(return_btn_rect.left() - 60.0, return_btn_rect.center().y);
+        drag_between(&mut harness, native_tab_pos, Pos2::new(30.0, 200.0));
+        assert_eq!(harness.state().0.ws.floating.len(), 1);
+        assert!(matches!(
+            harness.state().0.ws.root,
+            DockNode::Leaf { ref tabs, .. } if tabs == &[TestTab::Spectrum]
+        ));
+
+        // 4. Root modal (`interactive(false)`) must disable the native floating viewport's body UI.
+        harness.state_mut().0.interactive = false;
+        harness.run();
+        assert!(
+            !harness.state().0.body_enabled_in_native,
+            "interactive(false) must propagate disabled state into native floating body"
+        );
+        harness.state_mut().0.interactive = true;
+        harness.run();
+        assert!(harness.state().0.body_enabled_in_native);
+
+        // 5. Simulate off-screen secondary monitor coords & oversized native dimensions, then
+        //    click "Return to in-app window": must clamp into main viewport and override stale AreaState!
+        harness.state_mut().0.ws.floating[0].pos = [2400.0, 1500.0];
+        harness.state_mut().0.ws.floating[0].size = [1400.0, 1000.0];
+        harness.get_by_label("Return to in-app window").click();
+        harness.run();
+
+        let viewport = harness.ctx.content_rect();
+        let returned = &harness.state().0.ws.floating[0];
+        assert!(!returned.native);
+        assert!(
+            returned.size[0] <= viewport.width() + 0.5 && returned.size[1] <= viewport.height() + 0.5,
+            "returned size {:?} must be clamped to viewport {:?}",
+            returned.size,
+            viewport.size()
+        );
+        assert!(
+            returned.pos[0] >= viewport.left() - 0.5
+                && returned.pos[0] <= viewport.right() - 40.0
+                && returned.pos[1] >= viewport.top() - 0.5
+                && returned.pos[1] <= viewport.bottom() - 40.0,
+            "returned pos {:?} must be clamped inside viewport {:?}",
+            returned.pos,
+            viewport
+        );
     }
 }

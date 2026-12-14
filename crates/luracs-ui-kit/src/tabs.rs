@@ -367,7 +367,6 @@ impl<'a> TabStrip<'a> {
             0.0
         };
         let show_native_toggle = self.is_floating
-            && self.interactive
             && (strip_rect.width() - grip_reserve) > NATIVE_TOGGLE_BTN_W + 24.0;
         let native_toggle_reserve = if show_native_toggle {
             NATIVE_TOGGLE_BTN_W
@@ -610,13 +609,13 @@ impl<'a> TabStrip<'a> {
                                 let (native_label, native_icon, native_act) =
                                     if self.is_native_window {
                                         (
-                                            "Return to in-app window",
+                                            "Return to In-App Window",
                                             IconId::ArrowDownLeft,
                                             TabContextAction::ReturnInApp,
                                         )
                                     } else {
                                         (
-                                            "Pop out to OS window",
+                                            "Pop Out to OS Window",
                                             IconId::ExternalLink,
                                             TabContextAction::PopOutNative,
                                         )
@@ -827,7 +826,7 @@ impl<'a> TabStrip<'a> {
             strip_resp = strip_resp.union(overflow_resp);
         }
 
-        // Compact native-window toggle button for interactive floating strips (right before GripMarks).
+        // Compact native-window toggle button for floating strips (right before GripMarks).
         let mut native_toggle_rect_out = None;
         if show_native_toggle {
             let btn_rect = Rect::from_min_size(
@@ -851,19 +850,30 @@ impl<'a> TabStrip<'a> {
                 )
             };
 
-            let toggle_resp = ui
-                .interact(btn_rect, base_id.with("native_toggle_btn"), Sense::click())
-                .on_hover_text(tooltip);
+            let btn_sense = if self.interactive {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let mut toggle_resp =
+                ui.interact(btn_rect, base_id.with("native_toggle_btn"), btn_sense);
+            if self.interactive {
+                toggle_resp = toggle_resp.on_hover_text(tooltip);
+            }
             toggle_resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip)
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled() && self.interactive,
+                    tooltip,
+                )
             });
 
-            if toggle_resp.clicked() {
+            if self.interactive && toggle_resp.clicked() {
                 context_action = Some(action);
             }
 
             if ui.is_rect_visible(btn_rect) {
-                if toggle_resp.hovered() {
+                if self.interactive && toggle_resp.hovered() {
                     let hover_rect = Rect::from_min_max(
                         btn_rect.min,
                         Pos2::new(btn_rect.right(), btn_rect.bottom() - 1.0),
@@ -874,13 +884,23 @@ impl<'a> TabStrip<'a> {
                         tokens.colors.state.hover,
                     );
                 }
+                if self.interactive && toggle_resp.has_focus() {
+                    ui.painter().rect_stroke(
+                        btn_rect.shrink(1.0),
+                        CornerRadius::same(2),
+                        egui::Stroke::new(1.5, tokens.colors.accent.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let sep = Rect::from_min_max(
                     Pos2::new(btn_rect.right() - 1.0, btn_rect.top() + 4.0),
                     Pos2::new(btn_rect.right(), btn_rect.bottom() - 4.0),
                 );
                 ui.painter()
                     .rect_filled(sep, CornerRadius::ZERO, tokens.colors.line.divider);
-                let icon_color = if toggle_resp.hovered() {
+                let icon_color = if !self.interactive {
+                    tokens.colors.text.disabled
+                } else if toggle_resp.hovered() {
                     tokens.colors.text.primary
                 } else {
                     tokens.colors.text.muted
@@ -907,10 +927,12 @@ impl<'a> TabStrip<'a> {
             };
             let grip_resp = ui.interact(grip_rect, base_id.with("grip_band"), grip_sense);
             if self.interactive {
-                if grip_resp.dragged() {
-                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                } else if grip_resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                if !self.is_native_window {
+                    if grip_resp.dragged() {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    } else if grip_resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                    }
                 }
                 if grip_resp.double_clicked() {
                     grip_double_clicked = true;
@@ -966,13 +988,13 @@ impl<'a> TabStrip<'a> {
                                 let (native_label, native_icon, native_act) =
                                     if self.is_native_window {
                                         (
-                                            "Return to in-app window",
+                                            "Return to In-App Window",
                                             IconId::ArrowDownLeft,
                                             TabContextAction::ReturnInApp,
                                         )
                                     } else {
                                         (
-                                            "Pop out to OS window",
+                                            "Pop Out to OS Window",
                                             IconId::ExternalLink,
                                             TabContextAction::PopOutNative,
                                         )

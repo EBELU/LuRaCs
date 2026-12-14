@@ -73,6 +73,12 @@ struct ActiveResize {
     start_rect: Rect,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct NativeInitGeom {
+    pos: Option<Pos2>,
+    size: Vec2,
+}
+
 /// Trait implemented by applications to supply tab titles, icons, closability, and body UI.
 pub trait DockTabViewer {
     /// Tab key type stored in [`DockWorkspace`].
@@ -220,11 +226,14 @@ impl DockArea {
             ui.ctx().data(|d| d.get_temp::<ActiveResize>(resize_state_id))
         };
 
-        // Discard stale drag/resize if the source leaf/group was removed externally mid-gesture.
-        if active_drag
-            .as_ref()
-            .is_some_and(|d| !workspace.contains_group(d.source_leaf))
-        {
+        // Discard stale drag/resize if the source leaf/group was removed or popped out to native mid-gesture.
+        if active_drag.as_ref().is_some_and(|d| {
+            !workspace.contains_group(d.source_leaf)
+                || workspace
+                    .floating
+                    .iter()
+                    .any(|g| g.id == d.source_leaf && g.native)
+        }) {
             active_drag = None;
             ui.ctx()
                 .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
@@ -638,10 +647,51 @@ impl DockArea {
                     let _ = workspace.float_group(source_leaf, pos, size);
                 }
                 DockAction::RedockFloatingGroup(floating_id) => {
+                    ui.ctx().data_mut(|d| {
+                        d.remove::<NativeInitGeom>(self.id.with(("native_init_geom", floating_id)));
+                        d.remove::<Pos2>(self.id.with(("return_in_app_pos", floating_id)));
+                    });
                     let _ = workspace.redock_floating_group(floating_id);
                 }
                 DockAction::SetFloatingNative { id, native } => {
-                    let _ = workspace.set_floating_native(id, native);
+                    let main_inner_min = ui.ctx().input(|i| i.viewport().inner_rect.map(|r| r.min));
+                    let viewport = ui.ctx().content_rect();
+                    if native {
+                        if let Some(group) =
+                            workspace.floating.iter_mut().find(|g| g.id == id && !g.native)
+                        {
+                            if let Some(origin) = main_inner_min
+                                && origin.x.is_finite()
+                                && origin.y.is_finite()
+                                && group.pos[0].is_finite()
+                                && group.pos[1].is_finite()
+                            {
+                                group.pos = [origin.x + group.pos[0], origin.y + group.pos[1]];
+                            }
+                            ui.ctx().data_mut(|d| {
+                                d.remove::<Pos2>(self.id.with(("return_in_app_pos", id)));
+                            });
+                            let _ = workspace.set_floating_native(id, true);
+                        }
+                    } else if let Some(group) =
+                        workspace.floating.iter_mut().find(|g| g.id == id && g.native)
+                    {
+                        if let Some(origin) = main_inner_min
+                            && origin.x.is_finite()
+                            && origin.y.is_finite()
+                            && group.pos[0].is_finite()
+                            && group.pos[1].is_finite()
+                        {
+                            group.pos = [group.pos[0] - origin.x, group.pos[1] - origin.y];
+                        }
+                        clamp_floating_into_viewport(group, viewport);
+                        let snap = Pos2::new(group.pos[0], group.pos[1]);
+                        ui.ctx().data_mut(|d| {
+                            d.remove::<NativeInitGeom>(self.id.with(("native_init_geom", id)));
+                            d.insert_temp(self.id.with(("return_in_app_pos", id)), snap);
+                        });
+                        let _ = workspace.set_floating_native(id, false);
+                    }
                 }
             }
         }
@@ -1028,6 +1078,8 @@ fn render_floating<K, V>(
     let min_y = viewport.top();
     let max_y = (viewport.bottom() - 40.0).max(min_y);
 
+    let parent_enabled = ui.is_enabled() && rcx.allow_interact;
+
     for group in floating.iter_mut() {
         if group.tabs.is_empty() {
             continue;
@@ -1036,9 +1088,28 @@ fn render_floating<K, V>(
             group.active = group.tabs.len() - 1;
         }
         if group.native {
-            render_native_floating_group(ui, group, viewer, rcx);
+            render_native_floating_group(ui, group, viewer, rcx, parent_enabled);
             continue;
         }
+
+        // If this group transitioned from native -> in-app (either via action or programmatically),
+        // clear the cached native viewport geometry and force a clean position reset so stale
+        // `egui::AreaState` from before pop-out never overrides the returned position.
+        let init_geom_key = rcx.dock_id.with(("native_init_geom", group.id));
+        let return_pos_key = rcx.dock_id.with(("return_in_app_pos", group.id));
+        let returned_from_native: Option<Pos2> = ui.ctx().data_mut(|d| {
+            let had_native_geom = d.remove_temp::<NativeInitGeom>(init_geom_key).is_some();
+            let queued_snap = d.remove_temp::<Pos2>(return_pos_key);
+            if let Some(pos) = queued_snap {
+                Some(pos)
+            } else if had_native_geom {
+                clamp_floating_into_viewport(group, viewport);
+                Some(Pos2::new(group.pos[0], group.pos[1]))
+            } else {
+                None
+            }
+        });
+
         let clamped_pos = Pos2::new(
             group.pos[0].clamp(min_x, max_x),
             group.pos[1].clamp(min_y, max_y),
@@ -1094,7 +1165,10 @@ fn render_floating<K, V>(
             .cancelled_floating_snap
             .filter(|(id, _)| *id == group.id)
             .map(|(_, pos)| Pos2::new(pos.x.clamp(min_x, max_x), pos.y.clamp(min_y, max_y)));
-        let forced_pos = is_grip_dragging.or(is_resizing_pos).or(snap_pos);
+        let forced_pos = is_grip_dragging
+            .or(is_resizing_pos)
+            .or(snap_pos)
+            .or(returned_from_native);
 
         let mut captured_strip: Option<StripTarget> = None;
         let mut area = Area::new(area_id)
@@ -1106,11 +1180,13 @@ fn render_floating<K, V>(
         } else {
             area.default_pos(clamped_pos)
         };
+        let max_w = viewport.width().max(FLOATING_MIN_WIDTH);
+        let max_h = viewport.height().max(FLOATING_MIN_HEIGHT);
         let resp = area.show(ui.ctx(), |ui| {
             frame.show(ui, |ui| {
                 let size = Vec2::new(
-                    group.size[0].max(FLOATING_MIN_WIDTH),
-                    group.size[1].max(FLOATING_MIN_HEIGHT),
+                    group.size[0].clamp(FLOATING_MIN_WIDTH, max_w),
+                    group.size[1].clamp(FLOATING_MIN_HEIGHT, max_h),
                 );
                 ui.set_min_size(size);
                 ui.set_max_size(size);
@@ -1346,11 +1422,45 @@ fn render_floating<K, V>(
     }
 }
 
+fn clamp_floating_into_viewport<K>(group: &mut FloatingGroup<K>, viewport: Rect) {
+    let max_w = viewport.width().max(FLOATING_MIN_WIDTH);
+    let max_h = viewport.height().max(FLOATING_MIN_HEIGHT);
+    let clamped_w = if group.size[0].is_finite() {
+        group.size[0].clamp(FLOATING_MIN_WIDTH, max_w)
+    } else {
+        380.0_f32.clamp(FLOATING_MIN_WIDTH, max_w)
+    };
+    let clamped_h = if group.size[1].is_finite() {
+        group.size[1].clamp(FLOATING_MIN_HEIGHT, max_h)
+    } else {
+        280.0_f32.clamp(FLOATING_MIN_HEIGHT, max_h)
+    };
+    group.size = [clamped_w, clamped_h];
+
+    let max_x = (viewport.right() - clamped_w).max(viewport.left());
+    let max_y = (viewport.bottom() - clamped_h).max(viewport.top());
+    let raw_x = if group.pos[0].is_finite() {
+        group.pos[0]
+    } else {
+        viewport.left() + 24.0
+    };
+    let raw_y = if group.pos[1].is_finite() {
+        group.pos[1]
+    } else {
+        viewport.top() + 24.0
+    };
+    group.pos = [
+        raw_x.clamp(viewport.left(), max_x),
+        raw_y.clamp(viewport.top(), max_y),
+    ];
+}
+
 fn render_native_floating_group<K, V>(
     ui: &Ui,
     group: &mut FloatingGroup<K>,
     viewer: &mut V,
     rcx: &mut RenderCtx<'_, K>,
+    parent_enabled: bool,
 ) where
     K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
     V: DockTabViewer<Tab = K>,
@@ -1368,28 +1478,44 @@ fn render_native_floating_group<K, V>(
     let active_title = tab_items
         .get(group.active)
         .map_or_else(|| "Floating Panel".to_owned(), |t| t.title.clone());
-    let init_size = Vec2::new(
-        group.size[0].max(FLOATING_MIN_WIDTH),
-        group.size[1].max(FLOATING_MIN_HEIGHT),
-    );
+
+    // Cache the initial geometry once when entering native mode so `ViewportBuilder::patch()`
+    // never emits spurious `OuterPosition`/`InnerSize` commands back to the OS WM every frame.
+    let init_geom_key = rcx.dock_id.with(("native_init_geom", group.id));
+    let init_geom = ui.ctx().data_mut(|d| {
+        *d.get_temp_mut_or_insert_with(init_geom_key, || {
+            let size = Vec2::new(
+                group.size[0].max(FLOATING_MIN_WIDTH),
+                group.size[1].max(FLOATING_MIN_HEIGHT),
+            );
+            let pos = if group.pos[0].is_finite() && group.pos[1].is_finite() {
+                Some(Pos2::new(group.pos[0], group.pos[1]))
+            } else {
+                None
+            };
+            NativeInitGeom { pos, size }
+        })
+    });
+
     let mut builder = ViewportBuilder::default()
         .with_title(active_title)
-        .with_inner_size(init_size)
+        .with_inner_size(init_geom.size)
         .with_min_inner_size(Vec2::new(FLOATING_MIN_WIDTH, FLOATING_MIN_HEIGHT));
-    if group.pos[0].is_finite() && group.pos[1].is_finite() {
-        builder = builder.with_position(Pos2::new(group.pos[0], group.pos[1]));
+    if let Some(pos) = init_geom.pos {
+        builder = builder.with_position(pos);
     }
 
     let dock_id = rcx.dock_id;
     let tokens = rcx.tokens;
     let focused_leaf = rcx.focused_leaf;
-    let allow_interact = rcx.allow_interact;
     let actions = &mut *rcx.actions;
+    let root_ctx = ui.ctx().clone();
 
     ui.ctx()
         .show_viewport_immediate(viewport_id, builder, |vui, class| {
-            if vui.input(|i| i.viewport().close_requested()) {
+            if class != ViewportClass::EmbeddedWindow && vui.input(|i| i.viewport().close_requested()) {
                 actions.push(DockAction::RedockFloatingGroup(group.id));
+                root_ctx.request_repaint();
             }
 
             let mut render_contents = |inner_ui: &mut Ui, top_corner_radius: u8| {
@@ -1400,12 +1526,12 @@ fn render_native_floating_group<K, V>(
                     &tab_items,
                     group.active,
                 )
-                .interactive(allow_interact)
+                .interactive(parent_enabled)
                 .focused(focused_leaf == Some(group.id))
                 .floating(true)
                 .native_window(true)
                 .show_grip(true)
-                .context_menu(allow_interact)
+                .context_menu(parent_enabled)
                 .top_corner_radius(top_corner_radius)
                 .show(inner_ui);
 
@@ -1479,7 +1605,7 @@ fn render_native_floating_group<K, V>(
 
                 let body_rect = inner_ui.available_rect_before_wrap();
                 if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
-                    if allow_interact
+                    if parent_enabled
                         && inner_ui.ctx().input(|i| {
                             i.pointer.primary_pressed()
                                 && i.pointer
@@ -1497,6 +1623,9 @@ fn render_native_floating_group<K, V>(
                                 .layout(Layout::top_down(Align::Min)),
                         );
                         body_ui.set_clip_rect(body_rect);
+                        if !parent_enabled {
+                            body_ui.disable();
+                        }
                         viewer.ui(&mut body_ui, tab);
                     }
                 }
@@ -1505,6 +1634,8 @@ fn render_native_floating_group<K, V>(
             if class == ViewportClass::EmbeddedWindow {
                 // In egui 0.38, `EmbeddedWindow` means egui already wrapped `vui` inside an
                 // embedded `egui::Window` on the parent viewport; render directly into `vui`.
+                // Do not inspect `close_requested()` here because in embedded mode it mirrors
+                // the root viewport's close request rather than a secondary OS window close.
                 Frame::NONE
                     .fill(tokens.colors.surface.panel)
                     .inner_margin(Margin::ZERO)
@@ -1512,21 +1643,25 @@ fn render_native_floating_group<K, V>(
                         render_contents(inner_ui, 0);
                     });
             } else {
-                let (inner_rect, outer_rect) =
-                    vui.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
-                if let Some(ir) = inner_rect
-                    && ir.width().is_finite()
-                    && ir.height().is_finite()
-                    && ir.width() >= FLOATING_MIN_WIDTH
-                    && ir.height() >= FLOATING_MIN_HEIGHT
-                {
-                    group.size = [ir.width(), ir.height()];
-                }
-                if let Some(or) = outer_rect
-                    && or.left().is_finite()
-                    && or.top().is_finite()
-                {
-                    group.pos = [or.left(), or.top()];
+                let (is_minimized, inner_rect, outer_rect) = vui.input(|i| {
+                    let vp = i.viewport();
+                    (vp.minimized == Some(true), vp.inner_rect, vp.outer_rect)
+                });
+                if !is_minimized {
+                    if let Some(ir) = inner_rect
+                        && ir.width().is_finite()
+                        && ir.height().is_finite()
+                        && ir.width() >= FLOATING_MIN_WIDTH
+                        && ir.height() >= FLOATING_MIN_HEIGHT
+                    {
+                        group.size = [ir.width(), ir.height()];
+                    }
+                    if let Some(or) = outer_rect
+                        && or.left().is_finite()
+                        && or.top().is_finite()
+                    {
+                        group.pos = [or.left(), or.top()];
+                    }
                 }
 
                 CentralPanel::default()
