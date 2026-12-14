@@ -7,8 +7,8 @@ use egui::{
 
 use crate::palettes::{Brightness, Scheme};
 use crate::tokens::{
-    AccentColors, ColorTokens, LineColors, ShapeTokens, SizeTokens, StateColors, StatusColors,
-    SurfaceColors, TextColors, Tokens, TypeTokens, readable_on, resolve_tokens,
+    AccentColors, ColorTokens, Density, LineColors, ShapeTokens, SizeTokens, StateColors,
+    StatusColors, SurfaceColors, TextColors, Tokens, TypeTokens, readable_on, resolve_tokens,
 };
 
 fn tokens_storage_id() -> Id {
@@ -83,6 +83,7 @@ pub fn tokens_from_custom_colors(scheme: Scheme, dark_mode: bool, custom: Custom
     Tokens {
         scheme,
         brightness,
+        density: Density::Comfortable,
         dark_mode,
         colors: ColorTokens {
             surface: SurfaceColors {
@@ -226,6 +227,7 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
             style.visuals = visuals.clone();
             style.spacing.item_spacing = egui::vec2(sz.gap_sm, sz.gap_sm);
             style.spacing.button_padding = egui::vec2(sz.pad_md, sz.gap_xs);
+            style.spacing.interact_size = egui::vec2(40.0, sz.control_height);
             style.spacing.window_margin = Margin::same(margin_i8(sz.pad_md));
             style.spacing.menu_margin = Margin::same(margin_i8(sz.pad_sm));
             style.spacing.indent = 16.0;

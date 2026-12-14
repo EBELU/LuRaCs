@@ -12,7 +12,7 @@
 //! that replaces the Python Qt signals (`sigSettingChanged`,
 //! `latestConnectionUpdated`).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -139,6 +139,7 @@ impl Category {
                 "font_size",
                 "craft_scheme",
                 "craft_brightness",
+                "craft_density",
             ],
             Self::Plotting => &["pen", "brush", "energy_max", "tabbed_spectrum_view"],
             Self::Importing => &["load_rois", "load_instrument", "load_calibration"],
@@ -224,6 +225,9 @@ pub struct Theme {
     /// Optional Craft brightness tone (`"dark"` | `"medium_dark"` | `"medium_light"` | `"light"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub craft_brightness: Option<String>,
+    /// Optional Craft UI density (`"compact"` | `"comfortable"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_density: Option<String>,
 }
 
 impl Default for Theme {
@@ -234,6 +238,7 @@ impl Default for Theme {
             font_size: 10,
             craft_scheme: None,
             craft_brightness: None,
+            craft_density: None,
         }
     }
 }
@@ -484,6 +489,9 @@ pub struct SettingsFile {
     pub connections: Connections,
     pub workspace: Workspace,
     pub session: Session,
+    /// Sparse per-command keyboard shortcut overrides (`command_id -> canonical chord | ""`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keybindings: BTreeMap<String, String>,
 }
 
 // ===========================================================================
@@ -776,6 +784,8 @@ pub struct Settings {
     pub connections: Connections,
     pub workspace: Workspace,
     pub session: Session,
+    /// Sparse per-command keyboard shortcut overrides (`command_id -> canonical chord | ""`).
+    pub keybindings: BTreeMap<String, String>,
 
     // Runtime-only.
     pub headless: bool,
@@ -805,6 +815,7 @@ impl Settings {
             connections: Connections::default(),
             workspace: Workspace::default(),
             session: Session::default(),
+            keybindings: BTreeMap::new(),
 
             headless: false,
             paths,
@@ -854,6 +865,7 @@ impl Settings {
         self.connections = file.connections;
         self.workspace = file.workspace;
         self.session = file.session;
+        self.keybindings = file.keybindings;
         self.connections.trim();
         self.emit_latest_connections();
         Ok(())
@@ -886,6 +898,7 @@ impl Settings {
             connections: self.connections.clone(),
             workspace: self.workspace.clone(),
             session: self.session.clone(),
+            keybindings: self.keybindings.clone(),
         }
     }
     /// Update a single field within a category.
@@ -1069,6 +1082,29 @@ fn validate_setting_value(
                                 field: field.to_string(),
                                 reason: format!(
                                     "expected \"dark\", \"medium_dark\", \"medium_light\", or \"light\", got {raw:?}"
+                                ),
+                            }),
+                        }
+                    }
+                    _ => Err(SettingsError::TypeMismatch {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    }),
+                };
+            }
+            "craft_density" => {
+                return match value {
+                    Value::Null => Ok(Value::Null),
+                    Value::String(raw) => {
+                        let norm = raw.trim().to_ascii_lowercase();
+                        match norm.as_str() {
+                            "" => Ok(Value::Null),
+                            "compact" | "comfortable" => Ok(Value::String(norm)),
+                            _ => Err(SettingsError::InvalidValue {
+                                category: category.as_str().to_string(),
+                                field: field.to_string(),
+                                reason: format!(
+                                    "expected \"compact\" or \"comfortable\", got {raw:?}"
                                 ),
                             }),
                         }
@@ -1467,6 +1503,52 @@ mod tests {
             ),
             Err(SettingsError::InvalidValue { .. })
         ));
+
+        // craft_density validation, update, and round-trip
+        assert_eq!(reloaded.theme.craft_density, None);
+        reloaded
+            .update(
+                Category::Theme,
+                "craft_density",
+                Value::String("compact".into()),
+            )
+            .unwrap();
+        assert_eq!(reloaded.theme.craft_density.as_deref(), Some("compact"));
+        assert!(matches!(
+            reloaded.update(
+                Category::Theme,
+                "craft_density",
+                Value::String("spacious".into()),
+            ),
+            Err(SettingsError::InvalidValue { .. })
+        ));
+
+        // keybindings serde round-trip & omission when empty
+        let empty_json = serde_json::to_value(reloaded.to_file()).unwrap();
+        assert!(empty_json.get("keybindings").is_none());
+
+        reloaded
+            .keybindings
+            .insert("file.import".into(), "Ctrl+Shift+I".into());
+        reloaded
+            .keybindings
+            .insert("help.documentation.open".into(), String::new());
+        reloaded.save().unwrap();
+
+        let mut reloaded2 = Settings::with_paths(reloaded.paths.clone());
+        reloaded2.load().unwrap();
+        assert_eq!(reloaded2.theme.craft_density.as_deref(), Some("compact"));
+        assert_eq!(
+            reloaded2.keybindings.get("file.import").map(String::as_str),
+            Some("Ctrl+Shift+I")
+        );
+        assert_eq!(
+            reloaded2
+                .keybindings
+                .get("help.documentation.open")
+                .map(String::as_str),
+            Some("")
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

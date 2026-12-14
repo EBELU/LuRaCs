@@ -16,7 +16,7 @@
 //! (`logging.buffer_length` today) trigger a restart-required modal on
 //! Apply.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -94,8 +94,12 @@ struct SettingsDraft {
     theme_name: String,
     craft_scheme: luracs_ui_theme::Scheme,
     craft_brightness: Option<luracs_ui_theme::Brightness>,
+    craft_density: luracs_ui_theme::Density,
     color_rotator_scheme: ColorScheme,
     font_size: u32,
+
+    // Shortcuts
+    keybindings: BTreeMap<String, String>,
 
     // Plotting
     draw_mode: DrawMode,
@@ -147,10 +151,12 @@ impl SettingsDraft {
         s: &Settings,
         committed_scheme: luracs_ui_theme::Scheme,
         committed_brightness: Option<luracs_ui_theme::Brightness>,
+        committed_density: luracs_ui_theme::Density,
     ) -> bool {
         let mut baseline = Self::from_settings(s);
         baseline.craft_scheme = committed_scheme;
         baseline.craft_brightness = committed_brightness;
+        baseline.craft_density = committed_density;
         *self != baseline
     }
 
@@ -162,8 +168,12 @@ impl SettingsDraft {
             craft_brightness: crate::theme_egui::parse_craft_brightness(
                 s.theme.craft_brightness.as_deref(),
             ),
+            craft_density: crate::theme_egui::parse_craft_density(s.theme.craft_density.as_deref()),
             color_rotator_scheme: s.theme.color_rotator_scheme,
             font_size: s.theme.font_size,
+            keybindings: luracs_core::Keymap::from_overrides(&s.keybindings)
+                .overrides()
+                .clone(),
 
             draw_mode: DrawMode::from_flags(s.plotting.pen, s.plotting.brush),
             energy_max: s.plotting.energy_max,
@@ -212,6 +222,7 @@ pub const VIEWPORT_ID: &str = "settings_window";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSettingsSection {
     Theme,
+    Shortcuts,
     Plotting,
     Importing,
     Scanning,
@@ -224,8 +235,9 @@ pub enum AppSettingsSection {
 }
 
 impl AppSettingsSection {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Theme,
+        Self::Shortcuts,
         Self::Plotting,
         Self::Importing,
         Self::Scanning,
@@ -240,6 +252,7 @@ impl AppSettingsSection {
     const fn label(self) -> &'static str {
         match self {
             Self::Theme => "Theme",
+            Self::Shortcuts => "Shortcuts",
             Self::Plotting => "Plotting",
             Self::Importing => "Importing",
             Self::Scanning => "Scanning",
@@ -273,7 +286,10 @@ pub struct SettingsDialog {
     draft: SettingsDraft,
     committed_craft_scheme: luracs_ui_theme::Scheme,
     committed_craft_brightness: Option<luracs_ui_theme::Brightness>,
+    committed_craft_density: luracs_ui_theme::Density,
     sync_craft_from_ctx_pending: bool,
+    shortcut_filter: String,
+    capturing_command: Option<&'static str>,
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
@@ -294,7 +310,10 @@ impl SettingsDialog {
             draft: SettingsDraft::default(),
             committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
             committed_craft_brightness: None,
+            committed_craft_density: luracs_ui_theme::Density::Comfortable,
             sync_craft_from_ctx_pending: false,
+            shortcut_filter: String::new(),
+            capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -317,7 +336,12 @@ impl SettingsDialog {
             committed_craft_brightness: crate::theme_egui::parse_craft_brightness(
                 settings.theme.craft_brightness.as_deref(),
             ),
+            committed_craft_density: crate::theme_egui::parse_craft_density(
+                settings.theme.craft_density.as_deref(),
+            ),
             sync_craft_from_ctx_pending: false,
+            shortcut_filter: String::new(),
+            capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -334,7 +358,9 @@ impl SettingsDialog {
         self.draft = SettingsDraft::from_settings(settings);
         self.committed_craft_scheme = self.draft.craft_scheme;
         self.committed_craft_brightness = self.draft.craft_brightness;
+        self.committed_craft_density = self.draft.craft_density;
         self.sync_craft_from_ctx_pending = true;
+        self.capturing_command = None;
         self.open = true;
         self.close_after_modal = false;
     }
@@ -345,11 +371,19 @@ impl SettingsDialog {
             self.draft = SettingsDraft::from_settings(settings);
             self.committed_craft_scheme = self.draft.craft_scheme;
             self.committed_craft_brightness = self.draft.craft_brightness;
+            self.committed_craft_density = self.draft.craft_density;
             self.sync_craft_from_ctx_pending = true;
+            self.capturing_command = None;
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
         self.open = true;
         self.close_after_modal = false;
+    }
+
+    /// Returns `true` while the Shortcuts pane is actively capturing a keypress.
+    #[must_use]
+    pub const fn is_capturing_shortcut(&self) -> bool {
+        self.open && self.capturing_command.is_some()
     }
 
     fn is_dirty(&self, s: &Settings) -> bool {
@@ -357,6 +391,7 @@ impl SettingsDialog {
             s,
             self.committed_craft_scheme,
             self.committed_craft_brightness,
+            self.committed_craft_density,
         )
     }
 
@@ -382,10 +417,13 @@ impl SettingsDialog {
         if self.sync_craft_from_ctx_pending {
             let scheme = crate::theme_egui::active_craft_scheme(ui.ctx());
             let brightness = crate::theme_egui::active_craft_brightness(ui.ctx());
+            let density = crate::theme_egui::active_craft_density(ui.ctx());
             self.committed_craft_scheme = scheme;
             self.committed_craft_brightness = brightness;
+            self.committed_craft_density = density;
             self.draft.craft_scheme = scheme;
             self.draft.craft_brightness = brightness;
+            self.draft.craft_density = density;
             self.sync_craft_from_ctx_pending = false;
         }
 
@@ -465,14 +503,34 @@ impl SettingsDialog {
             && (cancel_clicked || outcome.close_requested)
             && self.request_cancel(settings, modal_stack)
         {
+            self.revert_live_preview(ui.ctx(), theme_manager.registry());
+            self.capturing_command = None;
             self.open = false;
         }
         if close_from_modal {
+            self.revert_live_preview(ui.ctx(), theme_manager.registry());
+            self.capturing_command = None;
             self.open = false;
         }
-        if effects.color_scheme.is_some() || effects.spectrogram_history_len.is_some() {
+        if effects.color_scheme.is_some()
+            || effects.spectrogram_history_len.is_some()
+            || effects.keybindings.is_some()
+        {
             self.gui_actions
                 .push(crate::gui::GuiAction::SettingsApplied(effects));
+        }
+    }
+
+    fn revert_live_preview(
+        &self,
+        ctx: &egui::Context,
+        registry: &luracs_core::theme::ThemeRegistry,
+    ) {
+        if crate::theme_egui::active_craft_density(ctx) != self.committed_craft_density {
+            let theme_def = registry
+                .get(&self.draft.theme_name)
+                .or_else(|| registry.iter().next());
+            crate::theme_egui::set_craft_density(theme_def, ctx, self.committed_craft_density);
         }
     }
 
@@ -633,6 +691,9 @@ impl SettingsDialog {
         }
 
         if let Some(nav) = next_nav {
+            if nav != self.selected_nav {
+                self.capturing_command = None;
+            }
             self.selected_nav = nav;
         }
     }
@@ -646,6 +707,7 @@ impl SettingsDialog {
     ) {
         section(ui, sec.label(), |ui| match sec {
             AppSettingsSection::Theme => self.render_theme_with_registry(registry, ui),
+            AppSettingsSection::Shortcuts => self.render_shortcuts(ui),
             AppSettingsSection::Plotting => self.render_plotting(ui),
             AppSettingsSection::Importing => self.render_importing(ui),
             AppSettingsSection::Scanning => self.render_scanning(ui),
@@ -767,6 +829,24 @@ impl SettingsDialog {
                 });
             ui.end_row();
 
+            ui.label("UI Density");
+            let prev_density = self.draft.craft_density;
+            luracs_ui_kit::Segmented::new("settings_craft_density").show(
+                ui,
+                &mut self.draft.craft_density,
+                &[
+                    (luracs_ui_theme::Density::Compact, "Compact"),
+                    (luracs_ui_theme::Density::Comfortable, "Comfortable"),
+                ],
+            );
+            if self.draft.craft_density != prev_density {
+                let theme_def = registry
+                    .get(&self.draft.theme_name)
+                    .or_else(|| registry.iter().next());
+                crate::theme_egui::set_craft_density(theme_def, ui.ctx(), self.draft.craft_density);
+            }
+            ui.end_row();
+
             ui.label("Plot Colour Scheme");
             egui::ComboBox::from_id_salt("settings_color_scheme_combo")
                 .selected_text(color_scheme_label(self.draft.color_rotator_scheme))
@@ -781,6 +861,225 @@ impl SettingsDialog {
             ui.add(egui::Slider::new(&mut self.draft.font_size, 8..=48));
             ui.end_row();
         });
+    }
+
+    fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
+        use luracs_core::command_registry::{CommandCategory, CommandRegistry};
+        use luracs_ui_kit::{Badge, BadgeTone};
+
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let macos = cfg!(target_os = "macos");
+        let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
+
+        // Capture a pressed key chord when in "Press keys…" mode.
+        if let Some(cmd_id) = self.capturing_command {
+            let captured = ui.ctx().input_mut(|i| {
+                let mut found: Option<(egui::Key, egui::Modifiers)> = None;
+                for ev in &i.events {
+                    if let egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = ev
+                    {
+                        found = Some((*key, *modifiers));
+                        break;
+                    }
+                }
+                if let Some((key, modifiers)) = found {
+                    i.consume_key(modifiers, key);
+                }
+                found
+            });
+
+            if let Some((key, modifiers)) = captured {
+                if key == egui::Key::Escape {
+                    self.capturing_command = None;
+                } else if let Some(key_name) = crate::app::egui_key_to_chord_name(key)
+                    && let Some(chord) = luracs_core::KeyChord::new(
+                        modifiers.command,
+                        modifiers.alt,
+                        modifiers.shift,
+                        key_name,
+                    )
+                {
+                    keymap.set_override(cmd_id, Some(chord));
+                    self.draft.keybindings = keymap.overrides().clone();
+                    self.capturing_command = None;
+                }
+            }
+        }
+
+        // Top toolbar: search filter + Reset All Shortcuts.
+        ui.horizontal(|ui| {
+            let filter_w = (ui.available_width() - 150.0).max(140.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.shortcut_filter)
+                    .desired_width(filter_w)
+                    .hint_text("Filter commands or shortcuts…"),
+            );
+            let has_overrides = !keymap.overrides().is_empty();
+            if ui
+                .add_enabled(has_overrides, egui::Button::new("Reset All Shortcuts"))
+                .clicked()
+            {
+                keymap.reset_all();
+                self.draft.keybindings = keymap.overrides().clone();
+                self.capturing_command = None;
+            }
+        });
+        ui.add_space(tokens.size.gap_sm);
+
+        let query = self.shortcut_filter.trim().to_ascii_lowercase();
+        let filtered: Vec<_> = CommandRegistry::all()
+            .iter()
+            .filter(|spec| {
+                if query.is_empty() {
+                    return true;
+                }
+                let label_match = spec.label.to_ascii_lowercase().contains(&query);
+                let id_match = spec.id.to_ascii_lowercase().contains(&query);
+                let cat_match = spec.category.label().to_ascii_lowercase().contains(&query);
+                let chord_match = keymap
+                    .effective_label(spec.id, macos)
+                    .is_some_and(|s| s.to_ascii_lowercase().contains(&query));
+                label_match || id_match || cat_match || chord_match
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            ui.label(
+                egui::RichText::new("No commands match the current filter.")
+                    .color(tokens.colors.text.muted)
+                    .italics(),
+            );
+            return;
+        }
+
+        let mut changed = false;
+        egui::Grid::new("settings_shortcuts_grid")
+            .num_columns(4)
+            .striped(true)
+            .spacing([tokens.size.gap_md, tokens.size.gap_xs])
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("Command")
+                        .small()
+                        .strong()
+                        .color(tokens.colors.text.muted),
+                );
+                ui.label(
+                    egui::RichText::new("Category")
+                        .small()
+                        .strong()
+                        .color(tokens.colors.text.muted),
+                );
+                ui.label(
+                    egui::RichText::new("Shortcut")
+                        .small()
+                        .strong()
+                        .color(tokens.colors.text.muted),
+                );
+                ui.label(
+                    egui::RichText::new("Actions")
+                        .small()
+                        .strong()
+                        .color(tokens.colors.text.muted),
+                );
+                ui.end_row();
+
+                for spec in filtered {
+                    let effective = keymap.effective_chord(spec.id);
+                    let is_capturing = self.capturing_command == Some(spec.id);
+                    let is_overridden = keymap.is_overridden(spec.id);
+                    let conflicts = effective
+                        .as_ref()
+                        .map(|c| keymap.conflicts_for(spec.id, c))
+                        .unwrap_or_default();
+
+                    ui.label(spec.label).on_hover_text(spec.id);
+
+                    let tone = match spec.category {
+                        CommandCategory::Panel => BadgeTone::Accent,
+                        CommandCategory::Workspace => BadgeTone::Success,
+                        _ => BadgeTone::Neutral,
+                    };
+                    Badge::new(spec.category.label()).tone(tone).show(ui);
+
+                    ui.horizontal(|ui| {
+                        let pill_text = if is_capturing {
+                            "Press keys…".to_owned()
+                        } else if let Some(ref chord) = effective {
+                            chord.format_display(macos)
+                        } else {
+                            "Unbound".to_owned()
+                        };
+                        let mut btn = egui::Button::new(
+                            egui::RichText::new(&pill_text)
+                                .monospace()
+                                .color(if is_capturing {
+                                    tokens.colors.text.on_accent
+                                } else if effective.is_some() {
+                                    tokens.colors.text.primary
+                                } else {
+                                    tokens.colors.text.muted
+                                }),
+                        );
+                        if is_capturing {
+                            btn = btn.fill(tokens.colors.accent.accent);
+                        }
+                        let resp = ui.push_id(spec.id, |ui| ui.add(btn)).inner;
+                        if resp.clicked() {
+                            self.capturing_command = if is_capturing { None } else { Some(spec.id) };
+                        }
+
+                        if !conflicts.is_empty() {
+                            let names: Vec<&str> = conflicts
+                                .iter()
+                                .map(|id| {
+                                    CommandRegistry::find(id).map_or(*id, |s| s.label)
+                                })
+                                .collect();
+                            let tooltip = format!("Conflicts with: {}", names.join(", "));
+                            Badge::new("Conflict")
+                                .tone(BadgeTone::Warning)
+                                .show(ui)
+                                .on_hover_text(tooltip);
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        if effective.is_some()
+                            && ui
+                                .push_id((spec.id, "unbind"), |ui| {
+                                    ui.small_button("×").on_hover_text("Unbind shortcut")
+                                })
+                                .inner
+                                .clicked()
+                        {
+                            keymap.set_override(spec.id, None);
+                            self.capturing_command = None;
+                            changed = true;
+                        }
+                        if is_overridden
+                            && ui
+                                .push_id((spec.id, "reset"), |ui| ui.small_button("Reset"))
+                                .inner
+                                .clicked()
+                        {
+                            keymap.reset_command(spec.id);
+                            self.capturing_command = None;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+
+        if changed {
+            self.draft.keybindings = keymap.overrides().clone();
+        }
     }
 
     fn render_plotting(&mut self, ui: &mut egui::Ui) {
@@ -1076,9 +1375,10 @@ impl SettingsDialog {
             self.draft.craft_brightness = None;
         }
 
-        // ---- 0. Craft Surface Style & Tone ----
+        // ---- 0. Craft Surface Style, Tone, & Density ----
         let craft_appearance_changed = self.draft.craft_scheme != self.committed_craft_scheme
-            || self.draft.craft_brightness != self.committed_craft_brightness;
+            || self.draft.craft_brightness != self.committed_craft_brightness
+            || self.draft.craft_density != self.committed_craft_density;
         if craft_appearance_changed {
             let theme_def = registry
                 .get(&self.draft.theme_name)
@@ -1088,10 +1388,12 @@ impl SettingsDialog {
                 ui.ctx(),
                 self.draft.craft_scheme,
                 self.draft.craft_brightness,
+                self.draft.craft_density,
                 self.draft.font_size as f32,
             );
             self.committed_craft_scheme = self.draft.craft_scheme;
             self.committed_craft_brightness = self.draft.craft_brightness;
+            self.committed_craft_density = self.draft.craft_density;
         }
 
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
@@ -1142,6 +1444,12 @@ impl SettingsDialog {
                         .map(str::to_string);
                 if s.theme.craft_brightness != brightness_val {
                     put!(Category::Theme, "craft_brightness", brightness_val);
+                }
+                let density_val = Some(
+                    crate::theme_egui::format_craft_density(self.draft.craft_density).to_string(),
+                );
+                if s.theme.craft_density != density_val {
+                    put!(Category::Theme, "craft_density", density_val);
                 }
             }
             if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {
@@ -1349,6 +1657,15 @@ impl SettingsDialog {
                     self.draft.logging_write_to_console
                 );
                 logging_console_changed = Some(self.draft.logging_write_to_console);
+            }
+
+            // Keybindings
+            let normalized_kb = luracs_core::Keymap::from_overrides(&self.draft.keybindings)
+                .overrides()
+                .clone();
+            if s.keybindings != normalized_kb {
+                s.keybindings = normalized_kb.clone();
+                effects.keybindings = Some(normalized_kb);
             }
 
             if let Err(e) = s.save() {
@@ -1565,7 +1882,10 @@ mod tests {
             draft,
             committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
             committed_craft_brightness: None,
+            committed_craft_density: luracs_ui_theme::Density::Comfortable,
             sync_craft_from_ctx_pending: false,
+            shortcut_filter: String::new(),
+            capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -2138,6 +2458,255 @@ mod tests {
             assert!(
                 !raw.contains("\"craft_brightness\""),
                 "clearing craft_brightness to None must omit it from settings.json, got:\n{raw}"
+            );
+        }
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
+        use crate::theme_egui::active_craft_density;
+        use luracs_ui_theme::Density;
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_density_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct State {
+            app: crate::app::EguiApp,
+            dlg: SettingsDialog,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(820.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tm = st.app.core.theme_manager().unwrap();
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        tm,
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                State {
+                    app,
+                    dlg,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert_eq!(active_craft_density(&harness.ctx), Density::Comfortable);
+
+        // Click "Compact" -> live previews Density::Compact and marks dirty.
+        harness.get_by_label("Compact").click();
+        harness.run();
+        assert_eq!(active_craft_density(&harness.ctx), Density::Compact);
+        assert!(
+            harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
+
+        // Cancel + OK discard -> reverts ctx back to Density::Comfortable.
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().dlg.open);
+        assert_eq!(active_craft_density(&harness.ctx), Density::Comfortable);
+
+        // Reopen, click Compact, and Apply -> commits and persists to settings.json.
+        {
+            let st = harness.state_mut();
+            st.dlg.open_with(&st.app.core.settings.read_settings());
+        }
+        harness.run();
+        harness.get_by_label("Compact").click();
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+
+        assert_eq!(active_craft_density(&harness.ctx), Density::Compact);
+        assert!(
+            !harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
+        {
+            let s = harness.state().app.core.settings.read_settings();
+            assert_eq!(s.theme.craft_density.as_deref(), Some("compact"));
+            let paths = s.paths.clone();
+            drop(s);
+            let mut reloaded = Settings::with_paths(paths);
+            reloaded.load().unwrap();
+            assert_eq!(reloaded.theme.craft_density.as_deref(), Some("compact"));
+        }
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_settings_dialog_shortcuts_editor_filter_capture_conflict_cancel_and_apply() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_shortcuts_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct State {
+            app: crate::app::EguiApp,
+            dlg: SettingsDialog,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(860.0, 640.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tm = st.app.core.theme_manager().unwrap();
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        tm,
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                State {
+                    app,
+                    dlg,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+
+        // Navigate to Shortcuts pane.
+        harness.get_by_label("Shortcuts").click();
+        harness.run();
+
+        // Filter to "file.import".
+        harness.state_mut().dlg.shortcut_filter = "file.import".to_owned();
+        harness.run();
+
+        // Click the Ctrl+O pill to enter capture mode.
+        let default_label = luracs_core::Keymap::new()
+            .effective_label("file.import", cfg!(target_os = "macos"))
+            .unwrap();
+        harness.get_by_label(&default_label).click();
+        harness.run();
+        assert!(harness.state().dlg.is_capturing_shortcut());
+        assert!(harness.query_by_label("Press keys…").is_some());
+
+        // Press Ctrl+Shift+I -> captures override and marks dialog dirty.
+        harness.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::I,
+        );
+        harness.run();
+        assert!(!harness.state().dlg.is_capturing_shortcut());
+        assert_eq!(
+            harness
+                .state()
+                .dlg
+                .draft
+                .keybindings
+                .get("file.import")
+                .map(String::as_str),
+            Some("Ctrl+Shift+I")
+        );
+        assert!(
+            harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
+
+        // Stage a conflicting binding on file.exit -> Conflict badge appears.
+        harness
+            .state_mut()
+            .dlg
+            .draft
+            .keybindings
+            .insert("file.exit".to_owned(), "Ctrl+Shift+I".to_owned());
+        harness.state_mut().dlg.shortcut_filter = "file.exit".to_owned();
+        harness.run();
+        assert!(
+            harness.query_by_label("Conflict").is_some(),
+            "conflicting shortcut must display inline Conflict badge"
+        );
+
+        // Cancel + OK discard -> settings.keybindings remains empty.
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().dlg.open);
+        assert!(
+            harness
+                .state()
+                .app
+                .core
+                .settings
+                .read_settings()
+                .keybindings
+                .is_empty()
+        );
+
+        // Reopen, stage file.import -> Ctrl+Shift+I, and Apply -> persists & emits side effect.
+        {
+            let st = harness.state_mut();
+            st.dlg.open_with(&st.app.core.settings.read_settings());
+            st.dlg.selected_nav = SettingsNavSelection::App(AppSettingsSection::Shortcuts);
+            st.dlg
+                .draft
+                .keybindings
+                .insert("file.import".to_owned(), "Ctrl+Shift+I".to_owned());
+        }
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+
+        let actions = harness.state_mut().dlg.gui_actions.drain();
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                crate::gui::GuiAction::SettingsApplied(eff)
+                    if eff.keybindings.as_ref().and_then(|m| m.get("file.import")).map(String::as_str)
+                        == Some("Ctrl+Shift+I")
+            )),
+            "Apply must emit SettingsApplied with updated keybindings"
+        );
+        {
+            let s = harness.state().app.core.settings.read_settings();
+            assert_eq!(
+                s.keybindings.get("file.import").map(String::as_str),
+                Some("Ctrl+Shift+I")
+            );
+            let paths = s.paths.clone();
+            drop(s);
+            let mut reloaded = Settings::with_paths(paths);
+            reloaded.load().unwrap();
+            assert_eq!(
+                reloaded.keybindings.get("file.import").map(String::as_str),
+                Some("Ctrl+Shift+I")
             );
         }
 

@@ -4,8 +4,8 @@ use eframe::egui;
 use luracs_core::theme::{ResolvedPlotColors, ThemeDefinition, ThemeManager, ThemeResult, Variant};
 use luracs_domain::{Color, Stroke};
 use luracs_ui_theme::{
-    Brightness, CustomColors, Scheme, ShapeTokens, Tokens, apply_tokens_to_ctx, resolve_tokens,
-    tokens_from_ctx, tokens_from_custom_colors,
+    Brightness, CustomColors, Density, Scheme, ShapeTokens, SizeTokens, Tokens,
+    apply_tokens_to_ctx, resolve_tokens_with_density, tokens_from_ctx, tokens_from_custom_colors,
 };
 
 pub trait ToEguiColor {
@@ -88,6 +88,10 @@ fn craft_brightness_storage_id() -> egui::Id {
     egui::Id::unique("luracs_egui::craft_brightness")
 }
 
+fn craft_density_storage_id() -> egui::Id {
+    egui::Id::unique("luracs_egui::craft_density")
+}
+
 /// Return the currently selected Craft surface [`Scheme`] for `ctx` (defaults to [`Scheme::Flat`]).
 #[must_use]
 pub fn active_craft_scheme(ctx: &egui::Context) -> Scheme {
@@ -101,6 +105,13 @@ pub fn active_craft_scheme(ctx: &egui::Context) -> Scheme {
 pub fn active_craft_brightness(ctx: &egui::Context) -> Option<Brightness> {
     ctx.data(|d| d.get_temp::<Option<Brightness>>(craft_brightness_storage_id()))
         .flatten()
+}
+
+/// Return the currently selected Craft UI [`Density`] for `ctx` (defaults to [`Density::Comfortable`]).
+#[must_use]
+pub fn active_craft_density(ctx: &egui::Context) -> Density {
+    ctx.data(|d| d.get_temp::<Density>(craft_density_storage_id()))
+        .unwrap_or(Density::Comfortable)
 }
 
 /// Parse a persisted Craft surface scheme string (`"flat"` | `"quiet"`), defaulting to
@@ -147,7 +158,23 @@ pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&
     }
 }
 
-/// Apply persisted Craft scheme/brightness settings from `theme_settings` together with
+/// Parse a persisted Craft UI density string (`"compact"` | `"comfortable"`), defaulting to
+/// [`Density::Comfortable`] when absent or unrecognised.
+#[must_use]
+pub fn parse_craft_density(raw: Option<&str>) -> Density {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("compact") => Density::Compact,
+        _ => Density::Comfortable,
+    }
+}
+
+/// Format a Craft UI [`Density`] for persistence in `settings.json`.
+#[must_use]
+pub const fn format_craft_density(density: Density) -> &'static str {
+    density.slug()
+}
+
+/// Apply persisted Craft scheme/brightness/density settings from `theme_settings` together with
 /// `theme_def` to `ctx` on application startup.
 pub fn apply_startup_theme(
     theme_def: &ThemeDefinition,
@@ -156,8 +183,9 @@ pub fn apply_startup_theme(
 ) {
     let scheme = parse_craft_scheme(theme_settings.craft_scheme.as_deref());
     let brightness = parse_craft_brightness(theme_settings.craft_brightness.as_deref());
+    let density = parse_craft_density(theme_settings.craft_density.as_deref());
     let font_size = theme_settings.font_size as f32;
-    apply_craft_appearance(Some(theme_def), ctx, scheme, brightness, font_size);
+    apply_craft_appearance(Some(theme_def), ctx, scheme, brightness, density, font_size);
 }
 
 /// Store `scheme` in `ctx` and immediately re-apply `theme` (or the active Craft palette when
@@ -165,48 +193,63 @@ pub fn apply_startup_theme(
 pub fn set_craft_scheme(theme: Option<&ThemeDefinition>, ctx: &egui::Context, scheme: Scheme) {
     let font_size = current_body_font_size(ctx);
     let brightness = active_craft_brightness(ctx);
-    apply_craft_appearance(theme, ctx, scheme, brightness, font_size);
+    let density = active_craft_density(ctx);
+    apply_craft_appearance(theme, ctx, scheme, brightness, density, font_size);
+}
+
+/// Store `density` in `ctx` and immediately re-apply `theme` using the new Craft [`Density`].
+pub fn set_craft_density(theme: Option<&ThemeDefinition>, ctx: &egui::Context, density: Density) {
+    let font_size = current_body_font_size(ctx);
+    let scheme = active_craft_scheme(ctx);
+    let brightness = active_craft_brightness(ctx);
+    apply_craft_appearance(theme, ctx, scheme, brightness, density, font_size);
 }
 
 /// Store `scheme` and `Some(brightness)` in `ctx` and immediately apply the resolved Craft palette
-/// via [`resolve_tokens`] + [`apply_tokens_to_ctx`].
+/// via [`resolve_tokens_with_density`] + [`apply_tokens_to_ctx`].
 pub fn set_craft_brightness(
     ctx: &egui::Context,
     scheme: Scheme,
     brightness: Brightness,
     font_size: f32,
 ) {
+    let density = active_craft_density(ctx);
     ctx.data_mut(|d| {
         d.insert_temp(craft_scheme_storage_id(), scheme);
         d.insert_temp(craft_brightness_storage_id(), Some(brightness));
+        d.insert_temp(craft_density_storage_id(), density);
     });
-    let tokens = resolve_tokens(scheme, brightness);
+    let tokens = resolve_tokens_with_density(scheme, brightness, density);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
-/// Commit Craft `scheme` and optional `brightness` override to `ctx`, falling back to `theme`
-/// (or updating the active token geometry when `theme` is `None`) when `brightness` is `None`.
+/// Commit Craft `scheme`, optional `brightness` override, and `density` to `ctx`, falling back to
+/// `theme` (or updating the active token geometry when `theme` is `None`) when `brightness` is `None`.
 pub fn apply_craft_appearance(
     theme: Option<&ThemeDefinition>,
     ctx: &egui::Context,
     scheme: Scheme,
     brightness: Option<Brightness>,
+    density: Density,
     font_size: f32,
 ) {
     ctx.data_mut(|d| {
         d.insert_temp(craft_scheme_storage_id(), scheme);
         d.insert_temp(craft_brightness_storage_id(), brightness);
+        d.insert_temp(craft_density_storage_id(), density);
     });
     if let Some(tone) = brightness {
-        let tokens = resolve_tokens(scheme, tone);
+        let tokens = resolve_tokens_with_density(scheme, tone, density);
         apply_tokens_to_ctx(ctx, &tokens, font_size);
     } else if let Some(theme_def) = theme {
-        let tokens = tokens_from_theme_with_scheme(theme_def, scheme);
+        let tokens = tokens_from_theme_with_scheme(theme_def, scheme).with_density(density);
         apply_tokens_to_ctx(ctx, &tokens, font_size);
     } else {
         let mut tokens = tokens_from_ctx(ctx);
         tokens.scheme = scheme;
         tokens.shape = ShapeTokens::for_scheme(scheme);
+        tokens.density = density;
+        tokens.size = SizeTokens::for_density(density);
         apply_tokens_to_ctx(ctx, &tokens, font_size);
     }
 }
@@ -262,16 +305,17 @@ pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
 }
 
 /// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` at an explicit `font_size`,
-/// respecting the active Craft [`Scheme`] and [`Brightness`] override stored in `ctx`.
+/// respecting the active Craft [`Scheme`], [`Brightness`] override, and [`Density`] stored in `ctx`.
 pub fn apply_theme_to_ctx_with_font_size(
     theme: &ThemeDefinition,
     ctx: &egui::Context,
     font_size: f32,
 ) {
     let scheme = active_craft_scheme(ctx);
+    let density = active_craft_density(ctx);
     let tokens = active_craft_brightness(ctx).map_or_else(
-        || tokens_from_theme_with_scheme(theme, scheme),
-        |brightness| resolve_tokens(scheme, brightness),
+        || tokens_from_theme_with_scheme(theme, scheme).with_density(density),
+        |brightness| resolve_tokens_with_density(scheme, brightness, density),
     );
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
@@ -458,5 +502,31 @@ mod tests {
         assert_eq!(tokens_light.scheme, Scheme::Quiet);
         assert_eq!(tokens_light.brightness, Brightness::MediumLight);
         assert!(!tokens_light.dark_mode);
+
+        // Density parse/format + startup restoration.
+        for density in Density::ALL {
+            assert_eq!(
+                parse_craft_density(Some(format_craft_density(density))),
+                density
+            );
+        }
+        assert_eq!(parse_craft_density(None), Density::Comfortable);
+        assert_eq!(parse_craft_density(Some("unknown")), Density::Comfortable);
+
+        let ctx_compact = egui::Context::default();
+        let theme_cfg_compact = luracs_core::settings::Theme {
+            craft_scheme: Some("flat".into()),
+            craft_density: Some("compact".into()),
+            font_size: 13,
+            ..Default::default()
+        };
+        apply_startup_theme(&dark_def, &theme_cfg_compact, &ctx_compact);
+        assert_eq!(active_craft_density(&ctx_compact), Density::Compact);
+        assert_eq!(tokens_from_ctx(&ctx_compact).density, Density::Compact);
+        assert_eq!(tokens_from_ctx(&ctx_compact).size.rail_width, 36.0);
+
+        set_craft_density(Some(&dark_def), &ctx_compact, Density::Comfortable);
+        assert_eq!(active_craft_density(&ctx_compact), Density::Comfortable);
+        assert_eq!(tokens_from_ctx(&ctx_compact).size.rail_width, 40.0);
     }
 }

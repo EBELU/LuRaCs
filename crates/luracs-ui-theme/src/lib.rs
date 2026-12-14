@@ -14,9 +14,9 @@ pub use egui_bridge::{
 };
 pub use palettes::{Brightness, Scheme};
 pub use tokens::{
-    AccentColors, ColorTokens, LineColors, ShapeTokens, SizeTokens, StateColors, StatusColors,
-    SurfaceColors, TextColors, Tokens, TypeTokens, contrast_ratio, relative_luminance,
-    resolve_tokens,
+    AccentColors, ColorTokens, Density, LineColors, ShapeTokens, SizeTokens, StateColors,
+    StatusColors, SurfaceColors, TextColors, Tokens, TypeTokens, contrast_ratio,
+    relative_luminance, resolve_tokens, resolve_tokens_with_density,
 };
 
 #[cfg(test)]
@@ -254,5 +254,47 @@ mod tests {
         let err = atomic_write(std::path::Path::new(""), b"data")
             .expect_err("empty path must be rejected");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn compact_density_tightens_size_tokens_and_egui_spacing() {
+        let comfortable = resolve_tokens_with_density(
+            Scheme::Flat,
+            Brightness::MediumDark,
+            Density::Comfortable,
+        );
+        let compact =
+            resolve_tokens_with_density(Scheme::Flat, Brightness::MediumDark, Density::Compact);
+
+        assert_eq!(
+            comfortable,
+            resolve_tokens(Scheme::Flat, Brightness::MediumDark)
+        );
+        assert_eq!(comfortable.with_density(Density::Compact), compact);
+        assert_eq!(comfortable.density, Density::Comfortable);
+        assert_eq!(compact.density, Density::Compact);
+
+        assert!(compact.size.control_height < comfortable.size.control_height);
+        assert!(compact.size.menu_bar_height < comfortable.size.menu_bar_height);
+        assert!(compact.size.bar_height < comfortable.size.bar_height);
+        assert!(compact.size.status_height < comfortable.size.status_height);
+        assert!(compact.size.rail_width < comfortable.size.rail_width);
+        assert!(compact.size.tab_height < comfortable.size.tab_height);
+        assert!(compact.size.gap_xs < comfortable.size.gap_xs);
+        assert!(compact.size.gap_sm < comfortable.size.gap_sm);
+        assert!(compact.size.gap_md < comfortable.size.gap_md);
+        assert!(compact.size.pad_sm < comfortable.size.pad_sm);
+        assert!(compact.size.pad_md < comfortable.size.pad_md);
+
+        let ctx = egui::Context::default();
+        apply_tokens_to_ctx(&ctx, &comfortable, 14.0);
+        let comfy_spacing = ctx.style_of(Theme::Dark).spacing.clone();
+
+        apply_tokens_to_ctx(&ctx, &compact, 14.0);
+        let compact_spacing = ctx.style_of(Theme::Dark).spacing.clone();
+        assert_eq!(tokens_from_ctx(&ctx).density, Density::Compact);
+        assert!(compact_spacing.item_spacing.x < comfy_spacing.item_spacing.x);
+        assert!(compact_spacing.button_padding.x < comfy_spacing.button_padding.x);
+        assert!(compact_spacing.interact_size.y < comfy_spacing.interact_size.y);
     }
 }

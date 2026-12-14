@@ -79,14 +79,7 @@ pub struct MenuBarViewState {
     pub tabbed_spectrum_view: bool,
     pub recent_files: Vec<std::path::PathBuf>,
     pub availability: AvailabilityContext,
-}
-
-fn format_shortcut_display(shortcut: &str) -> String {
-    if cfg!(target_os = "macos") {
-        shortcut.replace("Ctrl+", "⌘")
-    } else {
-        shortcut.to_string()
-    }
+    pub keymap: luracs_core::Keymap,
 }
 
 fn menu_divider(ui: &mut egui::Ui) {
@@ -99,14 +92,14 @@ fn gated_button(
     ui: &mut egui::Ui,
     label: &str,
     command_id: &str,
-    availability: &AvailabilityContext,
+    state: &MenuBarViewState,
 ) -> bool {
     let spec = CommandRegistry::find(command_id);
-    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, availability));
-    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, availability));
+    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, &state.availability));
+    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, &state.availability));
     let mut button = egui::Button::new(label);
-    if let Some(shortcut) = spec.and_then(|s| s.shortcut) {
-        button = button.shortcut_text(format_shortcut_display(shortcut));
+    if let Some(shortcut) = state.keymap.effective_label(command_id, cfg!(target_os = "macos")) {
+        button = button.shortcut_text(shortcut);
     }
     let mut resp = ui.add_enabled(enabled, button);
     if let Some(text) = reason {
@@ -181,7 +174,7 @@ pub fn draw_menu_items_compact(
 
 fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("File", |ui| {
-        if gated_button(ui, "Import", "file.import", &state.availability) {
+        if gated_button(ui, "Import", "file.import", state) {
             cmds.push(MenuBarCommand::Import);
         }
         ui.menu_button("Recent Files", |ui| {
@@ -202,30 +195,20 @@ fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                     }
                 }
                 menu_divider(ui);
-                if gated_button(
-                    ui,
-                    "Clear Recent",
-                    "file.recent.clear",
-                    &state.availability,
-                ) {
+                if gated_button(ui, "Clear Recent", "file.recent.clear", state) {
                     cmds.push(MenuBarCommand::ClearRecentFiles);
                 }
             }
         });
         menu_divider(ui);
-        if gated_button(
-            ui,
-            "Data Library",
-            "file.data_library.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Data Library", "file.data_library.open", state) {
             cmds.push(MenuBarCommand::OpenDataLibrary);
         }
         if gated_button(
             ui,
             "Export Data Library",
             "file.data_library.export",
-            &state.availability,
+            state,
         ) {
             cmds.push(MenuBarCommand::ExportDataLibrary);
         }
@@ -233,32 +216,22 @@ fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
             ui,
             "Import Data Library",
             "file.data_library.import",
-            &state.availability,
+            state,
         ) {
             cmds.push(MenuBarCommand::ImportDataLibrary);
         }
-        if gated_button(
-            ui,
-            "File Location",
-            "file.location.show",
-            &state.availability,
-        ) {
+        if gated_button(ui, "File Location", "file.location.show", state) {
             cmds.push(MenuBarCommand::ShowFileLocation);
         }
         menu_divider(ui);
-        if gated_button(
-            ui,
-            "Import Drivers",
-            "file.drivers.import",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Import Drivers", "file.drivers.import", state) {
             cmds.push(MenuBarCommand::ImportDrivers);
         }
-        if gated_button(ui, "Drivers", "file.drivers.open", &state.availability) {
+        if gated_button(ui, "Drivers", "file.drivers.open", state) {
             cmds.push(MenuBarCommand::OpenDrivers);
         }
         menu_divider(ui);
-        if gated_button(ui, "Exit", "file.exit", &state.availability) {
+        if gated_button(ui, "Exit", "file.exit", state) {
             cmds.push(MenuBarCommand::Exit);
         }
     });
@@ -272,24 +245,14 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &mut MenuBarViewState, cmds: &mut Ve
                 ui,
                 "Move to Current Location",
                 "view.map.move_current",
-                &state.availability,
+                state,
             ) {
                 cmds.push(MenuBarCommand::MapMoveToCurrent);
             }
-            if gated_button(
-                ui,
-                "Move to Track Start",
-                "view.map.move_start",
-                &state.availability,
-            ) {
+            if gated_button(ui, "Move to Track Start", "view.map.move_start", state) {
                 cmds.push(MenuBarCommand::MapMoveToStart);
             }
-            if gated_button(
-                ui,
-                "Move to Track End",
-                "view.map.move_end",
-                &state.availability,
-            ) {
+            if gated_button(ui, "Move to Track End", "view.map.move_end", state) {
                 cmds.push(MenuBarCommand::MapMoveToEnd);
             }
         });
@@ -308,36 +271,16 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &mut MenuBarViewState, cmds: &mut Ve
 
 fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("Detector", |ui| {
-        if gated_button(
-            ui,
-            "Start Acquisition",
-            "detector.acquisition.start",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Start Acquisition", "detector.acquisition.start", state) {
             cmds.push(MenuBarCommand::StartAcquisition);
         }
-        if gated_button(
-            ui,
-            "Stop Acquisition",
-            "detector.acquisition.stop",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Stop Acquisition", "detector.acquisition.stop", state) {
             cmds.push(MenuBarCommand::StopAcquisition);
         }
-        if gated_button(
-            ui,
-            "Reset All Spectra",
-            "detector.reset_all",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Reset All Spectra", "detector.reset_all", state) {
             cmds.push(MenuBarCommand::ResetAllSpectra);
         }
-        if gated_button(
-            ui,
-            "Disconnect All",
-            "detector.disconnect_all",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Disconnect All", "detector.disconnect_all", state) {
             cmds.push(MenuBarCommand::DisconnectAll);
         }
     });
@@ -345,12 +288,7 @@ fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Ve
 
 fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("Devices", |ui| {
-        if gated_button(
-            ui,
-            "Connect Bluetooth",
-            "devices.ble.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Connect Bluetooth", "devices.ble.open", state) {
             cmds.push(MenuBarCommand::OpenBluetooth);
         }
         ui.menu_button("Retry Last Connection", |ui| {
@@ -364,23 +302,13 @@ fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec
                 }
             }
         });
-        if gated_button(ui, "Connect USB", "devices.usb.open", &state.availability) {
+        if gated_button(ui, "Connect USB", "devices.usb.open", state) {
             cmds.push(MenuBarCommand::OpenUsb);
         }
-        if gated_button(
-            ui,
-            "Connect Network",
-            "devices.network.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Connect Network", "devices.network.open", state) {
             cmds.push(MenuBarCommand::OpenNetwork);
         }
-        if gated_button(
-            ui,
-            "Connect Serial GPS",
-            "devices.serial_gps.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Connect Serial GPS", "devices.serial_gps.open", state) {
             cmds.push(MenuBarCommand::OpenSerialGps);
         }
     });
@@ -392,44 +320,19 @@ fn draw_gamma_tools_menu(
     cmds: &mut Vec<MenuBarCommand>,
 ) {
     ui.menu_button("Gamma Tools", |ui| {
-        if gated_button(
-            ui,
-            "Calibration",
-            "gamma.calibration.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Calibration", "gamma.calibration.open", state) {
             cmds.push(MenuBarCommand::OpenCalibration);
         }
-        if gated_button(
-            ui,
-            "Deconvolution",
-            "gamma.deconvolution.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Deconvolution", "gamma.deconvolution.open", state) {
             cmds.push(MenuBarCommand::OpenDeconvolution);
         }
-        if gated_button(
-            ui,
-            "Efficiency",
-            "gamma.efficiency.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Efficiency", "gamma.efficiency.open", state) {
             cmds.push(MenuBarCommand::OpenEfficiency);
         }
-        if gated_button(
-            ui,
-            "Peak Features",
-            "gamma.peak_features.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Peak Features", "gamma.peak_features.open", state) {
             cmds.push(MenuBarCommand::OpenPeakFeatures);
         }
-        if gated_button(
-            ui,
-            "Resolution",
-            "gamma.resolution.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Resolution", "gamma.resolution.open", state) {
             cmds.push(MenuBarCommand::OpenResolution);
         }
     });
@@ -437,12 +340,7 @@ fn draw_gamma_tools_menu(
 
 fn draw_tools_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("Tools", |ui| {
-        if gated_button(
-            ui,
-            "Add Calc ROI",
-            "tools.calc_roi.add",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Add Calc ROI", "tools.calc_roi.add", state) {
             cmds.push(MenuBarCommand::AddCalcRoi);
         }
     });
@@ -454,12 +352,7 @@ fn draw_options_menu(
     cmds: &mut Vec<MenuBarCommand>,
 ) {
     ui.menu_button("Options", |ui| {
-        if gated_button(
-            ui,
-            "Settings",
-            "options.settings.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Settings", "options.settings.open", state) {
             cmds.push(MenuBarCommand::OpenSettings);
         }
         menu_divider(ui);
@@ -495,23 +388,13 @@ fn draw_options_menu(
 
 fn draw_help_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("Help", |ui| {
-        if gated_button(
-            ui,
-            "Documentation",
-            "help.documentation.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Documentation", "help.documentation.open", state) {
             cmds.push(MenuBarCommand::OpenDocumentation);
         }
-        if gated_button(
-            ui,
-            "Bibliography",
-            "help.bibliography.open",
-            &state.availability,
-        ) {
+        if gated_button(ui, "Bibliography", "help.bibliography.open", state) {
             cmds.push(MenuBarCommand::OpenBibliography);
         }
-        if gated_button(ui, "About", "help.about.show", &state.availability) {
+        if gated_button(ui, "About", "help.about.show", state) {
             cmds.push(MenuBarCommand::ShowAbout);
         }
     });

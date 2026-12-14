@@ -45,8 +45,9 @@ pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<Rai
         RailItem::new("settings", IconId::Settings, "Settings").active(state.settings_open),
     ];
 
+    let rail_width = luracs_ui_theme::tokens_from_ctx(ui.ctx()).size.rail_width;
     let out = ToolRail::new("luracs_activity_rail", &top_items, &bottom_items)
-        .width(ACTIVITY_RAIL_WIDTH)
+        .width(rail_width)
         .show(ui);
 
     let mut actions = Vec::new();

@@ -9,12 +9,14 @@
 
 pub mod command_registry;
 pub mod core;
+pub mod keymap;
 pub mod logging;
 pub mod settings;
 pub mod spectrogram;
 pub mod theme;
 
 pub use core::*;
+pub use keymap::{KeyChord, Keymap};
 pub use logging::*;
 pub use luracs_numerics::{
     CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumShape, FitQuality,

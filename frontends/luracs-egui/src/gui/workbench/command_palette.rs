@@ -33,7 +33,7 @@ struct PaletteEntry {
     label: String,
     badge_label: &'static str,
     badge_tone: BadgeTone,
-    shortcut: Option<&'static str>,
+    shortcut: Option<String>,
     priority: u8,
     command: PaletteCommand,
 }
@@ -45,6 +45,7 @@ pub struct PaletteContext<'a> {
     pub recent_files: &'a [PathBuf],
     pub recent_connections: &'a [String],
     pub availability: AvailabilityContext,
+    pub keymap: &'a luracs_core::Keymap,
     pub active_is_builtin: bool,
     pub blocked_by_modal: bool,
 }
@@ -127,11 +128,13 @@ impl CommandPaletteState {
         availability: AvailabilityContext,
         active_is_builtin: bool,
     ) -> Vec<String> {
+        let default_keymap = luracs_core::Keymap::new();
         let entries = build_catalog(
             presets,
             recent_files,
             recent_connections,
             availability,
+            &default_keymap,
             active_is_builtin,
         );
         self.rank_entries(entries)
@@ -157,6 +160,7 @@ impl CommandPaletteState {
             input.recent_files,
             input.recent_connections,
             input.availability,
+            input.keymap,
             input.active_is_builtin,
         );
         let matched = self.rank_entries(entries);
@@ -358,7 +362,7 @@ impl CommandPaletteState {
                                             Badge::new(entry.badge_label)
                                                 .tone(entry.badge_tone)
                                                 .show(&mut row_ui);
-                                            if let Some(shortcut) = entry.shortcut {
+                                            if let Some(shortcut) = entry.shortcut.as_deref() {
                                                 row_ui.add(
                                                     egui::Label::new(
                                                         egui::RichText::new(shortcut)
@@ -450,7 +454,7 @@ impl CommandPaletteState {
     }
 }
 
-fn map_command_spec(spec: &CommandSpec, si_mode: bool) -> Option<PaletteCommand> {
+pub(crate) fn map_command_spec(spec: &CommandSpec, si_mode: bool) -> Option<PaletteCommand> {
     let cmd = match spec.id {
         // File
         "file.import" => PaletteCommand::Menu(MenuBarCommand::Import),
@@ -538,6 +542,7 @@ fn build_catalog(
     recent_files: &[PathBuf],
     recent_connections: &[String],
     availability: AvailabilityContext,
+    keymap: &luracs_core::Keymap,
     active_is_builtin: bool,
 ) -> Vec<PaletteEntry> {
     let si_mode = availability.si_mode;
@@ -580,7 +585,7 @@ fn build_catalog(
             label,
             badge_label,
             badge_tone,
-            shortcut: spec.shortcut,
+            shortcut: keymap.effective_label(spec.id, cfg!(target_os = "macos")),
             priority,
             command,
         });
@@ -673,6 +678,7 @@ mod tests {
                                 has_detector: true,
                                 si_mode: false,
                             },
+                            keymap: &luracs_core::Keymap::new(),
                             active_is_builtin: true,
                             blocked_by_modal: false,
                         },

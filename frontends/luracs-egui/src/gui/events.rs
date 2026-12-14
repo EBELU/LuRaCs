@@ -5,6 +5,7 @@
 //! their [`GuiActionQueue`] during `render()`; `Gui` drains and dispatches
 //! them once per frame in `handle_gui_actions`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use luracs_core::theme::ColorScheme;
@@ -122,4 +123,5 @@ pub enum DataLibraryTab {
 pub struct SettingsSideEffects {
     pub color_scheme: Option<ColorScheme>,
     pub spectrogram_history_len: Option<usize>,
+    pub keybindings: Option<BTreeMap<String, String>>,
 }

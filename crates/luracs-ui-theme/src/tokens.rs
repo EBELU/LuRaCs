@@ -1,21 +1,67 @@
 //! Semantic design tokens and WCAG 2.1 contrast utilities.
 
 use egui::Color32;
+use serde::{Deserialize, Serialize};
 
 use crate::palettes::{
     Brightness, STATUS_ERROR, STATUS_SUCCESS, STATUS_WARNING, Scheme, raw_palette, rgb,
 };
+
+/// UI spacing and chrome density preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    /// Tighter chrome heights, padding, and control spacing for high information density.
+    Compact,
+    /// Standard Craft spacing and chrome heights.
+    #[default]
+    Comfortable,
+}
+
+impl Density {
+    /// All density options in canonical UI order.
+    pub const ALL: [Self; 2] = [Self::Compact, Self::Comfortable];
+
+    /// Human-readable label for settings UI controls.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Comfortable => "Comfortable",
+        }
+    }
+
+    /// Lowercase persistence identifier.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+        }
+    }
+}
 
 /// Complete resolved design token set for the active Craft theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub scheme: Scheme,
     pub brightness: Brightness,
+    pub density: Density,
     pub dark_mode: bool,
     pub colors: ColorTokens,
     pub shape: ShapeTokens,
     pub size: SizeTokens,
     pub typography: TypeTokens,
+}
+
+impl Tokens {
+    /// Return a copy of `self` with [`SizeTokens`] updated for `density`.
+    #[must_use]
+    pub const fn with_density(mut self, density: Density) -> Self {
+        self.density = density;
+        self.size = SizeTokens::for_density(density);
+        self
+    }
 }
 
 /// Semantic color tokens grouped by visual role.
@@ -110,6 +156,8 @@ impl ShapeTokens {
 /// Layout dimension, spacing, and padding tokens in logical points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SizeTokens {
+    pub control_height: f32,
+    pub menu_bar_height: f32,
     pub bar_height: f32,
     pub status_height: f32,
     pub rail_width: f32,
@@ -123,21 +171,48 @@ pub struct SizeTokens {
     pub pad_md: f32,
 }
 
+impl SizeTokens {
+    /// Resolve layout dimensions, spacing, and padding for a [`Density`] preset.
+    #[must_use]
+    pub const fn for_density(density: Density) -> Self {
+        match density {
+            Density::Compact => Self {
+                control_height: 20.0,
+                menu_bar_height: 24.0,
+                bar_height: 32.0,
+                status_height: 22.0,
+                rail_width: 36.0,
+                tab_height: 24.0,
+                splitter_width: 4.0,
+                gap_xs: 3.0,
+                gap_sm: 5.0,
+                gap_md: 6.0,
+                gap_lg: 10.0,
+                pad_sm: 4.0,
+                pad_md: 8.0,
+            },
+            Density::Comfortable => Self {
+                control_height: 24.0,
+                menu_bar_height: 26.0,
+                bar_height: 36.0,
+                status_height: 24.0,
+                rail_width: 40.0,
+                tab_height: 28.0,
+                splitter_width: 4.0,
+                gap_xs: 4.0,
+                gap_sm: 6.0,
+                gap_md: 8.0,
+                gap_lg: 12.0,
+                pad_sm: 6.0,
+                pad_md: 10.0,
+            },
+        }
+    }
+}
+
 impl Default for SizeTokens {
     fn default() -> Self {
-        Self {
-            bar_height: 36.0,
-            status_height: 24.0,
-            rail_width: 40.0,
-            tab_height: 28.0,
-            splitter_width: 4.0,
-            gap_xs: 4.0,
-            gap_sm: 6.0,
-            gap_md: 8.0,
-            gap_lg: 12.0,
-            pad_sm: 6.0,
-            pad_md: 10.0,
-        }
+        Self::for_density(Density::Comfortable)
     }
 }
 
@@ -217,15 +292,27 @@ pub(crate) fn readable_on(bg: Color32) -> Color32 {
     }
 }
 
-/// Resolve a complete [`Tokens`] set for the given [`Scheme`] and [`Brightness`].
+/// Resolve a complete [`Tokens`] set for the given [`Scheme`] and [`Brightness`]
+/// using [`Density::Comfortable`].
 #[must_use]
 pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
+    resolve_tokens_with_density(scheme, brightness, Density::Comfortable)
+}
+
+/// Resolve a complete [`Tokens`] set for the given [`Scheme`], [`Brightness`], and [`Density`].
+#[must_use]
+pub fn resolve_tokens_with_density(
+    scheme: Scheme,
+    brightness: Brightness,
+    density: Density,
+) -> Tokens {
     let p = raw_palette(scheme, brightness);
     let accent = rgb(p.accent);
 
     Tokens {
         scheme,
         brightness,
+        density,
         dark_mode: brightness.is_dark(),
         colors: ColorTokens {
             surface: SurfaceColors {
@@ -267,7 +354,7 @@ pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
             },
         },
         shape: ShapeTokens::for_scheme(scheme),
-        size: SizeTokens::default(),
+        size: SizeTokens::for_density(density),
         typography: TypeTokens::default(),
     }
 }

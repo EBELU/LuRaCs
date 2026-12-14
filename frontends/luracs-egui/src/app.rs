@@ -47,11 +47,10 @@ use luracs_ui_kit::{IconButton, IconId, paint_icon};
 use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::{
-    ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
-    ConnectionsHubState, DockModalFlags, LayoutStore, PaletteCommand, PanelId, RailAction,
-    RailViewState, RibbonAction, RibbonState, RibbonTelemetry, SelectionContext, StatusStripInfo,
-    WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_menu_bar, render_options_bar,
-    render_status_strip,
+    CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalFlags,
+    LayoutStore, PaletteCommand, PanelId, RailAction, RailViewState, RibbonAction, RibbonState,
+    RibbonTelemetry, SelectionContext, StatusStripInfo, WorkbenchState, WorkbenchTabViewer,
+    render_activity_rail, render_menu_bar, render_options_bar, render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -193,6 +192,7 @@ impl EguiApp {
             real_time_scheme,
             tabbed,
             persistence_file,
+            keybindings,
         ) = {
             let s = settings.read_settings();
             (
@@ -202,6 +202,7 @@ impl EguiApp {
                 s.theme.color_rotator_scheme,
                 s.plotting.tabbed_spectrum_view,
                 s.paths.persistence_file.clone(),
+                s.keybindings.clone(),
             )
         };
 
@@ -242,6 +243,7 @@ impl EguiApp {
             real_time_scheme,
             tabbed,
             &persistence_file,
+            luracs_core::Keymap::from_overrides(&keybindings),
         );
         let core = AppCore::new(
             settings,
@@ -295,6 +297,7 @@ pub struct Gui {
     pub workbench: WorkbenchState,
     pub ribbon_state: RibbonState,
     pub command_palette: CommandPaletteState,
+    pub keymap: luracs_core::Keymap,
     pub connections_hub: ConnectionsHubState,
     pub acquiring_devices: HashSet<String>,
     pub top_tab: TopTab,
@@ -388,6 +391,7 @@ impl Gui {
         real_time_scheme: ColorScheme,
         tabbed: bool,
         persistence_file: &Path,
+        keymap: luracs_core::Keymap,
     ) -> Self {
         let workbench = WorkbenchState::from_persistence_file(persistence_file);
         let si_mode = workbench.store.active_preset_id() == "si_mode";
@@ -425,6 +429,7 @@ impl Gui {
             workbench,
             ribbon_state: RibbonState::default(),
             command_palette: CommandPaletteState::new(),
+            keymap,
             connections_hub: ConnectionsHubState::new(),
             acquiring_devices: HashSet::new(),
             top_tab: TopTab::Spectrum,
@@ -723,12 +728,15 @@ impl Gui {
             si_mode: self.si_mode,
         };
 
-        if !any_modal_shell_open {
-            if luracs_core::command_registry::CommandRegistry::is_available(
+        if !any_modal_shell_open && !self.settings_dialog.is_capturing_shortcut() {
+            let palette_triggered = luracs_core::command_registry::CommandRegistry::is_available(
                 "options.command_palette.open",
                 &availability,
-            ) && consume_exact_key(ui.ctx(), egui::Modifiers::COMMAND, egui::Key::K)
-            {
+            ) && self
+                .keymap
+                .effective_chord("options.command_palette.open")
+                .is_some_and(|chord| consume_exact_chord(ui.ctx(), &chord));
+            if palette_triggered {
                 self.command_palette.toggle();
                 egui::Popup::close_all(ui.ctx());
                 if self.command_palette.is_open() {
@@ -737,10 +745,11 @@ impl Gui {
             } else if !self.command_palette.is_open()
                 && !self.connections_hub.is_open()
                 && !ui.ctx().egui_wants_keyboard_input()
-                && let Some(cmd) = poll_global_shortcut_command(ui.ctx(), &availability)
+                && let Some(cmd_id) =
+                    poll_global_shortcut_command_id(ui.ctx(), &self.keymap, &availability)
             {
                 egui::Popup::close_all(ui.ctx());
-                self.handle_menu_command(ui.ctx(), core, cmd);
+                self.execute_command_id(ui.ctx(), core, cmd_id);
             }
         }
 
@@ -773,7 +782,7 @@ impl Gui {
         // --- Left Craft Activity Rail (hidden when active preset is locked / SI mode) ---
         if !self.workbench.is_locked() {
             egui::Panel::left("activity_rail")
-                .exact_size(ACTIVITY_RAIL_WIDTH)
+                .exact_size(tokens.size.rail_width)
                 .resizable(false)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
@@ -955,6 +964,7 @@ impl Gui {
                     has_detector,
                     si_mode: self.si_mode,
                 },
+                keymap: self.keymap.clone(),
             }
         };
         self.acquiring_devices.retain(|name| {
@@ -1318,36 +1328,59 @@ impl Gui {
                 recent_files: &recent_files,
                 recent_connections: &recent_connections,
                 availability,
+                keymap: &self.keymap,
                 active_is_builtin,
                 blocked_by_modal,
             },
         );
         if let Some(cmd) = cmd {
-            match cmd {
-                PaletteCommand::FocusPanel(panel) => {
-                    self.focus_or_open_panel(panel);
+            self.execute_palette_command(ctx, core, cmd);
+        }
+    }
+
+    fn execute_command_id(&mut self, ctx: &egui::Context, core: &AppCore, command_id: &str) {
+        if command_id == "options.command_palette.open" {
+            self.command_palette.toggle();
+            return;
+        }
+        if let Some(spec) = luracs_core::command_registry::CommandRegistry::find(command_id)
+            && let Some(cmd) =
+                crate::gui::workbench::command_palette::map_command_spec(spec, self.si_mode)
+        {
+            self.execute_palette_command(ctx, core, cmd);
+        }
+    }
+
+    fn execute_palette_command(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        cmd: PaletteCommand,
+    ) {
+        match cmd {
+            PaletteCommand::FocusPanel(panel) => {
+                self.focus_or_open_panel(panel);
+            }
+            PaletteCommand::SelectPreset(id) => {
+                if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
+                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
                 }
-                PaletteCommand::SelectPreset(id) => {
-                    if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
-                        self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+            }
+            PaletteCommand::ResetActivePreset => {
+                if !self.workbench.is_locked() {
+                    let id = self.workbench.store.active_preset_id().to_owned();
+                    if self.workbench.store.reset_built_in(&id) {
+                        self.workbench.mark_dirty();
+                        self.workbench.save_if_dirty();
+                        self.toast_with_tone(
+                            ToastTone::Success,
+                            "Active layout reset to default.",
+                        );
                     }
                 }
-                PaletteCommand::ResetActivePreset => {
-                    if !self.workbench.is_locked() {
-                        let id = self.workbench.store.active_preset_id().to_owned();
-                        if self.workbench.store.reset_built_in(&id) {
-                            self.workbench.mark_dirty();
-                            self.workbench.save_if_dirty();
-                            self.toast_with_tone(
-                                ToastTone::Success,
-                                "Active layout reset to default.",
-                            );
-                        }
-                    }
-                }
-                PaletteCommand::Menu(menu_cmd) => {
-                    self.handle_menu_command(ctx, core, menu_cmd);
-                }
+            }
+            PaletteCommand::Menu(menu_cmd) => {
+                self.handle_menu_command(ctx, core, menu_cmd);
             }
         }
     }
@@ -1755,6 +1788,9 @@ impl Gui {
                     }
                     if let Some(len) = effects.spectrogram_history_len {
                         app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
+                    }
+                    if let Some(kb) = effects.keybindings {
+                        self.keymap = luracs_core::Keymap::from_overrides(&kb);
                     }
                 }
                 GuiAction::ResetBuiltInLayouts => {
@@ -2349,6 +2385,166 @@ pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
     ToastTone::Info
 }
 
+pub(crate) const fn egui_key_to_chord_name(key: egui::Key) -> Option<&'static str> {
+    match key {
+        egui::Key::A => Some("A"),
+        egui::Key::B => Some("B"),
+        egui::Key::C => Some("C"),
+        egui::Key::D => Some("D"),
+        egui::Key::E => Some("E"),
+        egui::Key::F => Some("F"),
+        egui::Key::G => Some("G"),
+        egui::Key::H => Some("H"),
+        egui::Key::I => Some("I"),
+        egui::Key::J => Some("J"),
+        egui::Key::K => Some("K"),
+        egui::Key::L => Some("L"),
+        egui::Key::M => Some("M"),
+        egui::Key::N => Some("N"),
+        egui::Key::O => Some("O"),
+        egui::Key::P => Some("P"),
+        egui::Key::Q => Some("Q"),
+        egui::Key::R => Some("R"),
+        egui::Key::S => Some("S"),
+        egui::Key::T => Some("T"),
+        egui::Key::U => Some("U"),
+        egui::Key::V => Some("V"),
+        egui::Key::W => Some("W"),
+        egui::Key::X => Some("X"),
+        egui::Key::Y => Some("Y"),
+        egui::Key::Z => Some("Z"),
+        egui::Key::Num0 => Some("0"),
+        egui::Key::Num1 => Some("1"),
+        egui::Key::Num2 => Some("2"),
+        egui::Key::Num3 => Some("3"),
+        egui::Key::Num4 => Some("4"),
+        egui::Key::Num5 => Some("5"),
+        egui::Key::Num6 => Some("6"),
+        egui::Key::Num7 => Some("7"),
+        egui::Key::Num8 => Some("8"),
+        egui::Key::Num9 => Some("9"),
+        egui::Key::F1 => Some("F1"),
+        egui::Key::F2 => Some("F2"),
+        egui::Key::F3 => Some("F3"),
+        egui::Key::F4 => Some("F4"),
+        egui::Key::F5 => Some("F5"),
+        egui::Key::F6 => Some("F6"),
+        egui::Key::F7 => Some("F7"),
+        egui::Key::F8 => Some("F8"),
+        egui::Key::F9 => Some("F9"),
+        egui::Key::F10 => Some("F10"),
+        egui::Key::F11 => Some("F11"),
+        egui::Key::F12 => Some("F12"),
+        egui::Key::Comma => Some(","),
+        egui::Key::Period => Some("."),
+        egui::Key::Slash => Some("/"),
+        egui::Key::Semicolon => Some(";"),
+        egui::Key::Quote => Some("'"),
+        egui::Key::OpenBracket => Some("["),
+        egui::Key::CloseBracket => Some("]"),
+        egui::Key::Backslash => Some("\\"),
+        egui::Key::Backtick => Some("`"),
+        egui::Key::Plus => Some("Plus"),
+        egui::Key::Minus => Some("Minus"),
+        egui::Key::Equals => Some("="),
+        egui::Key::Tab => Some("Tab"),
+        egui::Key::Enter => Some("Enter"),
+        egui::Key::Space => Some("Space"),
+        egui::Key::Backspace => Some("Backspace"),
+        egui::Key::Delete => Some("Delete"),
+        egui::Key::Insert => Some("Insert"),
+        egui::Key::Home => Some("Home"),
+        egui::Key::End => Some("End"),
+        egui::Key::PageUp => Some("PageUp"),
+        egui::Key::PageDown => Some("PageDown"),
+        egui::Key::ArrowUp => Some("ArrowUp"),
+        egui::Key::ArrowDown => Some("ArrowDown"),
+        egui::Key::ArrowLeft => Some("ArrowLeft"),
+        egui::Key::ArrowRight => Some("ArrowRight"),
+        _ => None,
+    }
+}
+
+fn chord_name_to_egui_key(name: &str) -> Option<egui::Key> {
+    match name {
+        "A" => Some(egui::Key::A),
+        "B" => Some(egui::Key::B),
+        "C" => Some(egui::Key::C),
+        "D" => Some(egui::Key::D),
+        "E" => Some(egui::Key::E),
+        "F" => Some(egui::Key::F),
+        "G" => Some(egui::Key::G),
+        "H" => Some(egui::Key::H),
+        "I" => Some(egui::Key::I),
+        "J" => Some(egui::Key::J),
+        "K" => Some(egui::Key::K),
+        "L" => Some(egui::Key::L),
+        "M" => Some(egui::Key::M),
+        "N" => Some(egui::Key::N),
+        "O" => Some(egui::Key::O),
+        "P" => Some(egui::Key::P),
+        "Q" => Some(egui::Key::Q),
+        "R" => Some(egui::Key::R),
+        "S" => Some(egui::Key::S),
+        "T" => Some(egui::Key::T),
+        "U" => Some(egui::Key::U),
+        "V" => Some(egui::Key::V),
+        "W" => Some(egui::Key::W),
+        "X" => Some(egui::Key::X),
+        "Y" => Some(egui::Key::Y),
+        "Z" => Some(egui::Key::Z),
+        "0" => Some(egui::Key::Num0),
+        "1" => Some(egui::Key::Num1),
+        "2" => Some(egui::Key::Num2),
+        "3" => Some(egui::Key::Num3),
+        "4" => Some(egui::Key::Num4),
+        "5" => Some(egui::Key::Num5),
+        "6" => Some(egui::Key::Num6),
+        "7" => Some(egui::Key::Num7),
+        "8" => Some(egui::Key::Num8),
+        "9" => Some(egui::Key::Num9),
+        "F1" => Some(egui::Key::F1),
+        "F2" => Some(egui::Key::F2),
+        "F3" => Some(egui::Key::F3),
+        "F4" => Some(egui::Key::F4),
+        "F5" => Some(egui::Key::F5),
+        "F6" => Some(egui::Key::F6),
+        "F7" => Some(egui::Key::F7),
+        "F8" => Some(egui::Key::F8),
+        "F9" => Some(egui::Key::F9),
+        "F10" => Some(egui::Key::F10),
+        "F11" => Some(egui::Key::F11),
+        "F12" => Some(egui::Key::F12),
+        "," => Some(egui::Key::Comma),
+        "." => Some(egui::Key::Period),
+        "/" => Some(egui::Key::Slash),
+        ";" => Some(egui::Key::Semicolon),
+        "'" => Some(egui::Key::Quote),
+        "[" => Some(egui::Key::OpenBracket),
+        "]" => Some(egui::Key::CloseBracket),
+        "\\" => Some(egui::Key::Backslash),
+        "`" => Some(egui::Key::Backtick),
+        "Plus" => Some(egui::Key::Plus),
+        "Minus" => Some(egui::Key::Minus),
+        "=" => Some(egui::Key::Equals),
+        "Tab" => Some(egui::Key::Tab),
+        "Enter" => Some(egui::Key::Enter),
+        "Space" => Some(egui::Key::Space),
+        "Backspace" => Some(egui::Key::Backspace),
+        "Delete" => Some(egui::Key::Delete),
+        "Insert" => Some(egui::Key::Insert),
+        "Home" => Some(egui::Key::Home),
+        "End" => Some(egui::Key::End),
+        "PageUp" => Some(egui::Key::PageUp),
+        "PageDown" => Some(egui::Key::PageDown),
+        "ArrowUp" => Some(egui::Key::ArrowUp),
+        "ArrowDown" => Some(egui::Key::ArrowDown),
+        "ArrowLeft" => Some(egui::Key::ArrowLeft),
+        "ArrowRight" => Some(egui::Key::ArrowRight),
+        _ => None,
+    }
+}
+
 fn consume_exact_key(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
     ctx.input_mut(|i| {
         let has_exact = i.events.iter().any(|ev| {
@@ -2369,33 +2565,52 @@ fn consume_exact_key(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui:
     })
 }
 
+fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyChord) -> bool {
+    let Some(key) = chord_name_to_egui_key(&chord.key) else {
+        return false;
+    };
+    let mut modifiers = egui::Modifiers::NONE;
+    modifiers.command = chord.ctrl;
+    modifiers.alt = chord.alt;
+    modifiers.shift = chord.shift;
+    consume_exact_key(ctx, modifiers, key)
+}
+
+fn poll_global_shortcut_command_id(
+    ctx: &egui::Context,
+    keymap: &luracs_core::Keymap,
+    availability: &luracs_core::command_registry::AvailabilityContext,
+) -> Option<&'static str> {
+    use luracs_core::command_registry::CommandRegistry;
+
+    for spec in CommandRegistry::all() {
+        if spec.id == "options.command_palette.open" {
+            continue;
+        }
+        if !CommandRegistry::is_enabled(spec, availability) {
+            continue;
+        }
+        if let Some(chord) = keymap.effective_chord(spec.id)
+            && consume_exact_chord(ctx, &chord)
+        {
+            return Some(spec.id);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
 fn poll_global_shortcut_command(
     ctx: &egui::Context,
     availability: &luracs_core::command_registry::AvailabilityContext,
 ) -> Option<MenuBarCommand> {
-    use luracs_core::command_registry::CommandRegistry;
-
-    if CommandRegistry::is_available("file.import", availability)
-        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::O)
-    {
-        return Some(MenuBarCommand::Import);
+    let keymap = luracs_core::Keymap::new();
+    let id = poll_global_shortcut_command_id(ctx, &keymap, availability)?;
+    let spec = luracs_core::command_registry::CommandRegistry::find(id)?;
+    match crate::gui::workbench::command_palette::map_command_spec(spec, availability.si_mode) {
+        Some(PaletteCommand::Menu(cmd)) => Some(cmd),
+        _ => None,
     }
-    if CommandRegistry::is_available("file.exit", availability)
-        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::Q)
-    {
-        return Some(MenuBarCommand::Exit);
-    }
-    if CommandRegistry::is_available("options.settings.open", availability)
-        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::Comma)
-    {
-        return Some(MenuBarCommand::OpenSettings);
-    }
-    if CommandRegistry::is_available("help.documentation.open", availability)
-        && consume_exact_key(ctx, egui::Modifiers::NONE, egui::Key::F1)
-    {
-        return Some(MenuBarCommand::OpenDocumentation);
-    }
-    None
 }
 
 #[cfg(test)]
@@ -3368,6 +3583,8 @@ pub mod tests {
             .with_size(egui::vec2(1280.0, 800.0))
             .build_ui_state(
                 |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     app.render_ui(ui);
                 },
                 app,
@@ -3410,6 +3627,111 @@ pub mod tests {
         assert_eq!(infer_status_toast_tone("Operation canceled by user"), ToastTone::Warning);
         assert_eq!(infer_status_toast_tone("Saved spectrum to library"), ToastTone::Success);
         assert_eq!(infer_status_toast_tone("Scanning USB bus..."), ToastTone::Info);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_palette() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_remapped_keymap_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+
+        // Remap help.documentation.open from F1 -> Ctrl+Shift+H,
+        // file.import from Ctrl+O -> Ctrl+Shift+I,
+        // and bind panel.console.focus -> Alt+9.
+        app.gui.keymap.set_override(
+            "help.documentation.open",
+            luracs_core::KeyChord::parse("Ctrl+Shift+H"),
+        );
+        app.gui.keymap.set_override(
+            "file.import",
+            luracs_core::KeyChord::parse("Ctrl+Shift+I"),
+        );
+        app.gui.keymap.set_override(
+            "panel.console.focus",
+            luracs_core::KeyChord::parse("Alt+9"),
+        );
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.step();
+
+        // Old default F1 must no longer open Documentation.
+        harness.key_press(egui::Key::F1);
+        harness.step();
+        assert!(
+            !harness.state().gui.documentation_dialog.open,
+            "remapped F1 must no longer open Documentation"
+        );
+
+        // New shortcut Ctrl+Shift+H opens Documentation.
+        harness.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::H,
+        );
+        harness.step();
+        assert!(
+            harness.state().gui.documentation_dialog.open,
+            "remapped Ctrl+Shift+H must open Documentation"
+        );
+        harness.state_mut().gui.documentation_dialog.open = false;
+        harness.step();
+
+        // Remapped panel shortcut Alt+9 focuses Console panel.
+        harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num9);
+        harness.step();
+        assert!(
+            harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::Console),
+            "bound panel shortcut Alt+9 must open/focus Console panel"
+        );
+
+        // File menu reflects live remapped shortcut for Import.
+        harness.get_by_label("File").click();
+        harness.step();
+        harness.step();
+        let expected_import_hint = harness
+            .state()
+            .gui
+            .keymap
+            .effective_label("file.import", cfg!(target_os = "macos"))
+            .unwrap();
+        let expected_import_menu_label = format!("Import {expected_import_hint}");
+        assert!(
+            harness.query_by_label(&expected_import_menu_label).is_some(),
+            "File menu must display Import item with live remapped shortcut {expected_import_menu_label:?}"
+        );
+
+        // Command Palette also displays the live remapped shortcut label.
+        egui::Popup::close_all(&harness.ctx);
+        harness.state_mut().gui.command_palette.open();
+        harness
+            .state_mut()
+            .gui
+            .command_palette
+            .set_query_for_test("File: Import");
+        harness.step();
+        harness.step();
+        assert!(
+            harness.query_by_label(&expected_import_hint).is_some(),
+            "Command Palette must display live remapped shortcut {expected_import_hint:?}"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }
