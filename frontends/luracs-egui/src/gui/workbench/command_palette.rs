@@ -24,6 +24,7 @@ const BACKDROP_ALPHA: u8 = 120;
 pub enum PaletteCommand {
     FocusPanel(PanelId),
     SelectPreset(String),
+    ResetActivePreset,
     Menu(MenuBarCommand),
 }
 
@@ -111,9 +112,9 @@ impl CommandPaletteState {
         presets: &[WorkspacePreset],
         recent_files: &[PathBuf],
         recent_connections: &[String],
-        si_mode: bool,
+        availability: AvailabilityContext,
     ) -> Vec<String> {
-        let entries = build_catalog(presets, recent_files, recent_connections, si_mode);
+        let entries = build_catalog(presets, recent_files, recent_connections, availability);
         self.rank_entries(entries)
             .into_iter()
             .map(|e| e.label)
@@ -128,14 +129,14 @@ impl CommandPaletteState {
         presets: &[WorkspacePreset],
         recent_files: &[PathBuf],
         recent_connections: &[String],
-        si_mode: bool,
+        availability: AvailabilityContext,
         blocked_by_modal: bool,
     ) -> Option<PaletteCommand> {
         if !self.open {
             return None;
         }
 
-        let entries = build_catalog(presets, recent_files, recent_connections, si_mode);
+        let entries = build_catalog(presets, recent_files, recent_connections, availability);
         let matched = self.rank_entries(entries);
         if matched.is_empty() {
             self.selected_index = 0;
@@ -482,14 +483,23 @@ fn map_command_spec(spec: &CommandSpec, si_mode: bool) -> Option<PaletteCommand>
         "workspace.preset.survey" => PaletteCommand::SelectPreset("survey".to_owned()),
         "workspace.preset.calibration" => PaletteCommand::SelectPreset("calibration".to_owned()),
         "workspace.preset.measure" => PaletteCommand::SelectPreset("measure".to_owned()),
+        "workspace.preset.reset" => PaletteCommand::ResetActivePreset,
         // Options
         "options.settings.open" => PaletteCommand::Menu(MenuBarCommand::OpenSettings),
         "options.si_mode.toggle" => PaletteCommand::Menu(MenuBarCommand::ToggleSiMode(!si_mode)),
+        // Intentionally omitted inside the palette itself (it is already open).
+        "options.command_palette.open" => return None,
         // Help
         "help.documentation.open" => PaletteCommand::Menu(MenuBarCommand::OpenDocumentation),
         "help.bibliography.open" => PaletteCommand::Menu(MenuBarCommand::OpenBibliography),
         "help.about.show" => PaletteCommand::Menu(MenuBarCommand::ShowAbout),
-        _ => return None,
+        other => {
+            debug_assert!(
+                false,
+                "unmapped CommandRegistry spec id in CommandPalette: {other}"
+            );
+            return None;
+        }
     };
     Some(cmd)
 }
@@ -498,20 +508,16 @@ fn build_catalog(
     presets: &[WorkspacePreset],
     recent_files: &[PathBuf],
     recent_connections: &[String],
-    si_mode: bool,
+    availability: AvailabilityContext,
 ) -> Vec<PaletteEntry> {
-    let avail_ctx = AvailabilityContext {
-        has_spectrum: true,
-        has_detector: true,
-        si_mode,
-    };
+    let si_mode = availability.si_mode;
     let mut entries = Vec::with_capacity(
         CommandRegistry::all().len() + presets.len() + recent_files.len() + recent_connections.len(),
     );
 
-    // 1. Canonical static catalog from CommandRegistry, filtered by AvailabilityContext.
+    // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
     for spec in CommandRegistry::all() {
-        if !CommandRegistry::is_enabled(spec, &avail_ctx) {
+        if !CommandRegistry::is_enabled(spec, &availability) {
             continue;
         }
         let Some(command) = map_command_spec(spec, si_mode) else {
@@ -620,7 +626,11 @@ mod tests {
                         &st.presets,
                         &st.recent_files,
                         &st.recent_connections,
-                        false,
+                        AvailabilityContext {
+                            has_spectrum: true,
+                            has_detector: true,
+                            si_mode: false,
+                        },
                         false,
                     ) {
                         st.executed.push(cmd);
@@ -645,7 +655,16 @@ mod tests {
         let top_labels: Vec<String> = harness
             .state_mut()
             .palette
-            .matched_labels(&presets_clone, &files_clone, &conns_clone, false)
+            .matched_labels(
+                &presets_clone,
+                &files_clone,
+                &conns_clone,
+                AvailabilityContext {
+                    has_spectrum: true,
+                    has_detector: true,
+                    si_mode: false,
+                },
+            )
             .into_iter()
             .take(2)
             .collect();
@@ -676,5 +695,64 @@ mod tests {
         harness.step();
         assert!(!harness.state().palette.is_open());
         assert_eq!(harness.state().executed.len(), 1);
+    }
+
+    #[test]
+    fn command_registry_has_zero_silent_drops_and_respects_live_availability() {
+        for spec in CommandRegistry::all() {
+            if spec.id == "options.command_palette.open" {
+                assert!(map_command_spec(spec, false).is_none());
+            } else {
+                assert!(
+                    map_command_spec(spec, false).is_some(),
+                    "CommandRegistry spec {:?} must be explicitly mapped in CommandPalette",
+                    spec.id
+                );
+            }
+        }
+
+        let store = LayoutStore::default();
+        let presets = store.presets().to_vec();
+        let mut palette = CommandPaletteState::new();
+
+        // Without a connected detector, needs_detector commands are gated out.
+        let no_dev_labels = palette.matched_labels(
+            &presets,
+            &[],
+            &[],
+            AvailabilityContext {
+                has_spectrum: false,
+                has_detector: false,
+                si_mode: false,
+            },
+        );
+        assert!(
+            !no_dev_labels
+                .iter()
+                .any(|l| l == "Detector: Start Acquisition"),
+            "Start Acquisition must be omitted when no detector is connected"
+        );
+        assert!(
+            no_dev_labels.iter().any(|l| l == "Reset Active Layout"),
+            "workspace.preset.reset must appear in the palette when unlocked"
+        );
+
+        // With a connected detector, detector commands appear.
+        let with_dev_labels = palette.matched_labels(
+            &presets,
+            &[],
+            &[],
+            AvailabilityContext {
+                has_spectrum: false,
+                has_detector: true,
+                si_mode: false,
+            },
+        );
+        assert!(
+            with_dev_labels
+                .iter()
+                .any(|l| l == "Detector: Start Acquisition"),
+            "Start Acquisition must be available when a detector is connected"
+        );
     }
 }

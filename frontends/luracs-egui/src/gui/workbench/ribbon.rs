@@ -345,13 +345,9 @@ pub fn render_ribbon(
             // Live CPS / μSv/h readout (when available)
             if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
                 Divider::vertical().show(ui);
-                ui.label(
-                    egui::RichText::new(display_text)
-                        .monospace()
-                        .small()
-                        .color(tokens.colors.text.primary),
-                )
-                .on_hover_text(full_text);
+                StatusReadout::new("", display_text)
+                    .show(ui)
+                    .on_hover_text(full_text);
             }
 
             // Connected device badge -> ToggleConnectionsHub

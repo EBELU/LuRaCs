@@ -12,7 +12,9 @@ use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::{AppCommand, AppCore};
 use luracs_domain::{CountField, Roi};
-use luracs_ui_kit::{Badge, BadgeTone, Divider, IconButton, IconId, Section, SectionStack};
+use luracs_ui_kit::{
+    Badge, BadgeTone, Divider, IconButton, IconId, Section, SectionStack, Segmented,
+};
 
 use crate::gui::{DetectorsTab, GuiAction, MapScreen, PlotMode, SpectrogramScreen, SpectrumScreen};
 
@@ -358,8 +360,9 @@ fn render_spectrum_inspector(
             let prev_tabbed = tabbed;
             ui.horizontal(|ui| {
                 ui.label("View Mode:");
-                ui.selectable_value(&mut tabbed, false, "Combined");
-                ui.selectable_value(&mut tabbed, true, "Tabbed");
+                Segmented::new("inspector_spectrum_mode")
+                    .height(24.0)
+                    .show(ui, &mut tabbed, &[(false, "Combined"), (true, "Tabbed")]);
             });
             if tabbed != prev_tabbed {
                 ctx.core.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;

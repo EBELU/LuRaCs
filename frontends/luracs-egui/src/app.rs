@@ -1244,13 +1244,18 @@ impl Gui {
                 s.connections.recent.iter().cloned().collect::<Vec<_>>(),
             )
         };
+        let availability = luracs_core::command_registry::AvailabilityContext {
+            has_spectrum: !core.spectrum_manager().spectrum_registry.is_empty(),
+            has_detector: !core.run_manager().list_devices().is_empty(),
+            si_mode: self.si_mode,
+        };
         let presets = self.workbench.store.presets().to_vec();
         let cmd = self.command_palette.show(
             ctx,
             &presets,
             &recent_files,
             &recent_connections,
-            self.si_mode,
+            availability,
             blocked_by_modal,
         );
         if let Some(cmd) = cmd {
@@ -1261,6 +1266,16 @@ impl Gui {
                 PaletteCommand::SelectPreset(id) => {
                     if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
                         self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                    }
+                }
+                PaletteCommand::ResetActivePreset => {
+                    if !self.workbench.is_locked() {
+                        let id = self.workbench.store.active_preset_id().to_owned();
+                        if self.workbench.store.reset_built_in(&id) {
+                            self.workbench.mark_dirty();
+                            self.workbench.save_if_dirty();
+                            self.toast("Active layout reset to default.");
+                        }
                     }
                 }
                 PaletteCommand::Menu(menu_cmd) => {
