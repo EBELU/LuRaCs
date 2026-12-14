@@ -16,6 +16,10 @@ pub const GRIP_TICK_LENGTH: f32 = 5.0;
 pub const GRIP_TICK_WIDTH: f32 = 1.0;
 /// Horizontal gap between adjacent grip ticks in logical points.
 pub const GRIP_TICK_GAP: f32 = 1.0;
+/// Minimum readable tab width before the trailing overflow menu trigger is shown.
+const OVERFLOW_MIN_TAB_W: f32 = 56.0;
+/// Width of the trailing overflow menu button in logical points.
+const OVERFLOW_BTN_W: f32 = 22.0;
 
 /// Craft 11-tick upright grip marks painted in `tokens.colors.line.grip`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +91,23 @@ impl TabItem {
     }
 }
 
+/// Action chosen from a tab or grip-band right-click context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabContextAction {
+    /// Close the single right-clicked tab.
+    CloseTab(usize),
+    /// Close all closeable tabs in the strip except the right-clicked tab.
+    CloseOtherTabs(usize),
+    /// Close all closeable tabs in the strip.
+    CloseAllTabs,
+    /// Tear off the single right-clicked tab into a new floating group.
+    FloatTab(usize),
+    /// Float the entire docked tab group.
+    FloatGroup,
+    /// Re-dock the entire floating tab group back into the docked tree.
+    RedockGroup,
+}
+
 /// Interaction output produced by [`TabStrip::show`].
 #[derive(Debug)]
 pub struct TabStripOutput {
@@ -94,6 +115,8 @@ pub struct TabStripOutput {
     pub selected: Option<usize>,
     /// Tab index closed via `×` or middle-click during this frame.
     pub closed: Option<usize>,
+    /// Action chosen from a tab or grip-band right-click context menu during this frame.
+    pub context_action: Option<TabContextAction>,
     /// Tab index whose drag started during this frame.
     pub drag_started: Option<usize>,
     /// Current pointer position while dragging a tab.
@@ -108,6 +131,8 @@ pub struct TabStripOutput {
     pub grip_drag_stopped: bool,
     /// Whether the trailing grip band was double-clicked.
     pub grip_double_clicked: bool,
+    /// Bounding rectangle of the trailing overflow button, if shown.
+    pub overflow_rect: Option<Rect>,
     /// Bounding rectangle of the trailing grip band, if wide enough to render.
     pub grip_rect: Option<Rect>,
     /// Bounding rectangle of the entire tab strip.
@@ -180,6 +205,8 @@ pub struct TabStrip<'a> {
     show_grip: bool,
     interactive: bool,
     focused: bool,
+    is_floating: bool,
+    enable_context_menu: bool,
     top_corner_radius: u8,
 }
 
@@ -198,7 +225,22 @@ impl<'a> TabStrip<'a> {
             show_grip: true,
             interactive: true,
             focused: false,
+            is_floating: false,
+            enable_context_menu: false,
             top_corner_radius: 0,
+        }
+    }
+
+    /// Resolve the 2 px top indicator color for the active tab based on focus state.
+    ///
+    /// Focused strips use the bright Craft accent; unfocused strips use a subtle muted border
+    /// indicator so the active leaf is immediately distinguishable at a glance.
+    #[must_use]
+    pub const fn active_accent_color(tokens: &Tokens, focused: bool) -> Color32 {
+        if focused {
+            tokens.colors.accent.accent
+        } else {
+            tokens.colors.line.border
         }
     }
 
@@ -241,6 +283,20 @@ impl<'a> TabStrip<'a> {
         self
     }
 
+    /// Mark whether this strip belongs to a floating group (controls context-menu labels).
+    #[must_use]
+    pub const fn floating(mut self, is_floating: bool) -> Self {
+        self.is_floating = is_floating;
+        self
+    }
+
+    /// Enable or disable right-click context menus on tabs and the trailing grip band.
+    #[must_use]
+    pub const fn context_menu(mut self, enable: bool) -> Self {
+        self.enable_context_menu = enable;
+        self
+    }
+
     /// Render the tab strip into `ui`.
     pub fn show(self, ui: &mut Ui) -> TabStripOutput {
         let tokens = tokens_from_ctx(ui.ctx());
@@ -277,11 +333,12 @@ impl<'a> TabStrip<'a> {
 
         let mut selected = None;
         let mut closed = None;
+        let mut context_action = None;
         let mut drag_started = None;
         let mut drag_pos = None;
         let mut drag_stopped = None;
 
-        // Compute ideal tab widths and clamp if overflowing.
+        // Compute ideal tab widths and clamp/overflow if needed.
         // Reserve space for the trailing grip band whenever `show_grip` is enabled and the strip
         // is wide enough so narrow multi-tab windows never starve the grip handle below 8 px.
         let grip_reserve = if self.show_grip && strip_rect.width() > 48.0 {
@@ -289,8 +346,14 @@ impl<'a> TabStrip<'a> {
         } else {
             0.0
         };
-        let avail_for_tabs = (strip_rect.width() - grip_reserve).max(40.0);
-        let tabs_right_limit = (strip_rect.right() - grip_reserve).max(strip_rect.left());
+        let raw_avail_for_tabs = (strip_rect.width() - grip_reserve).max(40.0);
+        let has_overflow = self.tabs.len() > 1
+            && (self.tabs.len() as f32) * OVERFLOW_MIN_TAB_W > raw_avail_for_tabs
+            && (strip_rect.width() - grip_reserve) > OVERFLOW_BTN_W + 24.0;
+        let overflow_reserve = if has_overflow { OVERFLOW_BTN_W } else { 0.0 };
+        let avail_for_tabs = (strip_rect.width() - grip_reserve - overflow_reserve).max(24.0);
+        let tabs_right_limit =
+            (strip_rect.right() - grip_reserve - overflow_reserve).max(strip_rect.left());
         let ideal_widths: Vec<f32> = self
             .tabs
             .iter()
@@ -309,7 +372,24 @@ impl<'a> TabStrip<'a> {
                 (2.0f32.mul_add(pad_x, text_w) + icon_w + close_w).clamp(64.0, 220.0)
             })
             .collect();
-        let sum_w: f32 = ideal_widths.iter().sum();
+
+        let visible_range = if has_overflow {
+            let max_visible = ((avail_for_tabs / OVERFLOW_MIN_TAB_W).floor() as usize)
+                .max(1)
+                .min(self.tabs.len());
+            let clamped_active = self.active.min(self.tabs.len().saturating_sub(1));
+            if clamped_active < max_visible {
+                0..max_visible
+            } else {
+                let start = clamped_active + 1 - max_visible;
+                start..(clamped_active + 1)
+            }
+        } else {
+            0..self.tabs.len()
+        };
+
+        let visible_count = visible_range.len();
+        let sum_w: f32 = visible_range.clone().map(|i| ideal_widths[i]).sum();
         let scale = if sum_w > avail_for_tabs && sum_w > 0.0 {
             avail_for_tabs / sum_w
         } else {
@@ -323,11 +403,17 @@ impl<'a> TabStrip<'a> {
         };
 
         let base_id = ui.make_persistent_id(self.id);
-        let mut tab_rects = Vec::with_capacity(self.tabs.len());
-        let tab_count_f = (self.tabs.len().max(1)) as f32;
-        let min_tab_w = (avail_for_tabs / tab_count_f).clamp(20.0, 40.0);
+        let mut tab_rects = Vec::with_capacity(visible_count);
+        let tab_count_f = (visible_count.max(1)) as f32;
+        let min_tab_w = if has_overflow {
+            (avail_for_tabs / tab_count_f).clamp(20.0, OVERFLOW_MIN_TAB_W)
+        } else {
+            (avail_for_tabs / tab_count_f).clamp(20.0, 40.0)
+        };
         let mut x = strip_rect.left();
-        for (idx, (tab, &ideal_w)) in self.tabs.iter().zip(ideal_widths.iter()).enumerate() {
+        for (display_idx, idx) in visible_range.enumerate() {
+            let tab = &self.tabs[idx];
+            let ideal_w = ideal_widths[idx];
             let remaining = tabs_right_limit - x;
             if remaining <= 2.0 {
                 break;
@@ -386,12 +472,78 @@ impl<'a> TabStrip<'a> {
                         .unwrap_or_else(|| tab_rect.center());
                     drag_stopped = Some((idx, pos));
                 }
+
+                if self.enable_context_menu {
+                    let can_close_this = tab.closable;
+                    let can_close_others = self.tabs.len() > 1
+                        && self
+                            .tabs
+                            .iter()
+                            .enumerate()
+                            .any(|(i, t)| i != idx && t.closable);
+                    let show_float_tab = !self.is_floating && self.tabs.len() > 1;
+                    let show_float_group = !self.is_floating;
+                    let show_redock_group = self.is_floating;
+
+                    egui::Popup::context_menu(&tab_resp)
+                        .id(base_id.with(("tab_ctx_menu", idx)))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_min_width(156.0);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+
+                            if can_close_this
+                                && draw_menu_item(ui, "Close", Some(IconId::Close), &tokens)
+                                    .clicked()
+                            {
+                                context_action = Some(TabContextAction::CloseTab(idx));
+                                ui.close();
+                            }
+                            if can_close_others
+                                && draw_menu_item(ui, "Close Other Tabs", None, &tokens).clicked()
+                            {
+                                context_action = Some(TabContextAction::CloseOtherTabs(idx));
+                                ui.close();
+                            }
+                            if (can_close_this || can_close_others)
+                                && (show_float_tab || show_float_group || show_redock_group)
+                            {
+                                crate::widgets::Divider::horizontal().show(ui);
+                            }
+                            if show_float_tab
+                                && draw_menu_item(ui, "Float Tab", Some(IconId::Float), &tokens)
+                                    .clicked()
+                            {
+                                context_action = Some(TabContextAction::FloatTab(idx));
+                                ui.close();
+                            }
+                            if show_float_group
+                                && draw_menu_item(ui, "Float Group", Some(IconId::Float), &tokens)
+                                    .clicked()
+                            {
+                                context_action = Some(TabContextAction::FloatGroup);
+                                ui.close();
+                            }
+                            if show_redock_group
+                                && draw_menu_item(
+                                    ui,
+                                    "Re-dock Group",
+                                    Some(IconId::Layers),
+                                    &tokens,
+                                )
+                                .clicked()
+                            {
+                                context_action = Some(TabContextAction::RedockGroup);
+                                ui.close();
+                            }
+                        });
+                }
             }
 
             let hovered = tab_resp.hovered() || close_resp.as_ref().is_some_and(Response::hovered);
 
             if ui.is_rect_visible(tab_rect) {
-                let tab_cr = if idx == 0 && self.top_corner_radius > 0 {
+                let tab_cr = if display_idx == 0 && self.top_corner_radius > 0 {
                     CornerRadius {
                         nw: self.top_corner_radius,
                         ne: 0,
@@ -408,16 +560,12 @@ impl<'a> TabStrip<'a> {
                         tab_cr,
                         tokens.colors.surface.panel,
                     );
-                    // Crisp 2 px top accent bar.
+                    // Crisp 2 px top accent bar (bright accent when focused, muted border when unfocused).
                     let accent_bar = Rect::from_min_max(
                         tab_rect.min,
                         Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
                     );
-                    let accent_color = if self.focused {
-                        tokens.colors.accent.accent
-                    } else {
-                        tokens.colors.accent.accent.gamma_multiply(0.85)
-                    };
+                    let accent_color = Self::active_accent_color(&tokens, self.focused);
                     ui.painter()
                         .rect_filled(accent_bar, tab_cr, accent_color);
                 } else if hovered && self.interactive {
@@ -504,6 +652,82 @@ impl<'a> TabStrip<'a> {
             }
         }
 
+        // Compact trailing overflow button (placed immediately before the trailing grip band).
+        let mut overflow_rect_out = None;
+        if has_overflow {
+            let btn_rect = Rect::from_min_size(
+                Pos2::new(x, strip_rect.top()),
+                Vec2::new(OVERFLOW_BTN_W, height),
+            );
+            overflow_rect_out = Some(btn_rect);
+            x += OVERFLOW_BTN_W;
+
+            let btn_sense = if self.interactive {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let overflow_resp = ui.interact(btn_rect, base_id.with("overflow_btn"), btn_sense);
+            let popup_id = base_id.with("overflow_menu");
+            let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+
+            if ui.is_rect_visible(btn_rect) {
+                if self.interactive && (overflow_resp.hovered() || is_open) {
+                    let hover_rect = Rect::from_min_max(
+                        btn_rect.min,
+                        Pos2::new(btn_rect.right(), btn_rect.bottom() - 1.0),
+                    );
+                    ui.painter().rect_filled(
+                        hover_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.state.hover,
+                    );
+                }
+                let sep = Rect::from_min_max(
+                    Pos2::new(btn_rect.right() - 1.0, btn_rect.top() + 4.0),
+                    Pos2::new(btn_rect.right(), btn_rect.bottom() - 4.0),
+                );
+                ui.painter()
+                    .rect_filled(sep, CornerRadius::ZERO, tokens.colors.line.divider);
+                let icon_color = if self.interactive && (overflow_resp.hovered() || is_open) {
+                    tokens.colors.text.primary
+                } else {
+                    tokens.colors.text.muted
+                };
+                paint_icon(
+                    ui.painter(),
+                    icon_rect_in(btn_rect, 12.0),
+                    IconId::ChevronDown,
+                    icon_color,
+                );
+            }
+
+            if self.interactive {
+                egui::Popup::menu(&overflow_resp)
+                    .id(popup_id)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .align(egui::RectAlign::BOTTOM_END)
+                    .show(|ui| {
+                        ui.set_min_width(180.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (idx, tab) in self.tabs.iter().enumerate() {
+                            let is_active = idx == self.active;
+                            let (row_clicked, row_closed) =
+                                draw_overflow_tab_row(ui, idx, tab, is_active, &tokens);
+                            if row_closed {
+                                closed = Some(idx);
+                                ui.close();
+                            } else if row_clicked {
+                                selected = Some(idx);
+                                ui.close();
+                            }
+                        }
+                    });
+            }
+
+            strip_resp = strip_resp.union(overflow_resp);
+        }
+
         // Trailing grip band with Craft 11-tick GripMarks (gated on `self.show_grip`).
         let mut grip_drag_started = false;
         let mut grip_drag_pos = None;
@@ -547,6 +771,51 @@ impl<'a> TabStrip<'a> {
                         .or_else(|| ui.ctx().pointer_latest_pos())
                         .or(grip_drag_pos);
                 }
+
+                if self.enable_context_menu {
+                    let any_closable = self.tabs.iter().any(|t| t.closable);
+                    egui::Popup::context_menu(&grip_resp)
+                        .id(base_id.with("grip_ctx_menu"))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_min_width(156.0);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+
+                            if !self.is_floating {
+                                if draw_menu_item(ui, "Float Group", Some(IconId::Float), &tokens)
+                                    .clicked()
+                                {
+                                    context_action = Some(TabContextAction::FloatGroup);
+                                    ui.close();
+                                }
+                            } else if draw_menu_item(
+                                ui,
+                                "Re-dock Group",
+                                Some(IconId::Layers),
+                                &tokens,
+                            )
+                            .clicked()
+                            {
+                                context_action = Some(TabContextAction::RedockGroup);
+                                ui.close();
+                            }
+
+                            if any_closable {
+                                crate::widgets::Divider::horizontal().show(ui);
+                                if draw_menu_item(
+                                    ui,
+                                    "Close All Tabs",
+                                    Some(IconId::Close),
+                                    &tokens,
+                                )
+                                .clicked()
+                                {
+                                    context_action = Some(TabContextAction::CloseAllTabs);
+                                    ui.close();
+                                }
+                            }
+                        });
+                }
             }
             if ui.is_rect_visible(grip_rect) {
                 let grip_color = if self.interactive && grip_resp.dragged() {
@@ -564,6 +833,7 @@ impl<'a> TabStrip<'a> {
         TabStripOutput {
             selected,
             closed,
+            context_action,
             drag_started,
             drag_pos,
             drag_stopped,
@@ -571,10 +841,174 @@ impl<'a> TabStrip<'a> {
             grip_drag_pos,
             grip_drag_stopped,
             grip_double_clicked,
+            overflow_rect: overflow_rect_out,
             grip_rect: grip_rect_out,
             strip_rect,
             tab_rects,
             response: strip_resp,
         }
     }
+}
+
+fn draw_menu_item(ui: &mut Ui, label: &str, icon: Option<IconId>, tokens: &Tokens) -> Response {
+    let height = 24.0;
+    let width = ui.available_width().max(140.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let cr = CornerRadius::same(
+            tokens
+                .shape
+                .control_radius
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        );
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, cr, tokens.colors.state.hover);
+        }
+        let mut x = rect.left() + tokens.size.pad_sm;
+        if let Some(ic) = icon {
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(x + 6.5, rect.center().y),
+                Vec2::splat(13.0),
+            );
+            let ic_color = if resp.hovered() {
+                tokens.colors.text.primary
+            } else {
+                tokens.colors.text.muted
+            };
+            paint_icon(ui.painter(), icon_rect, ic, ic_color);
+        }
+        x += 13.0 + tokens.size.gap_sm;
+        let font = FontId::proportional(tokens.typography.small);
+        ui.painter().text(
+            Pos2::new(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            tokens.colors.text.primary,
+        );
+    }
+    resp
+}
+
+fn draw_overflow_tab_row(
+    ui: &mut Ui,
+    idx: usize,
+    tab: &TabItem,
+    is_active: bool,
+    tokens: &Tokens,
+) -> (bool, bool) {
+    let height = 24.0;
+    let width = ui.available_width().max(168.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+
+    let close_side: f32 = 16.0;
+    let close_rect = if tab.closable {
+        Some(Rect::from_center_size(
+            Pos2::new(
+                close_side.mul_add(-0.5, rect.right() - tokens.size.pad_sm),
+                rect.center().y,
+            ),
+            Vec2::splat(close_side),
+        ))
+    } else {
+        None
+    };
+
+    let main_right = close_rect.map_or_else(|| rect.right(), |r| r.left() - 2.0);
+    let main_rect = Rect::from_min_max(rect.min, Pos2::new(main_right.max(rect.left()), rect.bottom()));
+    let main_resp = ui.interact(
+        main_rect,
+        ui.make_persistent_id(("overflow_row", idx)),
+        Sense::click(),
+    );
+    let close_resp = close_rect.map(|r| {
+        ui.interact(
+            r,
+            ui.make_persistent_id(("overflow_row_close", idx)),
+            Sense::click(),
+        )
+    });
+
+    let cr = CornerRadius::same(
+        tokens
+            .shape
+            .control_radius
+            .round()
+            .clamp(0.0, 255.0) as u8,
+    );
+    if ui.is_rect_visible(rect) {
+        if main_resp.hovered() || close_resp.as_ref().is_some_and(Response::hovered) {
+            ui.painter()
+                .rect_filled(rect, cr, tokens.colors.state.hover);
+        }
+        let mut x = rect.left() + tokens.size.pad_sm;
+        // Active checkmark slot (14 px).
+        if is_active {
+            let check_rect = Rect::from_center_size(
+                Pos2::new(x + 6.0, rect.center().y),
+                Vec2::splat(12.0),
+            );
+            paint_icon(
+                ui.painter(),
+                check_rect,
+                IconId::Check,
+                tokens.colors.accent.accent,
+            );
+        }
+        x += 12.0 + tokens.size.gap_sm;
+
+        let fg = if is_active || main_resp.hovered() {
+            tokens.colors.text.primary
+        } else {
+            tokens.colors.text.muted
+        };
+
+        if let Some(icon) = tab.icon {
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(x + 6.5, rect.center().y),
+                Vec2::splat(13.0),
+            );
+            paint_icon(ui.painter(), icon_rect, icon, fg);
+            x += 13.0 + tokens.size.gap_xs;
+        }
+
+        let text_clip = Rect::from_min_max(
+            Pos2::new(x, rect.top()),
+            Pos2::new((main_right - 4.0).max(x), rect.bottom()),
+        );
+        if text_clip.width() > 2.0 {
+            let font = FontId::proportional(tokens.typography.small);
+            ui.painter().with_clip_rect(text_clip).text(
+                Pos2::new(x, rect.center().y),
+                Align2::LEFT_CENTER,
+                &tab.title,
+                font,
+                fg,
+            );
+        }
+
+        if let (Some(c_rect), Some(c_resp)) = (close_rect, close_resp.as_ref()) {
+            if c_resp.hovered() {
+                ui.painter()
+                    .rect_filled(c_rect, CornerRadius::same(3), tokens.colors.state.pressed);
+            }
+            let c_color = if c_resp.hovered() {
+                tokens.colors.text.primary
+            } else {
+                tokens.colors.text.muted
+            };
+            paint_icon(
+                ui.painter(),
+                icon_rect_in(c_rect, 10.0),
+                IconId::Close,
+                c_color,
+            );
+        }
+    }
+
+    let row_closed = close_resp.is_some_and(|r| r.clicked());
+    let row_clicked = !row_closed && main_resp.clicked();
+    (row_clicked, row_closed)
 }

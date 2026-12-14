@@ -11,7 +11,60 @@ use luracs_ui_theme::{Tokens, tokens_from_ctx};
 use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point, paint_drop_overlay};
 use crate::dock::workspace::{DockNode, DockWorkspace, LeafId, clamp_fraction};
 use crate::icons::IconId;
-use crate::tabs::{TabItem, TabStrip, compute_tab_insert_slot, paint_tab_insert_bar};
+use crate::tabs::{
+    TabContextAction, TabItem, TabStrip, compute_tab_insert_slot, paint_tab_insert_bar,
+};
+
+/// Minimum width of a floating dock window in logical points.
+const FLOATING_MIN_WIDTH: f32 = 200.0;
+/// Minimum height of a floating dock window in logical points.
+const FLOATING_MIN_HEIGHT: f32 = 140.0;
+/// Edge resize hit-zone thickness in logical points.
+const RESIZE_EDGE_THICKNESS: f32 = 6.0;
+/// Corner resize hit-zone square size in logical points.
+const RESIZE_CORNER_SIZE: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ResizeEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Nw,
+    Ne,
+    Sw,
+    Se,
+}
+
+impl ResizeEdge {
+    const ALL: [Self; 8] = [
+        Self::Nw,
+        Self::Ne,
+        Self::Sw,
+        Self::Se,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+    ];
+
+    const fn cursor(self) -> CursorIcon {
+        match self {
+            Self::Left | Self::Right => CursorIcon::ResizeHorizontal,
+            Self::Top | Self::Bottom => CursorIcon::ResizeVertical,
+            Self::Nw | Self::Se => CursorIcon::ResizeNwSe,
+            Self::Ne | Self::Sw => CursorIcon::ResizeNeSw,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ActiveResize {
+    group_id: LeafId,
+    edge: ResizeEdge,
+    start_pointer: Pos2,
+    start_rect: Rect,
+}
 
 /// Trait implemented by applications to supply tab titles, icons, closability, and body UI.
 pub trait DockTabViewer {
@@ -63,6 +116,7 @@ enum DockAction<K> {
     SelectTab { leaf: LeafId, index: usize },
     FocusLeaf(LeafId),
     CloseTab(K),
+    CloseTabs(Vec<K>),
     MoveTab { tab: K, target_leaf: LeafId, zone: DropZone },
     InsertTabAt { tab: K, target_leaf: LeafId, insert_idx: usize },
     DockToEmptyRoot(K),
@@ -131,9 +185,12 @@ impl DockArea {
         ui.allocate_rect(dock_rect, Sense::hover());
 
         let drag_state_id = self.id.with("active_tab_drag");
+        let resize_state_id = self.id.with("active_floating_resize");
         if matches!(workspace.root, DockNode::Empty) && workspace.floating.is_empty() {
-            ui.ctx()
-                .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
+            ui.ctx().data_mut(|d| {
+                d.remove::<ActiveDrag<K>>(drag_state_id);
+                d.remove::<ActiveResize>(resize_state_id);
+            });
             ui.painter()
                 .rect_filled(dock_rect, CornerRadius::ZERO, tokens.colors.surface.canvas);
             return;
@@ -147,7 +204,15 @@ impl DockArea {
             ui.ctx().data(|d| d.get_temp::<ActiveDrag<K>>(drag_state_id))
         };
 
-        // Discard stale drag if the source leaf/group was removed externally mid-drag.
+        let mut active_resize: Option<ActiveResize> = if self.locked || !self.interactive {
+            ui.ctx()
+                .data_mut(|d| d.remove::<ActiveResize>(resize_state_id));
+            None
+        } else {
+            ui.ctx().data(|d| d.get_temp::<ActiveResize>(resize_state_id))
+        };
+
+        // Discard stale drag/resize if the source leaf/group was removed externally mid-gesture.
         if active_drag
             .as_ref()
             .is_some_and(|d| !workspace.contains_group(d.source_leaf))
@@ -156,10 +221,20 @@ impl DockArea {
             ui.ctx()
                 .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
         }
+        if active_resize
+            .as_ref()
+            .is_some_and(|r| !workspace.floating.iter().any(|g| g.id == r.group_id))
+        {
+            active_resize = None;
+            ui.ctx()
+                .data_mut(|d| d.remove::<ActiveResize>(resize_state_id));
+        }
 
-        // Escape cancels any active drag immediately and restores floating window origin_pos.
+        // Escape cancels any active drag or resize immediately and restores floating origin geometry.
         let mut cancelled_floating_snap: Option<(LeafId, Pos2)> = None;
-        if active_drag.is_some() && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+        if (active_drag.is_some() || active_resize.is_some())
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+        {
             if let Some(cancelled) = active_drag.take()
                 && let DragKind::WholeGroup {
                     from_floating: true,
@@ -176,8 +251,28 @@ impl DockArea {
                 }
                 cancelled_floating_snap = Some((cancelled.source_leaf, origin_pos));
             }
-            ui.ctx()
-                .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
+            if let Some(cancelled_resize) = active_resize.take() {
+                if let Some(group) = workspace
+                    .floating
+                    .iter_mut()
+                    .find(|g| g.id == cancelled_resize.group_id)
+                {
+                    group.pos = [
+                        cancelled_resize.start_rect.left(),
+                        cancelled_resize.start_rect.top(),
+                    ];
+                    group.size = [
+                        cancelled_resize.start_rect.width(),
+                        cancelled_resize.start_rect.height(),
+                    ];
+                }
+                cancelled_floating_snap =
+                    Some((cancelled_resize.group_id, cancelled_resize.start_rect.min));
+            }
+            ui.ctx().data_mut(|d| {
+                d.remove::<ActiveDrag<K>>(drag_state_id);
+                d.remove::<ActiveResize>(resize_state_id);
+            });
         }
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
@@ -195,6 +290,7 @@ impl DockArea {
             allow_interact,
             cancelled_floating_snap,
             active_drag: &mut active_drag,
+            active_resize: &mut active_resize,
             actions: &mut actions,
             leaf_rects: &mut leaf_rects,
             docked_strips: &mut docked_strips,
@@ -457,6 +553,17 @@ impl DockArea {
             }
         }
 
+        // Commit or persist floating resize state.
+        if let Some(resize) = active_resize {
+            if !primary_down {
+                ui.ctx()
+                    .data_mut(|d| d.remove::<ActiveResize>(resize_state_id));
+            } else {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(resize_state_id, resize));
+            }
+        }
+
         // Apply deferred structural mutations after rendering.
         for action in actions {
             match action {
@@ -468,6 +575,11 @@ impl DockArea {
                 }
                 DockAction::CloseTab(tab) => {
                     let _ = workspace.remove_tab(&tab);
+                }
+                DockAction::CloseTabs(tabs) => {
+                    for tab in tabs {
+                        let _ = workspace.remove_tab(&tab);
+                    }
                 }
                 DockAction::MoveTab {
                     tab,
@@ -547,6 +659,7 @@ struct RenderCtx<'a, K> {
     allow_interact: bool,
     cancelled_floating_snap: Option<(LeafId, Pos2)>,
     active_drag: &'a mut Option<ActiveDrag<K>>,
+    active_resize: &'a mut Option<ActiveResize>,
     actions: &'a mut Vec<DockAction<K>>,
     leaf_rects: &'a mut Vec<(LeafId, Rect)>,
     docked_strips: &'a mut Vec<StripTarget>,
@@ -695,6 +808,8 @@ fn render_leaf<K, V>(
         let strip_out = TabStrip::new(rcx.dock_id.with(("tabs", leaf_id)), &tab_items, active)
             .interactive(rcx.allow_interact)
             .focused(rcx.focused_leaf == Some(leaf_id))
+            .floating(false)
+            .context_menu(rcx.allow_interact)
             .show(&mut strip_ui);
 
         rcx.docked_strips.push(StripTarget {
@@ -711,8 +826,60 @@ fn render_leaf<K, V>(
         }
         if let Some(idx) = strip_out.closed
             && let Some(tab) = tabs.get(idx)
+            && viewer.closable(tab)
         {
             rcx.actions.push(DockAction::CloseTab(tab.clone()));
+        }
+        if let Some(ctx_act) = strip_out.context_action {
+            match ctx_act {
+                TabContextAction::CloseTab(idx) => {
+                    if let Some(tab) = tabs.get(idx)
+                        && viewer.closable(tab)
+                    {
+                        rcx.actions.push(DockAction::CloseTab(tab.clone()));
+                    }
+                }
+                TabContextAction::CloseOtherTabs(keep_idx) => {
+                    let to_close: Vec<K> = tabs
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, t)| *i != keep_idx && viewer.closable(t))
+                        .map(|(_, t)| t.clone())
+                        .collect();
+                    if !to_close.is_empty() {
+                        rcx.actions.push(DockAction::CloseTabs(to_close));
+                    }
+                }
+                TabContextAction::CloseAllTabs => {
+                    let to_close: Vec<K> = tabs
+                        .iter()
+                        .filter(|t| viewer.closable(t))
+                        .cloned()
+                        .collect();
+                    if !to_close.is_empty() {
+                        rcx.actions.push(DockAction::CloseTabs(to_close));
+                    }
+                }
+                TabContextAction::FloatTab(idx) => {
+                    if let Some(tab) = tabs.get(idx) {
+                        rcx.actions.push(DockAction::TearOff {
+                            tab: tab.clone(),
+                            pos: Pos2::new(rect.left() + 24.0, rect.top() + 24.0),
+                        });
+                    }
+                }
+                TabContextAction::FloatGroup => {
+                    rcx.actions.push(DockAction::FloatGroup {
+                        source_leaf: leaf_id,
+                        pos: [rect.left() + 24.0, rect.top() + 24.0],
+                        size: [
+                            rect.width().clamp(280.0, 520.0),
+                            rect.height().clamp(200.0, 400.0),
+                        ],
+                    });
+                }
+                TabContextAction::RedockGroup => {}
+            }
         }
         if let Some(idx) = strip_out.drag_started
             && let Some(tab) = tabs.get(idx)
@@ -884,17 +1051,33 @@ fn render_floating<K, V>(
             None
         };
 
+        let is_resizing_pos = if let Some(resize) = *rcx.active_resize
+            && resize.group_id == group.id
+        {
+            ui.ctx().set_cursor_icon(resize.edge.cursor());
+            if let Some(ptr) = ui.ctx().pointer_latest_pos() {
+                let resized = apply_floating_resize(resize.start_rect, resize.edge, ptr - resize.start_pointer, viewport);
+                group.pos = [resized.left(), resized.top()];
+                group.size = [resized.width(), resized.height()];
+                Some(resized.min)
+            } else {
+                Some(Pos2::new(group.pos[0], group.pos[1]))
+            }
+        } else {
+            None
+        };
+
         let snap_pos = rcx
             .cancelled_floating_snap
             .filter(|(id, _)| *id == group.id)
             .map(|(_, pos)| Pos2::new(pos.x.clamp(min_x, max_x), pos.y.clamp(min_y, max_y)));
-        let forced_pos = is_grip_dragging.or(snap_pos);
+        let forced_pos = is_grip_dragging.or(is_resizing_pos).or(snap_pos);
 
         let mut captured_strip: Option<StripTarget> = None;
         let mut area = Area::new(area_id)
             .order(Order::Middle)
             .constrain_to(viewport)
-            .movable(rcx.allow_interact && is_grip_dragging.is_none());
+            .movable(rcx.allow_interact && is_grip_dragging.is_none() && is_resizing_pos.is_none());
         area = if let Some(pos) = forced_pos {
             area.current_pos(pos)
         } else {
@@ -902,10 +1085,14 @@ fn render_floating<K, V>(
         };
         let resp = area.show(ui.ctx(), |ui| {
             frame.show(ui, |ui| {
-                let size = Vec2::new(group.size[0].max(200.0), group.size[1].max(140.0));
+                let size = Vec2::new(
+                    group.size[0].max(FLOATING_MIN_WIDTH),
+                    group.size[1].max(FLOATING_MIN_HEIGHT),
+                );
                 ui.set_min_size(size);
                 ui.set_max_size(size);
                 let rect = ui.available_rect_before_wrap();
+                let win_rect = Rect::from_min_size(rect.min, size);
                 let tab_items: Vec<TabItem> = group
                     .tabs
                     .iter()
@@ -918,6 +1105,8 @@ fn render_floating<K, V>(
                 let strip_out = TabStrip::new(area_id.with("tabs"), &tab_items, group.active)
                     .interactive(rcx.allow_interact)
                     .focused(rcx.focused_leaf == Some(group.id))
+                    .floating(true)
+                    .context_menu(rcx.allow_interact)
                     .top_corner_radius(floating_r)
                     .show(ui);
 
@@ -935,8 +1124,47 @@ fn render_floating<K, V>(
                 }
                 if let Some(idx) = strip_out.closed
                     && let Some(tab) = group.tabs.get(idx)
+                    && viewer.closable(tab)
                 {
                     rcx.actions.push(DockAction::CloseTab(tab.clone()));
+                }
+                if let Some(ctx_act) = strip_out.context_action {
+                    match ctx_act {
+                        TabContextAction::CloseTab(idx) => {
+                            if let Some(tab) = group.tabs.get(idx)
+                                && viewer.closable(tab)
+                            {
+                                rcx.actions.push(DockAction::CloseTab(tab.clone()));
+                            }
+                        }
+                        TabContextAction::CloseOtherTabs(keep_idx) => {
+                            let to_close: Vec<K> = group
+                                .tabs
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, t)| *i != keep_idx && viewer.closable(t))
+                                .map(|(_, t)| t.clone())
+                                .collect();
+                            if !to_close.is_empty() {
+                                rcx.actions.push(DockAction::CloseTabs(to_close));
+                            }
+                        }
+                        TabContextAction::CloseAllTabs => {
+                            let to_close: Vec<K> = group
+                                .tabs
+                                .iter()
+                                .filter(|t| viewer.closable(t))
+                                .cloned()
+                                .collect();
+                            if !to_close.is_empty() {
+                                rcx.actions.push(DockAction::CloseTabs(to_close));
+                            }
+                        }
+                        TabContextAction::RedockGroup => {
+                            rcx.actions.push(DockAction::RedockFloatingGroup(group.id));
+                        }
+                        TabContextAction::FloatTab(_) | TabContextAction::FloatGroup => {}
+                    }
                 }
                 if let Some(idx) = strip_out.drag_started
                     && let Some(tab) = group.tabs.get(idx)
@@ -1039,6 +1267,30 @@ fn render_floating<K, V>(
                             viewer.ui(&mut body_ui, tab);
                         }
                     }
+
+                    // 8-way edge/corner resize hit zones around the floating window perimeter.
+                    if rcx.allow_interact && rcx.active_drag.is_none() {
+                        for edge in ResizeEdge::ALL {
+                            let edge_rect = resize_edge_rect(win_rect, edge);
+                            let edge_resp =
+                                ui.interact(edge_rect, area_id.with(("resize", edge)), Sense::drag());
+                            if edge_resp.hovered() || edge_resp.dragged() {
+                                ui.ctx().set_cursor_icon(edge.cursor());
+                            }
+                            if edge_resp.drag_started() && rcx.active_resize.is_none() {
+                                let start_pointer = edge_resp
+                                    .interact_pointer_pos()
+                                    .or_else(|| ui.ctx().pointer_latest_pos())
+                                    .unwrap_or_else(|| edge_rect.center());
+                                *rcx.active_resize = Some(ActiveResize {
+                                    group_id: group.id,
+                                    edge,
+                                    start_pointer,
+                                    start_rect: win_rect,
+                                });
+                            }
+                        }
+                    }
                 });
             });
 
@@ -1055,6 +1307,72 @@ fn render_floating<K, V>(
             resp.response.rect.top().clamp(min_y, max_y),
         ];
     }
+}
+
+fn resize_edge_rect(win: Rect, edge: ResizeEdge) -> Rect {
+    let e = RESIZE_EDGE_THICKNESS;
+    let c = RESIZE_CORNER_SIZE;
+    match edge {
+        ResizeEdge::Nw => Rect::from_min_size(win.min, Vec2::splat(c)),
+        ResizeEdge::Ne => Rect::from_min_size(Pos2::new(win.right() - c, win.top()), Vec2::splat(c)),
+        ResizeEdge::Sw => Rect::from_min_size(Pos2::new(win.left(), win.bottom() - c), Vec2::splat(c)),
+        ResizeEdge::Se => {
+            Rect::from_min_size(Pos2::new(win.right() - c, win.bottom() - c), Vec2::splat(c))
+        }
+        ResizeEdge::Top => Rect::from_min_max(
+            Pos2::new(win.left() + c, win.top()),
+            Pos2::new((win.right() - c).max(win.left() + c), win.top() + e),
+        ),
+        ResizeEdge::Bottom => Rect::from_min_max(
+            Pos2::new(win.left() + c, win.bottom() - e),
+            Pos2::new((win.right() - c).max(win.left() + c), win.bottom()),
+        ),
+        ResizeEdge::Left => Rect::from_min_max(
+            Pos2::new(win.left(), win.top() + c),
+            Pos2::new(win.left() + e, (win.bottom() - c).max(win.top() + c)),
+        ),
+        ResizeEdge::Right => Rect::from_min_max(
+            Pos2::new(win.right() - e, win.top() + c),
+            Pos2::new(win.right(), (win.bottom() - c).max(win.top() + c)),
+        ),
+    }
+}
+
+fn apply_floating_resize(start: Rect, edge: ResizeEdge, delta: Vec2, viewport: Rect) -> Rect {
+    let mut left = start.left();
+    let mut right = start.right();
+    let mut top = start.top();
+    let mut bottom = start.bottom();
+
+    match edge {
+        ResizeEdge::Left | ResizeEdge::Nw | ResizeEdge::Sw => {
+            let max_left = right - FLOATING_MIN_WIDTH;
+            let min_left = viewport.left().min(max_left);
+            left = (start.left() + delta.x).clamp(min_left, max_left);
+        }
+        ResizeEdge::Right | ResizeEdge::Ne | ResizeEdge::Se => {
+            let min_right = left + FLOATING_MIN_WIDTH;
+            let max_right = viewport.right().max(min_right);
+            right = (start.right() + delta.x).clamp(min_right, max_right);
+        }
+        ResizeEdge::Top | ResizeEdge::Bottom => {}
+    }
+
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Nw | ResizeEdge::Ne => {
+            let max_top = bottom - FLOATING_MIN_HEIGHT;
+            let min_top = viewport.top().min(max_top);
+            top = (start.top() + delta.y).clamp(min_top, max_top);
+        }
+        ResizeEdge::Bottom | ResizeEdge::Sw | ResizeEdge::Se => {
+            let min_bottom = top + FLOATING_MIN_HEIGHT;
+            let max_bottom = viewport.bottom().max(min_bottom);
+            bottom = (start.bottom() + delta.y).clamp(min_bottom, max_bottom);
+        }
+        ResizeEdge::Left | ResizeEdge::Right => {}
+    }
+
+    Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom))
 }
 
 fn empty_root_center_drop_rect(dock_rect: Rect) -> Rect {
