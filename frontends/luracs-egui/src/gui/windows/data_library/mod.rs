@@ -27,7 +27,10 @@ use crate::gui::widgets::table_sort::{SortDir, SortState};
 
 use eframe::egui;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{
+    StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+};
+use crate::gui::layout::UiMetrics;
 use crate::gui::events::DataLibraryTab;
 use crate::gui::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
@@ -246,6 +249,95 @@ impl DataLibraryWindow {
             _ => DataLibraryTab::Spectrum,
         };
     }
+    /// Renders the data library panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        io_manager: &IoManager,
+        _spectrum_manager: &SpectrumManager,
+        spectrogram_manager: &SpectrogramManager,
+        settings: &SharedSettings,
+    ) -> bool {
+        self.poll_export();
+
+        if self.needs_refresh {
+            self.gui_actions.push_cmd(AppCommand::RunFileIndex);
+            self.needs_refresh = false;
+        }
+
+        let modal_open = self.has_open_modal();
+        let status_owned = self.status_message.clone();
+        let status = status_owned.as_ref().map(|(msg, is_err)| {
+            if *is_err {
+                StatusMessage::error(msg.as_str())
+            } else {
+                StatusMessage::info(msg.as_str())
+            }
+        });
+
+        let active_tab = self.active_tab;
+        let sel_count = self.active_selection_count();
+        let mut load_instrument = self.load_instrument;
+        let mut load_rois = self.load_rois;
+        let mut export_spectrum_data = self.export_spectrum_data;
+        let mut left_action: Option<FooterEvent> = None;
+        let mut right_action: Option<FooterEvent> = None;
+
+        egui::Panel::bottom(ui.make_persistent_id("data_library_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    render_footer_bar(
+                        ui,
+                        |ui| {
+                            render_footer_left_ui(
+                                ui,
+                                active_tab,
+                                sel_count > 0,
+                                &mut load_instrument,
+                                &mut load_rois,
+                                &mut export_spectrum_data,
+                                &mut left_action,
+                            );
+                        },
+                        |ui| {
+                            render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+                        },
+                    );
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    self.render_content(ui, io_manager, settings);
+                });
+                self.render_modals(ui, io_manager, spectrogram_manager);
+            });
+
+        self.load_instrument = load_instrument;
+        self.load_rois = load_rois;
+        self.export_spectrum_data = export_spectrum_data;
+
+        let mut close_requested = false;
+        if let Some(ev) = left_action.or(right_action) {
+            if matches!(ev, FooterEvent::Close) {
+                close_requested = true;
+            }
+            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
+        }
+        close_requested
+    }
+
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -386,7 +478,8 @@ impl DataLibraryWindow {
             }
         }
     }
-    const fn has_open_modal(&self) -> bool {
+    #[must_use]
+    pub const fn has_open_modal(&self) -> bool {
         self.pending_delete.is_some()
             || self.edit_spectrum.is_some()
             || self.edit_spectrogram.is_some()

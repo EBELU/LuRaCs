@@ -32,7 +32,7 @@ use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
-use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy, render_footer_bar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 // ===========================================================================
@@ -165,11 +165,104 @@ impl DeconvolutionWindow {
         self.mlem_response_path = settings.session.last_deconv_response_file.clone();
     }
 
+    /// Returns whether one of this panel's local `ModalShell` sub-dialogs is open.
+    #[must_use]
+    pub const fn has_open_modal(&self) -> bool {
+        self.pending_confirmation.is_some() || self.error_message.is_some()
+    }
+
+    fn step_frame(
+        &mut self,
+        ctx: &egui::Context,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        settings: &SharedSettings,
+    ) {
+        if self.lists_dirty {
+            self.refresh_lists(io_manager, spectrum_manager);
+            self.lists_dirty = false;
+        }
+
+        self.poll_events(spectrum_manager);
+
+        // Act on the Calculate button click (deferred from the previous frame).
+        if self.calculate_requested {
+            self.calculate_requested = false;
+            self.on_calculate(spectrum_manager, io_manager, settings, ctx);
+        }
+
+        // Act on a confirmed large-spectrum calculation.
+        if let Some(algo) = self.confirmed_algorithm.take() {
+            self.dispatch_calculation(spectrum_manager, io_manager, settings, ctx, algo);
+        }
+    }
+
+    /// Renders the deconvolution panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        settings: &SharedSettings,
+    ) -> bool {
+        self.step_frame(ui.ctx(), spectrum_manager, io_manager, settings);
+
+        let modal_open = self.has_open_modal();
+        let can_calculate = !self.is_calculating && !modal_open;
+        let mut close_requested = false;
+        let mut calculate_clicked = false;
+
+        egui::Panel::bottom(ui.make_persistent_id("deconvolution_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    render_footer_bar(
+                        ui,
+                        |_| {},
+                        |ui| {
+                            if ui.button("Close").clicked() {
+                                close_requested = true;
+                            }
+                            if ui
+                                .add_enabled(can_calculate, egui::Button::new("Calculate"))
+                                .clicked()
+                            {
+                                calculate_clicked = true;
+                            }
+                        },
+                    );
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("deconvolution_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            self.draw_main_ui(ui);
+                        });
+                    });
+                self.draw_modal(ui);
+            });
+
+        if calculate_clicked {
+            self.calculate_requested = true;
+        }
+        if self.is_calculating {
+            ui.ctx().request_repaint();
+        }
+        close_requested
+    }
+
     // -----------------------------------------------------------------------
     // Public entry point
     // -----------------------------------------------------------------------
 
-    /// Called every frame from `Gui::render_windows`.
+    /// Called every frame when rendered as a standalone floating viewport.
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -181,24 +274,7 @@ impl DeconvolutionWindow {
             return;
         }
 
-        if self.lists_dirty {
-            self.refresh_lists(io_manager, spectrum_manager);
-            self.lists_dirty = false;
-        }
-
-        self.poll_events(spectrum_manager);
-
-        // Act on the Calculate button click (deferred from the previous frame).
-        if self.calculate_requested {
-            self.calculate_requested = false;
-            self.on_calculate(spectrum_manager, io_manager, settings, ui.ctx());
-        }
-
-        // Act on a confirmed large-spectrum calculation.
-        if let Some(algo) = self.confirmed_algorithm.take() {
-            self.dispatch_calculation(spectrum_manager, io_manager, settings, ui.ctx(), algo);
-        }
-
+        self.step_frame(ui.ctx(), spectrum_manager, io_manager, settings);
         self.render_viewport(ui);
 
         if self.is_calculating {

@@ -12,9 +12,10 @@ use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 
 use crate::gui::{
-    ConsoleTab, DetectorsTab, IsotopicsTab, MapScreen, MeasureScreen, Modal, RealTimeValuesTab,
-    SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
-    SystemLogTab,
+    CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
+    EfficiencyWindow, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
+    RealTimeValuesTab, ResolutionWindow, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
+    SpectrumRoisTab, SpectrumScreen, SystemLogTab,
 };
 
 use super::PanelId;
@@ -26,6 +27,8 @@ pub struct DockModalFlags {
     pub spectrum_modal_open: bool,
     pub spectrogram_modal_open: bool,
     pub spectrum_roi_modal_open: bool,
+    pub data_library_modal_open: bool,
+    pub deconvolution_modal_open: bool,
 }
 
 impl DockModalFlags {
@@ -35,6 +38,8 @@ impl DockModalFlags {
             || self.spectrum_modal_open
             || self.spectrogram_modal_open
             || self.spectrum_roi_modal_open
+            || self.data_library_modal_open
+            || self.deconvolution_modal_open
     }
 }
 
@@ -58,6 +63,13 @@ pub struct WorkbenchTabViewer<'a> {
     pub console_tab: &'a mut ConsoleTab,
     pub log_tab: &'a mut SystemLogTab,
 
+    pub data_library: &'a mut DataLibraryWindow,
+    pub calibration_window: &'a mut CalibrationWindow,
+    pub resolution_window: &'a mut ResolutionWindow,
+    pub efficiency_window: &'a mut EfficiencyWindow,
+    pub deconvolution_window: &'a mut DeconvolutionWindow,
+    pub peak_features_window: &'a mut PeakFeaturesWindow,
+
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
     pub view_realtime_avg_line: bool,
     pub view_spectrogram_rois_compact: bool,
@@ -65,6 +77,7 @@ pub struct WorkbenchTabViewer<'a> {
     pub locked: bool,
     pub modal_flags: DockModalFlags,
     pub closed_any: bool,
+    pub close_requested_panels: Vec<PanelId>,
     pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
 }
 
@@ -116,8 +129,11 @@ impl TabViewer for WorkbenchTabViewer<'_> {
         let m = self.modal_flags;
         match *tab {
             PanelId::Spectrum => {
-                let enabled =
-                    !(m.root_modal_open || m.spectrum_roi_modal_open || m.spectrogram_modal_open);
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_roi_modal_open
+                    || m.spectrogram_modal_open
+                    || m.data_library_modal_open
+                    || m.deconvolution_modal_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let theme_def = self
                         .core
@@ -137,8 +153,11 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::Spectrogram => {
-                let enabled =
-                    !(m.root_modal_open || m.spectrum_roi_modal_open || m.spectrum_modal_open);
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_roi_modal_open
+                    || m.spectrum_modal_open
+                    || m.data_library_modal_open
+                    || m.deconvolution_modal_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let devices = self.core.run_manager().list_devices();
                     let theme = self
@@ -189,8 +208,11 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::SpectrumRois => {
-                let enabled =
-                    !(m.root_modal_open || m.spectrum_modal_open || m.spectrogram_modal_open);
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_modal_open
+                    || m.spectrogram_modal_open
+                    || m.data_library_modal_open
+                    || m.deconvolution_modal_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
                     self.spectrum_roi_tab.render(
@@ -248,13 +270,96 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     self.log_tab.render(ui, &self.core.log_buffer);
                 });
             }
-            PanelId::DataLibrary
-            | PanelId::Calibration
-            | PanelId::Resolution
-            | PanelId::Efficiency
-            | PanelId::Deconvolution
-            | PanelId::PeakFeatures
-            | PanelId::Inspector => {
+            PanelId::DataLibrary => {
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_modal_open
+                    || m.spectrogram_modal_open
+                    || m.spectrum_roi_modal_open
+                    || m.deconvolution_modal_open);
+                let mut close_req = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    close_req = self.data_library.render_contents(
+                        ui,
+                        self.core.io_manager(),
+                        self.core.spectrum_manager(),
+                        self.core.spectrogram_manager(),
+                        &self.core.settings,
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::DataLibrary);
+                }
+            }
+            PanelId::Calibration => {
+                let mut close_req = false;
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    close_req = self.calibration_window.render_contents(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.io_manager(),
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Calibration);
+                }
+            }
+            PanelId::Resolution => {
+                let mut close_req = false;
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    close_req = self.resolution_window.render_contents(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.io_manager(),
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Resolution);
+                }
+            }
+            PanelId::Efficiency => {
+                let mut close_req = false;
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    close_req = self.efficiency_window.render_contents(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.io_manager(),
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Efficiency);
+                }
+            }
+            PanelId::Deconvolution => {
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_modal_open
+                    || m.spectrogram_modal_open
+                    || m.spectrum_roi_modal_open
+                    || m.data_library_modal_open);
+                let mut close_req = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    close_req = self.deconvolution_window.render_contents(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.io_manager(),
+                        &self.core.settings,
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Deconvolution);
+                }
+            }
+            PanelId::PeakFeatures => {
+                let mut close_req = false;
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    close_req = self
+                        .peak_features_window
+                        .render_contents(ui, self.spectrum_screen);
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::PeakFeatures);
+                }
+            }
+            PanelId::Inspector => {
                 ui.add_enabled_ui(!m.any_open(), |ui| {
                     render_placeholder(ui, tab.title());
                 });
@@ -267,4 +372,89 @@ fn render_placeholder(ui: &mut egui::Ui, title: &str) {
     ui.centered_and_justified(|ui| {
         ui.label(egui::RichText::new(format!("{title} panel")).weak());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::app::EguiApp;
+    use crate::app::tests::make_headless_app;
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_viewer_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn promoted_analytical_and_library_panels_render_docked() {
+        let promoted: [(PanelId, &str); 6] = [
+            (PanelId::DataLibrary, "Spectrum Library"),
+            (PanelId::Calibration, "Assign to spectrum"),
+            (PanelId::Resolution, "Assign to Instrument Model"),
+            (PanelId::Efficiency, "Assign to Selected Instrument"),
+            (PanelId::Deconvolution, "Algorithm"),
+            (PanelId::PeakFeatures, "Backscatter"),
+        ];
+
+        for (size_label, size) in [
+            ("1280x800", egui::vec2(1280.0, 800.0)),
+            ("800x600", egui::vec2(800.0, 600.0)),
+        ] {
+            let dir = TempDirGuard::new(&format!("promoted_{size_label}"));
+            let app = make_headless_app(&dir.0);
+
+            let mut harness = Harness::builder()
+                .with_size(size)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, app: &mut EguiApp| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        app.render_ui(ui);
+                    },
+                    app,
+                );
+
+            for (panel, expected_label) in promoted {
+                harness.state_mut().gui.workbench.focus_or_open(panel);
+                harness.run();
+
+                let rect = harness
+                    .state()
+                    .gui
+                    .last_panel_rects
+                    .get(&panel)
+                    .copied()
+                    .unwrap_or(egui::Rect::NOTHING);
+                assert!(
+                    rect.width() > 0.0 && rect.height() > 0.0,
+                    "{panel:?} at {size_label} must have positive rect, got {rect:?}"
+                );
+                assert!(
+                    harness.query_by_label(expected_label).is_some(),
+                    "{panel:?} at {size_label} must render real panel UI containing {expected_label:?}"
+                );
+            }
+        }
+    }
 }

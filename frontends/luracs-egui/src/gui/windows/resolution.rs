@@ -4,7 +4,10 @@
 
 use std::collections::HashSet;
 
-use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{
+    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+};
+use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -100,6 +103,149 @@ impl ResolutionWindow {
             colors.apply_to(plot);
         }
     }
+    fn prepare_frame(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) -> (Vec<ResolutionPeakRow>, Vec<String>) {
+        let peaks = Self::collect_peaks(spectrum_manager);
+        let mut instruments = io_manager.unique_instrument_library.get_instrument_names();
+        instruments.extend(io_manager.generic_instrument_library.get_instrument_names());
+        if self.selected_instrument.is_empty()
+            && let Some(first) = instruments.first()
+        {
+            self.selected_instrument = first.clone();
+        }
+        (peaks, instruments)
+    }
+
+    fn render_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        peaks: &[ResolutionPeakRow],
+        instruments: &[String],
+        do_calc: &mut bool,
+    ) {
+        self.render_peaks_table(ui, peaks);
+        ui.separator();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Instrument:");
+            egui::ComboBox::from_id_salt("res_instr_combo")
+                .selected_text(&self.selected_instrument)
+                .show_ui(ui, |ui| {
+                    for k in instruments {
+                        ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
+                    }
+                });
+            if ui.button("Calculate").clicked() {
+                *do_calc = true;
+            }
+        });
+
+        self.render_plot_mode_bar(ui);
+
+        if !self.result_text.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Result fn:");
+                ui.monospace(&self.result_text);
+            });
+        }
+
+        let plot_h = ui.available_height().max(180.0);
+        let plot_w = ui.available_width().max(1.0);
+        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            } else {
+                ui.allocate_space(egui::vec2(plot_w, plot_h));
+            }
+        });
+    }
+
+    fn apply_actions(
+        &mut self,
+        io_manager: &IoManager,
+        peaks: &[ResolutionPeakRow],
+        do_calc: bool,
+        do_assign_one: bool,
+        do_assign_model: bool,
+    ) {
+        if do_calc {
+            self.calculate(peaks);
+        }
+        if do_assign_one {
+            self.assign_to_instruments(io_manager, false);
+        }
+        if do_assign_model {
+            self.assign_to_instruments(io_manager, true);
+        }
+    }
+
+    /// Renders the resolution panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) -> bool {
+        let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
+
+        let mut close_requested = false;
+        let mut do_calc = false;
+        let mut do_assign_one = false;
+        let mut do_assign_model = false;
+
+        let status_text = self.status_msg.clone();
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
+
+        egui::Panel::bottom(ui.make_persistent_id("resolution_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if ui.button("Assign to Instrument Model").clicked() {
+                            do_assign_model = true;
+                        }
+                        if ui.button("Assign to Selected Instrument").clicked() {
+                            do_assign_one = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                self.render_body(ui, &peaks, &instruments, &mut do_calc);
+            });
+
+        self.apply_actions(
+            io_manager,
+            &peaks,
+            do_calc,
+            do_assign_one,
+            do_assign_model,
+        );
+        close_requested
+    }
+
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -110,14 +256,7 @@ impl ResolutionWindow {
             return;
         }
 
-        let peaks = Self::collect_peaks(spectrum_manager);
-        let mut instruments = io_manager.unique_instrument_library.get_instrument_names();
-        instruments.extend(io_manager.generic_instrument_library.get_instrument_names());
-        if self.selected_instrument.is_empty()
-            && let Some(first) = instruments.first()
-        {
-            self.selected_instrument = first.clone();
-        }
+        let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
 
         let mut close_requested = false;
         let mut do_calc = false;
@@ -142,41 +281,7 @@ impl ResolutionWindow {
         .show(
             ui,
             |ui| {
-                self.render_peaks_table(ui, &peaks);
-                ui.separator();
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Instrument:");
-                    egui::ComboBox::from_id_salt("res_instr_combo")
-                        .selected_text(&self.selected_instrument)
-                        .show_ui(ui, |ui| {
-                            for k in &instruments {
-                                ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
-                            }
-                        });
-                    if ui.button("Calculate").clicked() {
-                        do_calc = true;
-                    }
-                });
-
-                self.render_plot_mode_bar(ui);
-
-                if !self.result_text.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Result fn:");
-                        ui.monospace(&self.result_text);
-                    });
-                }
-
-                let plot_h = ui.available_height().max(180.0);
-                let plot_w = ui.available_width().max(1.0);
-                ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
-                    } else {
-                        ui.allocate_space(egui::vec2(plot_w, plot_h));
-                    }
-                });
+                self.render_body(ui, &peaks, &instruments, &mut do_calc);
             },
             |_| {},
             |ui| {
@@ -193,15 +298,13 @@ impl ResolutionWindow {
         );
         close_requested |= outcome.close_requested;
 
-        if do_calc {
-            self.calculate(&peaks);
-        }
-        if do_assign_one {
-            self.assign_to_instruments(io_manager, false);
-        }
-        if do_assign_model {
-            self.assign_to_instruments(io_manager, true);
-        }
+        self.apply_actions(
+            io_manager,
+            &peaks,
+            do_calc,
+            do_assign_one,
+            do_assign_model,
+        );
         self.open = !close_requested;
     }
     fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {

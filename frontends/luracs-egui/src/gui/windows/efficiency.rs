@@ -5,8 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar};
-use crate::gui::layout::{ScrollMode, SizeSpec, Split};
+use crate::gui::chrome::{
+    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+};
+use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -564,7 +566,7 @@ impl EfficiencyWindow {
         .show(
             ui,
             |ui| {
-                self.render_contents(ui, spectrum_manager, io_manager);
+                self.render_body(ui, spectrum_manager, io_manager);
             },
             |_| {},
             |ui| {
@@ -602,8 +604,78 @@ impl EfficiencyWindow {
         }
     }
 
-    /// Render the window body inside the `ViewportShell` central panel.
+    /// Renders the efficiency panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
     pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) -> bool {
+        let mut close_requested = false;
+        let mut do_assign_one = false;
+        let mut do_assign_model = false;
+
+        let status_text = self.status_msg.clone();
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
+
+        egui::Panel::bottom(ui.make_persistent_id("efficiency_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if ui
+                            .button("Assign to Instrument Model")
+                            .on_hover_text(
+                                "Assign the calculation to all instruments of the same model as the selected instrument",
+                            )
+                            .clicked()
+                        {
+                            do_assign_model = true;
+                        }
+                        if ui
+                            .button("Assign to Selected Instrument")
+                            .on_hover_text("Assign the calculation to only the selected Instrument")
+                            .clicked()
+                        {
+                            do_assign_one = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                self.render_body(ui, spectrum_manager, io_manager);
+            });
+
+        if do_assign_one {
+            self.assign_to_instruments(io_manager, false);
+        }
+        if do_assign_model {
+            self.assign_to_instruments(io_manager, true);
+        }
+        close_requested
+    }
+
+    /// Render the window body inside the central panel.
+    fn render_body(
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,

@@ -2,8 +2,10 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
-use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy};
-use crate::gui::layout::toolbar;
+use crate::gui::chrome::{
+    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+};
+use crate::gui::layout::{UiMetrics, toolbar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -93,16 +95,7 @@ impl CalibrationWindow {
             .rev()
             .collect()
     }
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) {
-        if !self.open {
-            return;
-        }
-
+    fn prepare_frame(&mut self, spectrum_manager: &SpectrumManager) -> (Vec<String>, String) {
         let mut spectra: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
         spectra.sort();
         if self.selected_spectrum.is_empty()
@@ -121,6 +114,153 @@ impl CalibrationWindow {
             .get(&self.selected_spectrum)
             .and_then(|b| b.instrument.as_ref().map(|i| i.name.clone()))
             .unwrap_or_else(|| MISSING_VALUE.to_string());
+
+        (spectra, instr_name)
+    }
+
+    fn render_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        spectra: &[String],
+        instr_name: &str,
+        do_get_instr: &mut bool,
+        do_calc: &mut bool,
+    ) {
+        self.render_spectrum_bar(ui, spectrum_manager, spectra);
+        ui.separator();
+        self.render_points_table(ui);
+        ui.separator();
+        self.render_coeff_controls(ui);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Instrument: {instr_name}"));
+            if ui.button("Get calibration from instrument").clicked() {
+                *do_get_instr = true;
+            }
+            if ui.button("Calculate").clicked() {
+                *do_calc = true;
+            }
+        });
+
+        let plot_h = ui.available_height().max(180.0);
+        let plot_w = ui.available_width().max(1.0);
+        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            } else {
+                ui.allocate_space(egui::vec2(plot_w, plot_h));
+            }
+        });
+    }
+
+    fn apply_actions(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        do_get_instr: bool,
+        do_calc: bool,
+        do_assign_spec: bool,
+        do_assign_instr: bool,
+    ) {
+        if do_get_instr {
+            self.load_instrument_calibration(spectrum_manager);
+        }
+        if do_calc {
+            self.calculate(spectrum_manager);
+        }
+        if do_assign_spec {
+            self.assign_to_spectrum(spectrum_manager);
+        }
+        if do_assign_instr {
+            self.assign_to_instrument(spectrum_manager, io_manager);
+        }
+    }
+
+    /// Renders the calibration panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) -> bool {
+        let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
+
+        let mut close_requested = false;
+        let mut do_calc = false;
+        let mut do_assign_spec = false;
+        let mut do_assign_instr = false;
+        let mut do_get_instr = false;
+
+        let status_text = self.status_msg.clone();
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
+
+        egui::Panel::bottom(ui.make_persistent_id("calibration_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if ui.button("Assign to spectrum").clicked() {
+                            do_assign_spec = true;
+                        }
+                        if ui.button("Assign to instrument").clicked() {
+                            do_assign_instr = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                self.render_body(
+                    ui,
+                    spectrum_manager,
+                    &spectra,
+                    &instr_name,
+                    &mut do_get_instr,
+                    &mut do_calc,
+                );
+            });
+
+        self.apply_actions(
+            spectrum_manager,
+            io_manager,
+            do_get_instr,
+            do_calc,
+            do_assign_spec,
+            do_assign_instr,
+        );
+        close_requested
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) {
+        if !self.open {
+            return;
+        }
+
+        let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
 
         let mut close_requested = false;
         let mut do_calc = false;
@@ -146,31 +286,14 @@ impl CalibrationWindow {
         .show(
             ui,
             |ui| {
-                self.render_spectrum_bar(ui, spectrum_manager, &spectra);
-                ui.separator();
-                self.render_points_table(ui);
-                ui.separator();
-                self.render_coeff_controls(ui);
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Instrument: {instr_name}"));
-                    if ui.button("Get calibration from instrument").clicked() {
-                        do_get_instr = true;
-                    }
-                    if ui.button("Calculate").clicked() {
-                        do_calc = true;
-                    }
-                });
-
-                let plot_h = ui.available_height().max(180.0);
-                let plot_w = ui.available_width().max(1.0);
-                ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
-                    if let Some(plot) = &mut self.plot {
-                        plot.show(ui);
-                    } else {
-                        ui.allocate_space(egui::vec2(plot_w, plot_h));
-                    }
-                });
+                self.render_body(
+                    ui,
+                    spectrum_manager,
+                    &spectra,
+                    &instr_name,
+                    &mut do_get_instr,
+                    &mut do_calc,
+                );
             },
             |_| {},
             |ui| {
@@ -187,18 +310,14 @@ impl CalibrationWindow {
         );
         close_requested |= outcome.close_requested;
 
-        if do_get_instr {
-            self.load_instrument_calibration(spectrum_manager);
-        }
-        if do_calc {
-            self.calculate(spectrum_manager);
-        }
-        if do_assign_spec {
-            self.assign_to_spectrum(spectrum_manager);
-        }
-        if do_assign_instr {
-            self.assign_to_instrument(spectrum_manager, io_manager);
-        }
+        self.apply_actions(
+            spectrum_manager,
+            io_manager,
+            do_get_instr,
+            do_calc,
+            do_assign_spec,
+            do_assign_instr,
+        );
         self.open = !close_requested;
     }
     fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {

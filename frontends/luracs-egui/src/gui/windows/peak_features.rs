@@ -9,7 +9,7 @@
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
-use crate::gui::chrome::{ViewportShell, WindowPolicy};
+use crate::gui::chrome::{ViewportShell, WindowPolicy, render_footer_bar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
@@ -136,6 +136,105 @@ impl PeakFeaturesWindow {
         }
     }
 
+    fn render_body(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Input Energy:");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.input_energy)
+                        .range(0.0..=10_000.0)
+                        .speed(1.0)
+                        .max_decimals(2)
+                        .suffix(" keV"),
+                )
+                .changed()
+            {
+                self.calculate();
+            }
+        });
+
+        ui.separator();
+
+        form_grid(ui, "peak_features_grid", 4, |ui| {
+            for row in &mut self.rows {
+                ui.label(row.label);
+                ui.checkbox(&mut row.enabled, "");
+                let text = row
+                    .energy_kev
+                    .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
+                ui.add_sized([95.0, 20.0], egui::Label::new(text));
+                ui.color_edit_button_srgba(&mut row.color);
+                ui.end_row();
+            }
+        });
+    }
+
+    /// Renders the peak features panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked Cancel or OK.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_screen: &mut SpectrumScreen,
+    ) -> bool {
+        self.render_contents_with(ui, |label, enabled, val, color| {
+            spectrum_screen.set_feature_line(label, enabled, val, color);
+        })
+    }
+
+    pub fn render_contents_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        mut set_line: impl FnMut(&'static str, bool, f64, Color32),
+    ) -> bool {
+        let mut close_requested = false;
+        let mut apply_requested = false;
+        let mut clear_requested = false;
+
+        egui::Panel::bottom(ui.make_persistent_id("peak_features_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        if ui.button("Remove Lines").clicked() {
+                            clear_requested = true;
+                        }
+                    },
+                    |ui| {
+                        if ui.button("Cancel").clicked() {
+                            close_requested = true;
+                        }
+                        if ui.button("Apply").clicked() {
+                            apply_requested = true;
+                        }
+                        if ui.button("OK").clicked() {
+                            apply_requested = true;
+                            close_requested = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("peak_features_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_body(ui);
+                    });
+            });
+
+        if clear_requested {
+            self.clear_lines_with(&mut set_line);
+        }
+        if apply_requested {
+            self.apply_with(&mut set_line);
+        }
+        close_requested
+    }
+
     pub fn render(&mut self, ui: &egui::Ui, spectrum_screen: &mut SpectrumScreen) {
         self.render_with(ui, |label, enabled, val, color| {
             spectrum_screen.set_feature_line(label, enabled, val, color);
@@ -165,36 +264,7 @@ impl PeakFeaturesWindow {
         .show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Input Energy:");
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut self.input_energy)
-                                .range(0.0..=10_000.0)
-                                .speed(1.0)
-                                .max_decimals(2)
-                                .suffix(" keV"),
-                        )
-                        .changed()
-                    {
-                        self.calculate();
-                    }
-                });
-
-                ui.separator();
-
-                form_grid(ui, "peak_features_grid", 4, |ui| {
-                    for row in &mut self.rows {
-                        ui.label(row.label);
-                        ui.checkbox(&mut row.enabled, "");
-                        let text = row
-                            .energy_kev
-                            .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
-                        ui.add_sized([95.0, 20.0], egui::Label::new(text));
-                        ui.color_edit_button_srgba(&mut row.color);
-                        ui.end_row();
-                    }
-                });
+                self.render_body(ui);
             },
             |ui| {
                 if ui.button("Remove Lines").clicked() {

@@ -277,6 +277,10 @@ pub fn render_footer_bar(
                 // Right wrapped inside the cramped remaining width: mark it wider than
                 // `remaining_w` so the next frame promotes it to its own row.
                 remaining_w + metrics.em(4.0)
+            } else if right_wrapped {
+                // Right still wrapped across the full available width; cache `right_avail_w`
+                // so it stays left-aligned instead of oscillating between narrowed and full widths.
+                right_avail_w
             } else {
                 right_rect.width()
             };

@@ -513,6 +513,8 @@ impl Gui {
             spectrum_modal_open: self.spectrum_screen.has_open_modal(),
             spectrogram_modal_open: self.spectrogram_screen.has_open_modal(),
             spectrum_roi_modal_open: self.spectrum_roi_tab.is_modal_open(),
+            data_library_modal_open: self.data_library.has_open_modal(),
+            deconvolution_modal_open: self.deconvolution_window.has_open_modal(),
         };
         let any_root_modal_open = modal_flags.any_open();
 
@@ -554,12 +556,19 @@ impl Gui {
                     isotopics_tab: &mut self.isotopics_tab,
                     console_tab: &mut self.console_tab,
                     log_tab: &mut self.log_tab,
+                    data_library: &mut self.data_library,
+                    calibration_window: &mut self.calibration_window,
+                    resolution_window: &mut self.resolution_window,
+                    efficiency_window: &mut self.efficiency_window,
+                    deconvolution_window: &mut self.deconvolution_window,
+                    peak_features_window: &mut self.peak_features_window,
                     spectrogram_data: &self.spectrogram_data,
                     view_realtime_avg_line: self.view_realtime_avg_line,
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
                     locked,
                     modal_flags,
                     closed_any: false,
+                    close_requested_panels: Vec::new(),
                     panel_rects: &mut self.last_panel_rects,
                 };
 
@@ -576,7 +585,17 @@ impl Gui {
                         .show_inside(ui, &mut viewer);
                 });
 
-                let closed_any = viewer.closed_any;
+                let close_requested_panels = viewer.close_requested_panels;
+                let mut closed_any = viewer.closed_any;
+                if !locked {
+                    let dock_state = &mut self.workbench.store.active_preset_mut().dock_state;
+                    for panel in close_requested_panels {
+                        if let Some(tab_path) = dock_state.find_tab(&panel) {
+                            dock_state.remove_tab(tab_path);
+                            closed_any = true;
+                        }
+                    }
+                }
                 let after_fp = DockLayoutFingerprint::capture(
                     &self.workbench.store.active_preset().dock_state,
                 );
@@ -682,14 +701,7 @@ impl Gui {
     }
 
     fn render_windows(&mut self, ui: &egui::Ui, core: &AppCore) {
-        // Each window no-ops when `.open == false`.
-        self.data_library.render(
-            ui,
-            core.io_manager(),
-            core.spectrum_manager(),
-            core.spectrogram_manager(),
-            &core.settings,
-        );
+        // Each remaining floating dialog no-ops when `.open == false`.
         let drivers_dir = core
             .settings
             .read_settings()
@@ -734,20 +746,6 @@ impl Gui {
         };
         self.documentation_dialog.render(ui, &doc_dir);
         self.bibliography_dialog.render(ui, &bib_path);
-        self.efficiency_window
-            .render(ui, core.spectrum_manager(), core.io_manager());
-        self.calibration_window
-            .render(ui, core.spectrum_manager(), core.io_manager());
-        self.resolution_window
-            .render(ui, core.spectrum_manager(), core.io_manager());
-        self.deconvolution_window.render(
-            ui,
-            core.spectrum_manager(),
-            core.io_manager(),
-            &core.settings,
-        );
-        self.peak_features_window
-            .render(ui, &mut self.spectrum_screen);
     }
 
     fn render_toasts(&mut self, ui: &egui::Ui) {
@@ -919,7 +917,11 @@ impl Gui {
         for action in actions {
             match action {
                 GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
-                GuiAction::OpenDataLibrary(None) => self.data_library.open(),
+                GuiAction::OpenDataLibrary(None) => {
+                    self.data_library.open();
+                    self.workbench.focus_or_open(PanelId::DataLibrary);
+                    self.workbench.save_if_dirty();
+                }
                 GuiAction::OpenDataLibrary(Some(tab)) => {
                     let idx = match tab {
                         DataLibraryTab::Spectrum => 0,
@@ -929,6 +931,8 @@ impl Gui {
                         DataLibraryTab::GenericInstruments => 4,
                     };
                     self.data_library.open_tab(idx);
+                    self.workbench.focus_or_open(PanelId::DataLibrary);
+                    self.workbench.save_if_dirty();
                 }
                 GuiAction::OpenUsbConnect => self.usb_window.open = true,
                 GuiAction::OpenDetectorSettings(name) => {
@@ -995,7 +999,11 @@ impl Gui {
             MenuBarCommand::ClearRecentFiles => {
                 core.settings.write_settings().session.recent_files.clear();
             }
-            MenuBarCommand::OpenDataLibrary => self.data_library.open(),
+            MenuBarCommand::OpenDataLibrary => {
+                self.data_library.open();
+                self.workbench.focus_or_open(PanelId::DataLibrary);
+                self.workbench.save_if_dirty();
+            }
             MenuBarCommand::ExportDataLibrary => {
                 let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
                 self.menu_file_dialog
@@ -1069,11 +1077,31 @@ impl Gui {
                 self.network_window.open_with_last_ip(&last_ip);
             }
             MenuBarCommand::OpenSerialGps => self.serial_gps_window.open_and_scan(),
-            MenuBarCommand::OpenCalibration => self.calibration_window.open(),
-            MenuBarCommand::OpenDeconvolution => self.deconvolution_window.open = true,
-            MenuBarCommand::OpenEfficiency => self.efficiency_window.open(),
-            MenuBarCommand::OpenPeakFeatures => self.peak_features_window.open(),
-            MenuBarCommand::OpenResolution => self.resolution_window.open(),
+            MenuBarCommand::OpenCalibration => {
+                self.calibration_window.open();
+                self.workbench.focus_or_open(PanelId::Calibration);
+                self.workbench.save_if_dirty();
+            }
+            MenuBarCommand::OpenDeconvolution => {
+                self.deconvolution_window.open = true;
+                self.workbench.focus_or_open(PanelId::Deconvolution);
+                self.workbench.save_if_dirty();
+            }
+            MenuBarCommand::OpenEfficiency => {
+                self.efficiency_window.open();
+                self.workbench.focus_or_open(PanelId::Efficiency);
+                self.workbench.save_if_dirty();
+            }
+            MenuBarCommand::OpenPeakFeatures => {
+                self.peak_features_window.open();
+                self.workbench.focus_or_open(PanelId::PeakFeatures);
+                self.workbench.save_if_dirty();
+            }
+            MenuBarCommand::OpenResolution => {
+                self.resolution_window.open();
+                self.workbench.focus_or_open(PanelId::Resolution);
+                self.workbench.save_if_dirty();
+            }
             MenuBarCommand::AddCalcRoi => {
                 self.spectrogram_roi_tab.add_calc_roi();
                 self.bottom_tab = BottomTab::SpectrogramRois;
