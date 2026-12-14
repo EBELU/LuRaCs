@@ -171,6 +171,14 @@ impl DeconvolutionWindow {
         self.pending_confirmation.is_some() || self.error_message.is_some()
     }
 
+    /// Drains background RL/ML-EM worker events even when the panel tab is inactive.
+    pub fn poll_worker(&mut self, ctx: &egui::Context, spectrum_manager: &SpectrumManager) {
+        self.poll_events(spectrum_manager);
+        if self.is_calculating {
+            ctx.request_repaint();
+        }
+    }
+
     fn step_frame(
         &mut self,
         ctx: &egui::Context,
@@ -205,6 +213,7 @@ impl DeconvolutionWindow {
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
         settings: &SharedSettings,
+        allow_close: bool,
     ) -> bool {
         self.step_frame(ui.ctx(), spectrum_manager, io_manager, settings);
 
@@ -221,7 +230,7 @@ impl DeconvolutionWindow {
                         ui,
                         |_| {},
                         |ui| {
-                            if ui.button("Close").clicked() {
+                            if allow_close && ui.button("Close").clicked() {
                                 close_requested = true;
                             }
                             if ui

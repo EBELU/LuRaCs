@@ -648,6 +648,13 @@ impl Gui {
         // --- Floating windows ---
         self.render_windows(ui, core);
 
+        // --- Background polling for promoted panels (even when inactive) ---
+        self.deconvolution_window
+            .poll_worker(ui.ctx(), core.spectrum_manager());
+        self.data_library.poll_export();
+        self.efficiency_window
+            .poll_json_dialogs(core.spectrum_manager());
+
         // --- Unified GUI action dispatch ---
         let gui_actions = self.collect_gui_actions();
         self.handle_gui_actions(ui.ctx(), core, gui_actions);
@@ -912,7 +919,12 @@ impl Gui {
         out
     }
 
-    fn handle_gui_actions(&mut self, ctx: &egui::Context, core: &AppCore, actions: Vec<GuiAction>) {
+    pub(crate) fn handle_gui_actions(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        actions: Vec<GuiAction>,
+    ) {
         let mut app_commands: Vec<AppCommand> = Vec::new();
         for action in actions {
             match action {
@@ -989,7 +1001,12 @@ impl Gui {
         self.pending_commands.extend(app_commands);
     }
 
-    fn handle_menu_command(&mut self, ctx: &egui::Context, core: &AppCore, cmd: MenuBarCommand) {
+    pub(crate) fn handle_menu_command(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        cmd: MenuBarCommand,
+    ) {
         match cmd {
             MenuBarCommand::Import => self.open_import_dialog(ctx, core),
             MenuBarCommand::OpenRecentFile(path) => {
@@ -1088,7 +1105,9 @@ impl Gui {
                 self.workbench.save_if_dirty();
             }
             MenuBarCommand::OpenEfficiency => {
-                self.efficiency_window.open();
+                if !self.workbench.is_panel_open(PanelId::Efficiency) {
+                    self.efficiency_window.open();
+                }
                 self.workbench.focus_or_open(PanelId::Efficiency);
                 self.workbench.save_if_dirty();
             }

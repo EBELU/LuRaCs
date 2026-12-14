@@ -175,8 +175,9 @@ impl PeakFeaturesWindow {
         &mut self,
         ui: &mut egui::Ui,
         spectrum_screen: &mut SpectrumScreen,
+        allow_close: bool,
     ) -> bool {
-        self.render_contents_with(ui, |label, enabled, val, color| {
+        self.render_contents_with(ui, allow_close, |label, enabled, val, color| {
             spectrum_screen.set_feature_line(label, enabled, val, color);
         })
     }
@@ -184,6 +185,7 @@ impl PeakFeaturesWindow {
     pub fn render_contents_with(
         &mut self,
         ui: &mut egui::Ui,
+        allow_close: bool,
         mut set_line: impl FnMut(&'static str, bool, f64, Color32),
     ) -> bool {
         let mut close_requested = false;
@@ -201,13 +203,13 @@ impl PeakFeaturesWindow {
                         }
                     },
                     |ui| {
-                        if ui.button("Cancel").clicked() {
+                        if allow_close && ui.button("Cancel").clicked() {
                             close_requested = true;
                         }
                         if ui.button("Apply").clicked() {
                             apply_requested = true;
                         }
-                        if ui.button("OK").clicked() {
+                        if allow_close && ui.button("OK").clicked() {
                             apply_requested = true;
                             close_requested = true;
                         }

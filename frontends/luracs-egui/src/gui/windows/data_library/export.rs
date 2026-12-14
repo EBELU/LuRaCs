@@ -103,7 +103,7 @@ impl DataLibraryWindow {
         );
     }
 
-    pub(super) fn poll_export(&mut self) {
+    pub fn poll_export(&mut self) {
         let Some(Some(dest)) = self.export_slot.take_ready() else {
             return;
         };

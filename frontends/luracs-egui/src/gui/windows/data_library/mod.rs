@@ -249,6 +249,44 @@ impl DataLibraryWindow {
             _ => DataLibraryTab::Spectrum,
         };
     }
+    fn prepare_frame(&mut self) {
+        self.poll_export();
+
+        if self.needs_refresh {
+            self.gui_actions.push_cmd(AppCommand::RunFileIndex);
+            self.needs_refresh = false;
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared footer state commit between docked and viewport shells"
+    )]
+    fn finish_footer_frame(
+        &mut self,
+        ctx: &egui::Context,
+        load_instrument: bool,
+        load_rois: bool,
+        export_spectrum_data: bool,
+        action: Option<FooterEvent>,
+        io_manager: &IoManager,
+        spectrogram_manager: &SpectrogramManager,
+        settings: &SharedSettings,
+    ) -> bool {
+        self.load_instrument = load_instrument;
+        self.load_rois = load_rois;
+        self.export_spectrum_data = export_spectrum_data;
+
+        let mut close_requested = false;
+        if let Some(ev) = action {
+            if matches!(ev, FooterEvent::Close) {
+                close_requested = true;
+            }
+            self.handle_footer_event(ctx, ev, io_manager, spectrogram_manager, settings);
+        }
+        close_requested
+    }
+
     /// Renders the data library panel inline inside a docked tab or container.
     /// Returns `true` if the user clicked the Close button.
     pub fn render_contents(
@@ -258,13 +296,9 @@ impl DataLibraryWindow {
         _spectrum_manager: &SpectrumManager,
         spectrogram_manager: &SpectrogramManager,
         settings: &SharedSettings,
+        allow_close: bool,
     ) -> bool {
-        self.poll_export();
-
-        if self.needs_refresh {
-            self.gui_actions.push_cmd(AppCommand::RunFileIndex);
-            self.needs_refresh = false;
-        }
+        self.prepare_frame();
 
         let modal_open = self.has_open_modal();
         let status_owned = self.status_message.clone();
@@ -309,7 +343,13 @@ impl DataLibraryWindow {
                             );
                         },
                         |ui| {
-                            render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+                            render_footer_right_ui(
+                                ui,
+                                active_tab,
+                                sel_count,
+                                allow_close,
+                                &mut right_action,
+                            );
                         },
                     );
                 });
@@ -324,18 +364,16 @@ impl DataLibraryWindow {
                 self.render_modals(ui, io_manager, spectrogram_manager);
             });
 
-        self.load_instrument = load_instrument;
-        self.load_rois = load_rois;
-        self.export_spectrum_data = export_spectrum_data;
-
-        let mut close_requested = false;
-        if let Some(ev) = left_action.or(right_action) {
-            if matches!(ev, FooterEvent::Close) {
-                close_requested = true;
-            }
-            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
-        }
-        close_requested
+        self.finish_footer_frame(
+            ui.ctx(),
+            load_instrument,
+            load_rois,
+            export_spectrum_data,
+            left_action.or(right_action),
+            io_manager,
+            spectrogram_manager,
+            settings,
+        )
     }
 
     pub fn render(
@@ -350,12 +388,7 @@ impl DataLibraryWindow {
             return;
         }
 
-        self.poll_export();
-
-        if self.needs_refresh {
-            self.gui_actions.push_cmd(AppCommand::RunFileIndex); // Ensure file index is up-to-date before rendering
-            self.needs_refresh = false;
-        }
+        self.prepare_frame();
 
         let modal_open = self.has_open_modal();
         let status_owned = self.status_message.clone();
@@ -408,18 +441,21 @@ impl DataLibraryWindow {
             },
             |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
-                    render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+                    render_footer_right_ui(ui, active_tab, sel_count, true, &mut right_action);
                 });
             },
         );
 
-        self.load_instrument = load_instrument;
-        self.load_rois = load_rois;
-        self.export_spectrum_data = export_spectrum_data;
-
-        if let Some(ev) = left_action.or(right_action) {
-            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
-        }
+        let _ = self.finish_footer_frame(
+            ui.ctx(),
+            load_instrument,
+            load_rois,
+            export_spectrum_data,
+            left_action.or(right_action),
+            io_manager,
+            spectrogram_manager,
+            settings,
+        );
         if outcome.close_requested {
             self.open = false;
         }
@@ -543,7 +579,7 @@ impl DataLibraryWindow {
                 );
             },
             |ui| {
-                render_footer_right_ui(ui, active_tab, sel_count, &mut right_action);
+                render_footer_right_ui(ui, active_tab, sel_count, true, &mut right_action);
             },
         );
 
@@ -906,6 +942,7 @@ fn render_footer_right_ui(
     ui: &mut egui::Ui,
     active_tab: DataLibraryTab,
     sel_count: usize,
+    allow_close: bool,
     action: &mut Option<FooterEvent>,
 ) {
     if ui
@@ -997,7 +1034,7 @@ fn render_footer_right_ui(
         }
     }
 
-    if ui.button("Close").clicked() {
+    if allow_close && ui.button("Close").clicked() {
         *action = Some(FooterEvent::Close);
     }
 }

@@ -184,6 +184,7 @@ impl CalibrationWindow {
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
+        allow_close: bool,
     ) -> bool {
         let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
 
@@ -213,7 +214,7 @@ impl CalibrationWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if ui.button("Close").clicked() {
+                        if allow_close && ui.button("Close").clicked() {
                             close_requested = true;
                         }
                         if ui.button("Assign to spectrum").clicked() {
@@ -229,14 +230,19 @@ impl CalibrationWindow {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
             .show(ui, |ui| {
-                self.render_body(
-                    ui,
-                    spectrum_manager,
-                    &spectra,
-                    &instr_name,
-                    &mut do_get_instr,
-                    &mut do_calc,
-                );
+                egui::ScrollArea::vertical()
+                    .id_salt("calibration_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_body(
+                            ui,
+                            spectrum_manager,
+                            &spectra,
+                            &instr_name,
+                            &mut do_get_instr,
+                            &mut do_calc,
+                        );
+                    });
             });
 
         self.apply_actions(

@@ -189,6 +189,7 @@ impl ResolutionWindow {
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
+        allow_close: bool,
     ) -> bool {
         let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
 
@@ -217,7 +218,7 @@ impl ResolutionWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if ui.button("Close").clicked() {
+                        if allow_close && ui.button("Close").clicked() {
                             close_requested = true;
                         }
                         if ui.button("Assign to Instrument Model").clicked() {
@@ -233,7 +234,12 @@ impl ResolutionWindow {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
             .show(ui, |ui| {
-                self.render_body(ui, &peaks, &instruments, &mut do_calc);
+                egui::ScrollArea::vertical()
+                    .id_salt("resolution_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_body(ui, &peaks, &instruments, &mut do_calc);
+                    });
             });
 
         self.apply_actions(

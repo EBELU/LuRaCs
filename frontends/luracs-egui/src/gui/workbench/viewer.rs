@@ -284,6 +284,7 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                         self.core.spectrum_manager(),
                         self.core.spectrogram_manager(),
                         &self.core.settings,
+                        !self.locked,
                     );
                 });
                 if close_req {
@@ -297,6 +298,7 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                         ui,
                         self.core.spectrum_manager(),
                         self.core.io_manager(),
+                        !self.locked,
                     );
                 });
                 if close_req {
@@ -310,6 +312,7 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                         ui,
                         self.core.spectrum_manager(),
                         self.core.io_manager(),
+                        !self.locked,
                     );
                 });
                 if close_req {
@@ -323,6 +326,7 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                         ui,
                         self.core.spectrum_manager(),
                         self.core.io_manager(),
+                        !self.locked,
                     );
                 });
                 if close_req {
@@ -342,6 +346,7 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                         self.core.spectrum_manager(),
                         self.core.io_manager(),
                         &self.core.settings,
+                        !self.locked,
                     );
                 });
                 if close_req {
@@ -351,9 +356,11 @@ impl TabViewer for WorkbenchTabViewer<'_> {
             PanelId::PeakFeatures => {
                 let mut close_req = false;
                 ui.add_enabled_ui(!m.any_open(), |ui| {
-                    close_req = self
-                        .peak_features_window
-                        .render_contents(ui, self.spectrum_screen);
+                    close_req = self.peak_features_window.render_contents(
+                        ui,
+                        self.spectrum_screen,
+                        !self.locked,
+                    );
                 });
                 if close_req {
                     self.close_requested_panels.push(PanelId::PeakFeatures);
@@ -379,7 +386,7 @@ mod tests {
     use std::path::PathBuf;
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
     use crate::app::EguiApp;
@@ -456,5 +463,216 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn menu_and_action_routing_opens_promoted_panels_and_preserves_efficiency_state() {
+        use crate::gui::{DataLibraryTab, GuiAction, MenuBarCommand};
+
+        let dir = TempDirGuard::new("menu_routing");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        let ctx = harness.ctx.clone();
+        for (cmd, expected_panel) in [
+            (MenuBarCommand::OpenDataLibrary, PanelId::DataLibrary),
+            (MenuBarCommand::OpenCalibration, PanelId::Calibration),
+            (MenuBarCommand::OpenResolution, PanelId::Resolution),
+            (MenuBarCommand::OpenEfficiency, PanelId::Efficiency),
+            (MenuBarCommand::OpenDeconvolution, PanelId::Deconvolution),
+            (MenuBarCommand::OpenPeakFeatures, PanelId::PeakFeatures),
+        ] {
+            let app = harness.state_mut();
+            app.gui.handle_menu_command(&ctx, &app.core, cmd);
+            assert!(
+                app.gui.workbench.is_panel_open(expected_panel),
+                "{expected_panel:?} should be open after menu command"
+            );
+        }
+
+        // Render Efficiency once so initial setup clears `needs_init`.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Efficiency);
+        harness.run();
+        assert!(
+            !harness.state().gui.efficiency_window.needs_init_for_test(),
+            "Efficiency should clear needs_init after first render"
+        );
+
+        // Re-invoking OpenEfficiency on an already-open tab must not re-arm needs_init.
+        {
+            let app = harness.state_mut();
+            app.gui
+                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenEfficiency);
+        }
+        assert!(
+            !harness.state().gui.efficiency_window.needs_init_for_test(),
+            "OpenEfficiency must not clobber selections when Efficiency tab is already open"
+        );
+
+        // GuiAction::OpenDataLibrary(Some(tab)) selects the requested tab and focuses DataLibrary.
+        {
+            let app = harness.state_mut();
+            app.gui.handle_gui_actions(
+                &ctx,
+                &app.core,
+                vec![GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi))],
+            );
+        }
+        assert_eq!(
+            harness.state().gui.data_library.active_tab,
+            DataLibraryTab::Roi
+        );
+        assert!(
+            harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::DataLibrary)
+        );
+    }
+
+    #[test]
+    fn docked_footer_close_removes_tab_and_respects_locked_preset() {
+        let dir = TempDirGuard::new("footer_close_lock");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Calibration);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::Calibration)
+        );
+
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::Calibration),
+            "Footer Close button must close the docked tab when unlocked"
+        );
+
+        // Re-open, lock the active preset, and verify footer Close is suppressed.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Calibration);
+        harness.state_mut().gui.workbench.active_preset_mut().locked = true;
+        harness.run();
+        assert!(
+            harness.query_by_label("Close").is_none(),
+            "Footer Close button must be suppressed when preset is locked"
+        );
+    }
+
+    #[test]
+    fn promoted_panel_modals_gate_sibling_panels() {
+        let dir = TempDirGuard::new("promoted_modals");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        // Trigger DataLibrary's ConfirmDeletion ModalShell.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::DataLibrary);
+        harness
+            .state_mut()
+            .gui
+            .data_library
+            .selected_spectrums
+            .insert(PathBuf::from("dummy.xml"));
+        harness.run();
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert!(
+            harness.state().gui.data_library.has_open_modal(),
+            "DataLibrary Delete must open its ModalShell"
+        );
+        assert!(
+            harness
+                .get_by_label("Export to CSV")
+                .accesskit_node()
+                .is_disabled(),
+            "Sibling SpectrumRois controls must be disabled while DataLibrary modal is open"
+        );
+        harness.get_by_label("No").click();
+        harness.run();
+        assert!(!harness.state().gui.data_library.has_open_modal());
+
+        // Trigger Deconvolution's error ModalShell (no spectrum selected).
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Deconvolution);
+        harness.run();
+        harness.get_by_label("Calculate").click();
+        harness.run();
+        harness.run();
+        assert!(
+            harness.state().gui.deconvolution_window.has_open_modal(),
+            "Deconvolution Calculate without spectrum must open its error ModalShell"
+        );
+        assert!(
+            harness
+                .get_by_label("Export to CSV")
+                .accesskit_node()
+                .is_disabled(),
+            "Sibling SpectrumRois controls must be disabled while Deconvolution modal is open"
+        );
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().gui.deconvolution_window.has_open_modal());
     }
 }

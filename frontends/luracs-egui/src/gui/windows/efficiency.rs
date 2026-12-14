@@ -528,6 +528,12 @@ impl EfficiencyWindow {
         self.needs_init = true;
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub const fn needs_init_for_test(&self) -> bool {
+        self.needs_init
+    }
+
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
@@ -611,6 +617,7 @@ impl EfficiencyWindow {
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         io_manager: &IoManager,
+        allow_close: bool,
     ) -> bool {
         let mut close_requested = false;
         let mut do_assign_one = false;
@@ -636,7 +643,7 @@ impl EfficiencyWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if ui.button("Close").clicked() {
+                        if allow_close && ui.button("Close").clicked() {
                             close_requested = true;
                         }
                         if ui
@@ -1285,7 +1292,7 @@ impl EfficiencyWindow {
         );
     }
 
-    fn poll_json_dialogs(&mut self, spectrum_manager: &SpectrumManager) {
+    pub fn poll_json_dialogs(&mut self, spectrum_manager: &SpectrumManager) {
         if let Some(Some(path)) = self.import_slot.take_ready() {
             match std::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
