@@ -3369,4 +3369,115 @@ mod tests {
         assert!(!harness.state().open);
         assert!(harness.state().closed);
     }
+
+    #[test]
+    fn craft_dialog_enter_in_text_edit_surrenders_focus_without_confirming() {
+        struct State {
+            open: bool,
+            text: String,
+            confirmed: bool,
+            request_focus: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let out = CraftDialog::new("enter_focus_dialog", "Rename")
+                        .auto_height(true)
+                        .confirm_on_enter(true)
+                        .show(
+                            ui.ctx(),
+                            &mut st.open,
+                            |ui| {
+                                let resp = ui.text_edit_singleline(&mut st.text);
+                                if st.request_focus {
+                                    resp.request_focus();
+                                    st.request_focus = false;
+                                }
+                            },
+                            |ui| {
+                                drop(ui.button("OK"));
+                            },
+                        );
+                    if out.confirmed {
+                        st.confirmed = true;
+                    }
+                },
+                State {
+                    open: true,
+                    text: "sample".to_owned(),
+                    confirmed: false,
+                    request_focus: true,
+                },
+            );
+
+        harness.run();
+        assert!(
+            harness.ctx.egui_wants_keyboard_input(),
+            "TextEdit must hold keyboard focus before pressing Enter"
+        );
+
+        // First Enter commits/surrenders TextEdit focus and must NOT confirm the dialog.
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(
+            !harness.state().confirmed,
+            "Enter while TextEdit had focus must not confirm CraftDialog on the same frame"
+        );
+        assert!(
+            !harness.ctx.egui_wants_keyboard_input(),
+            "TextEdit should have surrendered focus after Enter"
+        );
+
+        // Second Enter with no focused text input confirms normally.
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(
+            harness.state().confirmed,
+            "Enter when nothing is focused must confirm CraftDialog"
+        );
+    }
+
+    #[test]
+    fn craft_dialog_non_closable_ignores_escape() {
+        struct State {
+            open: bool,
+            closed: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let out = CraftDialog::new("non_closable_dialog", "Busy")
+                        .closable(false)
+                        .show(
+                            ui.ctx(),
+                            &mut st.open,
+                            |ui| {
+                                ui.label("Working...");
+                            },
+                            |_| {},
+                        );
+                    if out.closed {
+                        st.closed = true;
+                    }
+                },
+                State {
+                    open: true,
+                    closed: false,
+                },
+            );
+
+        harness.run();
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(harness.state().open);
+        assert!(!harness.state().closed);
+    }
 }

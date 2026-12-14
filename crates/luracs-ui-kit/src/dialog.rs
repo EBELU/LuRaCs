@@ -132,11 +132,15 @@ impl CraftDialog {
 
         let tokens = tokens_from_ctx(ctx);
         let screen = ctx.content_rect();
+        // Snapshot keyboard focus before rendering body so a TextEdit/DragValue that
+        // surrenders focus on Enter during `body(ui)` cannot accidentally confirm the dialog
+        // on the same frame.
+        let had_keyboard_focus_before_body = ctx.egui_wants_keyboard_input();
         let mut closed = false;
         let mut confirmed = false;
 
         // Dimmed backdrop absorbing clicks and drags behind the dialog.
-        let backdrop_color = Color32::from_black_alpha(128);
+        let backdrop_color = Color32::from_black_alpha(120);
         let mut backdrop_interacted = false;
         let backdrop_resp = Area::new(self.id.with("backdrop"))
             .order(Order::Foreground)
@@ -205,22 +209,27 @@ impl CraftDialog {
                         )
                     });
                     if ui.is_rect_visible(header_rect) {
+                        let title_left = header_rect.left() + 14.0;
                         let title_right = if self.closable {
                             header_rect.right() - 40.0
                         } else {
                             header_rect.right() - 14.0
                         };
-                        let title_clip = Rect::from_min_max(
-                            Pos2::new(header_rect.left() + 14.0, header_rect.top()),
-                            Pos2::new(title_right.max(header_rect.left() + 14.0), header_rect.bottom()),
+                        let avail_title_w = (title_right - title_left).max(1.0);
+                        let mut job = egui::text::LayoutJob::single_section(
+                            self.title.clone(),
+                            egui::TextFormat::simple(
+                                FontId::proportional(tokens.typography.heading),
+                                tokens.colors.text.primary,
+                            ),
                         );
-                        ui.painter().with_clip_rect(title_clip).text(
-                            Pos2::new(header_rect.left() + 14.0, header_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            &self.title,
-                            FontId::proportional(tokens.typography.heading),
-                            tokens.colors.text.primary,
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_title_w);
+                        let galley = ui.painter().layout_job(job);
+                        let text_pos = Pos2::new(
+                            title_left,
+                            galley.size().y.mul_add(-0.5, header_rect.center().y),
                         );
+                        ui.painter().galley(text_pos, galley, tokens.colors.text.primary);
                     }
                     if self.closable {
                         let btn_rect = Rect::from_center_size(
@@ -243,7 +252,7 @@ impl CraftDialog {
                     // Scrollable body.
                     if self.auto_height {
                         let footer_reserve = tokens.typography.body.mul_add(2.5, 36.0).max(56.0);
-                        let body_max_h = (max_h - header_h - footer_reserve - 2.0).max(60.0);
+                        let body_max_h = (max_h - header_h - footer_reserve - 2.0).max(0.0);
                         ScrollArea::vertical()
                             .id_salt(self.id.with("body_scroll"))
                             .max_height(body_max_h)
@@ -271,7 +280,7 @@ impl CraftDialog {
                             });
                     } else {
                         let footer_h = (tokens.typography.body + 32.0).max(46.0);
-                        let body_h = (dialog_h - header_h - footer_h - 2.0).max(40.0);
+                        let body_h = (dialog_h - header_h - footer_h - 2.0).max(0.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(dialog_w, body_h),
                             Layout::top_down(Align::Min),
@@ -319,6 +328,7 @@ impl CraftDialog {
 
         // Keyboard shortcuts evaluated after body/footer so inner popups/inputs take priority.
         if !closed
+            && self.closable
             && self.close_on_escape
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -326,6 +336,7 @@ impl CraftDialog {
         }
         if !closed
             && self.confirm_on_enter
+            && !had_keyboard_focus_before_body
             && !ctx.egui_wants_keyboard_input()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
         {

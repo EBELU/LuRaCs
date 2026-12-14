@@ -475,7 +475,15 @@ impl<'a> TabStrip<'a> {
                 } else {
                     Sense::hover()
                 };
-                ui.interact(r, base_id.with(("tab_close", idx)), csense)
+                let resp = ui.interact(r, base_id.with(("tab_close", idx)), csense);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        ui.is_enabled() && self.interactive,
+                        format!("Close {}", tab.title),
+                    )
+                });
+                resp
             });
 
             let close_clicked = close_resp.as_ref().is_some_and(Response::clicked);
@@ -700,6 +708,13 @@ impl<'a> TabStrip<'a> {
                 Sense::hover()
             };
             let overflow_resp = ui.interact(btn_rect, base_id.with("overflow_btn"), btn_sense);
+            overflow_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled() && self.interactive,
+                    "More tabs",
+                )
+            });
             let popup_id = base_id.with("overflow_menu");
             let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
 

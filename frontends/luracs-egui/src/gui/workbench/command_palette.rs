@@ -309,11 +309,11 @@ impl CommandPaletteState {
                                 .max_height(PALETTE_MAX_RESULTS_HEIGHT)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
-                                    let row_height = ui
-                                        .spacing()
-                                        .interact_size
-                                        .y
-                                        .max(tokens.typography.small + 12.0)
+                                    let row_height = (ui
+                                        .text_style_height(&egui::TextStyle::Body)
+                                        .max(tokens.typography.body)
+                                        + 12.0)
+                                        .max(ui.spacing().interact_size.y)
                                         .max(26.0);
                                     let pad_x = tokens.size.pad_md;
                                     for (idx, entry) in matched.iter().enumerate() {
@@ -322,6 +322,13 @@ impl CommandPaletteState {
                                             egui::vec2(ui.available_width(), row_height),
                                             egui::Sense::click(),
                                         );
+                                        row_resp.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                ui.is_enabled(),
+                                                &entry.label,
+                                            )
+                                        });
                                         if ui.is_rect_visible(row_rect) {
                                             if selected {
                                                 ui.painter().rect_filled(
@@ -346,11 +353,12 @@ impl CommandPaletteState {
                                                         egui::Align::Center,
                                                     )),
                                             );
+                                            row_ui.spacing_mut().item_spacing.x =
+                                                tokens.size.gap_sm;
                                             Badge::new(entry.badge_label)
                                                 .tone(entry.badge_tone)
                                                 .show(&mut row_ui);
                                             if let Some(shortcut) = entry.shortcut {
-                                                row_ui.add_space(tokens.size.gap_sm);
                                                 row_ui.add(
                                                     egui::Label::new(
                                                         egui::RichText::new(shortcut)
@@ -361,7 +369,6 @@ impl CommandPaletteState {
                                                     .selectable(false),
                                                 );
                                             }
-                                            row_ui.add_space(tokens.size.gap_sm);
                                             row_ui.with_layout(
                                                 egui::Layout::left_to_right(egui::Align::Center),
                                                 |ui| {

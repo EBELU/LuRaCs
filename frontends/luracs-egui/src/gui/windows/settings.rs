@@ -1416,31 +1416,34 @@ impl Default for SettingsDialog {
 // Helpers
 // ===========================================================================
 
-/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight
-/// and a 2 px left accent indicator bar when active.
+/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight,
+/// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
+/// truncation with hover tooltip.
 fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
     let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let enabled = ui.is_enabled();
     let height = ui
         .spacing()
         .interact_size
         .y
         .max(tokens.typography.body + 10.0);
     let width = ui.available_width().max(1.0);
-    let (rect, response) =
+    let (rect, mut response) =
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label)
     });
 
+    let mut elided = false;
     if ui.is_rect_visible(rect) {
         let cr = egui::CornerRadius::same(
             tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
         );
         let bg = if selected {
             tokens.colors.accent.selected
-        } else if response.is_pointer_button_down_on() {
+        } else if enabled && response.is_pointer_button_down_on() {
             tokens.colors.state.pressed
-        } else if response.hovered() {
+        } else if enabled && response.hovered() {
             tokens.colors.state.hover
         } else {
             egui::Color32::TRANSPARENT
@@ -1453,25 +1456,45 @@ fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Re
                 egui::pos2(rect.left(), rect.top() + 3.0),
                 egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0),
             );
-            ui.painter()
-                .rect_filled(accent_bar, egui::CornerRadius::ZERO, tokens.colors.accent.accent);
+            ui.painter().rect_filled(
+                accent_bar,
+                egui::CornerRadius::ZERO,
+                tokens.colors.accent.accent,
+            );
         }
-        let fg = if selected || response.hovered() {
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                cr,
+                egui::Stroke::new(1.5, tokens.colors.accent.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = if !enabled {
+            tokens.colors.text.disabled
+        } else if selected || response.hovered() {
             tokens.colors.text.primary
         } else {
             tokens.colors.text.muted
         };
-        let text_clip = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 10.0, rect.top()),
-            egui::pos2((rect.right() - 6.0).max(rect.left() + 10.0), rect.bottom()),
+        let text_left = rect.left() + 10.0;
+        let avail_w = (rect.right() - 6.0 - text_left).max(1.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(tokens.typography.body), fg),
         );
-        ui.painter().with_clip_rect(text_clip).text(
-            egui::pos2(rect.left() + 10.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(tokens.typography.body),
-            fg,
+        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_w);
+        let galley = ui.painter().layout_job(job);
+        elided = galley.elided;
+        let text_pos = egui::pos2(
+            text_left,
+            galley.size().y.mul_add(-0.5, rect.center().y),
         );
+        ui.painter().galley(text_pos, galley, fg);
+    }
+
+    if elided {
+        response = response.on_hover_text(label);
     }
 
     response
