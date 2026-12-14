@@ -1,0 +1,270 @@
+//! [`egui_dock::TabViewer`] bridging [`PanelId`] tabs to LuRaCs screens and dock panels.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use egui_dock::TabViewer;
+use egui_dock::tab_viewer::OnCloseResponse;
+use luracs_core::AppCore;
+use luracs_core::settings::SharedSettingsExt;
+use luracs_core::spectrogram::WrappedSpectrogramData;
+
+use crate::gui::{
+    ConsoleTab, DetectorsTab, IsotopicsTab, MapScreen, MeasureScreen, Modal, RealTimeValuesTab,
+    SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
+    SystemLogTab,
+};
+
+use super::PanelId;
+
+/// Per-frame modal interaction flags forwarded into [`WorkbenchTabViewer`].
+#[derive(Debug, Clone, Copy)]
+pub struct DockModalFlags {
+    pub root_modal_open: bool,
+    pub spectrum_modal_open: bool,
+    pub spectrogram_modal_open: bool,
+    pub spectrum_roi_modal_open: bool,
+}
+
+impl DockModalFlags {
+    #[must_use]
+    pub const fn any_open(self) -> bool {
+        self.root_modal_open
+            || self.spectrum_modal_open
+            || self.spectrogram_modal_open
+            || self.spectrum_roi_modal_open
+    }
+}
+
+/// [`egui_dock::TabViewer`] rendering all LuRaCs workbench panels.
+pub struct WorkbenchTabViewer<'a> {
+    pub core: &'a AppCore,
+    pub render_state: Option<&'a RenderState>,
+    pub modal_stack: &'a mut Vec<Modal>,
+
+    pub spectrum_screen: &'a mut SpectrumScreen,
+    pub spectrogram_screen: &'a mut SpectrogramScreen,
+    pub map_screen: &'a mut MapScreen,
+    pub measure_screen: &'a mut MeasureScreen,
+
+    pub spectrum_info_tab: &'a mut SpectrumInfoTab,
+    pub spectrum_roi_tab: &'a mut SpectrumRoisTab,
+    pub spectrogram_roi_tab: &'a mut SpectrogramRoisTab,
+    pub real_time_values_tab: &'a mut RealTimeValuesTab,
+    pub devices_tab: &'a mut DetectorsTab,
+    pub isotopics_tab: &'a mut IsotopicsTab,
+    pub console_tab: &'a mut ConsoleTab,
+    pub log_tab: &'a mut SystemLogTab,
+
+    pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
+    pub view_realtime_avg_line: bool,
+    pub view_spectrogram_rois_compact: bool,
+
+    pub locked: bool,
+    pub modal_flags: DockModalFlags,
+    pub closed_any: bool,
+    pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
+}
+
+impl std::fmt::Debug for WorkbenchTabViewer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkbenchTabViewer")
+            .field("locked", &self.locked)
+            .field("modal_flags", &self.modal_flags)
+            .field("closed_any", &self.closed_any)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TabViewer for WorkbenchTabViewer<'_> {
+    type Tab = PanelId;
+
+    fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
+        egui::Id::unique(*tab)
+    }
+
+    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn is_closeable(&self, tab: &Self::Tab) -> bool {
+        !self.locked && tab.closable()
+    }
+
+    fn on_close(&mut self, _tab: &mut Self::Tab) -> OnCloseResponse {
+        if self.locked {
+            OnCloseResponse::Ignore
+        } else {
+            self.closed_any = true;
+            OnCloseResponse::Close
+        }
+    }
+
+    fn allowed_in_windows(&self, _tab: &mut Self::Tab) -> bool {
+        !self.locked
+    }
+
+    fn scroll_bars(&self, _tab: &Self::Tab) -> [bool; 2] {
+        [false, false]
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        self.panel_rects.insert(*tab, ui.max_rect());
+
+        let m = self.modal_flags;
+        match *tab {
+            PanelId::Spectrum => {
+                let enabled =
+                    !(m.root_modal_open || m.spectrum_roi_modal_open || m.spectrogram_modal_open);
+                ui.add_enabled_ui(enabled, |ui| {
+                    let theme_def = self
+                        .core
+                        .theme_manager()
+                        .as_ref()
+                        .expect("GUI AppCore has theme_manager")
+                        .current();
+                    let settings_guard = self.core.settings.read_settings();
+                    self.spectrum_screen.render(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.roi_manager(),
+                        &settings_guard,
+                        theme_def,
+                        self.render_state,
+                    );
+                });
+            }
+            PanelId::Spectrogram => {
+                let enabled =
+                    !(m.root_modal_open || m.spectrum_roi_modal_open || m.spectrum_modal_open);
+                ui.add_enabled_ui(enabled, |ui| {
+                    let devices = self.core.run_manager().list_devices();
+                    let theme = self
+                        .core
+                        .theme_manager()
+                        .as_ref()
+                        .expect("GUI AppCore has theme_manager")
+                        .current();
+                    let settings_guard = self.core.settings.read_settings();
+                    self.spectrogram_screen.render(
+                        ui,
+                        self.core.spectrogram_manager(),
+                        self.spectrogram_data,
+                        &settings_guard,
+                        theme,
+                        &devices,
+                    );
+                });
+            }
+            PanelId::Map => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.map_screen
+                        .render(ui, &self.core.settings, self.modal_stack);
+                });
+            }
+            PanelId::Measure => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.measure_screen
+                        .render(ui, &self.core.settings, self.modal_stack);
+                });
+            }
+            PanelId::Isotopics => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    let settings_guard = self.core.settings.read_settings();
+                    let active_tab = self.spectrum_screen.current_owner();
+                    self.isotopics_tab.render(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.roi_manager(),
+                        &settings_guard,
+                        active_tab,
+                    );
+                });
+            }
+            PanelId::SpectrumDerivatives => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.isotopics_tab.render_derivatives(ui);
+                });
+            }
+            PanelId::SpectrumRois => {
+                let enabled =
+                    !(m.root_modal_open || m.spectrum_modal_open || m.spectrogram_modal_open);
+                ui.add_enabled_ui(enabled, |ui| {
+                    let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
+                    self.spectrum_roi_tab.render(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.roi_manager(),
+                        self.modal_stack,
+                        use_chi2,
+                    );
+                });
+            }
+            PanelId::SpectrogramRois => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    let settings_guard = self.core.settings.read_settings();
+                    self.spectrogram_roi_tab.render_impl(
+                        ui,
+                        self.core.spectrogram_manager(),
+                        &settings_guard,
+                        self.render_state,
+                        self.view_spectrogram_rois_compact,
+                    );
+                });
+            }
+            PanelId::SpectrumInfo => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.spectrum_info_tab.render(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.run_manager(),
+                    );
+                });
+            }
+            PanelId::RealTimeValues => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    let settings_guard = self.core.settings.read_settings();
+                    self.real_time_values_tab.render(
+                        ui,
+                        self.view_realtime_avg_line,
+                        &settings_guard,
+                    );
+                });
+            }
+            PanelId::Detectors => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.devices_tab.render(ui, self.core.run_manager());
+                });
+            }
+            PanelId::Console => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.console_tab.render(ui, self.core);
+                });
+            }
+            PanelId::SystemLog => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    self.log_tab.render(ui, &self.core.log_buffer);
+                });
+            }
+            PanelId::DataLibrary
+            | PanelId::Calibration
+            | PanelId::Resolution
+            | PanelId::Efficiency
+            | PanelId::Deconvolution
+            | PanelId::PeakFeatures
+            | PanelId::Inspector => {
+                ui.add_enabled_ui(!m.any_open(), |ui| {
+                    render_placeholder(ui, tab.title());
+                });
+            }
+        }
+    }
+}
+
+fn render_placeholder(ui: &mut egui::Ui, title: &str) {
+    ui.centered_and_justified(|ui| {
+        ui.label(egui::RichText::new(format!("{title} panel")).weak());
+    });
+}

@@ -7,6 +7,8 @@
 
 use luracs_core::theme::ColorScheme;
 
+use crate::gui::workbench::PanelId;
+
 /// UI-layer requests and notifications emitted by widgets to `Gui`.
 #[derive(Debug)]
 pub enum GuiAction {
@@ -15,6 +17,7 @@ pub enum GuiAction {
     OpenUsbConnect,
     OpenDetectorSettings(String),
     SelectSpectrogram(String),
+    FocusOrOpenPanel(PanelId),
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),

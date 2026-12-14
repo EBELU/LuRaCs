@@ -30,7 +30,6 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str};
 use rsplot::{Plot1D, YAxis};
 
-use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::{VLine, add_vline};
 
@@ -524,7 +523,6 @@ pub struct IsotopicsTab {
     pub search_window_length: usize,
 
     pub debug: DebugViewState,
-    pub debug_open: bool,
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_left_pane_rect: egui::Rect,
@@ -552,7 +550,6 @@ impl IsotopicsTab {
             manual_window_enabled: false,
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
-            debug_open: false,
             gui_actions: crate::gui::GuiActionQueue::new(),
             #[cfg(test)]
             last_left_pane_rect: egui::Rect::NOTHING,
@@ -634,8 +631,11 @@ impl IsotopicsTab {
                 },
             )
             .show(ui);
+    }
 
-        self.render_debug_window(ui);
+    /// Renders the 3-pane spectrum derivatives diagnostic view inside a dockable panel.
+    pub fn render_derivatives(&mut self, ui: &mut egui::Ui) {
+        self.debug.render(ui);
     }
 
     fn resolve_default_search_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
@@ -1091,37 +1091,10 @@ impl IsotopicsTab {
 
         ui.add_space(4.0);
         if ui.button("View Derivatives").clicked() {
-            self.debug_open = true;
-        }
-    }
-
-    fn render_debug_window(&mut self, ui: &egui::Ui) {
-        if !self.debug_open {
-            return;
-        }
-        let mut close_clicked = false;
-        let outcome = ViewportShell::new(
-            "spectrum_derivatives_debug",
-            "Spectrum Derivatives",
-            WindowPolicy::Resizable {
-                default: [860.0, 620.0],
-                min: [640.0, 460.0],
-            },
-        )
-        .show(
-            ui,
-            |ui| {
-                self.debug.render(ui);
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Close").clicked() {
-                    close_clicked = true;
-                }
-            },
-        );
-        if outcome.close_requested || close_clicked {
-            self.debug_open = false;
+            self.gui_actions
+                .push(crate::gui::GuiAction::FocusOrOpenPanel(
+                    crate::gui::workbench::PanelId::SpectrumDerivatives,
+                ));
         }
     }
 
@@ -1948,10 +1921,16 @@ mod tests {
         );
         drop(harness.state_mut().0.gui_actions.drain());
 
-        // View Derivatives
+        // View Derivatives routes to the dockable SpectrumDerivatives panel.
         harness.get_by_label("View Derivatives").click();
         harness.run();
-        assert!(harness.state().0.debug_open);
+        let actions = harness.state_mut().0.gui_actions.drain();
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            crate::gui::GuiAction::FocusOrOpenPanel(
+                crate::gui::workbench::PanelId::SpectrumDerivatives
+            )
+        )));
 
         // In Tabbed mode (active_tab = Some("SpecB")), search_spectrum syncs to active tab.
         harness
@@ -2127,33 +2106,27 @@ mod tests {
     #[test]
     fn isotopics_derivatives_splits_three_plots_proportionally() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
 
-        let (dir, sm, roi_mgr, settings) = make_test_env("derivatives_split");
-        let mut tab = IsotopicsTab::new(None);
-        tab.debug_open = true;
+        let (dir, _sm, _roi_mgr, _settings) = make_test_env("derivatives_split");
+        let tab = IsotopicsTab::new(None);
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(860.0, 620.0))
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui,
-                 (tab, sm, rm, settings): &mut (
-                    IsotopicsTab,
-                    SpectrumManager,
-                    luracs_core::RoiManager,
-                    Settings,
-                )| {
+                |ui, tab: &mut IsotopicsTab| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    tab.render(ui, sm, rm, settings, None);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        tab.render_derivatives(ui);
+                    });
                 },
-                (tab, sm, roi_mgr, settings),
+                tab,
             );
 
         harness.run();
 
-        let rects = harness.state().0.debug.last_plot_rects;
+        let rects = harness.state().debug.last_plot_rects;
         for (i, r) in rects.iter().enumerate() {
             assert!(
                 r.height() > 100.0,
@@ -2166,10 +2139,6 @@ mod tests {
         assert!(
             (h0 - h1).abs() <= 1.0 && (h1 - h2).abs() <= 1.0,
             "derivative plots must have equal heights, got [{h0}, {h1}, {h2}]"
-        );
-        assert!(
-            harness.query_by_label("Close").is_some(),
-            "ViewportShell footer Close button must be present"
         );
 
         drop(std::fs::remove_dir_all(&dir));

@@ -27,6 +27,7 @@ use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 use luracs_egui::app::{BottomTab, EguiApp, TopTab};
 use luracs_egui::gui::chrome::{BASE_FONT_SIZE, WindowPolicy};
 use luracs_egui::gui::layout::{ScrollMode, SizeSpec, Split};
+use luracs_egui::gui::workbench::PanelId;
 use luracs_egui::gui::{
     CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, Modal, ResolutionWindow,
     SettingsDialog, UsbWindow,
@@ -316,8 +317,8 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
             bar_rect.height()
         );
         assert!(
-            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h.mul_add(0.40, 1e-2),
-            "{name}: bottom dock height ({}) must be proportional (~36%, >= 180px) of ({central_h})",
+            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h.mul_add(0.45, 1e-2),
+            "{name}: bottom dock height ({}) must be proportional (~38%, >= 180px) of ({central_h})",
             bottom_rect.height()
         );
         assert_positive_rect(wf_rect, &format!("{name} waterfall"));
@@ -846,8 +847,8 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
 }
 
 #[test]
-fn main_shell_split_drag_resize_reset_and_collapsed_lock() {
-    let tmp = TempDirGuard::new("main_shell_split_drag");
+fn main_shell_dock_drag_resize_and_si_mode_lock() {
+    let tmp = TempDirGuard::new("main_shell_dock_drag");
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(1280.0, 800.0);
 
@@ -866,17 +867,18 @@ fn main_shell_split_drag_resize_reset_and_collapsed_lock() {
 
     let top_rect_0 = harness.state().gui.last_top_pane_rect;
     let bottom_rect_0 = harness.state().gui.last_bottom_pane_rect;
-    let central_rect_0 = harness.state().gui.last_central_rect;
     let top_h_0 = top_rect_0.height();
     let bottom_h_0 = bottom_rect_0.height();
+    assert_positive_rect(top_rect_0, "initial Spectrum dock pane");
+    assert_positive_rect(bottom_rect_0, "initial bottom dock pane");
+    assert_no_overlap(top_rect_0, bottom_rect_0, "top_pane", "bottom_pane");
 
-    let divider_mid = egui::pos2(
-        central_rect_0.center().x,
-        (top_rect_0.max.y + bottom_rect_0.min.y) * 0.5,
-    );
+    // Drag the horizontal egui_dock separator between top (Spectrum) and bottom leaf upward by 80 px.
+    // Note: bottom leaf has a tab bar above its body, so the separator lies between top_rect.max.y
+    // and bottom_rect.min.y (above the bottom tab bar). Find the separator at top_rect.max.y + 4.
+    let divider_mid = egui::pos2(top_rect_0.center().x, top_rect_0.max.y + 4.0);
     let drag_end = divider_mid + egui::vec2(0.0, -80.0);
 
-    // Drag the main shell divider upward by 80 px.
     harness
         .input_mut()
         .events
@@ -906,84 +908,51 @@ fn main_shell_split_drag_resize_reset_and_collapsed_lock() {
     let bottom_rect_dragged = harness.state().gui.last_bottom_pane_rect;
     assert!(
         bottom_rect_dragged.height() > bottom_h_0 + 40.0,
-        "bottom pane should grow by > 40 px after upward drag: initial={bottom_h_0}, after={}",
+        "bottom dock pane should grow by > 40 px after upward drag: initial={bottom_h_0}, after={}",
         bottom_rect_dragged.height()
     );
     assert!(
         top_rect_dragged.height() < top_h_0 - 40.0,
-        "top pane should shrink by > 40 px after upward drag: initial={top_h_0}, after={}",
+        "top dock pane should shrink by > 40 px after upward drag: initial={top_h_0}, after={}",
         top_rect_dragged.height()
     );
-
-    // Double-click the new divider midpoint to reset back to default proportions.
-    let new_divider_mid = egui::pos2(
-        harness.state().gui.last_central_rect.center().x,
-        (top_rect_dragged.max.y + bottom_rect_dragged.min.y) * 0.5,
-    );
-    let t0 = harness.ctx.input(|i| i.time);
-    for (idx, pressed) in [true, false, true, false].into_iter().enumerate() {
-        harness.input_mut().time = Some(0.02_f64.mul_add((idx + 1) as f64, t0));
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::PointerMoved(new_divider_mid));
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: new_divider_mid,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-    }
-    harness.run();
-
-    let bottom_h_reset = harness.state().gui.last_bottom_pane_rect.height();
-    assert!(
-        (bottom_h_reset - bottom_h_0).abs() <= 2.0,
-        "double-click should reset bottom pane height within 2 px of {bottom_h_0}, got {bottom_h_reset}"
+    assert_no_overlap(
+        top_rect_dragged,
+        bottom_rect_dragged,
+        "top_pane_dragged",
+        "bottom_pane_dragged",
     );
 
-    // Collapse bottom dock: split becomes non-resizable and ignores drags.
-    harness.state_mut().gui.bottom_dock_collapsed = true;
+    // Enter SI mode: locked preset renders only Measure with positive full-shell rect.
+    harness.state_mut().gui.set_si_mode(true);
     harness.run();
+    assert!(harness.state().gui.workbench.is_locked());
+    let measure_rect = harness
+        .state()
+        .gui
+        .last_panel_rects
+        .get(&PanelId::Measure)
+        .copied()
+        .expect("Measure panel must be visible in SI mode");
+    assert_positive_rect(measure_rect, "SI mode Measure panel");
+    assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
 
-    let collapsed_top = harness.state().gui.last_top_pane_rect;
-    let collapsed_bottom = harness.state().gui.last_bottom_pane_rect;
-    let collapsed_h = collapsed_bottom.height();
-    let collapsed_mid = egui::pos2(
-        harness.state().gui.last_central_rect.center().x,
-        (collapsed_top.max.y + collapsed_bottom.min.y) * 0.5,
+    // Exit SI mode: previous analysis preset is restored with non-overlapping panes.
+    harness.state_mut().gui.set_si_mode(false);
+    harness.run();
+    assert!(!harness.state().gui.workbench.is_locked());
+    assert_positive_rect(
+        harness.state().gui.last_top_pane_rect,
+        "restored top dock pane",
     );
-    let collapsed_drag_end = collapsed_mid + egui::vec2(0.0, -80.0);
-
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(collapsed_mid));
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: collapsed_mid,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(collapsed_drag_end));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: collapsed_drag_end,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.run();
-
-    let collapsed_h_after = harness.state().gui.last_bottom_pane_rect.height();
-    assert!(
-        (collapsed_h_after - collapsed_h).abs() <= 1.0,
-        "collapsed bottom dock must stay locked within 1 px of {collapsed_h}, got {collapsed_h_after}"
+    assert_positive_rect(
+        harness.state().gui.last_bottom_pane_rect,
+        "restored bottom dock pane",
+    );
+    assert_no_overlap(
+        harness.state().gui.last_top_pane_rect,
+        harness.state().gui.last_bottom_pane_rect,
+        "restored_top",
+        "restored_bottom",
     );
 }

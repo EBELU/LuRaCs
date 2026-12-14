@@ -538,3 +538,69 @@ fn spectrogram_waterfall_ticks_adapt_to_plot_height() {
         "tall waterfall (600px) should emit 6..=10 ticks, got {tall_ticks}"
     );
 }
+
+#[test]
+fn pending_message_renders_modal_and_clears_on_ok() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_sg_pending_message_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let theme = theme::dark();
+
+    struct State {
+        screen: SpectrogramScreen,
+        mgr: SpectrogramManager,
+        data: HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: Settings,
+        theme: ThemeDefinition,
+        devices: Vec<String>,
+    }
+
+    let mut screen = SpectrogramScreen::new(None);
+    // Trigger pending_message the same way exporting with no spectrogram does.
+    screen.begin_export(false);
+    assert!(screen.pending_message.is_some());
+    assert!(screen.has_open_modal());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 600.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                st.screen
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+            },
+            State {
+                screen,
+                mgr: SpectrogramManager::new(),
+                data: HashMap::new(),
+                settings,
+                theme,
+                devices: Vec::new(),
+            },
+        );
+
+    harness.run();
+    assert!(
+        harness.query_by_label("No spectrogram to export").is_some(),
+        "pending_message text must be rendered in ModalShell"
+    );
+
+    harness.get_by_label("OK").click();
+    harness.run();
+
+    assert!(
+        harness.state().screen.pending_message.is_none(),
+        "clicking OK must clear pending_message"
+    );
+    assert!(
+        !harness.state().screen.has_open_modal(),
+        "has_open_modal() must return false after dismissing pending_message"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}

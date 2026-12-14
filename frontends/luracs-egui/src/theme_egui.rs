@@ -175,6 +175,54 @@ pub fn apply_current_theme(
     Ok(())
 }
 
+/// Build an [`egui_dock::Style`] synchronized with the active `egui` theme and font scale.
+#[must_use]
+pub fn dock_style_from_theme(ui: &egui::Ui) -> egui_dock::Style {
+    let mut style = egui_dock::Style::from_egui(ui.style());
+    let visuals = ui.visuals();
+
+    let bg = visuals.panel_fill;
+    let surface = visuals.faint_bg_color;
+    let hovered_bg = visuals.widgets.hovered.bg_fill;
+    let border = visuals.widgets.noninteractive.bg_stroke.color;
+    let accent = visuals.selection.stroke.color;
+    let active_fill = visuals.widgets.active.bg_fill;
+    let text = visuals.text_color();
+
+    style.main_surface_border_stroke = egui::Stroke::new(1.0, border);
+
+    style.tab_bar.bg_fill = surface;
+    style.tab_bar.hline_color = border;
+    style.tab_bar.height = ui.text_style_height(&egui::TextStyle::Button).max(16.0) + 10.0;
+
+    style.tab.tab_body.bg_fill = bg;
+    style.tab.tab_body.stroke = egui::Stroke::new(1.0, border);
+    style.tab.tab_body.inner_margin = egui::Margin::same(4);
+
+    style.tab.active.bg_fill = bg;
+    style.tab.active.text_color = text;
+    style.tab.active.outline_color = border;
+
+    style.tab.focused.bg_fill = bg;
+    style.tab.focused.text_color = text;
+    style.tab.focused.outline_color = accent;
+
+    style.tab.inactive.bg_fill = surface;
+    style.tab.inactive.outline_color = border;
+
+    style.tab.hovered.bg_fill = hovered_bg;
+    style.tab.hovered.text_color = text;
+    style.tab.hovered.outline_color = accent;
+
+    style.separator.color_idle = border;
+    style.separator.color_hovered = accent;
+    style.separator.color_dragged = active_fill;
+
+    style.overlay.selection_color = visuals.selection.bg_fill;
+
+    style
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +273,26 @@ mod tests {
         assert_eq!(mgr.current_name(), names::LIGHT);
 
         assert!(apply_theme_by_name(&mut mgr, &ctx, "nonexistent-theme").is_err());
+    }
+
+    #[test]
+    fn dock_style_from_theme_matches_active_visuals() {
+        let dark = catppuccin_mocha();
+        let ctx = egui::Context::default();
+        apply_theme_to_ctx(&dark, &ctx);
+
+        let mut captured_style = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            captured_style = Some(dock_style_from_theme(ui));
+        });
+        output.textures_delta.clear();
+        let style = captured_style.expect("dock_style_from_theme captured");
+        assert_eq!(style.tab.tab_body.bg_fill, dark.colors.background.to_egui());
+        assert_eq!(style.tab_bar.bg_fill, dark.colors.surface.to_egui());
+        assert_eq!(
+            style.tab.focused.outline_color,
+            dark.colors.accent.to_egui()
+        );
+        assert!(style.tab_bar.height >= 26.0);
     }
 }

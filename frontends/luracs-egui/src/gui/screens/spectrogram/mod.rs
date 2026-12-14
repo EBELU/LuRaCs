@@ -582,6 +582,7 @@ impl SpectrogramScreen {
         self.render_add_roi_dialog(&mut commands, ui);
         self.render_edit_roi_dialog(ui);
         self.render_confirm_clear_rois(spectrogram_manager, &mut commands, ui);
+        self.render_pending_message(ui);
 
         for cmd in commands {
             self.gui_actions.push(GuiAction::Spectrogram(cmd));

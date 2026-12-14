@@ -327,4 +327,19 @@ impl SpectrogramScreen {
             ModalOutcome::None => {}
         }
     }
+
+    pub(super) fn render_pending_message(&mut self, ui: &egui::Ui) {
+        let Some(message) = self.pending_message.clone() else {
+            return;
+        };
+        let outcome = ModalShell::new("sg_pending_message_modal", "Spectrogram")
+            .primary_label("OK")
+            .cancel_label(None)
+            .show(ui, |ui| {
+                ui.label(&message);
+            });
+        if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
+            self.pending_message = None;
+        }
+    }
 }
