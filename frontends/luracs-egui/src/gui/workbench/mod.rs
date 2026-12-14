@@ -1,3 +1,5 @@
+pub mod command_palette;
+pub mod connections_hub;
 pub mod layouts;
 pub mod rail;
 pub mod ribbon;
@@ -7,6 +9,10 @@ use std::path::{Path, PathBuf};
 
 use egui_dock::{DockState, Node, NodeIndex, Surface};
 
+pub use command_palette::{CommandPaletteState, PaletteCommand};
+pub use connections_hub::{
+    ConnectionTab, ConnectionsHubContext, ConnectionsHubOutcome, ConnectionsHubState,
+};
 pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset};
 pub use rail::{ACTIVITY_RAIL_WIDTH, RailAction, RailViewState, render_activity_rail};
 pub use ribbon::{

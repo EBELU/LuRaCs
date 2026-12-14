@@ -30,25 +30,119 @@ impl DriverLibraryDialog {
     }
     pub fn open(&mut self) {
         self.open = true;
+        self.prepare_for_open();
+    }
+
+    pub(crate) fn prepare_for_open(&mut self) {
         self.selected = None;
         self.last_dir = None;
         self.pending_delete = None;
         self.error_message = None;
     }
+
+    #[must_use]
+    pub const fn has_open_modal(&self) -> bool {
+        self.pending_delete.is_some()
+    }
+
+    pub(crate) fn clear_pending_delete(&mut self) {
+        self.pending_delete = None;
+    }
+
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        self.error_message.as_deref()
+    }
+
+    pub(crate) const fn can_delete(&self) -> bool {
+        self.selected.is_some() && !self.has_open_modal()
+    }
+
+    pub(crate) fn ensure_loaded(&mut self, drivers_dir: &std::path::Path) {
+        if self.last_dir.as_deref() != Some(drivers_dir) {
+            self.reload(drivers_dir);
+        }
+    }
+
+    pub(crate) fn request_delete_selected(&mut self) {
+        if let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned() {
+            self.pending_delete = Some(path);
+        }
+    }
+
+    pub(crate) fn render_body_list(&mut self, ui: &mut egui::Ui) {
+        let modal_open = self.has_open_modal();
+        ui.add_enabled_ui(!modal_open, |ui| {
+            if self.drivers.is_empty() {
+                ui.label("No third-party drivers installed.");
+            } else {
+                for (idx, path) in self.drivers.iter().enumerate() {
+                    let name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("<unknown>");
+                    if ui
+                        .selectable_label(self.selected == Some(idx), name)
+                        .clicked()
+                    {
+                        self.selected = Some(idx);
+                    }
+                }
+            }
+        });
+    }
+
+    pub(crate) fn render_confirm_modal(
+        &mut self,
+        ui: &egui::Ui,
+        drivers_dir: &std::path::Path,
+    ) {
+        let Some(path) = self.pending_delete.clone() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("<unknown>");
+        let modal_outcome = ModalShell::new("driver_library_confirm_delete", "Delete Driver")
+            .destructive(true)
+            .primary_label("Delete")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(format!("Permanently delete driver \"{name}\"?")).wrap(),
+                );
+            });
+        match modal_outcome {
+            ModalOutcome::Confirmed => {
+                self.pending_delete = None;
+                self.selected = None;
+                if path.is_file() {
+                    if let Err(err) = std::fs::remove_file(&path) {
+                        self.error_message = Some(format!("Failed to delete driver: {err}"));
+                    } else {
+                        self.error_message = None;
+                    }
+                }
+                self.reload(drivers_dir);
+            }
+            ModalOutcome::Cancelled => {
+                self.pending_delete = None;
+            }
+            ModalOutcome::None => {}
+        }
+    }
+
     pub fn render(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
         if !self.open {
             return;
         }
-        if self.last_dir.as_deref() != Some(drivers_dir) {
-            self.reload(drivers_dir);
-        }
+        self.ensure_loaded(drivers_dir);
 
-        let mut confirmed_delete: Option<std::path::PathBuf> = None;
         let mut delete_requested = false;
         let mut close_requested = false;
 
-        let modal_open = self.pending_delete.is_some();
-        let can_delete = self.selected.is_some() && !modal_open;
+        let modal_open = self.has_open_modal();
+        let can_delete = self.can_delete();
         let error_text = self.error_message.clone();
         let outcome = ViewportShell::new(
             "driver_library_dialog",
@@ -62,55 +156,8 @@ impl DriverLibraryDialog {
         .show(
             ui,
             |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    if self.drivers.is_empty() {
-                        ui.label("No third-party drivers installed.");
-                    } else {
-                        for (idx, path) in self.drivers.iter().enumerate() {
-                            let name = path
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("<unknown>");
-                            if ui
-                                .selectable_label(self.selected == Some(idx), name)
-                                .clicked()
-                            {
-                                self.selected = Some(idx);
-                            }
-                        }
-                    }
-                });
-
-                if let Some(path) = self.pending_delete.clone() {
-                    let name = path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("<unknown>");
-                    let modal_outcome =
-                        ModalShell::new("driver_library_confirm_delete", "Delete Driver")
-                            .destructive(true)
-                            .primary_label("Delete")
-                            .cancel_label(Some("Cancel"))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(format!(
-                                        "Permanently delete driver \"{name}\"?"
-                                    ))
-                                    .wrap(),
-                                );
-                            });
-                    match modal_outcome {
-                        ModalOutcome::Confirmed => {
-                            self.pending_delete = None;
-                            self.selected = None;
-                            confirmed_delete = Some(path);
-                        }
-                        ModalOutcome::Cancelled => {
-                            self.pending_delete = None;
-                        }
-                        ModalOutcome::None => {}
-                    }
-                }
+                self.render_body_list(ui);
+                self.render_confirm_modal(ui, drivers_dir);
             },
             |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
@@ -131,21 +178,8 @@ impl DriverLibraryDialog {
             },
         );
 
-        if delete_requested
-            && let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned()
-        {
-            self.pending_delete = Some(path);
-        }
-
-        if let Some(path) = confirmed_delete {
-            if path.is_file() {
-                if let Err(err) = std::fs::remove_file(&path) {
-                    self.error_message = Some(format!("Failed to delete driver: {err}"));
-                } else {
-                    self.error_message = None;
-                }
-            }
-            self.reload(drivers_dir);
+        if delete_requested {
+            self.request_delete_selected();
         }
         if close_requested || outcome.close_requested {
             self.pending_delete = None;

@@ -35,10 +35,65 @@ impl NetworkWindow {
     }
 
     pub fn open_with_last_ip(&mut self, last_ip: &str) {
+        self.init_last_ip(last_ip);
+        self.open = true;
+    }
+
+    pub(crate) fn init_last_ip(&mut self, last_ip: &str) {
         if self.address.is_empty() && !last_ip.is_empty() {
             self.address = last_ip.to_string();
         }
-        self.open = true;
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.address.trim().is_empty()
+    }
+
+    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
+        let trimmed = self.address.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(ConnectionCommand::Network {
+                address: trimmed.to_string(),
+                kind: self.kind,
+                use_gps: self.use_gps,
+            })
+        }
+    }
+
+    pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) {
+        form_grid(ui, "network_connect_grid", 2, |ui| {
+            ui.label("Device IP:");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.address)
+                    .desired_width(240.0)
+                    .hint_text("192.168.1.100"),
+            );
+            ui.end_row();
+
+            ui.label("Device Type:");
+            egui::ComboBox::from_id_salt("network_device_kind")
+                .selected_text(self.kind.label())
+                .show_ui(ui, |ui| {
+                    for kind in NetworkDeviceKind::ALL {
+                        ui.selectable_value(&mut self.kind, kind, kind.label());
+                    }
+                });
+            ui.end_row();
+
+            ui.label("");
+            ui.checkbox(&mut self.use_gps, "Use for GPS");
+            ui.end_row();
+        });
+    }
+
+    pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let cancel_clicked = ui.button("Cancel").clicked();
+        let connect_clicked = ui
+            .add_enabled(self.is_valid(), egui::Button::new("Connect"))
+            .clicked();
+        (cancel_clicked, connect_clicked)
     }
 
     pub fn render(&mut self, ui: &egui::Ui) {
@@ -60,7 +115,7 @@ impl NetworkWindow {
     pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool) {
         let mut cancel_clicked = false;
         let mut connect_clicked = false;
-        let valid = !self.address.trim().is_empty();
+        let valid = self.is_valid();
 
         let outcome = ViewportShell::new(
             "connection_window_network",
@@ -72,29 +127,7 @@ impl NetworkWindow {
         .show(
             ui,
             |ui| {
-                form_grid(ui, "network_connect_grid", 2, |ui| {
-                    ui.label("Device IP:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.address)
-                            .desired_width(240.0)
-                            .hint_text("192.168.1.100"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Device Type:");
-                    egui::ComboBox::from_id_salt("network_device_kind")
-                        .selected_text(self.kind.label())
-                        .show_ui(ui, |ui| {
-                            for kind in NetworkDeviceKind::ALL {
-                                ui.selectable_value(&mut self.kind, kind, kind.label());
-                            }
-                        });
-                    ui.end_row();
-
-                    ui.label("");
-                    ui.checkbox(&mut self.use_gps, "Use for GPS");
-                    ui.end_row();
-                });
+                self.render_body(ui);
             },
             |_| {},
             |ui| {
@@ -110,15 +143,8 @@ impl NetworkWindow {
             },
         );
 
-        if connect_clicked && !self.address.trim().is_empty() {
-            (
-                Some(ConnectionCommand::Network {
-                    address: self.address.trim().to_string(),
-                    kind: self.kind,
-                    use_gps: self.use_gps,
-                }),
-                true,
-            )
+        if connect_clicked && let Some(cmd) = self.build_command() {
+            (Some(cmd), true)
         } else {
             (None, cancel_clicked || outcome.close_requested)
         }

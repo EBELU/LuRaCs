@@ -1,0 +1,626 @@
+//! Unified 5-tab Connections Hub overlay (USB, BLE, Network, Serial GPS, Drivers).
+
+use std::path::Path;
+use std::time::Duration;
+
+use eframe::egui;
+use tokio::runtime::Handle;
+
+use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
+use crate::gui::events::ConnectionCommand;
+use crate::gui::{
+    BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow,
+};
+
+const HUB_MAX_WIDTH: f32 = 620.0;
+const HUB_BODY_HEIGHT: f32 = 300.0;
+const BACKDROP_ALPHA: u8 = 120;
+
+/// Active tab inside [`ConnectionsHubState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectionTab {
+    #[default]
+    Usb,
+    Ble,
+    Network,
+    SerialGps,
+    Drivers,
+}
+
+impl ConnectionTab {
+    pub const ALL: [Self; 5] = [
+        Self::Usb,
+        Self::Ble,
+        Self::Network,
+        Self::SerialGps,
+        Self::Drivers,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Usb => "USB",
+            Self::Ble => "BLE",
+            Self::Network => "Network",
+            Self::SerialGps => "Serial GPS",
+            Self::Drivers => "Drivers",
+        }
+    }
+}
+
+/// Actions emitted by [`ConnectionsHubState::show`] during a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionsHubOutcome {
+    pub connection: Option<ConnectionCommand>,
+    pub retry_bluetooth: Option<String>,
+    pub import_drivers: bool,
+}
+
+/// Borrowed state required to render [`ConnectionsHubState::show`].
+pub struct ConnectionsHubContext<'a> {
+    pub usb: &'a mut UsbWindow,
+    pub ble: &'a mut BluetoothWindow,
+    pub network: &'a mut NetworkWindow,
+    pub serial_gps: &'a mut SerialGpsWindow,
+    pub drivers: &'a mut DriverLibraryDialog,
+    pub runtime_handle: &'a Handle,
+    pub drivers_dir: &'a Path,
+    pub gps_connected: bool,
+    pub recent_ble: &'a [String],
+    pub last_network_ip: &'a str,
+}
+
+impl std::fmt::Debug for ConnectionsHubContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionsHubContext")
+            .field("drivers_dir", &self.drivers_dir)
+            .field("gps_connected", &self.gps_connected)
+            .field("recent_ble_len", &self.recent_ble.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Runtime state for the unified 5-tab Connections Hub modal/overlay.
+#[derive(Debug, Default)]
+pub struct ConnectionsHubState {
+    open: bool,
+    active_tab: ConnectionTab,
+}
+
+impl ConnectionsHubState {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            open: false,
+            active_tab: ConnectionTab::Usb,
+        }
+    }
+
+    pub const fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    pub const fn open_tab(&mut self, tab: ConnectionTab) {
+        self.active_tab = tab;
+        self.open = true;
+    }
+
+    pub const fn close(&mut self) {
+        self.open = false;
+    }
+
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    #[must_use]
+    pub const fn active_tab(&self) -> ConnectionTab {
+        self.active_tab
+    }
+
+    /// Renders the unified Connections Hub overlay when open.
+    pub fn show(
+        &mut self,
+        ui: &egui::Ui,
+        ctx_data: ConnectionsHubContext<'_>,
+    ) -> ConnectionsHubOutcome {
+        let mut outcome = ConnectionsHubOutcome::default();
+        if !self.open {
+            return outcome;
+        }
+
+        // Always poll active scans while open.
+        ctx_data.usb.poll_scan();
+        ctx_data.ble.poll_scan();
+        if ctx_data.ble.is_scanning() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        if self.active_tab == ConnectionTab::Drivers {
+            ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
+        }
+
+        let driver_modal_open =
+            self.active_tab == ConnectionTab::Drivers && ctx_data.drivers.has_open_modal();
+
+        // Escape closes the hub UNLESS DriverLibraryDialog's delete confirm modal is open,
+        // in which case the confirm modal consumes Escape itself.
+        if !driver_modal_open
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            ctx_data.ble.cancel_scan();
+            ctx_data.drivers.clear_pending_delete();
+            self.close();
+            return outcome;
+        }
+
+        let ctx = ui.ctx();
+        let viewport_rect = ctx.input(egui::InputState::viewport_rect);
+        let mut close_requested = false;
+        let mut switched_tab: Option<ConnectionTab> = None;
+
+        // 1. Dimmed backdrop (click outside closes hub unless sub-modal is open).
+        egui::Area::new(egui::Id::unique("connections_hub_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(viewport_rect.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(BACKDROP_ALPHA),
+                );
+                if !driver_modal_open && resp.clicked() {
+                    close_requested = true;
+                }
+            });
+
+        // 2. Centered Connections Hub card.
+        let card_width = (viewport_rect.width() - 48.0).clamp(320.0, HUB_MAX_WIDTH);
+        let mut usb_rescan = false;
+        let mut ble_rescan = false;
+        let mut gps_rescan = false;
+        let mut driver_delete = false;
+
+        egui::Area::new(egui::Id::unique("connections_hub_card"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let frame = egui::Frame::window(ui.style())
+                    .inner_margin(egui::Margin::same(14))
+                    .shadow(egui::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(110),
+                    });
+                frame.show(ui, |ui| {
+                    ui.set_width(card_width - 28.0);
+                    ui.add_enabled_ui(!driver_modal_open, |ui| {
+                        // Header row + Close button
+                        ui.horizontal(|ui| {
+                            ui.heading("Connections");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("X").on_hover_text("Close (Esc)").clicked() {
+                                        close_requested = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+
+                        // 5-tab strip
+                        ui.horizontal_wrapped(|ui| {
+                            for tab in ConnectionTab::ALL {
+                                if ui
+                                    .selectable_label(self.active_tab == tab, tab.label())
+                                    .clicked()
+                                    && self.active_tab != tab
+                                {
+                                    switched_tab = Some(tab);
+                                }
+                            }
+                        });
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        // Active tab body
+                        let body_height =
+                            (viewport_rect.height() - 220.0).clamp(160.0, HUB_BODY_HEIGHT);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("connections_hub_body_scroll", self.active_tab as u8))
+                            .min_scrolled_height(body_height)
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match self.active_tab {
+                                ConnectionTab::Usb => {
+                                    let (req, close) = ctx_data.usb.render_body(ui);
+                                    if req.is_some() {
+                                        outcome.connection = req;
+                                    }
+                                    close_requested |= close;
+                                }
+                                ConnectionTab::Ble => {
+                                    let (req, close) = ctx_data.ble.render_body(ui);
+                                    if req.is_some() {
+                                        outcome.connection = req;
+                                    }
+                                    close_requested |= close;
+
+                                    if !ctx_data.recent_ble.is_empty() {
+                                        ui.add_space(8.0);
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new("Recent BLE Connections")
+                                                .small()
+                                                .weak(),
+                                        );
+                                        ui.horizontal_wrapped(|ui| {
+                                            for name in ctx_data.recent_ble {
+                                                if ui.button(name).clicked() {
+                                                    outcome.retry_bluetooth = Some(name.clone());
+                                                    close_requested = true;
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                                ConnectionTab::Network => {
+                                    ctx_data.network.render_body(ui);
+                                }
+                                ConnectionTab::SerialGps => {
+                                    let (req, close) = ctx_data.serial_gps.render_body(ui);
+                                    if req.is_some() {
+                                        outcome.connection = req;
+                                    }
+                                    close_requested |= close;
+                                }
+                                ConnectionTab::Drivers => {
+                                    ctx_data.drivers.render_body_list(ui);
+                                }
+                            });
+
+                        // Optional error status line
+                        let status_error = match self.active_tab {
+                            ConnectionTab::Usb => ctx_data.usb.error_message(),
+                            ConnectionTab::Ble => ctx_data.ble.error_message(),
+                            ConnectionTab::Network => None,
+                            ConnectionTab::SerialGps => ctx_data.serial_gps.error_message(),
+                            ConnectionTab::Drivers => ctx_data.drivers.error_message(),
+                        };
+                        if let Some(err) = status_error {
+                            ui.add_space(4.0);
+                            render_status_strip(ui, StatusMessage::error(err));
+                        }
+
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        // Standardized two-sided footer bar per tab
+                        match self.active_tab {
+                            ConnectionTab::Usb => {
+                                render_footer_bar(
+                                    ui,
+                                    |ui| {
+                                        if ctx_data.usb.render_footer_left(ui) {
+                                            usb_rescan = true;
+                                        }
+                                    },
+                                    |ui| {
+                                        let (cancel, connect) = ctx_data.usb.render_footer_right(ui);
+                                        if cancel {
+                                            close_requested = true;
+                                        }
+                                        if connect
+                                            && let Some(cmd) = ctx_data.usb.selected_command()
+                                        {
+                                            outcome.connection = Some(cmd);
+                                            close_requested = true;
+                                        }
+                                    },
+                                );
+                            }
+                            ConnectionTab::Ble => {
+                                render_footer_bar(
+                                    ui,
+                                    |ui| {
+                                        if ctx_data.ble.render_footer_left(ui) {
+                                            ble_rescan = true;
+                                        }
+                                    },
+                                    |ui| {
+                                        let (cancel, connect) = ctx_data.ble.render_footer_right(ui);
+                                        if cancel {
+                                            close_requested = true;
+                                        }
+                                        if connect
+                                            && let Some(cmd) = ctx_data.ble.selected_command()
+                                        {
+                                            outcome.connection = Some(cmd);
+                                            close_requested = true;
+                                        }
+                                    },
+                                );
+                            }
+                            ConnectionTab::Network => {
+                                render_footer_bar(
+                                    ui,
+                                    |_| {},
+                                    |ui| {
+                                        let (cancel, connect) =
+                                            ctx_data.network.render_footer_right(ui);
+                                        if cancel {
+                                            close_requested = true;
+                                        }
+                                        if connect
+                                            && let Some(cmd) = ctx_data.network.build_command()
+                                        {
+                                            outcome.connection = Some(cmd);
+                                            close_requested = true;
+                                        }
+                                    },
+                                );
+                            }
+                            ConnectionTab::SerialGps => {
+                                let mut mock_gps_clicked = false;
+                                let mut disconnect_clicked = false;
+                                let mut cancel_clicked = false;
+                                let mut connect_clicked = false;
+                                render_footer_bar(
+                                    ui,
+                                    |ui| {
+                                        let (rescan, mock_gps, disconnect) = ctx_data
+                                            .serial_gps
+                                            .render_footer_left(ui, ctx_data.gps_connected);
+                                        if rescan {
+                                            gps_rescan = true;
+                                        }
+                                        mock_gps_clicked |= mock_gps;
+                                        disconnect_clicked |= disconnect;
+                                    },
+                                    |ui| {
+                                        let (cancel, connect) =
+                                            ctx_data.serial_gps.render_footer_right(ui);
+                                        cancel_clicked |= cancel;
+                                        connect_clicked |= connect;
+                                    },
+                                );
+                                if mock_gps_clicked {
+                                    outcome.connection = Some(ConnectionCommand::MockGps);
+                                    close_requested = true;
+                                } else if disconnect_clicked {
+                                    outcome.connection = Some(ConnectionCommand::DisconnectGps);
+                                    close_requested = true;
+                                } else if connect_clicked
+                                    && let Some(cmd) = ctx_data.serial_gps.build_command()
+                                {
+                                    outcome.connection = Some(cmd);
+                                    close_requested = true;
+                                } else if cancel_clicked {
+                                    close_requested = true;
+                                }
+                            }
+                            ConnectionTab::Drivers => {
+                                let can_delete = ctx_data.drivers.can_delete();
+                                render_footer_bar(
+                                    ui,
+                                    |ui| {
+                                        if ui.button("Import Drivers").clicked() {
+                                            outcome.import_drivers = true;
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                can_delete,
+                                                egui::Button::new("Delete Selected"),
+                                            )
+                                            .clicked()
+                                        {
+                                            driver_delete = true;
+                                        }
+                                    },
+                                    |ui| {
+                                        if ui.button("Close").clicked() {
+                                            close_requested = true;
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    });
+                });
+            });
+
+        // 3. Render DriverLibraryDialog's destructive confirmation ModalShell above the hub.
+        if self.active_tab == ConnectionTab::Drivers {
+            ctx_data.drivers.render_confirm_modal(ui, ctx_data.drivers_dir);
+        }
+
+        if let Some(next_tab) = switched_tab {
+            self.active_tab = next_tab;
+            match next_tab {
+                ConnectionTab::Usb => {
+                    if !ctx_data.usb.is_scanning() && ctx_data.usb.is_empty() {
+                        ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx);
+                    }
+                }
+                ConnectionTab::Ble => {
+                    if !ctx_data.ble.is_scanning() && ctx_data.ble.is_empty() {
+                        ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
+                    }
+                }
+                ConnectionTab::Network => {
+                    ctx_data.network.init_last_ip(ctx_data.last_network_ip);
+                }
+                ConnectionTab::SerialGps => {
+                    if ctx_data.serial_gps.is_ports_empty() {
+                        ctx_data.serial_gps.refresh_ports();
+                    }
+                }
+                ConnectionTab::Drivers => {
+                    ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
+                }
+            }
+        }
+
+        if usb_rescan {
+            ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx);
+        }
+        if ble_rescan {
+            ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
+        }
+        if gps_rescan {
+            ctx_data.serial_gps.refresh_ports();
+        }
+        if driver_delete {
+            ctx_data.drivers.request_delete_selected();
+        }
+
+        if close_requested {
+            ctx_data.ble.cancel_scan();
+            ctx_data.drivers.clear_pending_delete();
+            self.close();
+        }
+
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn connections_hub_renders_all_five_tabs_and_preserves_controls() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_connections_hub_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(dir.join("test_driver.so"), b"drv").expect("write dummy driver");
+
+        struct State {
+            hub: ConnectionsHubState,
+            usb: UsbWindow,
+            ble: BluetoothWindow,
+            net: NetworkWindow,
+            gps: SerialGpsWindow,
+            drivers: DriverLibraryDialog,
+            handle: tokio::runtime::Handle,
+            drivers_dir: PathBuf,
+            recent_ble: Vec<String>,
+            outcomes: Vec<ConnectionsHubOutcome>,
+        }
+
+        let mut hub = ConnectionsHubState::new();
+        hub.open_tab(ConnectionTab::Usb);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(960.0, 680.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let outcome = st.hub.show(
+                        ui,
+                        ConnectionsHubContext {
+                            usb: &mut st.usb,
+                            ble: &mut st.ble,
+                            network: &mut st.net,
+                            serial_gps: &mut st.gps,
+                            drivers: &mut st.drivers,
+                            runtime_handle: &st.handle,
+                            drivers_dir: &st.drivers_dir,
+                            gps_connected: true,
+                            recent_ble: &st.recent_ble,
+                            last_network_ip: "192.168.1.50",
+                        },
+                    );
+                    if outcome.connection.is_some()
+                        || outcome.retry_bluetooth.is_some()
+                        || outcome.import_drivers
+                    {
+                        st.outcomes.push(outcome);
+                    }
+                },
+                State {
+                    hub,
+                    usb: UsbWindow::new(),
+                    ble: BluetoothWindow::new(),
+                    net: NetworkWindow::new(),
+                    gps: SerialGpsWindow::new(),
+                    drivers: DriverLibraryDialog::new(),
+                    handle: rt.handle().clone(),
+                    drivers_dir: dir.clone(),
+                    recent_ble: vec!["RadiaCode-102".to_owned()],
+                    outcomes: Vec::new(),
+                },
+            );
+
+        // 1. USB tab
+        harness.run();
+        assert!(harness.query_by_label("Rescan").is_some());
+        assert!(harness.query_by_label("Connect").is_some());
+
+        // 2. BLE tab (with 5s scan + recent retry)
+        harness.get_by_label("BLE").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
+        assert!(harness.query_by_label("RadiaCode-102").is_some());
+        assert!(harness.query_by_label("Rescan").is_some());
+
+        // 3. Network tab (with Use for GPS)
+        harness.get_by_label("Network").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Network);
+        assert!(harness.query_by_label("Use for GPS").is_some());
+
+        // 4. Serial GPS tab (with Mock GPS + Disconnect)
+        harness.get_by_label("Serial GPS").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::SerialGps);
+        assert!(harness.query_by_label("Mock GPS").is_some());
+        assert!(harness.query_by_label("Disconnect").is_some());
+
+        // 5. Drivers tab (with Import Drivers + Delete Selected confirm modal)
+        harness.get_by_label("Drivers").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Drivers);
+        assert!(harness.query_by_label("Import Drivers").is_some());
+        assert!(harness.query_by_label("Delete Selected").is_some());
+
+        harness.get_by_label("test_driver.so").click();
+        harness.run();
+        harness.get_by_label("Delete Selected").click();
+        harness.run();
+        assert!(harness.state().drivers.has_open_modal());
+
+        // Escape closes ONLY the delete confirm modal, keeping the hub open!
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(!harness.state().drivers.has_open_modal());
+        assert!(harness.state().hub.is_open());
+
+        // Second Escape closes the hub.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(!harness.state().hub.is_open());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}

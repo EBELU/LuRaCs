@@ -36,9 +36,11 @@ use luracs_core::{
 };
 
 use crate::gui::workbench::{
-    ACTIVITY_RAIL_WIDTH, DockLayoutFingerprint, DockModalFlags, LayoutStore, PanelId, RailAction,
-    RailViewState, RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, WorkbenchState,
-    WorkbenchTabViewer, render_activity_rail, render_ribbon, render_status_strip,
+    ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
+    ConnectionsHubState, DockLayoutFingerprint, DockModalFlags, LayoutStore, PaletteCommand,
+    PanelId, RailAction, RailViewState, RibbonAction, RibbonState, RibbonTelemetry,
+    StatusStripInfo, WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_ribbon,
+    render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -266,6 +268,8 @@ pub struct Gui {
     // --- Layout & Workbench state ---
     pub workbench: WorkbenchState,
     pub ribbon_state: RibbonState,
+    pub command_palette: CommandPaletteState,
+    pub connections_hub: ConnectionsHubState,
     pub acquiring_devices: HashSet<String>,
     pub top_tab: TopTab,
     pub bottom_tab: BottomTab,
@@ -388,6 +392,8 @@ impl Gui {
 
             workbench,
             ribbon_state: RibbonState::default(),
+            command_palette: CommandPaletteState::new(),
+            connections_hub: ConnectionsHubState::new(),
             acquiring_devices: HashSet::new(),
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
@@ -512,11 +518,32 @@ impl Gui {
 
         self.sync_legacy_tab_selection();
 
+        let raw_root_modal_open = crate::gui::modals::has_modal_in_stack(
+            &self.modal_stack,
+            egui::ViewportId::ROOT,
+        );
+        let any_modal_shell_open = raw_root_modal_open
+            || self.spectrum_screen.has_open_modal()
+            || self.spectrogram_screen.has_open_modal()
+            || self.spectrum_roi_tab.is_modal_open()
+            || self.data_library.has_open_modal()
+            || self.deconvolution_window.has_open_modal()
+            || self.driver_dialog.has_open_modal();
+
+        if !any_modal_shell_open
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
+        {
+            self.command_palette.toggle();
+            if self.command_palette.is_open() {
+                self.close_connections_hub();
+            }
+        }
+
+        let overlay_open = self.command_palette.is_open() || self.connections_hub.is_open();
         let modal_flags = DockModalFlags {
-            root_modal_open: crate::gui::modals::has_modal_in_stack(
-                &self.modal_stack,
-                egui::ViewportId::ROOT,
-            ),
+            root_modal_open: raw_root_modal_open || overlay_open,
             spectrum_modal_open: self.spectrum_screen.has_open_modal(),
             spectrogram_modal_open: self.spectrogram_screen.has_open_modal(),
             spectrum_roi_modal_open: self.spectrum_roi_tab.is_modal_open(),
@@ -675,6 +702,10 @@ impl Gui {
         // --- Floating windows ---
         self.render_windows(ui, core);
 
+        // --- Unified Connections Hub & Command Palette overlays ---
+        self.render_connections_hub(ui, core);
+        self.render_command_palette(ui.ctx(), core);
+
         // --- Background polling for promoted panels (even when inactive) ---
         self.deconvolution_window
             .poll_worker(ui.ctx(), core.spectrum_manager());
@@ -815,11 +846,16 @@ impl Gui {
                 }
             }
             RibbonAction::OpenCommandPalette => {
-                self.toast("Command Palette (Ctrl+K)");
+                self.close_connections_hub();
+                self.command_palette.open();
             }
             RibbonAction::ToggleConnectionsHub => {
-                self.workbench.focus_or_open(PanelId::Detectors);
-                self.workbench.save_if_dirty();
+                if self.connections_hub.is_open() {
+                    self.close_connections_hub();
+                } else {
+                    let tab = self.connections_hub.active_tab();
+                    self.open_connections_hub(ctx, core, tab);
+                }
             }
             RibbonAction::ToggleAcquisition => {
                 let connected = core.run_manager().list_devices();
@@ -935,15 +971,133 @@ impl Gui {
         render_status_strip(ui, &info);
     }
 
+    fn open_connections_hub(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        tab: ConnectionTab,
+    ) {
+        self.command_palette.close();
+        self.connections_hub.open_tab(tab);
+        match tab {
+            ConnectionTab::Usb => {
+                self.usb_window
+                    .start_scan(core.run_manager().runtime_handle(), ctx);
+            }
+            ConnectionTab::Ble => {
+                self.bluetooth_window
+                    .start_scan(core.run_manager().runtime_handle(), ctx);
+            }
+            ConnectionTab::Network => {
+                let last_ip = core
+                    .settings
+                    .read_settings()
+                    .session
+                    .last_network_ip
+                    .clone();
+                self.network_window.init_last_ip(&last_ip);
+            }
+            ConnectionTab::SerialGps => {
+                self.serial_gps_window.refresh_ports();
+            }
+            ConnectionTab::Drivers => {
+                self.driver_dialog.prepare_for_open();
+            }
+        }
+    }
+
+    fn close_connections_hub(&mut self) {
+        self.bluetooth_window.cancel_scan();
+        self.driver_dialog.clear_pending_delete();
+        self.connections_hub.close();
+    }
+
+    fn render_connections_hub(&mut self, ui: &egui::Ui, core: &AppCore) {
+        if !self.connections_hub.is_open() {
+            return;
+        }
+        let (drivers_dir, recent_ble, last_network_ip) = {
+            let s = core.settings.read_settings();
+            (
+                s.paths.third_party_drivers_library.clone(),
+                s.connections.recent.iter().cloned().collect::<Vec<_>>(),
+                s.session.last_network_ip.clone(),
+            )
+        };
+        let handle = core.run_manager().runtime_handle().clone();
+        let gps_connected = core.run_manager().has_gps();
+        let outcome = self.connections_hub.show(
+            ui,
+            ConnectionsHubContext {
+                usb: &mut self.usb_window,
+                ble: &mut self.bluetooth_window,
+                network: &mut self.network_window,
+                serial_gps: &mut self.serial_gps_window,
+                drivers: &mut self.driver_dialog,
+                runtime_handle: &handle,
+                drivers_dir: &drivers_dir,
+                gps_connected,
+                recent_ble: &recent_ble,
+                last_network_ip: &last_network_ip,
+            },
+        );
+        if let Some(req) = outcome.connection {
+            self.handle_connection_command(core, req);
+        }
+        if let Some(name) = outcome.retry_bluetooth {
+            self.pending_commands
+                .push(AppCommand::RetryBluetooth { name });
+        }
+        if outcome.import_drivers {
+            self.handle_menu_command(ui.ctx(), core, MenuBarCommand::ImportDrivers);
+        }
+    }
+
+    fn render_command_palette(&mut self, ctx: &egui::Context, core: &AppCore) {
+        if !self.command_palette.is_open() {
+            return;
+        }
+        let (recent_files, recent_connections, tabbed_spectrum_view) = {
+            let s = core.settings.read_settings();
+            (
+                s.session.recent_files.clone(),
+                s.connections.recent.iter().cloned().collect::<Vec<_>>(),
+                s.plotting.tabbed_spectrum_view,
+            )
+        };
+        let presets = self.workbench.store.presets().to_vec();
+        let cmd = self.command_palette.show(
+            ctx,
+            &presets,
+            &recent_files,
+            &recent_connections,
+            self.si_mode,
+            tabbed_spectrum_view,
+        );
+        if let Some(cmd) = cmd {
+            match cmd {
+                PaletteCommand::FocusPanel(panel) => {
+                    self.workbench.focus_or_open(panel);
+                    self.workbench.save_if_dirty();
+                }
+                PaletteCommand::SelectPreset(id) => {
+                    if self.workbench.select_preset(&id) {
+                        self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                    }
+                }
+                PaletteCommand::Menu(menu_cmd) => {
+                    self.handle_menu_command(ctx, core, menu_cmd);
+                }
+            }
+        }
+    }
+
     fn render_windows(&mut self, ui: &egui::Ui, core: &AppCore) {
+        // Keep polling any active connection scans cleanly even when the hub is closed.
+        self.usb_window.poll_scan();
+        self.bluetooth_window.poll_scan();
+
         // Each remaining floating dialog no-ops when `.open == false`.
-        let drivers_dir = core
-            .settings
-            .read_settings()
-            .paths
-            .third_party_drivers_library
-            .clone();
-        self.driver_dialog.render(ui, &drivers_dir);
         if self.settings_dialog.open {
             self.settings_dialog.render(
                 ui,
@@ -966,12 +1120,6 @@ impl Gui {
             };
             self.spectrum_screen.set_mode(desired_mode);
         }
-        let handle = core.run_manager().runtime_handle().clone();
-        self.bluetooth_window.render(ui, &handle);
-        self.usb_window.render(ui, &handle);
-        self.network_window.render(ui);
-        let gps_connected = core.run_manager().has_gps();
-        self.serial_gps_window.render(ui, gps_connected);
         let (doc_dir, bib_path) = {
             let s = core.settings.read_settings();
             (
@@ -1185,7 +1333,9 @@ impl Gui {
                     self.workbench.focus_or_open(PanelId::DataLibrary);
                     self.workbench.save_if_dirty();
                 }
-                GuiAction::OpenUsbConnect => self.usb_window.open = true,
+                GuiAction::OpenUsbConnect => {
+                    self.open_connections_hub(ctx, core, ConnectionTab::Usb);
+                }
                 GuiAction::OpenDetectorSettings(name) => {
                     self.settings_dialog
                         .open_for_device(&core.settings.read_settings(), name);
@@ -1354,7 +1504,9 @@ impl Gui {
                     .slot
                     .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
             }
-            MenuBarCommand::OpenDrivers => self.driver_dialog.open(),
+            MenuBarCommand::OpenDrivers => {
+                self.open_connections_hub(ctx, core, ConnectionTab::Drivers);
+            }
             MenuBarCommand::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             MenuBarCommand::MapMoveToCurrent => self.map_screen.move_to_current(),
             MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
@@ -1384,26 +1536,22 @@ impl Gui {
                         ConfirmAction::DisconnectAll,
                     ))));
             }
-            MenuBarCommand::OpenBluetooth => self
-                .bluetooth_window
-                .open_and_scan(core.run_manager().runtime_handle(), ctx),
+            MenuBarCommand::OpenBluetooth => {
+                self.open_connections_hub(ctx, core, ConnectionTab::Ble);
+            }
             MenuBarCommand::RetryBluetooth(name) => {
                 self.pending_commands
                     .push(AppCommand::RetryBluetooth { name });
             }
-            MenuBarCommand::OpenUsb => self
-                .usb_window
-                .open_and_scan(core.run_manager().runtime_handle(), ctx),
-            MenuBarCommand::OpenNetwork => {
-                let last_ip = core
-                    .settings
-                    .read_settings()
-                    .session
-                    .last_network_ip
-                    .clone();
-                self.network_window.open_with_last_ip(&last_ip);
+            MenuBarCommand::OpenUsb => {
+                self.open_connections_hub(ctx, core, ConnectionTab::Usb);
             }
-            MenuBarCommand::OpenSerialGps => self.serial_gps_window.open_and_scan(),
+            MenuBarCommand::OpenNetwork => {
+                self.open_connections_hub(ctx, core, ConnectionTab::Network);
+            }
+            MenuBarCommand::OpenSerialGps => {
+                self.open_connections_hub(ctx, core, ConnectionTab::SerialGps);
+            }
             MenuBarCommand::OpenCalibration => {
                 self.calibration_window.open();
                 self.workbench.focus_or_open(PanelId::Calibration);
@@ -2370,6 +2518,103 @@ pub mod tests {
         );
         assert_eq!(app.gui.modal_stack.len(), 1);
         assert_eq!(app.gui.modal_stack[0].target, settings_vp);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn command_palette_shortcut_and_connections_hub_routing() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_app_palette_hub_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+        app.core.settings.write_settings().session.last_network_ip = "10.1.2.3".to_owned();
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // 1. Ctrl+K opens and toggles Command Palette.
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        harness.step();
+        assert!(harness.state().gui.command_palette.is_open());
+
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        harness.step();
+        assert!(!harness.state().gui.command_palette.is_open());
+
+        // 2. Ctrl+K is blocked when a root ModalShell is open.
+        harness
+            .state_mut()
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                "Notice",
+                "Blocking modal",
+            ))));
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        harness.step();
+        assert!(
+            !harness.state().gui.command_palette.is_open(),
+            "Ctrl+K must be blocked while a ModalShell is open"
+        );
+        harness.state_mut().gui.modal_stack.clear();
+        harness.run();
+
+        // 3. MenuBarCommand::{OpenUsb, OpenBluetooth, OpenNetwork, OpenSerialGps, OpenDrivers}
+        //    and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
+        let ctx = harness.ctx.clone();
+        for (cmd, expected_tab) in [
+            (MenuBarCommand::OpenUsb, ConnectionTab::Usb),
+            (MenuBarCommand::OpenBluetooth, ConnectionTab::Ble),
+            (MenuBarCommand::OpenNetwork, ConnectionTab::Network),
+            (MenuBarCommand::OpenSerialGps, ConnectionTab::SerialGps),
+            (MenuBarCommand::OpenDrivers, ConnectionTab::Drivers),
+        ] {
+            let app = harness.state_mut();
+            app.gui.handle_menu_command(&ctx, &app.core, cmd);
+            assert!(app.gui.connections_hub.is_open());
+            assert_eq!(app.gui.connections_hub.active_tab(), expected_tab);
+        }
+        assert_eq!(harness.state().gui.network_window.address, "10.1.2.3");
+
+        // RibbonAction::ToggleConnectionsHub closes when open, opens when closed.
+        {
+            let app = harness.state_mut();
+            app.gui.handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
+            assert!(!app.gui.connections_hub.is_open());
+            app.gui.handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
+            assert!(app.gui.connections_hub.is_open());
+        }
+
+        // GuiAction::OpenUsbConnect switches to USB tab.
+        {
+            let app = harness.state_mut();
+            app.gui.handle_gui_actions(&ctx, &app.core, vec![GuiAction::OpenUsbConnect]);
+            assert!(app.gui.connections_hub.is_open());
+            assert_eq!(app.gui.connections_hub.active_tab(), ConnectionTab::Usb);
+        }
+
+        // RibbonAction::OpenCommandPalette opens palette and closes hub.
+        {
+            let app = harness.state_mut();
+            app.gui
+                .handle_ribbon_action(&ctx, &app.core, RibbonAction::OpenCommandPalette);
+            assert!(app.gui.command_palette.is_open());
+            assert!(!app.gui.connections_hub.is_open());
+        }
 
         drop(std::fs::remove_dir_all(&dir));
     }

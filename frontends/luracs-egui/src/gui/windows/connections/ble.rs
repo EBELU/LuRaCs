@@ -121,6 +121,102 @@ impl BluetoothWindow {
         }
     }
 
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        self.error_message.as_deref()
+    }
+
+    pub(crate) const fn is_scanning(&self) -> bool {
+        self.scanning
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    pub(crate) fn can_connect(&self) -> bool {
+        self.selected_idx
+            .and_then(|i| self.devices.get(i))
+            .is_some()
+    }
+
+    pub(crate) fn selected_command(&self) -> Option<ConnectionCommand> {
+        self.selected_idx
+            .and_then(|i| self.devices.get(i))
+            .map(|dev| ConnectionCommand::Ble {
+                name: dev.name.clone(),
+                address: dev.address.clone(),
+                kind: self.selected_kind,
+            })
+    }
+
+    pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
+        let mut body_request = None;
+        let mut body_close = false;
+
+        ui.horizontal(|ui| {
+            ui.label("Device Type:");
+            egui::ComboBox::from_id_salt("ble_device_kind")
+                .selected_text(self.selected_kind.label())
+                .show_ui(ui, |ui| {
+                    for kind in BleDeviceKind::ALL {
+                        ui.selectable_value(&mut self.selected_kind, kind, kind.label());
+                    }
+                });
+        });
+
+        ui.separator();
+
+        if self.scanning {
+            let remaining = self.scan_started_at.map_or(0, |t| {
+                self.scan_duration
+                    .saturating_sub(t.elapsed())
+                    .as_secs_f64()
+                    .ceil() as u64
+            });
+            if remaining > 0 {
+                ui.label(format!("Scanning... {remaining}s"));
+            } else {
+                ui.label("Finishing scan...");
+            }
+        } else if self.devices.is_empty() {
+            ui.label("No Bluetooth devices found.");
+        } else {
+            for (idx, dev) in self.devices.iter().enumerate() {
+                let prefix = if dev.is_priority { "☢ " } else { "" };
+                let rssi_str = dev.rssi.map_or_else(String::new, |r| format!(" ({r} dBm)"));
+                let label = format!("{prefix}{} [{}]{rssi_str}", dev.name, dev.address);
+                let resp = ui.selectable_label(self.selected_idx == Some(idx), label);
+                if resp.clicked() {
+                    self.selected_idx = Some(idx);
+                }
+                if resp.double_clicked() {
+                    self.selected_idx = Some(idx);
+                    body_request = Some(ConnectionCommand::Ble {
+                        name: dev.name.clone(),
+                        address: dev.address.clone(),
+                        kind: self.selected_kind,
+                    });
+                    body_close = true;
+                }
+            }
+        }
+
+        (body_request, body_close)
+    }
+
+    pub(crate) fn render_footer_left(&self, ui: &mut egui::Ui) -> bool {
+        ui.add_enabled(!self.scanning, egui::Button::new("Rescan"))
+            .clicked()
+    }
+
+    pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let cancel_clicked = ui.button("Cancel").clicked();
+        let connect_clicked = ui
+            .add_enabled(self.can_connect(), egui::Button::new("Connect"))
+            .clicked();
+        (cancel_clicked, connect_clicked)
+    }
+
     pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool, bool) {
         let mut body_request = None;
         let mut body_close = false;
@@ -129,10 +225,7 @@ impl BluetoothWindow {
         let mut connect_clicked = false;
 
         let scanning = self.scanning;
-        let can_connect = self
-            .selected_idx
-            .and_then(|i| self.devices.get(i))
-            .is_some();
+        let can_connect = self.can_connect();
         let error_text = self.error_message.clone();
 
         let outcome = ViewportShell::new(
@@ -146,53 +239,9 @@ impl BluetoothWindow {
         .show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Device Type:");
-                    egui::ComboBox::from_id_salt("ble_device_kind")
-                        .selected_text(self.selected_kind.label())
-                        .show_ui(ui, |ui| {
-                            for kind in BleDeviceKind::ALL {
-                                ui.selectable_value(&mut self.selected_kind, kind, kind.label());
-                            }
-                        });
-                });
-
-                ui.separator();
-
-                if self.scanning {
-                    let remaining = self.scan_started_at.map_or(0, |t| {
-                        self.scan_duration
-                            .saturating_sub(t.elapsed())
-                            .as_secs_f64()
-                            .ceil() as u64
-                    });
-                    if remaining > 0 {
-                        ui.label(format!("Scanning... {remaining}s"));
-                    } else {
-                        ui.label("Finishing scan...");
-                    }
-                } else if self.devices.is_empty() {
-                    ui.label("No Bluetooth devices found.");
-                } else {
-                    for (idx, dev) in self.devices.iter().enumerate() {
-                        let prefix = if dev.is_priority { "☢ " } else { "" };
-                        let rssi_str = dev.rssi.map_or_else(String::new, |r| format!(" ({r} dBm)"));
-                        let label = format!("{prefix}{} [{}]{rssi_str}", dev.name, dev.address);
-                        let resp = ui.selectable_label(self.selected_idx == Some(idx), label);
-                        if resp.clicked() {
-                            self.selected_idx = Some(idx);
-                        }
-                        if resp.double_clicked() {
-                            self.selected_idx = Some(idx);
-                            body_request = Some(ConnectionCommand::Ble {
-                                name: dev.name.clone(),
-                                address: dev.address.clone(),
-                                kind: self.selected_kind,
-                            });
-                            body_close = true;
-                        }
-                    }
-                }
+                let (req, close) = self.render_body(ui);
+                body_request = req;
+                body_close = close;
             },
             |ui| {
                 if ui
@@ -215,22 +264,16 @@ impl BluetoothWindow {
             },
         );
 
-        let (request, close_requested) =
-            if connect_clicked && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i)) {
-                (
-                    Some(ConnectionCommand::Ble {
-                        name: dev.name.clone(),
-                        address: dev.address.clone(),
-                        kind: self.selected_kind,
-                    }),
-                    true,
-                )
-            } else {
-                (body_request, body_close || cancel_clicked || outcome.close_requested)
-            };
+        let (request, close_requested) = if connect_clicked
+            && let Some(cmd) = self.selected_command()
+        {
+            (Some(cmd), true)
+        } else {
+            (body_request, body_close || cancel_clicked || outcome.close_requested)
+        };
         (request, rescan_requested, close_requested)
     }
-    pub(super) fn poll_scan(&mut self) {
+    pub(crate) fn poll_scan(&mut self) {
         if let Some(rx) = &self.rx
             && let Ok(BleScanMessage::Finished(res)) = rx.try_recv()
         {
