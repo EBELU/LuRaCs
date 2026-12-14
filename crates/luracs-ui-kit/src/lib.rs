@@ -4302,8 +4302,8 @@ mod tests {
             "Clicking outside flyout and icon strip must dismiss flyout"
         );
 
-        // 6. Click Expand panel -> restores full horizontal split.
-        harness.get_by_label("Expand panel").click();
+        // 6. Click Expand right panel -> restores full horizontal split.
+        harness.get_by_label("Expand right panel").click();
         harness.run();
         assert!(!harness.state().ws.collapsed_right);
         assert!(
@@ -4388,7 +4388,321 @@ mod tests {
         // Locking DockArea must close flyout and hide collapse/expand controls.
         harness.state_mut().locked = true;
         harness.run();
-        assert!(harness.query_by_label("Expand panel").is_none());
+        assert!(harness.query_by_label("Expand left panel").is_none());
+        assert!(harness.query_by_label("Dock panel back").is_none());
         assert!(harness.query_by_label("Close flyout").is_none());
+    }
+
+    #[test]
+    fn dock_workspace_collapse_edge_cases_focus_migration_and_mutual_exclusion() {
+        // 1. 2-column Leaf|Leaf mutual exclusion & focus migration out of collapsed branch.
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let left_leaf = ws.first_leaf_id().unwrap();
+        let right_leaf = ws
+            .split_leaf(left_leaf, DropZone::Right, 0.5, vec![TestTab::Inspector])
+            .unwrap();
+        assert!(ws.has_collapsible_left());
+        assert!(ws.has_collapsible_right());
+        assert!(!ws.has_distinct_center());
+
+        ws.focused_leaf = Some(right_leaf);
+        ws.set_collapsed_right(true);
+        assert!(ws.collapsed_right);
+        assert!(!ws.collapsed_left);
+        assert_eq!(
+            ws.focused_leaf,
+            Some(left_leaf),
+            "collapsing right must move focused_leaf to visible left leaf"
+        );
+
+        // Collapsing left in a 2-column workspace must uncollapse right (mutual exclusion).
+        ws.set_collapsed_left(true);
+        assert!(ws.collapsed_left);
+        assert!(!ws.collapsed_right);
+        assert_eq!(
+            ws.focused_leaf,
+            Some(right_leaf),
+            "collapsing left must move focused_leaf to visible right leaf"
+        );
+
+        // 2. remove_tab emptying a collapsed branch clears its collapsed flag immediately.
+        assert!(ws.remove_tab(&TestTab::Spectrum));
+        assert!(
+            !ws.collapsed_left,
+            "remove_tab emptying collapsed left branch must clear collapsed_left"
+        );
+
+        // 3. float_group taking a collapsed branch clears its collapsed flag immediately.
+        let leaf = ws.first_leaf_id().unwrap();
+        let side = ws
+            .split_leaf(leaf, DropZone::Right, 0.74, vec![TestTab::Console])
+            .unwrap();
+        ws.set_collapsed_right(true);
+        assert!(ws.collapsed_right);
+        assert!(ws.float_group(side, [100.0, 100.0], [300.0, 200.0]).is_some());
+        assert!(
+            !ws.collapsed_right,
+            "float_group removing collapsed right branch must clear collapsed_right"
+        );
+    }
+
+    #[test]
+    fn dock_area_three_and_four_column_both_sides_collapsed_preserves_all_center_columns() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+        }
+
+        // Build a 4-column horizontal layout:
+        // root = Horizontal(Horizontal(Console, Spectrum), Horizontal(Spectrogram, Inspector))
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let l_spec = ws.first_leaf_id().unwrap();
+        let l_insp = ws
+            .split_leaf(l_spec, DropZone::Right, 0.5, vec![TestTab::Inspector])
+            .unwrap();
+        let _l_left = ws
+            .split_leaf(l_spec, DropZone::Left, 0.25, vec![TestTab::Console])
+            .unwrap();
+        let _l_mid_right = ws
+            .split_leaf(l_insp, DropZone::Left, 0.5, vec![TestTab::Spectrogram])
+            .unwrap();
+        ws.focused_leaf = Some(l_spec);
+
+        assert!(ws.has_collapsible_left());
+        assert!(ws.has_collapsible_right());
+        assert!(ws.has_distinct_center());
+
+        ws.set_collapsed_left(true);
+        ws.set_collapsed_right(true);
+        assert!(ws.collapsed_left && ws.collapsed_right);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(960.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("four_col_collapse_test").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                },
+            );
+        harness.run();
+
+        // Both center columns (Spectrum AND Spectrogram) must render!
+        let rendered: Vec<TestTab> = harness
+            .state()
+            .viewer
+            .rendered_bodies
+            .iter()
+            .map(|(t, _)| *t)
+            .collect();
+        assert!(
+            rendered.contains(&TestTab::Spectrum),
+            "Inner-left column Spectrum must render, got {rendered:?}"
+        );
+        assert!(
+            rendered.contains(&TestTab::Spectrogram),
+            "Inner-right column Spectrogram must render when both outer columns collapse, got {rendered:?}"
+        );
+        assert!(!rendered.contains(&TestTab::Console));
+        assert!(!rendered.contains(&TestTab::Inspector));
+
+        // Distinct expand labels exist for left and right strips.
+        assert!(harness.query_by_label("Expand left panel").is_some());
+        assert!(harness.query_by_label("Expand right panel").is_some());
+
+        // Also verify 3-column (both sides collapsed leaves single center).
+        let mut ws3 = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let c = ws3.first_leaf_id().unwrap();
+        let _r = ws3.split_leaf(c, DropZone::Right, 0.75, vec![TestTab::Inspector]);
+        let _l = ws3.split_leaf(c, DropZone::Left, 0.25, vec![TestTab::Console]);
+        ws3.set_collapsed_left(true);
+        ws3.set_collapsed_right(true);
+        harness.state_mut().ws = ws3;
+        harness.run();
+        let rendered3: Vec<TestTab> = harness
+            .state()
+            .viewer
+            .rendered_bodies
+            .iter()
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(rendered3, vec![TestTab::Spectrum]);
+    }
+
+    #[test]
+    fn dock_area_flyout_popup_escape_click_outside_and_narrow_viewport_clamp() {
+        use egui_kittest::kittest::Queryable;
+
+        struct PopupViewer {
+            selected: usize,
+            rendered_inspector_rect: Option<Rect>,
+        }
+
+        impl DockTabViewer for PopupViewer {
+            type Tab = TestTab;
+
+            fn title(&mut self, tab: &Self::Tab) -> String {
+                format!("{tab:?}")
+            }
+
+            fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
+                Some(match tab {
+                    TestTab::Inspector => IconId::Inspector,
+                    _ => IconId::Spectrum,
+                })
+            }
+
+            fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+                if *tab == TestTab::Inspector {
+                    self.rendered_inspector_rect = Some(ui.max_rect());
+                    egui::ComboBox::from_id_salt("flyout_combo")
+                        .selected_text(format!("Option {}", self.selected))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.selected, 0, "Option 0");
+                            ui.selectable_value(&mut self.selected, 1, "Option 1");
+                        });
+                } else {
+                    ui.label("Main");
+                }
+            }
+        }
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: PopupViewer,
+            interactive: bool,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let main = ws.first_leaf_id().unwrap();
+        let _right = ws.split_leaf(main, DropZone::Right, 0.74, vec![TestTab::Inspector]);
+        ws.set_collapsed_right(true);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_inspector_rect = None;
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    DockArea::new("flyout_popup_test")
+                        .interactive(st.interactive)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: PopupViewer {
+                        selected: 0,
+                        rendered_inspector_rect: None,
+                    },
+                    interactive: true,
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+        harness.run();
+
+        // 1. Open flyout and open its ComboBox popup.
+        harness.get_by_label("Inspector").click();
+        harness.run();
+        assert!(harness.state().viewer.rendered_inspector_rect.is_some());
+
+        harness.get_by_role(egui::Role::ComboBox).click();
+        harness.run();
+        assert!(
+            egui::Popup::is_any_open(&harness.ctx),
+            "ComboBox popup should be open inside flyout"
+        );
+
+        // 2. Escape closes ONLY the ComboBox popup first, keeping the flyout open!
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(
+            !egui::Popup::is_any_open(&harness.ctx),
+            "Escape must close the ComboBox popup"
+        );
+        assert!(
+            harness.state().viewer.rendered_inspector_rect.is_some(),
+            "First Escape must keep the flyout open when a ComboBox popup was open"
+        );
+
+        // 3. Re-open ComboBox and click an option -> selects option and keeps flyout open!
+        harness.get_by_role(egui::Role::ComboBox).click();
+        harness.run();
+        harness.get_by_label("Option 1").click();
+        harness.run();
+        assert_eq!(harness.state().viewer.selected, 1);
+        assert!(
+            harness.state().viewer.rendered_inspector_rect.is_some(),
+            "Clicking a ComboBox popup item must not dismiss the flyout"
+        );
+
+        // 4. Second Escape (no popup open) dismisses the flyout.
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(
+            harness.state().viewer.rendered_inspector_rect.is_none(),
+            "Escape with no popup open must dismiss the flyout"
+        );
+
+        // 5. Modal (`interactive(false)`) keeps collapse button visible-but-disabled when expanded.
+        harness.state_mut().ws.set_collapsed_right(false);
+        harness.state_mut().interactive = false;
+        harness.run();
+        assert!(
+            harness.query_by_label("Collapse right panel").is_some(),
+            "Collapse button must stay visible (disabled) while a modal is open"
+        );
+
+        // 6. Narrow viewport (< 240 px) clamps flyout width strictly inside dock_rect.
+        let mut ws_narrow = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let m = ws_narrow.first_leaf_id().unwrap();
+        let _r = ws_narrow.split_leaf(m, DropZone::Right, 0.74, vec![TestTab::Inspector]);
+        ws_narrow.set_collapsed_right(true);
+        let mut narrow_harness = Harness::builder()
+            .with_size(Vec2::new(200.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_inspector_rect = None;
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    DockArea::new("flyout_narrow_test")
+                        .interactive(st.interactive)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws: ws_narrow,
+                    viewer: PopupViewer {
+                        selected: 0,
+                        rendered_inspector_rect: None,
+                    },
+                    interactive: true,
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+        narrow_harness.run();
+        narrow_harness.get_by_label("Inspector").click();
+        narrow_harness.run();
+
+        let dock_rect = narrow_harness.state().dock_rect;
+        let insp_rect = narrow_harness
+            .state()
+            .viewer
+            .rendered_inspector_rect
+            .expect("narrow flyout rendered");
+        assert!(
+            insp_rect.left() >= dock_rect.left() - 0.5
+                && insp_rect.right() <= dock_rect.right() + 0.5,
+            "narrow flyout {insp_rect:?} must stay strictly inside dock_rect {dock_rect:?}"
+        );
     }
 }

@@ -1,13 +1,13 @@
 # `luracs-egui` — Subsystem Architecture
 
-Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses the native Craft `DockWorkspace` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v2, with automatic fallback from legacy v1), persisted Craft `Scheme` & `Brightness` settings in `luracs-core::settings::Theme`, 43 geometric vector `IconId`s, `CommandRegistry` global shortcuts (`Ctrl+O`, `Ctrl+Q`, `Ctrl+,`, `Ctrl+K`, `F1`) + menu shortcut labels, `Badge`-tagged Command Palette, Craft `Order::Tooltip` semantic toasts, `TabStrip`-based Connections Hub, proportional internal splits (`gui::layout`), and a single viewport/`CraftDialog`-backed modal gateway (`gui::chrome`).
+Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses the native Craft `DockWorkspace` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v2, with automatic fallback from legacy v1), icon-collapsed side dock columns (`36 px` vertical icon strips) with resizable Craft flyout overlays, persisted Craft `Scheme` & `Brightness` settings in `luracs-core::settings::Theme`, 45 geometric vector `IconId`s, `CommandRegistry` global shortcuts (`Ctrl+O`, `Ctrl+Q`, `Ctrl+,`, `Ctrl+K`, `F1`) + menu shortcut labels, `Badge`-tagged Command Palette, Craft `Order::Tooltip` semantic toasts, `TabStrip`-based Connections Hub, proportional internal splits (`gui::layout`), and a single viewport/`CraftDialog`-backed modal gateway (`gui::chrome`).
 
 ```mermaid
 flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
         CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · WCAG AA · egui Bridge · atomic_write)"]
-        CKIT["luracs-ui-kit (43 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + Overflow Menu + Native Pop-Out Toggle + Context Menus + Focus Accents + GripMarks · CraftDialog & AppShell)"]
-        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · FloatingGroup 8-Way Resize + Opt-In Native OS Viewport Pop-Out · Right-Click Tab/Group Menus · Locked SI Mode)"]
+        CKIT["luracs-ui-kit (45 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + Overflow Menu + Side-Collapse Toggle + Native Pop-Out Toggle + Context Menus + Focus Accents + GripMarks · CraftDialog & AppShell)"]
+        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · 36 px Icon-Collapsed Side Columns & Resizable Craft Flyouts · FloatingGroup 8-Way Resize + Opt-In Native OS Viewport Pop-Out · Right-Click Tab/Group Menus · Locked SI Mode)"]
         CKIT --> CTHM
         CDOCK --> CKIT
     end

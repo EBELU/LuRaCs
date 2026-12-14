@@ -12,7 +12,7 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `CommandRegistry`, `Settings`, `Theme`, `Logging` |
 | `crates/luracs-ui-theme` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Semantic `Tokens`, 8 `Scheme × Brightness` Palettes, `egui` Styling Bridge, `atomic_write` |
-| `crates/luracs-ui-kit` | [luracs-egui.md](architecture/luracs-egui.md) — Craft UI Kit (43 Vector Icons, `ToolRail`, `Bar`, `Section`, `Badge`, `CraftDialog`, `AppShell`, Native `DockWorkspace` with `GripMarks` Whole-Group Drag, Floating 8-Way Resize + Opt-In Native OS Viewports, `TabStrip` Overflow & Context Menus, Focused/Unfocused Active-Tab Accents) |
+| `crates/luracs-ui-kit` | [luracs-egui.md](architecture/luracs-egui.md) — Craft UI Kit (45 Vector Icons, `ToolRail`, `Bar`, `Section`, `Badge`, `CraftDialog`, `AppShell`, Native `DockWorkspace` with `GripMarks` Whole-Group Drag, Icon-Collapsed Side Dock Columns & Resizable Craft Flyouts, Floating 8-Way Resize + Opt-In Native OS Viewports, `TabStrip` Overflow & Context Menus, Focused/Unfocused Active-Tab Accents) |
 | `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (20 Panels · `layouts.json` v2 · Persisted Craft `Scheme` & `Brightness` · `CommandRegistry` Global Shortcuts & `Badge`-Tagged Palette · `CraftDialog`-Backed `ModalShell` · Craft Toasts · `TabStrip` Connections Hub · Inspector) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
 | `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
@@ -43,7 +43,7 @@ flowchart TD
     end
 
     subgraph UI_CRATES["Craft Desktop UI Crates"]
-        UIKIT["crates/luracs-ui-kit (43 Vector Icons · ToolRail · Bar · Section · Badge · CraftDialog · AppShell · DockWorkspace + Opt-In Native OS Floating Viewports)"]
+        UIKIT["crates/luracs-ui-kit (45 Vector Icons · ToolRail · Bar · Section · Badge · CraftDialog · AppShell · DockWorkspace + Icon-Collapsed Side Columns & Flyouts + Opt-In Native OS Floating Viewports)"]
         UITHEME["crates/luracs-ui-theme (Semantic Tokens · 8 Scheme x Brightness Palettes · egui Bridge · atomic_write)"]
     end
 
@@ -284,7 +284,7 @@ flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui + luracs-ui-kit + luracs-ui-theme)"]
         EAPP["EguiApp / Gui (app.rs · Flat Menu Bar with Shortcut Labels + Options/Telemetry Bar + 40 px ToolRail + DockArea + Status Bar · CommandRegistry Shortcuts Ctrl+O/Q/K/Comma/F1 · Craft Order::Tooltip Toasts)"]
         EWB["Craft Workbench (DockWorkspace · layouts.json v2 5 presets + Workspace Switcher · Badge-Tagged CommandRegistry Ctrl+K Palette · Craft TabStrip Connections Hub · Inspector)"]
-        EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes) + luracs-ui-kit (43 Vector Icons · DockArea + 8-Way Floating Resize + Opt-In Native OS Floating Viewports + TabStrip Overflow & Context Menus + Focus Accents · Section · Badge · Clickable StatusPill · CraftDialog & AppShell)"]
+        EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes) + luracs-ui-kit (45 Vector Icons · DockArea + Icon-Collapsed Side Columns & Resizable Flyouts + 8-Way Floating Resize + Opt-In Native OS Floating Viewports + TabStrip Overflow & Context Menus + Focus Accents · Section · Badge · Clickable StatusPill · CraftDialog & AppShell)"]
         ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · CraftDialog-Backed ModalShell · FooterBar)"]
         EPAN["20 Dockable Panels: 4 Screens · 8 Tabs · 6 Analytical/Library Panels · SpectrumDerivatives · Inspector"]
         EWIN["Secondary Viewports: Settings (Persisted Craft Scheme/Brightness · Craft Sidebar Nav · Layouts) · Documentation · Bibliography"]

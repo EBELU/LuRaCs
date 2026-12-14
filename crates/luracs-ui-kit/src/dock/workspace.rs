@@ -294,6 +294,14 @@ impl<K> DockWorkspace<K> {
                 if self.collapsed_right && !self.has_distinct_center() {
                     self.collapsed_right = false;
                 }
+                if self
+                    .focused_leaf
+                    .is_some_and(|id| self.leaf_in_left_branch(id))
+                {
+                    self.focused_leaf = self
+                        .first_visible_leaf_id()
+                        .or_else(|| self.floating.first().map(|g| g.id));
+                }
             }
         } else {
             self.collapsed_left = false;
@@ -308,9 +316,87 @@ impl<K> DockWorkspace<K> {
                 if self.collapsed_left && !self.has_distinct_center() {
                     self.collapsed_left = false;
                 }
+                if self
+                    .focused_leaf
+                    .is_some_and(|id| self.leaf_in_right_branch(id))
+                {
+                    self.focused_leaf = self
+                        .first_visible_leaf_id()
+                        .or_else(|| self.floating.first().map(|g| g.id));
+                }
             }
         } else {
             self.collapsed_right = false;
+        }
+    }
+
+    fn first_visible_leaf_id(&self) -> Option<LeafId> {
+        let left_c = self.collapsed_left && self.has_collapsible_left();
+        let right_c = self.collapsed_right
+            && self.has_collapsible_right()
+            && (!left_c || self.has_distinct_center());
+        if !left_c && !right_c {
+            return self.first_leaf_id();
+        }
+        if let DockNode::Split {
+            axis: SplitAxis::Horizontal,
+            first,
+            second,
+            ..
+        } = &self.root
+        {
+            match (left_c, right_c) {
+                (true, false) => match first.as_ref() {
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        second: mid,
+                        ..
+                    } => first_leaf_id_in(mid).or_else(|| first_leaf_id_in(second)),
+                    _ => first_leaf_id_in(second),
+                },
+                (false, true) => match second.as_ref() {
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        first: mid,
+                        ..
+                    } => first_leaf_id_in(first).or_else(|| first_leaf_id_in(mid)),
+                    _ => first_leaf_id_in(first),
+                },
+                (true, true) => match (first.as_ref(), second.as_ref()) {
+                    (
+                        DockNode::Split {
+                            axis: SplitAxis::Horizontal,
+                            second: mid_l,
+                            ..
+                        },
+                        DockNode::Split {
+                            axis: SplitAxis::Horizontal,
+                            first: mid_r,
+                            ..
+                        },
+                    ) => first_leaf_id_in(mid_l).or_else(|| first_leaf_id_in(mid_r)),
+                    (
+                        DockNode::Split {
+                            axis: SplitAxis::Horizontal,
+                            second: mid,
+                            ..
+                        },
+                        _,
+                    )
+                    | (
+                        _,
+                        DockNode::Split {
+                            axis: SplitAxis::Horizontal,
+                            first: mid,
+                            ..
+                        },
+                    ) => first_leaf_id_in(mid),
+                    _ => first_leaf_id_in(first),
+                },
+                (false, false) => self.first_leaf_id(),
+            }
+        } else {
+            self.first_leaf_id()
         }
     }
 
@@ -459,6 +545,7 @@ impl<K: PartialEq> DockWorkspace<K> {
 
         if split_node(&mut self.root, leaf_id, axis, clamped, new_first, new_leaf) {
             self.focused_leaf = Some(new_id);
+            self.repair_collapsed();
             Some(new_id)
         } else {
             None
@@ -746,7 +833,7 @@ impl<K: PartialEq> DockWorkspace<K> {
             return false;
         }
         let active = active.min(tabs.len() - 1);
-        match zone {
+        let moved = match zone {
             DropZone::Center => {
                 if append_tabs_to_leaf_with_active(&mut self.root, target_leaf, tabs, active) {
                     self.focused_leaf = Some(target_leaf);
@@ -759,7 +846,9 @@ impl<K: PartialEq> DockWorkspace<K> {
             DropZone::Left | DropZone::Right | DropZone::Top | DropZone::Bottom => self
                 .split_leaf_with_active(target_leaf, zone, 0.5, tabs, active)
                 .is_some(),
-        }
+        };
+        self.repair_collapsed();
+        moved
     }
 
     /// Move all tabs from `source_leaf` (docked or floating) into `target_leaf` (docked or floating)
@@ -814,8 +903,10 @@ impl<K: PartialEq> DockWorkspace<K> {
                 *active = idx;
             }
             self.focused_leaf = Some(target_leaf);
+            self.repair_collapsed();
             true
         } else {
+            self.repair_collapsed();
             self.repair_focus();
             false
         }
@@ -914,6 +1005,7 @@ impl<K: PartialEq> DockWorkspace<K> {
     fn take_group(&mut self, target: LeafId) -> Option<(Vec<K>, usize)> {
         if let Some(taken) = take_leaf_in(&mut self.root, target) {
             prune_node(&mut self.root);
+            self.repair_collapsed();
             return Some(taken);
         }
         let idx = self.floating.iter().position(|g| g.id == target)?;

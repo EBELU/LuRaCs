@@ -3,9 +3,9 @@
 use std::hash::Hash;
 
 use egui::{
-    Align, Area, CentralPanel, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout,
-    Margin, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder,
-    ViewportClass, ViewportId,
+    Align, Area, CentralPanel, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout,
+    Margin, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    Vec2, ViewportBuilder, ViewportClass, ViewportId,
 };
 use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
@@ -280,9 +280,11 @@ impl DockArea {
 
         // Escape cancels any active drag or resize immediately and restores floating origin geometry.
         let mut cancelled_floating_snap: Option<(LeafId, Pos2)> = None;
+        let mut drag_or_resize_cancelled = false;
         if (active_drag.is_some() || active_resize.is_some())
-            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            && ui.ctx().input(|i| i.key_pressed(Key::Escape))
         {
+            drag_or_resize_cancelled = true;
             if let Some(cancelled) = active_drag.take()
                 && let DragKind::WholeGroup {
                     from_floating: true,
@@ -321,13 +323,6 @@ impl DockArea {
                 d.remove::<ActiveDrag<K>>(drag_state_id);
                 d.remove::<ActiveResize>(resize_state_id);
             });
-        } else if active_flyout.is_some()
-            && !ui.ctx().egui_wants_keyboard_input()
-            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
-        {
-            active_flyout = None;
-            ui.ctx()
-                .data_mut(|d| d.remove::<ActiveFlyout<K>>(flyout_state_id));
         }
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
@@ -392,7 +387,7 @@ impl DockArea {
                 None
             };
 
-        let collapse_left_leaf = if allow_interact
+        let collapse_left_leaf = if allow_chrome
             && left_strip_rect.is_none()
             && (right_strip_rect.is_none() || has_distinct_center)
         {
@@ -400,7 +395,7 @@ impl DockArea {
         } else {
             None
         };
-        let collapse_right_leaf = if allow_interact
+        let collapse_right_leaf = if allow_chrome
             && right_strip_rect.is_none()
             && (left_strip_rect.is_none() || has_distinct_center)
         {
@@ -487,6 +482,8 @@ impl DockArea {
         }
 
         // Render active Craft Flyout overlay when a collapsed strip icon is toggled open.
+        let occupied_strips_w = left_strip_rect.map_or(0.0, |r| r.width())
+            + right_strip_rect.map_or(0.0, |r| r.width());
         if allow_interact
             && let Some(flyout) = active_flyout.clone()
         {
@@ -495,18 +492,32 @@ impl DockArea {
                 CollapseSide::Right => right_strip_rect,
             };
             if let Some(strip_rect) = strip_rect {
-                let close_flyout = render_flyout(
+                let any_popup_was_open = egui::Popup::is_any_open(ui.ctx());
+                let mut close_flyout = render_flyout(
                     ui,
                     self.id,
                     &flyout,
                     dock_rect,
                     strip_rect,
+                    occupied_strips_w,
                     flyout_toggled_this_frame,
+                    any_popup_was_open,
                     &tokens,
                     workspace,
                     viewer,
                     &mut actions,
                 );
+                if !close_flyout
+                    && !drag_or_resize_cancelled
+                    && !any_popup_was_open
+                    && !egui::Popup::is_any_open(ui.ctx())
+                    && !ui.ctx().egui_wants_keyboard_input()
+                    && ui
+                        .ctx()
+                        .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+                {
+                    close_flyout = true;
+                }
                 if close_flyout {
                     active_flyout = None;
                 }
@@ -1015,25 +1026,56 @@ fn render_visible_root<K, V>(
                     render_node(ui, first, rect, 1, viewer, rcx);
                 }
             }
-            (true, true) => {
-                if let DockNode::Split {
-                    axis: SplitAxis::Horizontal,
-                    second: mid,
-                    ..
-                } = first.as_mut()
-                {
+            (true, true) => match (first.as_mut(), second.as_mut()) {
+                (
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        second: mid_left,
+                        ..
+                    },
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        first: mid_right,
+                        ..
+                    },
+                ) => {
+                    render_split_children(
+                        ui,
+                        SplitAxis::Horizontal,
+                        fraction,
+                        *default_fraction,
+                        mid_left,
+                        mid_right,
+                        rect,
+                        0,
+                        viewer,
+                        rcx,
+                    );
+                }
+                (
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        second: mid,
+                        ..
+                    },
+                    _,
+                ) => {
                     render_node(ui, mid, rect, 4, viewer, rcx);
-                } else if let DockNode::Split {
-                    axis: SplitAxis::Horizontal,
-                    first: mid,
-                    ..
-                } = second.as_mut()
-                {
+                }
+                (
+                    _,
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        first: mid,
+                        ..
+                    },
+                ) => {
                     render_node(ui, mid, rect, 5, viewer, rcx);
-                } else {
+                }
+                _ => {
                     render_node(ui, first, rect, 1, viewer, rcx);
                 }
-            }
+            },
             (false, false) => unreachable!(),
         }
     } else {
@@ -1216,13 +1258,13 @@ where
     strip_ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
     strip_ui.add_space(4.0);
 
-    let expand_icon = match side {
-        CollapseSide::Left => IconId::ChevronsRight,
-        CollapseSide::Right => IconId::ChevronsLeft,
+    let (expand_icon, expand_tooltip) = match side {
+        CollapseSide::Left => (IconId::ChevronsRight, "Expand left panel"),
+        CollapseSide::Right => (IconId::ChevronsLeft, "Expand right panel"),
     };
     if IconButton::new(expand_icon)
         .size(28.0)
-        .tooltip("Expand panel")
+        .tooltip(expand_tooltip)
         .enabled(allow_interact)
         .show(&mut strip_ui)
         .clicked()
@@ -1236,31 +1278,37 @@ where
     Divider::horizontal().show(&mut strip_ui);
 
     let mut toggled = false;
-    for tab in tabs {
-        let icon = viewer.icon(tab).unwrap_or(IconId::Layers);
-        let title = viewer.title(tab);
-        let is_open = active_flyout
-            .as_ref()
-            .is_some_and(|f| f.side == side && &f.tab == tab);
-        if IconButton::new(icon)
-            .size(28.0)
-            .active(is_open)
-            .tooltip(title)
-            .enabled(allow_interact)
-            .show(&mut strip_ui)
-            .clicked()
-        {
-            toggled = true;
-            if is_open {
-                *active_flyout = None;
-            } else {
-                *active_flyout = Some(ActiveFlyout {
-                    side,
-                    tab: tab.clone(),
-                });
+    ScrollArea::vertical()
+        .id_salt(dock_id.with(("collapsed_strip_scroll", side)))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut strip_ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+            for tab in tabs {
+                let icon = viewer.icon(tab).unwrap_or(IconId::Layers);
+                let title = viewer.title(tab);
+                let is_open = active_flyout
+                    .as_ref()
+                    .is_some_and(|f| f.side == side && &f.tab == tab);
+                if IconButton::new(icon)
+                    .size(28.0)
+                    .active(is_open)
+                    .tooltip(title)
+                    .enabled(allow_interact)
+                    .show(ui)
+                    .clicked()
+                {
+                    toggled = true;
+                    if is_open {
+                        *active_flyout = None;
+                    } else {
+                        *active_flyout = Some(ActiveFlyout {
+                            side,
+                            tab: tab.clone(),
+                        });
+                    }
+                }
             }
-        }
-    }
+        });
 
     toggled
 }
@@ -1272,7 +1320,9 @@ fn render_flyout<K, V>(
     flyout: &ActiveFlyout<K>,
     dock_rect: Rect,
     strip_rect: Rect,
+    occupied_strips_w: f32,
     toggled_this_frame: bool,
+    any_popup_was_open: bool,
     tokens: &Tokens,
     workspace: &mut DockWorkspace<K>,
     viewer: &mut V,
@@ -1282,13 +1332,16 @@ where
     K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
     V: DockTabViewer<Tab = K>,
 {
-    let max_w = (dock_rect.width() * 0.6).max(MIN_FLYOUT_WIDTH);
+    let avail = (dock_rect.width() - occupied_strips_w).max(1.0);
+    let upper_cap = MAX_FLYOUT_WIDTH.min(avail);
+    let min_w = MIN_FLYOUT_WIDTH.min(upper_cap);
+    let max_w = (dock_rect.width() * 0.6).clamp(min_w, upper_cap);
     let raw_w = match flyout.side {
         CollapseSide::Left => workspace.flyout_width_left,
         CollapseSide::Right => workspace.flyout_width_right,
     }
     .unwrap_or(DEFAULT_FLYOUT_WIDTH);
-    let flyout_w = raw_w.clamp(MIN_FLYOUT_WIDTH, max_w);
+    let flyout_w = raw_w.clamp(min_w, max_w);
 
     let flyout_rect = match flyout.side {
         CollapseSide::Left => Rect::from_min_max(
@@ -1394,7 +1447,7 @@ where
                 };
                 if IconButton::new(expand_icon)
                     .size(22.0)
-                    .tooltip("Expand panel")
+                    .tooltip("Dock panel back")
                     .show(ui)
                     .clicked()
                 {
@@ -1403,10 +1456,14 @@ where
                 }
             });
 
-            // Flyout body.
+            // Flyout body (inset 4 px on the resize edge so scrollbars never overlap the handle).
+            let (body_left, body_right) = match flyout.side {
+                CollapseSide::Left => (panel_rect.left() + 1.0, panel_rect.right() - 4.0),
+                CollapseSide::Right => (panel_rect.left() + 4.0, panel_rect.right() - 1.0),
+            };
             let body_rect = Rect::from_min_max(
-                Pos2::new(panel_rect.left() + 1.0, panel_rect.top() + header_h),
-                Pos2::new(panel_rect.right() - 1.0, panel_rect.bottom() - 1.0),
+                Pos2::new(body_left, panel_rect.top() + header_h),
+                Pos2::new(body_right.max(body_left), panel_rect.bottom() - 1.0),
             );
             if body_rect.width() > 1.0
                 && body_rect.height() > 1.0
@@ -1422,15 +1479,15 @@ where
                 viewer.ui(&mut body_ui, tab_mut);
             }
 
-            // Resizable inner edge (6 px hit strip flush inside the flyout's inner edge).
+            // Resizable inner edge (4 px inward + 2 px outward = 6 px hit strip, clear of body scrollbars).
             let resize_hit_rect = match flyout.side {
                 CollapseSide::Left => Rect::from_min_max(
-                    Pos2::new(panel_rect.right() - FLYOUT_RESIZE_HIT_WIDTH, panel_rect.top()),
-                    Pos2::new(panel_rect.right(), panel_rect.bottom()),
+                    Pos2::new(panel_rect.right() - 4.0, panel_rect.top()),
+                    Pos2::new(panel_rect.right() + 2.0, panel_rect.bottom()),
                 ),
                 CollapseSide::Right => Rect::from_min_max(
-                    Pos2::new(panel_rect.left(), panel_rect.top()),
-                    Pos2::new(panel_rect.left() + FLYOUT_RESIZE_HIT_WIDTH, panel_rect.bottom()),
+                    Pos2::new(panel_rect.left() - 2.0, panel_rect.top()),
+                    Pos2::new(panel_rect.left() + 4.0, panel_rect.bottom()),
                 ),
             };
             let resize_resp = ui.interact(
@@ -1457,10 +1514,9 @@ where
             if resize_resp.dragged() {
                 flyout_resizing = true;
                 let dx = resize_resp.drag_delta().x;
-                let upper = max_w.clamp(MIN_FLYOUT_WIDTH, MAX_FLYOUT_WIDTH);
                 let new_w = match flyout.side {
-                    CollapseSide::Left => (flyout_w + dx).clamp(MIN_FLYOUT_WIDTH, upper),
-                    CollapseSide::Right => (flyout_w - dx).clamp(MIN_FLYOUT_WIDTH, upper),
+                    CollapseSide::Left => (flyout_w + dx).clamp(min_w, max_w),
+                    CollapseSide::Right => (flyout_w - dx).clamp(min_w, max_w),
                 };
                 match flyout.side {
                     CollapseSide::Left => workspace.flyout_width_left = Some(new_w),
@@ -1472,6 +1528,8 @@ where
     if !toggled_this_frame
         && !flyout_resizing
         && !close_flyout
+        && !any_popup_was_open
+        && !egui::Popup::is_any_open(ui.ctx())
         && ui.ctx().input(|i| i.pointer.any_pressed())
         && let Some(ptr) = ui
             .ctx()
@@ -1480,7 +1538,6 @@ where
             .expand(FLYOUT_RESIZE_HIT_WIDTH * 0.5)
             .contains(ptr)
         && !strip_rect.contains(ptr)
-        && !egui::Popup::is_any_open(ui.ctx())
     {
         close_flyout = true;
     }
