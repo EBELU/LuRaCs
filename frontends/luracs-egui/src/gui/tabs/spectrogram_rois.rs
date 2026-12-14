@@ -213,11 +213,15 @@ impl SpectrogramRoisTab {
                                 specs
                                     .into_iter()
                                     .map(|spec| {
+                                        let fallback = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+                                            .colors
+                                            .accent
+                                            .accent;
                                         let col = self
                                             .colors
                                             .get(spec)
                                             .copied()
-                                            .unwrap_or(Color32::LIGHT_BLUE);
+                                            .unwrap_or(fallback);
                                         let dt = spectrogram_manager
                                             .get_spectrogram(spec)
                                             .map_or(1.0, |s| s.save_interval());
@@ -369,10 +373,14 @@ impl SpectrogramRoisTab {
                                     let x: Vec<f64> = (0..len)
                                         .map(|i| ((len - 1 - i) as f64) * dt)
                                         .collect();
+                                    let calc_color = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+                                        .colors
+                                        .accent
+                                        .accent;
                                     plot.add_curve_with_legend_and_interpolation(
                                         &x,
                                         &y,
-                                        Color32::LIGHT_BLUE,
+                                        calc_color,
                                         &calc.label,
                                         CurveInterpolation::Linear,
                                     );

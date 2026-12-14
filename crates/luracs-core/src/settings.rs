@@ -44,6 +44,12 @@ pub enum SettingsError {
     UnknownField { category: String, field: String },
     #[error("value type mismatch when updating {category}.{field}")]
     TypeMismatch { category: String, field: String },
+    #[error("invalid value for {category}.{field}: {reason}")]
+    InvalidValue {
+        category: String,
+        field: String,
+        reason: String,
+    },
 }
 
 pub type SettingsResult<T> = std::result::Result<T, SettingsError>;
@@ -887,6 +893,7 @@ impl Settings {
     /// Type-checks the value via a JSON round-trip and emits a
     /// [`SettingChanged`] on success.
     pub fn update(&mut self, category: Category, field: &str, value: Value) -> SettingsResult<()> {
+        let value = validate_setting_value(category, field, value)?;
         let update_value = value.clone();
         match category {
             Category::Theme => update_field(&mut self.theme, category, field, update_value)?,
@@ -1016,6 +1023,67 @@ impl SettingsBuilder {
 // ===========================================================================
 // Generic field updater
 // ===========================================================================
+
+fn validate_setting_value(
+    category: Category,
+    field: &str,
+    value: Value,
+) -> SettingsResult<Value> {
+    if category == Category::Theme {
+        match field {
+            "craft_scheme" => {
+                return match value {
+                    Value::Null => Ok(Value::Null),
+                    Value::String(raw) => {
+                        let norm = raw.trim().to_ascii_lowercase();
+                        match norm.as_str() {
+                            "" => Ok(Value::Null),
+                            "flat" | "quiet" => Ok(Value::String(norm)),
+                            _ => Err(SettingsError::InvalidValue {
+                                category: category.as_str().to_string(),
+                                field: field.to_string(),
+                                reason: format!(
+                                    "expected \"flat\" or \"quiet\", got {raw:?}"
+                                ),
+                            }),
+                        }
+                    }
+                    _ => Err(SettingsError::TypeMismatch {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    }),
+                };
+            }
+            "craft_brightness" => {
+                return match value {
+                    Value::Null => Ok(Value::Null),
+                    Value::String(raw) => {
+                        let norm = raw.trim().to_ascii_lowercase();
+                        match norm.as_str() {
+                            "" => Ok(Value::Null),
+                            "dark" | "medium_dark" | "medium_light" | "light" => {
+                                Ok(Value::String(norm))
+                            }
+                            _ => Err(SettingsError::InvalidValue {
+                                category: category.as_str().to_string(),
+                                field: field.to_string(),
+                                reason: format!(
+                                    "expected \"dark\", \"medium_dark\", \"medium_light\", or \"light\", got {raw:?}"
+                                ),
+                            }),
+                        }
+                    }
+                    _ => Err(SettingsError::TypeMismatch {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    }),
+                };
+            }
+            _ => {}
+        }
+    }
+    Ok(value)
+}
 
 fn update_field<T>(
     target: &mut T,
@@ -1372,11 +1440,33 @@ mod tests {
             Some("medium_dark")
         );
 
-        // Clearing back to None via update works too.
+        // Clearing back to None via update (Null or empty string) works too.
         reloaded
             .update(Category::Theme, "craft_brightness", Value::Null)
             .unwrap();
         assert_eq!(reloaded.theme.craft_brightness, None);
+        reloaded
+            .update(Category::Theme, "craft_scheme", Value::String(String::new()))
+            .unwrap();
+        assert_eq!(reloaded.theme.craft_scheme, None);
+
+        // Invalid values are rejected with SettingsError::InvalidValue.
+        assert!(matches!(
+            reloaded.update(
+                Category::Theme,
+                "craft_scheme",
+                Value::String("neon".into()),
+            ),
+            Err(SettingsError::InvalidValue { .. })
+        ));
+        assert!(matches!(
+            reloaded.update(
+                Category::Theme,
+                "craft_brightness",
+                Value::String("ultra_dark".into()),
+            ),
+            Err(SettingsError::InvalidValue { .. })
+        ));
 
         drop(std::fs::remove_dir_all(&dir));
     }

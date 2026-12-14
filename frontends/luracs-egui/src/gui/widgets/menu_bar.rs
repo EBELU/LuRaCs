@@ -81,6 +81,20 @@ pub struct MenuBarViewState {
     pub availability: AvailabilityContext,
 }
 
+fn format_shortcut_display(shortcut: &str) -> String {
+    if cfg!(target_os = "macos") {
+        shortcut.replace("Ctrl+", "⌘")
+    } else {
+        shortcut.to_string()
+    }
+}
+
+fn menu_divider(ui: &mut egui::Ui) {
+    ui.add_space(2.0);
+    luracs_ui_kit::Divider::horizontal().show(ui);
+    ui.add_space(2.0);
+}
+
 fn gated_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -92,7 +106,7 @@ fn gated_button(
     let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, availability));
     let mut button = egui::Button::new(label);
     if let Some(shortcut) = spec.and_then(|s| s.shortcut) {
-        button = button.shortcut_text(shortcut);
+        button = button.shortcut_text(format_shortcut_display(shortcut));
     }
     let mut resp = ui.add_enabled(enabled, button);
     if let Some(text) = reason {
@@ -187,13 +201,18 @@ fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                         cmds.push(MenuBarCommand::OpenRecentFile(path.clone()));
                     }
                 }
-                luracs_ui_kit::Divider::horizontal().show(ui);
-                if ui.button("Clear Recent").clicked() {
+                menu_divider(ui);
+                if gated_button(
+                    ui,
+                    "Clear Recent",
+                    "file.recent.clear",
+                    &state.availability,
+                ) {
                     cmds.push(MenuBarCommand::ClearRecentFiles);
                 }
             }
         });
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        menu_divider(ui);
         if gated_button(
             ui,
             "Data Library",
@@ -202,23 +221,43 @@ fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
         ) {
             cmds.push(MenuBarCommand::OpenDataLibrary);
         }
-        if ui.button("Export Data Library").clicked() {
+        if gated_button(
+            ui,
+            "Export Data Library",
+            "file.data_library.export",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::ExportDataLibrary);
         }
-        if ui.button("Import Data Library").clicked() {
+        if gated_button(
+            ui,
+            "Import Data Library",
+            "file.data_library.import",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::ImportDataLibrary);
         }
-        if ui.button("File Location").clicked() {
+        if gated_button(
+            ui,
+            "File Location",
+            "file.location.show",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::ShowFileLocation);
         }
-        luracs_ui_kit::Divider::horizontal().show(ui);
-        if ui.button("Import Drivers").clicked() {
+        menu_divider(ui);
+        if gated_button(
+            ui,
+            "Import Drivers",
+            "file.drivers.import",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::ImportDrivers);
         }
-        if ui.button("Drivers").clicked() {
+        if gated_button(ui, "Drivers", "file.drivers.open", &state.availability) {
             cmds.push(MenuBarCommand::OpenDrivers);
         }
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        menu_divider(ui);
         if gated_button(ui, "Exit", "file.exit", &state.availability) {
             cmds.push(MenuBarCommand::Exit);
         }
@@ -306,7 +345,12 @@ fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Ve
 
 fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
     ui.menu_button("Devices", |ui| {
-        if ui.button("Connect Bluetooth").clicked() {
+        if gated_button(
+            ui,
+            "Connect Bluetooth",
+            "devices.ble.open",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::OpenBluetooth);
         }
         ui.menu_button("Retry Last Connection", |ui| {
@@ -320,13 +364,23 @@ fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec
                 }
             }
         });
-        if ui.button("Connect USB").clicked() {
+        if gated_button(ui, "Connect USB", "devices.usb.open", &state.availability) {
             cmds.push(MenuBarCommand::OpenUsb);
         }
-        if ui.button("Connect Network").clicked() {
+        if gated_button(
+            ui,
+            "Connect Network",
+            "devices.network.open",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::OpenNetwork);
         }
-        if ui.button("Connect Serial GPS").clicked() {
+        if gated_button(
+            ui,
+            "Connect Serial GPS",
+            "devices.serial_gps.open",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::OpenSerialGps);
         }
     });
@@ -408,12 +462,12 @@ fn draw_options_menu(
         ) {
             cmds.push(MenuBarCommand::OpenSettings);
         }
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        menu_divider(ui);
         let mut si_clicked = state.si_mode;
         if ui.checkbox(&mut si_clicked, "Toggle Si-Mode").changed() {
             cmds.push(MenuBarCommand::ToggleSiMode(si_clicked));
         }
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        menu_divider(ui);
         let prev_tabbed = state.tabbed_spectrum_view;
         gated_radio(
             ui,
@@ -449,10 +503,15 @@ fn draw_help_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
         ) {
             cmds.push(MenuBarCommand::OpenDocumentation);
         }
-        if ui.button("Bibliography").clicked() {
+        if gated_button(
+            ui,
+            "Bibliography",
+            "help.bibliography.open",
+            &state.availability,
+        ) {
             cmds.push(MenuBarCommand::OpenBibliography);
         }
-        if ui.button("About").clicked() {
+        if gated_button(ui, "About", "help.about.show", &state.availability) {
             cmds.push(MenuBarCommand::ShowAbout);
         }
     });

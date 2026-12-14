@@ -741,11 +741,18 @@ fn render_roi_bands(
         let lo_px = x_to_px(lo);
         let hi_px = x_to_px(hi);
 
+        let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
         let is_selected = selected_tag == Some(roi.tag.as_str());
-        let line_color = if is_selected {
-            Color32::YELLOW
+        let line_color = if tokens.dark_mode {
+            if is_selected {
+                Color32::YELLOW
+            } else {
+                Color32::from_rgb(255, 200, 0)
+            }
+        } else if is_selected {
+            tokens.colors.accent.strong
         } else {
-            Color32::from_rgb(255, 200, 0)
+            tokens.colors.status.warning
         };
         let base_width = if is_selected { 1.5 } else { 1.0 };
 

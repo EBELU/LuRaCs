@@ -223,7 +223,8 @@ pub fn render(
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
     let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
-    let markers = collect_markers(state, spectrum_manager);
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let markers = collect_markers(state, spectrum_manager, &tokens);
 
     let y_bottom = if state.log {
         if state.y_axis_locked {
@@ -881,7 +882,23 @@ const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
 fn collect_markers(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    tokens: &luracs_ui_theme::Tokens,
 ) -> Vec<MarkerData> {
+    let emission_color = if tokens.dark_mode {
+        Color32::LIGHT_BLUE
+    } else {
+        tokens.colors.accent.accent
+    };
+    let cursor_emission_color = if tokens.dark_mode {
+        Color32::from_rgb(255, 200, 0)
+    } else {
+        tokens.colors.status.warning
+    };
+    let cursor_line_color = if tokens.dark_mode {
+        Color32::GREEN
+    } else {
+        tokens.colors.status.success
+    };
     let mut markers = Vec::new();
     let (xmin, xmax) = state.x_range;
     let cull_x = xmin.is_finite() && xmax.is_finite() && xmax > xmin;
@@ -906,7 +923,7 @@ fn collect_markers(
             let line_height = Some((intensity as f32 / 100.0).clamp(0.0, 1.0));
             markers.push(MarkerData {
                 x: energy,
-                color: Color32::LIGHT_BLUE,
+                color: emission_color,
                 width: 2.0,
                 line_style: if dashed {
                     LineStyle::Dashed
@@ -923,7 +940,7 @@ fn collect_markers(
     for &(energy, is_xray, line_height) in &state.cursor_emission_lines {
         markers.push(MarkerData {
             x: energy,
-            color: Color32::from_rgb(255, 200, 0),
+            color: cursor_emission_color,
             width: 1.5,
             line_style: if is_xray {
                 LineStyle::Dashed
@@ -947,7 +964,7 @@ fn collect_markers(
     if state.cursor_enabled {
         markers.push(MarkerData {
             x: state.cursor_x,
-            color: Color32::GREEN,
+            color: cursor_line_color,
             width: 2.0,
             line_style: LineStyle::Solid,
             line_height: None,

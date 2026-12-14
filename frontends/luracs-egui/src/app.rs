@@ -714,6 +714,7 @@ impl Gui {
             || spectrum_roi_modal_open
             || data_library_modal_open
             || deconvolution_modal_open
+            || isotopics_filter_open
             || driver_modal_open;
 
         let availability = luracs_core::command_registry::AvailabilityContext {
@@ -726,13 +727,11 @@ impl Gui {
             if luracs_core::command_registry::CommandRegistry::is_available(
                 "options.command_palette.open",
                 &availability,
-            ) && ui
-                .ctx()
-                .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
+            ) && consume_exact_key(ui.ctx(), egui::Modifiers::COMMAND, egui::Key::K)
             {
                 self.command_palette.toggle();
+                egui::Popup::close_all(ui.ctx());
                 if self.command_palette.is_open() {
-                    egui::Popup::close_all(ui.ctx());
                     self.close_connections_hub();
                 }
             } else if !self.command_palette.is_open()
@@ -740,6 +739,7 @@ impl Gui {
                 && !ui.ctx().egui_wants_keyboard_input()
                 && let Some(cmd) = poll_global_shortcut_command(ui.ctx(), &availability)
             {
+                egui::Popup::close_all(ui.ctx());
                 self.handle_menu_command(ui.ctx(), core, cmd);
             }
         }
@@ -1046,13 +1046,16 @@ impl Gui {
                 self.workbench.store.save_current_as(&name);
                 self.workbench.mark_dirty();
                 self.workbench.save_if_dirty();
-                self.toast(format!("Saved layout \"{name}\""));
+                self.toast_with_tone(ToastTone::Success, format!("Saved layout \"{name}\""));
             }
             RibbonAction::RenameUserPreset { id, new_name } => {
                 if self.workbench.store.rename_user_preset(&id, &new_name) {
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
-                    self.toast(format!("Renamed layout to \"{new_name}\""));
+                    self.toast_with_tone(
+                        ToastTone::Success,
+                        format!("Renamed layout to \"{new_name}\""),
+                    );
                 }
             }
             RibbonAction::ResetActivePreset => {
@@ -1060,7 +1063,7 @@ impl Gui {
                 if self.workbench.store.reset_built_in(&id) {
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
-                    self.toast("Active layout reset to default.");
+                    self.toast_with_tone(ToastTone::Success, "Active layout reset to default.");
                 }
             }
             RibbonAction::DeleteUserPreset(id) => {
@@ -1335,7 +1338,10 @@ impl Gui {
                         if self.workbench.store.reset_built_in(&id) {
                             self.workbench.mark_dirty();
                             self.workbench.save_if_dirty();
-                            self.toast("Active layout reset to default.");
+                            self.toast_with_tone(
+                                ToastTone::Success,
+                                "Active layout reset to default.",
+                            );
                         }
                     }
                 }
@@ -1388,6 +1394,19 @@ impl Gui {
     }
 
     fn render_toasts(&mut self, ui: &egui::Ui) {
+        const MAX_CARD_WIDTH: f32 = 360.0;
+        const ICON_SIZE: f32 = 14.0;
+        const CLOSE_SIZE: f32 = 20.0;
+        const GAP: f32 = 8.0;
+        const MARGIN_LEFT: i8 = 11;
+        const MARGIN_RIGHT: i8 = 8;
+        const MAX_TEXT_WIDTH: f32 = MAX_CARD_WIDTH
+            - (MARGIN_LEFT as f32 + MARGIN_RIGHT as f32)
+            - ICON_SIZE
+            - CLOSE_SIZE
+            - GAP
+            - GAP;
+
         let now = std::time::Instant::now();
         self.toasts.retain(|t| t.expires_at > now);
         if self.toasts.is_empty() {
@@ -1403,11 +1422,12 @@ impl Gui {
         let mut dismissed_ids: Vec<u64> = Vec::new();
 
         egui::Area::new(ui.make_persistent_id("status_toasts"))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Tooltip)
+            .interactable(true)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -34.0))
             .show(ui.ctx(), |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.vertical(|ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     for toast in &self.toasts {
                         let (stripe_color, icon) = match toast.tone {
                             ToastTone::Info => (tokens.colors.accent.accent, IconId::Info),
@@ -1427,43 +1447,45 @@ impl Gui {
                             .corner_radius(cr)
                             .shadow(egui::epaint::Shadow::NONE)
                             .inner_margin(egui::Margin {
-                                left: 11,
-                                right: 8,
+                                left: MARGIN_LEFT,
+                                right: MARGIN_RIGHT,
                                 top: 8,
                                 bottom: 8,
                             })
                             .show(ui, |ui| {
-                                ui.set_min_width(220.0);
-                                ui.set_max_width(360.0);
+                                ui.set_max_width(
+                                    MAX_CARD_WIDTH - (MARGIN_LEFT + MARGIN_RIGHT) as f32,
+                                );
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    ui.spacing_mut().item_spacing.x = GAP;
                                     let (icon_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(14.0, 14.0),
+                                        egui::vec2(ICON_SIZE, ICON_SIZE),
                                         egui::Sense::hover(),
                                     );
                                     paint_icon(ui.painter(), icon_rect, icon, stripe_color);
 
-                                    ui.label(
-                                        egui::RichText::new(&toast.text)
-                                            .size(tokens.typography.body)
-                                            .color(tokens.colors.text.primary),
-                                    );
+                                    ui.scope(|ui| {
+                                        ui.set_max_width(MAX_TEXT_WIDTH);
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&toast.text)
+                                                    .size(tokens.typography.body)
+                                                    .color(tokens.colors.text.primary),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
 
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.push_id(toast.id, |ui| {
-                                                if IconButton::new(IconId::Close)
-                                                    .size(20.0)
-                                                    .tooltip("Dismiss")
-                                                    .show(ui)
-                                                    .clicked()
-                                                {
-                                                    dismissed_ids.push(toast.id);
-                                                }
-                                            });
-                                        },
-                                    );
+                                    ui.push_id(toast.id, |ui| {
+                                        if IconButton::new(IconId::Close)
+                                            .size(CLOSE_SIZE)
+                                            .tooltip("Dismiss")
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            dismissed_ids.push(toast.id);
+                                        }
+                                    });
                                 });
                             });
 
@@ -1540,7 +1562,7 @@ impl Gui {
                         .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
                 }
                 AppEvent::Io(IoManagerEvent::StatusMessage(msg)) => {
-                    self.toast(msg.clone());
+                    self.toast_with_tone(infer_status_toast_tone(msg), msg.clone());
                 }
                 AppEvent::Run(RunManagerEvent::GpsConnection(connected)) => {
                     self.map_screen.on_gps_connection(*connected);
@@ -1740,11 +1762,14 @@ impl Gui {
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                     self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                    self.toast("Built-in layouts reset to defaults.");
+                    self.toast_with_tone(ToastTone::Success, "Built-in layouts reset to defaults.");
                 }
                 GuiAction::ExportLayouts(path) => match self.workbench.store.save(&path) {
                     Ok(()) => {
-                        self.toast(format!("Exported layouts to {}", path.display()));
+                        self.toast_with_tone(
+                            ToastTone::Success,
+                            format!("Exported layouts to {}", path.display()),
+                        );
                     }
                     Err(err) => {
                         let target = if self.settings_dialog.open {
@@ -1767,7 +1792,10 @@ impl Gui {
                         self.workbench.mark_dirty();
                         self.workbench.save_if_dirty();
                         self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                        self.toast(format!("Imported layouts from {}", path.display()));
+                        self.toast_with_tone(
+                            ToastTone::Success,
+                            format!("Imported layouts from {}", path.display()),
+                        );
                     }
                     Err(err) => {
                         let target = if self.settings_dialog.open {
@@ -1944,8 +1972,10 @@ impl Gui {
                 self.workbench.save_if_dirty();
             }
             MenuBarCommand::OpenSettings => {
-                self.settings_dialog
-                    .open_with(&core.settings.read_settings());
+                if !self.settings_dialog.open {
+                    self.settings_dialog
+                        .open_with(&core.settings.read_settings());
+                }
             }
             MenuBarCommand::ToggleSiMode(enter) => {
                 let (message, action) = if enter {
@@ -2194,6 +2224,9 @@ impl Gui {
     }
 
     fn open_import_dialog(&mut self, ctx: &egui::Context, core: &AppCore) {
+        if self.menu_file_dialog.slot.is_pending() {
+            return;
+        }
         let dlg = build_pick_files_dialog(&core.io_manager().importer, ImportFilter::All);
         self.menu_file_dialog
             .slot
@@ -2271,6 +2304,71 @@ const fn panel_for_bottom_tab(tab: BottomTab) -> PanelId {
     }
 }
 
+/// Infer a semantic [`ToastTone`] from a status message string.
+#[must_use]
+pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
+    let lower = msg.to_ascii_lowercase();
+    if [
+        "error", "failed", "fail", "invalid", "cannot", "unable", "corrupt",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        return ToastTone::Error;
+    }
+    if [
+        "warning",
+        "warn",
+        "canceled",
+        "cancelled",
+        "locked",
+        "skipped",
+        "unavailable",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        return ToastTone::Warning;
+    }
+    if [
+        "saved",
+        "exported",
+        "imported",
+        "renamed",
+        "reset",
+        "connected",
+        "loaded",
+        "created",
+        "applied",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        return ToastTone::Success;
+    }
+    ToastTone::Info
+}
+
+fn consume_exact_key(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    ctx.input_mut(|i| {
+        let has_exact = i.events.iter().any(|ev| {
+            matches!(
+                ev,
+                egui::Event::Key {
+                    key: k,
+                    pressed: true,
+                    modifiers: ev_mods,
+                    ..
+                } if *k == key
+                    && ev_mods.command == modifiers.command
+                    && ev_mods.shift == modifiers.shift
+                    && ev_mods.alt == modifiers.alt
+            )
+        });
+        has_exact && i.consume_key(modifiers, key)
+    })
+}
+
 fn poll_global_shortcut_command(
     ctx: &egui::Context,
     availability: &luracs_core::command_registry::AvailabilityContext,
@@ -2278,22 +2376,22 @@ fn poll_global_shortcut_command(
     use luracs_core::command_registry::CommandRegistry;
 
     if CommandRegistry::is_available("file.import", availability)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O))
+        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::O)
     {
         return Some(MenuBarCommand::Import);
     }
     if CommandRegistry::is_available("file.exit", availability)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q))
+        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::Q)
     {
         return Some(MenuBarCommand::Exit);
     }
     if CommandRegistry::is_available("options.settings.open", availability)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma))
+        && consume_exact_key(ctx, egui::Modifiers::COMMAND, egui::Key::Comma)
     {
         return Some(MenuBarCommand::OpenSettings);
     }
     if CommandRegistry::is_available("help.documentation.open", availability)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1))
+        && consume_exact_key(ctx, egui::Modifiers::NONE, egui::Key::F1)
     {
         return Some(MenuBarCommand::OpenDocumentation);
     }
@@ -3131,6 +3229,27 @@ pub mod tests {
             assert_eq!(got, Some(expected));
         }
 
+        // Extra modifiers (e.g. Ctrl+Shift+O) must NOT match Ctrl+O.
+        {
+            let ctx = egui::Context::default();
+            let mods = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+            let raw = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::O,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: mods,
+                }],
+                ..Default::default()
+            };
+            ctx.begin_pass(raw);
+            let got = poll_global_shortcut_command(&ctx, &avail);
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+            assert_eq!(got, None, "Ctrl+Shift+O must not trigger Ctrl+O");
+        }
+
         // 2. End-to-end EguiApp harness: Ctrl+, opens Settings, F1 opens Documentation,
         //    Ctrl+Q emits ViewportCommand::Close, and all are blocked while a ModalShell is open.
         struct ShortcutTestState {
@@ -3263,6 +3382,34 @@ pub mod tests {
             harness.state().gui.toasts.is_empty(),
             "clicking toast Dismiss button must remove toast immediately"
         );
+
+        // Long toast wraps within 360 px and keeps Dismiss button inside the card.
+        harness.state_mut().gui.toast_with_tone(
+            ToastTone::Error,
+            "Failed to import calibration file from /very/long/nested/directory/path/that/must/wrap/cleanly/without/clipping/the/dismiss/button.json",
+        );
+        // Two frames so the anchored Area settles its wrapped height.
+        harness.step();
+        harness.step();
+        let dismiss_rect = harness.get_by_label("Dismiss").rect();
+        assert!(
+            dismiss_rect.right() <= 1280.0 - 12.0,
+            "Dismiss button must remain inside viewport right edge"
+        );
+        assert!(
+            dismiss_rect.left() >= 1280.0 - 12.0 - 360.0,
+            "Long toast card must stay within 360 px max width (dismiss left={})",
+            dismiss_rect.left()
+        );
+        harness.get_by_label("Dismiss").click();
+        harness.step();
+        assert!(harness.state().gui.toasts.is_empty());
+
+        // Verify tone inference helper.
+        assert_eq!(infer_status_toast_tone("Import failed: bad header"), ToastTone::Error);
+        assert_eq!(infer_status_toast_tone("Operation canceled by user"), ToastTone::Warning);
+        assert_eq!(infer_status_toast_tone("Saved spectrum to library"), ToastTone::Success);
+        assert_eq!(infer_status_toast_tone("Scanning USB bus..."), ToastTone::Info);
 
         drop(std::fs::remove_dir_all(&dir));
     }

@@ -240,8 +240,12 @@ fn draw_strip_plot(
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
 
+    let fallback_color = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+        .colors
+        .accent
+        .accent;
     for name in names {
-        let color = colors.get(name).copied().unwrap_or(Color32::LIGHT_BLUE);
+        let color = colors.get(name).copied().unwrap_or(fallback_color);
         let Some(buf) = buffers.get(name) else {
             continue;
         };

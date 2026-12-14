@@ -332,6 +332,8 @@ impl SettingsDialog {
     /// Call this from a menu-item handler.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
+        self.committed_craft_scheme = self.draft.craft_scheme;
+        self.committed_craft_brightness = self.draft.craft_brightness;
         self.sync_craft_from_ctx_pending = true;
         self.open = true;
         self.close_after_modal = false;
@@ -341,6 +343,8 @@ impl SettingsDialog {
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
+            self.committed_craft_scheme = self.draft.craft_scheme;
+            self.committed_craft_brightness = self.draft.craft_brightness;
             self.sync_craft_from_ctx_pending = true;
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
@@ -2029,6 +2033,29 @@ mod tests {
             reloaded.load().unwrap();
             assert_eq!(reloaded.theme.craft_scheme.as_deref(), Some("quiet"));
             assert_eq!(reloaded.theme.craft_brightness.as_deref(), Some("dark"));
+        }
+
+        // Clearing craft_brightness back to Theme Default (None) omits it from settings.json.
+        harness.state_mut().dlg.draft.craft_brightness = None;
+        harness.run();
+        assert!(harness
+            .state()
+            .dlg
+            .is_dirty(&harness.state().app.core.settings.read_settings()));
+        harness.get_by_label("Apply").click();
+        harness.run();
+
+        assert_eq!(active_craft_brightness(&harness.ctx), None);
+        {
+            let s = harness.state().app.core.settings.read_settings();
+            assert_eq!(s.theme.craft_brightness, None);
+            let settings_path = s.paths.settings_file.clone();
+            drop(s);
+            let raw = std::fs::read_to_string(&settings_path).unwrap();
+            assert!(
+                !raw.contains("\"craft_brightness\""),
+                "clearing craft_brightness to None must omit it from settings.json, got:\n{raw}"
+            );
         }
 
         drop(std::fs::remove_dir_all(&dir));

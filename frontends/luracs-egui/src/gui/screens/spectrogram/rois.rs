@@ -397,6 +397,7 @@ impl SpectrogramScreen {
             );
 
             if plot_kind == SgRoiPlot::Bar && (x_max - x_min) >= 36.0 {
+                let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
                 let label = if roi.alias.is_empty() {
                     tag.as_str()
                 } else {
@@ -407,7 +408,7 @@ impl SpectrogramScreen {
                     egui::Align2::LEFT_TOP,
                     label,
                     egui::FontId::proportional(11.0),
-                    Color32::from_rgb(200, 225, 255),
+                    tokens.colors.text.primary,
                 );
             }
         }

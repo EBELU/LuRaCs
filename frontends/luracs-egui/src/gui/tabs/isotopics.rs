@@ -256,17 +256,26 @@ fn render_one_plot(
     plot.set_graph_y_label("", YAxis::Left);
     plot.set_x_min_pos(Some(0.0));
 
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
     if let Some(y) = y_data {
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
         let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
         plot.add_curve(&x, y, tokens.colors.text.primary);
     }
     if let Some(peaks) = peaks {
+        let (left_col, center_col, right_col) = if tokens.dark_mode {
+            (Color32::RED, Color32::LIGHT_BLUE, Color32::GREEN)
+        } else {
+            (
+                tokens.colors.status.error,
+                tokens.colors.accent.accent,
+                tokens.colors.status.success,
+            )
+        };
         for (le, ce, re) in peaks {
             for (x, color) in [
-                (*le as f64, Color32::RED),
-                (*ce as f64, Color32::LIGHT_BLUE),
-                (*re as f64, Color32::GREEN),
+                (*le as f64, left_col),
+                (*ce as f64, center_col),
+                (*re as f64, right_col),
             ] {
                 add_vline(plot, VLine::solid(x, color, 1.5));
             }
