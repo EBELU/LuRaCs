@@ -582,6 +582,7 @@ fn render_node<K, V>(
         DockNode::Split {
             axis,
             fraction,
+            default_fraction,
             first,
             second,
         } => {
@@ -611,7 +612,7 @@ fn render_node<K, V>(
                 }
 
                 if resp.double_clicked() {
-                    *fraction = 0.5;
+                    *fraction = default_fraction.map(clamp_fraction).unwrap_or(0.5);
                 } else if resp.dragged() {
                     let delta = resp.drag_delta();
                     let span = match axis {

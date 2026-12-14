@@ -322,7 +322,8 @@ impl LayoutStore {
             trimmed.to_owned()
         };
         let id = self.unique_user_id(&display_name);
-        let dock_state = self.active_preset().dock_state.clone();
+        let mut dock_state = self.active_preset().dock_state.clone();
+        dock_state.snapshot_default_fractions();
         self.presets.push(WorkspacePreset {
             id: id.clone(),
             name: display_name,
@@ -462,6 +463,9 @@ impl LayoutStore {
                     existing.dock_state = factory.dock_state;
                 } else {
                     existing.locked = false;
+                    existing
+                        .dock_state
+                        .backfill_default_fractions_from(&factory.dock_state);
                 }
             } else {
                 self.presets.push(factory);
@@ -900,5 +904,48 @@ mod tests {
         // Case-only rename of the same preset is allowed.
         assert!(store.rename_user_preset(&id_a, "FIELD RUN"));
         assert_eq!(store.preset(&id_a).map(|p| p.name.as_str()), Some("FIELD RUN"));
+    }
+
+    #[test]
+    fn loaded_legacy_built_in_without_default_fraction_backfills_factory_ratios() {
+        let dir = TempDirGuard::new("legacy_default_fraction");
+        let path = dir.path().join("layouts.json");
+
+        let mut store = LayoutStore::default();
+        // Simulate a user dragging the Analysis root split, saved by an older version
+        // before `default_fraction` existed.
+        if let luracs_ui_kit::DockNode::Split {
+            fraction,
+            default_fraction,
+            ..
+        } = &mut store.active_preset_mut().dock_state.root
+        {
+            *fraction = 0.42;
+            *default_fraction = None;
+        }
+        store.save(&path).expect("save legacy layout");
+
+        let reloaded = LayoutStore::load_or_default(&path);
+        let factory = LayoutStore::default();
+        let factory_root_fraction = match &factory.preset("analysis").expect("analysis").dock_state.root {
+            luracs_ui_kit::DockNode::Split { fraction, .. } => *fraction,
+            other => panic!("expected factory Split root, got {other:?}"),
+        };
+
+        match &reloaded.preset("analysis").expect("analysis").dock_state.root {
+            luracs_ui_kit::DockNode::Split {
+                fraction,
+                default_fraction,
+                ..
+            } => {
+                assert!((*fraction - 0.42).abs() < 0.001, "user fraction should be preserved");
+                assert_eq!(
+                    *default_fraction,
+                    Some(factory_root_fraction),
+                    "missing default_fraction should backfill from factory preset"
+                );
+            }
+            other => panic!("expected reloaded Split root, got {other:?}"),
+        }
     }
 }

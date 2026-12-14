@@ -964,6 +964,7 @@ mod tests {
             root: DockNode::Split {
                 axis: SplitAxis::Horizontal,
                 fraction: f32::NAN,
+                default_fraction: Some(f32::INFINITY),
                 first: Box::new(DockNode::Leaf {
                     id: LeafId(10),
                     tabs: vec![],
@@ -972,6 +973,7 @@ mod tests {
                 second: Box::new(DockNode::Split {
                     axis: SplitAxis::Vertical,
                     fraction: 0.99,
+                    default_fraction: Some(0.01),
                     first: Box::new(DockNode::Leaf {
                         id: LeafId(42),
                         tabs: vec![TestTab::Spectrum],
@@ -2445,5 +2447,90 @@ mod tests {
             "expected floating-to-docked Left split preserving active=1, got {:?}",
             harness.state().ws.root
         );
+    }
+
+    #[test]
+    fn dock_splitter_double_click_restores_default_fraction_and_backfill_works() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let root_leaf = ws.first_leaf_id().expect("root leaf");
+        ws.split_leaf(root_leaf, DropZone::Right, 0.78, vec![TestTab::Inspector]);
+
+        // Verify split_leaf captured default_fraction = Some(0.78) and simulate user drag to 0.40.
+        if let DockNode::Split {
+            fraction,
+            default_fraction,
+            ..
+        } = &mut ws.root
+        {
+            assert_eq!(*default_fraction, Some(0.78));
+            *fraction = 0.40;
+        } else {
+            panic!("expected Split root");
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("splitter_default_reset_test").show(
+                        ui,
+                        &mut st.ws,
+                        &mut st.viewer,
+                    );
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+        harness.run();
+
+        let dock_rect = harness.state().dock_rect;
+        let splitter_x = dock_rect.width().mul_add(0.40, dock_rect.left()).round();
+        double_click_at(&mut harness, Pos2::new(splitter_x, dock_rect.center().y));
+
+        match &harness.state().ws.root {
+            DockNode::Split { fraction, .. } => {
+                assert!(
+                    (*fraction - 0.78).abs() < 0.001,
+                    "double-click should reset to default_fraction 0.78, got {fraction}"
+                );
+            }
+            other => panic!("expected Split root, got {other:?}"),
+        }
+
+        // Backfill from a reference workspace fills missing default_fraction without clobbering current fraction.
+        let mut legacy = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let l1 = legacy.first_leaf_id().expect("leaf");
+        legacy.split_leaf(l1, DropZone::Right, 0.35, vec![TestTab::Inspector]);
+        if let DockNode::Split {
+            default_fraction, ..
+        } = &mut legacy.root
+        {
+            *default_fraction = None;
+        }
+        legacy.backfill_default_fractions_from(&harness.state().ws);
+        match &legacy.root {
+            DockNode::Split {
+                fraction,
+                default_fraction,
+                ..
+            } => {
+                assert!((*fraction - 0.35).abs() < 0.001);
+                assert_eq!(*default_fraction, Some(0.78));
+            }
+            other => panic!("expected Split root, got {other:?}"),
+        }
     }
 }

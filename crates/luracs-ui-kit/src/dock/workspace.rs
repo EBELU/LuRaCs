@@ -41,6 +41,10 @@ pub enum DockNode<K> {
     Split {
         axis: SplitAxis,
         fraction: f32,
+        /// Initial/factory split fraction restored when the user double-clicks the splitter.
+        /// `None` in older serialized `layouts.json` files falls back to `0.5`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_fraction: Option<f32>,
         first: Box<Self>,
         second: Box<Self>,
     },
@@ -192,6 +196,18 @@ impl<K> DockWorkspace<K> {
             .max(1);
 
         self.repair_focus();
+    }
+
+    /// Fill missing `default_fraction` values on matching splits from `reference`
+    /// (for migrating older serialized workspaces without clobbering current ratios).
+    pub fn backfill_default_fractions_from(&mut self, reference: &Self) {
+        backfill_default_fractions_in(&mut self.root, &reference.root);
+    }
+
+    /// Snapshot each split's current `fraction` as its `default_fraction` so
+    /// double-clicking a splitter resets to this saved baseline.
+    pub fn snapshot_default_fractions(&mut self) {
+        snapshot_default_fractions_in(&mut self.root);
     }
 
     fn repair_focus(&mut self) {
@@ -810,6 +826,7 @@ fn hash_node<K: Hash>(node: &DockNode<K>, h: &mut Fnv1aHasher) {
             fraction,
             first,
             second,
+            ..
         } => {
             2u8.hash(h);
             axis.hash(h);
@@ -1057,6 +1074,7 @@ fn split_node<K>(
             *node = DockNode::Split {
                 axis,
                 fraction,
+                default_fraction: Some(fraction),
                 first,
                 second,
             };
@@ -1126,14 +1144,58 @@ fn sanitize_node<K>(node: &mut DockNode<K>) {
         }
         DockNode::Split {
             fraction,
+            default_fraction,
             first,
             second,
             ..
         } => {
             *fraction = clamp_fraction(*fraction);
+            *default_fraction = default_fraction.map(clamp_fraction);
             sanitize_node(first);
             sanitize_node(second);
         }
+    }
+}
+
+fn backfill_default_fractions_in<K>(node: &mut DockNode<K>, reference: &DockNode<K>) {
+    if let (
+        DockNode::Split {
+            axis,
+            default_fraction,
+            first,
+            second,
+            ..
+        },
+        DockNode::Split {
+            axis: ref_axis,
+            fraction: ref_fraction,
+            default_fraction: ref_default,
+            first: ref_first,
+            second: ref_second,
+        },
+    ) = (node, reference)
+        && *axis == *ref_axis
+    {
+        if default_fraction.is_none() {
+            *default_fraction = Some(clamp_fraction(ref_default.unwrap_or(*ref_fraction)));
+        }
+        backfill_default_fractions_in(first, ref_first);
+        backfill_default_fractions_in(second, ref_second);
+    }
+}
+
+fn snapshot_default_fractions_in<K>(node: &mut DockNode<K>) {
+    if let DockNode::Split {
+        fraction,
+        default_fraction,
+        first,
+        second,
+        ..
+    } = node
+    {
+        *default_fraction = Some(clamp_fraction(*fraction));
+        snapshot_default_fractions_in(first);
+        snapshot_default_fractions_in(second);
     }
 }
 
