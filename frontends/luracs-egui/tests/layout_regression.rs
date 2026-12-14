@@ -316,7 +316,7 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
             bar_rect.height()
         );
         assert!(
-            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h * 0.40 + 1e-2,
+            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h.mul_add(0.40, 1e-2),
             "{name}: bottom dock height ({}) must be proportional (~36%, >= 180px) of ({central_h})",
             bottom_rect.height()
         );

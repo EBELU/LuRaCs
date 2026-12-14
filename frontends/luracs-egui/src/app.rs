@@ -1556,7 +1556,7 @@ pub mod tests {
             "primary workspace height ({top_h}) must be >= 60% of available height ({central_h})"
         );
         assert!(
-            bottom_h >= 180.0 && bottom_h <= central_h * 0.40 + 1e-2,
+            bottom_h >= 180.0 && bottom_h <= central_h.mul_add(0.40, 1e-2),
             "bottom dock height ({bottom_h}) must stay proportional (~36%, >= 180px) of ({central_h})"
         );
 
