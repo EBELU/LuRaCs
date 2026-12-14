@@ -451,12 +451,7 @@ impl Gui {
             let panel = panel_for_top_tab(self.top_tab);
             let screen_leaf = find_first_leaf_with_any(
                 &self.workbench.store.active_preset().dock_state,
-                &[
-                    PanelId::Spectrum,
-                    PanelId::Spectrogram,
-                    PanelId::Map,
-                    PanelId::Measure,
-                ],
+                &SCREEN_PANELS,
             );
             self.workbench.focus_or_open_in_leaf(panel, screen_leaf);
             self.synced_top_tab = self.top_tab;
@@ -465,16 +460,7 @@ impl Gui {
             let panel = panel_for_bottom_tab(self.bottom_tab);
             let dock_leaf = find_first_leaf_with_any(
                 &self.workbench.store.active_preset().dock_state,
-                &[
-                    PanelId::SpectrumInfo,
-                    PanelId::SpectrumRois,
-                    PanelId::SpectrogramRois,
-                    PanelId::RealTimeValues,
-                    PanelId::Detectors,
-                    PanelId::Isotopics,
-                    PanelId::Console,
-                    PanelId::SystemLog,
-                ],
+                &DOCK_PANELS,
             );
             self.workbench.focus_or_open_in_leaf(panel, dock_leaf);
             self.synced_bottom_tab = self.bottom_tab;
@@ -585,6 +571,8 @@ impl Gui {
                         .show_close_buttons(!locked)
                         .show_leaf_collapse_buttons(!locked)
                         .show_leaf_close_all_buttons(false)
+                        .tab_context_menus(!locked)
+                        .show_secondary_button_hint(!locked)
                         .show_inside(ui, &mut viewer);
                 });
 
@@ -951,7 +939,12 @@ impl Gui {
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
                     self.synced_top_tab = TopTab::Spectrogram;
-                    self.workbench.focus_or_open(PanelId::Spectrogram);
+                    let screen_leaf = find_first_leaf_with_any(
+                        &self.workbench.store.active_preset().dock_state,
+                        &SCREEN_PANELS,
+                    );
+                    self.workbench
+                        .focus_or_open_in_leaf(PanelId::Spectrogram, screen_leaf);
                     self.workbench.save_if_dirty();
                 }
                 GuiAction::FocusOrOpenPanel(panel) => {
@@ -1085,7 +1078,12 @@ impl Gui {
                 self.spectrogram_roi_tab.add_calc_roi();
                 self.bottom_tab = BottomTab::SpectrogramRois;
                 self.synced_bottom_tab = BottomTab::SpectrogramRois;
-                self.workbench.focus_or_open(PanelId::SpectrogramRois);
+                let dock_leaf = find_first_leaf_with_any(
+                    &self.workbench.store.active_preset().dock_state,
+                    &DOCK_PANELS,
+                );
+                self.workbench
+                    .focus_or_open_in_leaf(PanelId::SpectrogramRois, dock_leaf);
                 self.workbench.save_if_dirty();
             }
             MenuBarCommand::OpenSettings => {
@@ -1324,6 +1322,24 @@ impl Gui {
 // ===========================================================================
 // Helpers
 // ===========================================================================
+
+const SCREEN_PANELS: [PanelId; 4] = [
+    PanelId::Spectrum,
+    PanelId::Spectrogram,
+    PanelId::Map,
+    PanelId::Measure,
+];
+
+const DOCK_PANELS: [PanelId; 8] = [
+    PanelId::SpectrumInfo,
+    PanelId::SpectrumRois,
+    PanelId::SpectrogramRois,
+    PanelId::RealTimeValues,
+    PanelId::Detectors,
+    PanelId::Isotopics,
+    PanelId::Console,
+    PanelId::SystemLog,
+];
 
 const fn panel_for_top_tab(tab: TopTab) -> PanelId {
     match tab {
@@ -1824,6 +1840,58 @@ pub mod tests {
                 .as_deref(),
             Some(sg_roi_tag.as_str()),
             "Escape closing the modal must not clear spectrogram selected_roi behind it"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn add_calc_roi_opens_spectrogram_rois_in_dock_leaf_while_spectrum_focused() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_app_add_calc_roi_leaf_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+
+        // Focus Spectrum in the screen leaf of the default analysis preset.
+        app.gui.workbench.focus_or_open(PanelId::Spectrum);
+        let spectrum_node = app
+            .gui
+            .workbench
+            .store
+            .active_preset()
+            .dock_state
+            .find_main_surface_tab(&PanelId::Spectrum)
+            .expect("Spectrum in analysis preset")
+            .0;
+        let dock_node = app
+            .gui
+            .workbench
+            .store
+            .active_preset()
+            .dock_state
+            .find_main_surface_tab(&PanelId::SpectrumRois)
+            .expect("SpectrumRois in analysis preset dock leaf")
+            .0;
+        assert_ne!(spectrum_node, dock_node);
+
+        // Trigger MenuBarCommand::AddCalcRoi while Spectrum is focused.
+        let ctx = egui::Context::default();
+        app.gui
+            .handle_menu_command(&ctx, &app.core, MenuBarCommand::AddCalcRoi);
+
+        let (sg_rois_node, _) = app
+            .gui
+            .workbench
+            .store
+            .active_preset()
+            .dock_state
+            .find_main_surface_tab(&PanelId::SpectrogramRois)
+            .expect("SpectrogramRois opened by AddCalcRoi");
+        assert_eq!(
+            sg_rois_node, dock_node,
+            "AddCalcRoi must open SpectrogramRois in the bottom dock leaf, not the focused Spectrum leaf"
         );
 
         drop(std::fs::remove_dir_all(&dir));

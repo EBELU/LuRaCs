@@ -407,6 +407,8 @@ impl LayoutStore {
                 if factory.id == "si_mode" {
                     existing.locked = true;
                     existing.dock_state = factory.dock_state;
+                } else {
+                    existing.locked = false;
                 }
             } else {
                 self.presets.push(factory);
@@ -546,7 +548,7 @@ fn build_si_mode_preset() -> WorkspacePreset {
     }
 }
 
-fn sanitize_dock_state_for_json(dock_state: &mut DockState<PanelId>) {
+pub(crate) fn sanitize_dock_state_for_json(dock_state: &mut DockState<PanelId>) {
     for (_, node) in dock_state.iter_all_nodes_mut() {
         match node {
             Node::Empty => {}

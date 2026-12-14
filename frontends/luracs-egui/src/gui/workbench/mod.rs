@@ -3,7 +3,7 @@ pub mod viewer;
 
 use std::path::{Path, PathBuf};
 
-use egui_dock::{DockState, Node, NodeIndex};
+use egui_dock::{DockState, Node, NodeIndex, Surface};
 
 pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset};
 pub use viewer::{DockModalFlags, WorkbenchTabViewer};
@@ -11,7 +11,13 @@ pub use viewer::{DockModalFlags, WorkbenchTabViewer};
 /// Lightweight structural snapshot of a [`DockState`] used to detect user layout edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockLayoutFingerprint {
-    surfaces: Vec<Vec<NodeFingerprint>>,
+    surfaces: Vec<SurfaceFingerprint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SurfaceFingerprint {
+    window_rect_bits: Option<[u32; 4]>,
+    nodes: Vec<NodeFingerprint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +37,18 @@ impl DockLayoutFingerprint {
     pub fn capture(dock_state: &DockState<PanelId>) -> Self {
         let mut surfaces = Vec::new();
         for surface in dock_state.iter_surfaces() {
+            let window_rect_bits = match surface {
+                Surface::Window(_, state) => {
+                    let rect = state.rect();
+                    Some([
+                        rect.min.x.to_bits(),
+                        rect.min.y.to_bits(),
+                        rect.max.x.to_bits(),
+                        rect.max.y.to_bits(),
+                    ])
+                }
+                Surface::Empty | Surface::Main(_) => None,
+            };
             let mut nodes = Vec::new();
             if let Some(tree) = surface.node_tree() {
                 for node in tree.iter() {
@@ -49,7 +67,10 @@ impl DockLayoutFingerprint {
                     nodes.push(fp);
                 }
             }
-            surfaces.push(nodes);
+            surfaces.push(SurfaceFingerprint {
+                window_rect_bits,
+                nodes,
+            });
         }
         Self { surfaces }
     }
