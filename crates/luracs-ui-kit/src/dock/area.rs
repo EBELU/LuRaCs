@@ -117,7 +117,8 @@ impl DockArea {
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
         let mut leaf_rects: Vec<(LeafId, Rect)> = Vec::new();
-        let mut strip_targets: Vec<(LeafId, Rect, Vec<Rect>)> = Vec::new();
+        let mut docked_strips: Vec<StripTarget> = Vec::new();
+        let mut floating_targets: Vec<FloatingTarget> = Vec::new();
         let allow_chrome = !self.locked;
         let allow_interact = !self.locked && self.interactive;
 
@@ -130,7 +131,8 @@ impl DockArea {
             active_drag: &mut active_drag,
             actions: &mut actions,
             leaf_rects: &mut leaf_rects,
-            strip_targets: &mut strip_targets,
+            docked_strips: &mut docked_strips,
+            floating_targets: &mut floating_targets,
         };
 
         render_node(ui, &mut workspace.root, dock_rect, 0, viewer, &mut render_ctx);
@@ -140,35 +142,53 @@ impl DockArea {
             render_floating(ui, &mut workspace.floating, viewer, &mut render_ctx);
         }
 
-        // Paint tab-strip insertion bar OR translucent 5-zone drop overlay while a tab drag is active.
-        if let Some(drag) = &active_drag {
+        let primary_down = ui.ctx().input(|i| i.pointer.primary_down());
+
+        // Paint tab-strip insertion bar OR translucent 5-zone drop overlay while pointer is held
+        // (skip on the release frame to avoid a 1-frame flash).
+        if let Some(drag) = &active_drag
+            && primary_down
+        {
             let overlay_painter = ui.ctx().layer_painter(egui::LayerId::new(
                 Order::Foreground,
                 self.id.with("drop_overlay"),
             ));
-            if let Some((target_leaf, strip_rect, tab_rects)) =
-                find_strip_hit(&strip_targets, drag.pointer)
-            {
-                let (insert_idx, insert_x) =
-                    compute_tab_insert_slot(*strip_rect, tab_rects, drag.pointer.x);
-                let is_noop = *target_leaf == drag.source_leaf
-                    && (insert_idx == drag.source_index || insert_idx == drag.source_index + 1);
-                if !is_noop {
-                    paint_tab_insert_bar(&overlay_painter, *strip_rect, insert_x, &tokens);
+            match find_strip_hit(ui.ctx(), &docked_strips, &floating_targets, drag.pointer) {
+                StripLookup::Hit(target) => {
+                    let (insert_idx, insert_x) =
+                        compute_tab_insert_slot(target.strip_rect, &target.tab_rects, drag.pointer.x);
+                    let is_noop = target.leaf_id == drag.source_leaf
+                        && (insert_idx == drag.source_index
+                            || insert_idx == drag.source_index + 1);
+                    if !is_noop {
+                        paint_tab_insert_bar(&overlay_painter, target.strip_rect, insert_x, &tokens);
+                    }
                 }
-            } else if matches!(workspace.root, DockNode::Empty) {
-                if dock_rect.contains(drag.pointer) {
-                    paint_drop_overlay(&overlay_painter, dock_rect, Some(DropZone::Center), &tokens);
+                StripLookup::OccludedByFloating => {
+                    // Pointer is over a floating window's body; do not paint drop overlays for
+                    // occluded docked leaves underneath.
                 }
-            } else {
-                for &(leaf_id, lrect) in &leaf_rects {
-                    if lrect.expand(1.0).contains(drag.pointer) {
-                        if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
-                            let clamped = drag.pointer.clamp(lrect.min, lrect.max);
-                            let zone = drop_zone_for_point(lrect, clamped);
-                            paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
+                StripLookup::Miss => {
+                    if matches!(workspace.root, DockNode::Empty) {
+                        if dock_rect.contains(drag.pointer) {
+                            paint_drop_overlay(
+                                &overlay_painter,
+                                dock_rect,
+                                Some(DropZone::Center),
+                                &tokens,
+                            );
                         }
-                        break;
+                    } else {
+                        for &(leaf_id, lrect) in &leaf_rects {
+                            if lrect.expand(1.0).contains(drag.pointer) {
+                                if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
+                                    let clamped = drag.pointer.clamp(lrect.min, lrect.max);
+                                    let zone = drop_zone_for_point(lrect, clamped);
+                                    paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
+                                }
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -176,40 +196,50 @@ impl DockArea {
 
         // Commit or persist drag state.
         if let Some(drag) = active_drag {
-            if !ui.ctx().input(|i| i.pointer.primary_down()) {
-                // Pointer released: resolve drop target (tab strips take priority over 5-zone body).
-                if let Some((target_leaf, strip_rect, tab_rects)) =
-                    find_strip_hit(&strip_targets, drag.pointer)
-                {
-                    let (insert_idx, _) =
-                        compute_tab_insert_slot(*strip_rect, tab_rects, drag.pointer.x);
-                    actions.push(DockAction::InsertTabAt {
-                        tab: drag.tab,
-                        target_leaf: *target_leaf,
-                        insert_idx,
-                    });
-                } else if matches!(workspace.root, DockNode::Empty)
-                    && dock_rect.contains(drag.pointer)
-                {
-                    actions.push(DockAction::DockToEmptyRoot(drag.tab));
-                } else if let Some((target_leaf, lrect)) = leaf_rects
-                    .iter()
-                    .copied()
-                    .find(|(_, r)| r.expand(1.0).contains(drag.pointer))
-                {
-                    let clamped = drag.pointer.clamp(lrect.min, lrect.max);
-                    if let Some(zone) = drop_zone_for_point(lrect, clamped) {
-                        actions.push(DockAction::MoveTab {
+            if !primary_down {
+                // Pointer released: resolve drop target (unoccluded tab strips take priority).
+                match find_strip_hit(ui.ctx(), &docked_strips, &floating_targets, drag.pointer) {
+                    StripLookup::Hit(target) => {
+                        let (insert_idx, _) = compute_tab_insert_slot(
+                            target.strip_rect,
+                            &target.tab_rects,
+                            drag.pointer.x,
+                        );
+                        actions.push(DockAction::InsertTabAt {
                             tab: drag.tab,
-                            target_leaf,
-                            zone,
+                            target_leaf: target.leaf_id,
+                            insert_idx,
                         });
                     }
-                } else if !dock_rect.contains(drag.pointer) {
-                    actions.push(DockAction::TearOff {
-                        tab: drag.tab,
-                        pos: drag.pointer,
-                    });
+                    StripLookup::OccludedByFloating => {
+                        // Released over a floating window's body: safe no-op (never drops through
+                        // to occluded docked leaves/strips underneath).
+                    }
+                    StripLookup::Miss => {
+                        if matches!(workspace.root, DockNode::Empty)
+                            && dock_rect.contains(drag.pointer)
+                        {
+                            actions.push(DockAction::DockToEmptyRoot(drag.tab));
+                        } else if let Some((target_leaf, lrect)) = leaf_rects
+                            .iter()
+                            .copied()
+                            .find(|(_, r)| r.expand(1.0).contains(drag.pointer))
+                        {
+                            let clamped = drag.pointer.clamp(lrect.min, lrect.max);
+                            if let Some(zone) = drop_zone_for_point(lrect, clamped) {
+                                actions.push(DockAction::MoveTab {
+                                    tab: drag.tab,
+                                    target_leaf,
+                                    zone,
+                                });
+                            }
+                        } else if !dock_rect.contains(drag.pointer) {
+                            actions.push(DockAction::TearOff {
+                                tab: drag.tab,
+                                pos: drag.pointer,
+                            });
+                        }
+                    }
                 }
                 ui.ctx()
                     .data_mut(|d| d.remove::<ActiveTabDrag<K>>(drag_state_id));
@@ -256,6 +286,24 @@ impl DockArea {
     }
 }
 
+struct StripTarget {
+    leaf_id: LeafId,
+    strip_rect: Rect,
+    tab_rects: Vec<Rect>,
+}
+
+struct FloatingTarget {
+    layer_id: egui::LayerId,
+    full_rect: Rect,
+    strip: StripTarget,
+}
+
+enum StripLookup<'a> {
+    Hit(&'a StripTarget),
+    OccludedByFloating,
+    Miss,
+}
+
 struct RenderCtx<'a, K> {
     dock_id: Id,
     tokens: &'a Tokens,
@@ -265,7 +313,8 @@ struct RenderCtx<'a, K> {
     active_drag: &'a mut Option<ActiveTabDrag<K>>,
     actions: &'a mut Vec<DockAction<K>>,
     leaf_rects: &'a mut Vec<(LeafId, Rect)>,
-    strip_targets: &'a mut Vec<(LeafId, Rect, Vec<Rect>)>,
+    docked_strips: &'a mut Vec<StripTarget>,
+    floating_targets: &'a mut Vec<FloatingTarget>,
 }
 
 fn render_node<K, V>(
@@ -411,8 +460,11 @@ fn render_leaf<K, V>(
             .focused(rcx.focused_leaf == Some(leaf_id))
             .show(&mut strip_ui);
 
-        rcx.strip_targets
-            .push((leaf_id, strip_out.strip_rect, strip_out.tab_rects));
+        rcx.docked_strips.push(StripTarget {
+            leaf_id,
+            strip_rect: strip_out.strip_rect,
+            tab_rects: strip_out.tab_rects,
+        });
 
         if let Some(idx) = strip_out.selected {
             rcx.actions.push(DockAction::SelectTab {
@@ -517,6 +569,7 @@ fn render_floating<K, V>(
             .corner_radius(cr)
             .inner_margin(Margin::ZERO);
 
+        let mut captured_strip: Option<StripTarget> = None;
         let resp = Area::new(area_id)
             .order(Order::Middle)
             .default_pos(clamped_pos)
@@ -543,8 +596,11 @@ fn render_floating<K, V>(
                         .top_corner_radius(floating_r)
                         .show(ui);
 
-                    rcx.strip_targets
-                        .push((group.id, strip_out.strip_rect, strip_out.tab_rects));
+                    captured_strip = Some(StripTarget {
+                        leaf_id: group.id,
+                        strip_rect: strip_out.strip_rect,
+                        tab_rects: strip_out.tab_rects,
+                    });
 
                     if let Some(idx) = strip_out.selected {
                         rcx.actions.push(DockAction::SelectTab {
@@ -611,6 +667,14 @@ fn render_floating<K, V>(
                 });
             });
 
+        if let Some(strip) = captured_strip {
+            rcx.floating_targets.push(FloatingTarget {
+                layer_id: resp.response.layer_id,
+                full_rect: resp.response.rect,
+                strip,
+            });
+        }
+
         group.pos = [
             resp.response.rect.left().clamp(min_x, max_x),
             resp.response.rect.top().clamp(min_y, max_y),
@@ -618,14 +682,52 @@ fn render_floating<K, V>(
     }
 }
 
-fn find_strip_hit(
-    strip_targets: &[(LeafId, Rect, Vec<Rect>)],
+fn strip_hit_rect(strip_rect: Rect) -> Rect {
+    // Expand downward only (+2 px) so we never cross 1 px upward across a vertical splitter
+    // into the upper leaf's body.
+    Rect::from_min_max(
+        strip_rect.min,
+        Pos2::new(strip_rect.max.x, strip_rect.max.y + 2.0),
+    )
+}
+
+fn find_strip_hit<'a>(
+    ctx: &egui::Context,
+    docked_strips: &'a [StripTarget],
+    floating_targets: &'a [FloatingTarget],
     pointer: Pos2,
-) -> Option<&(LeafId, Rect, Vec<Rect>)> {
-    strip_targets
+) -> StripLookup<'a> {
+    // 1. Check the actual front-most egui layer at `pointer` first so floating z-order and
+    //    floating-body occlusion are respected strictly.
+    if let Some(top_layer) = ctx.layer_id_at(pointer)
+        && let Some(fw) = floating_targets.iter().find(|fw| fw.layer_id == top_layer)
+    {
+        return if strip_hit_rect(fw.strip.strip_rect).contains(pointer) {
+            StripLookup::Hit(&fw.strip)
+        } else {
+            StripLookup::OccludedByFloating
+        };
+    }
+
+    // 2. Fallback for freshly spawned floating windows whose Area rect may not yet be indexed
+    //    by `layer_id_at`: check floating windows in reverse paint order.
+    if let Some(fw) = floating_targets
         .iter()
         .rev()
-        .find(|(_, strip_rect, _)| strip_rect.expand2(Vec2::new(0.0, 2.0)).contains(pointer))
+        .find(|fw| fw.full_rect.contains(pointer))
+    {
+        return if strip_hit_rect(fw.strip.strip_rect).contains(pointer) {
+            StripLookup::Hit(&fw.strip)
+        } else {
+            StripLookup::OccludedByFloating
+        };
+    }
+
+    // 3. No floating window covers `pointer`: hit-test docked tab strips.
+    docked_strips
+        .iter()
+        .find(|s| strip_hit_rect(s.strip_rect).contains(pointer))
+        .map_or(StripLookup::Miss, StripLookup::Hit)
 }
 
 fn hash_tab<K: Hash>(tab: &K) -> u64 {

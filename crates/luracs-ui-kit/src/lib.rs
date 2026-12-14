@@ -1442,4 +1442,136 @@ mod tests {
             other => panic!("expected Split after cross-leaf tab-bar insert, got {other:?}"),
         }
     }
+
+    #[test]
+    fn dock_area_floating_body_occludes_underlying_docked_tab_strip() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+        let _ = ws.split_leaf(
+            leaf1,
+            DropZone::Right,
+            0.5,
+            vec![TestTab::Console, TestTab::Inspector],
+        );
+        // Tear off Inspector into a floating window whose body (y=38..210) directly covers
+        // leaf 1's docked tab strip (y=60..88) while its own strip sits above at y=10..38.
+        let _ = ws
+            .tear_off_tab(TestTab::Inspector, [60.0, 10.0], [300.0, 200.0])
+            .expect("tear off Inspector");
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(60))
+                        .show(ui, |ui| {
+                            st.dock_rect = ui.available_rect_before_wrap();
+                            DockArea::new("floating_occlude_dock").show(
+                                ui,
+                                &mut st.ws,
+                                &mut st.viewer,
+                            );
+                        });
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let docked_strip_y = dock_rect.top() + 14.0;
+
+        // 1. Drag Console from leaf 2 onto leaf 1's occluded tab strip (covered by floating body).
+        let start = Pos2::new(dock_rect.center().x + 40.0, docked_strip_y);
+        let occluded_strip_pos = Pos2::new(dock_rect.left() + 20.0, docked_strip_y);
+
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness
+            .input_mut()
+            .events
+            .push(Event::PointerMoved(occluded_strip_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: occluded_strip_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        // Floating body must occlude the docked tab strip: Console must NOT move into leaf 1.
+        match &harness.state().ws.root {
+            DockNode::Split { first, second, .. } => {
+                assert!(
+                    matches!(
+                        first.as_ref(),
+                        DockNode::Leaf { tabs, .. }
+                            if tabs == &[TestTab::Spectrum, TestTab::Spectrogram]
+                    ),
+                    "occluded leaf 1 strip should not receive drop, got {first:?}"
+                );
+                assert!(
+                    matches!(
+                        second.as_ref(),
+                        DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Console]
+                    ),
+                    "Console should remain in leaf 2 after occluded drop, got {second:?}"
+                );
+            }
+            other => panic!("expected unchanged Split after occluded drop, got {other:?}"),
+        }
+        assert_eq!(harness.state().ws.floating[0].tabs, vec![TestTab::Inspector]);
+
+        // 2. Dropping Console onto the floating window's OWN tab strip (y=24) inserts at index 0.
+        let float_pos = harness.state().ws.floating[0].pos;
+        let float_strip_pos = Pos2::new(float_pos[0] + 8.0, float_pos[1] + 14.0);
+
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness
+            .input_mut()
+            .events
+            .push(Event::PointerMoved(float_strip_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: float_strip_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert_eq!(
+            harness.state().ws.floating[0].tabs,
+            vec![TestTab::Console, TestTab::Inspector]
+        );
+        assert_eq!(harness.state().ws.floating[0].active, 0);
+    }
 }

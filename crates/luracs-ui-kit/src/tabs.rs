@@ -127,30 +127,38 @@ pub fn compute_tab_insert_slot(strip_rect: Rect, tab_rects: &[Rect], pointer_x: 
 }
 
 /// Paint a crisp `2.0 px` vertical accent insertion bar with `6.0 × 2.0 px` horizontal end-caps
-/// at `insert_x` inside `strip_rect`.
+/// at `insert_x` inside `strip_rect`, clamped and clipped to `strip_rect`.
 pub fn paint_tab_insert_bar(
     painter: &egui::Painter,
     strip_rect: Rect,
     insert_x: f32,
     tokens: &Tokens,
 ) {
+    if strip_rect.width() < 2.0 || strip_rect.height() < 2.0 {
+        return;
+    }
     let color = tokens.colors.accent.accent;
-    let top_y = strip_rect.min.y + 3.0;
-    let bottom_y = (strip_rect.max.y - 3.0).max(top_y + 2.0);
+    let clamped_x = insert_x.clamp(strip_rect.min.x + 1.0, strip_rect.max.x - 1.0);
+    let top_y = (strip_rect.min.y + 3.0).clamp(strip_rect.min.y, strip_rect.max.y);
+    let bottom_y = (strip_rect.max.y - 3.0)
+        .max(top_y + 2.0)
+        .clamp(strip_rect.min.y, strip_rect.max.y);
+
+    let clipped = painter.with_clip_rect(strip_rect);
 
     // 2 px vertical stem.
     let stem = Rect::from_min_max(
-        Pos2::new(insert_x - 1.0, top_y),
-        Pos2::new(insert_x + 1.0, bottom_y),
+        Pos2::new(clamped_x - 1.0, top_y),
+        Pos2::new(clamped_x + 1.0, bottom_y),
     );
-    painter.rect_filled(stem, CornerRadius::ZERO, color);
+    clipped.rect_filled(stem, CornerRadius::ZERO, color);
 
-    // Subtle 6 × 2 px horizontal end-caps at top and bottom.
-    let top_cap = Rect::from_min_size(Pos2::new(insert_x - 3.0, top_y), Vec2::new(6.0, 2.0));
+    // Subtle 6 × 2 px horizontal end-caps at top and bottom (clipped to strip_rect).
+    let top_cap = Rect::from_min_size(Pos2::new(clamped_x - 3.0, top_y), Vec2::new(6.0, 2.0));
     let bottom_cap =
-        Rect::from_min_size(Pos2::new(insert_x - 3.0, bottom_y - 2.0), Vec2::new(6.0, 2.0));
-    painter.rect_filled(top_cap, CornerRadius::ZERO, color);
-    painter.rect_filled(bottom_cap, CornerRadius::ZERO, color);
+        Rect::from_min_size(Pos2::new(clamped_x - 3.0, bottom_y - 2.0), Vec2::new(6.0, 2.0));
+    clipped.rect_filled(top_cap, CornerRadius::ZERO, color);
+    clipped.rect_filled(bottom_cap, CornerRadius::ZERO, color);
 }
 
 /// Custom-painted Craft flat tab strip (`28 px` height, 0 px square docked corners).
