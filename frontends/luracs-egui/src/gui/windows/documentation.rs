@@ -73,6 +73,7 @@ impl DocumentationWindow {
                 let cached_content = &self.cached_content;
 
                 Split::horizontal("doc_win_split")
+                    .resizable(true)
                     .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
                         for (idx, entry) in entries.iter().enumerate() {
                             if ui

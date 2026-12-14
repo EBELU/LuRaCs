@@ -844,3 +844,146 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         assert!(!harness.state().0.open);
     }
 }
+
+#[test]
+fn main_shell_split_drag_resize_reset_and_collapsed_lock() {
+    let tmp = TempDirGuard::new("main_shell_split_drag");
+    let app = make_headless_app(tmp.path(), None);
+    let size = egui::vec2(1280.0, 800.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    let top_rect_0 = harness.state().gui.last_top_pane_rect;
+    let bottom_rect_0 = harness.state().gui.last_bottom_pane_rect;
+    let central_rect_0 = harness.state().gui.last_central_rect;
+    let top_h_0 = top_rect_0.height();
+    let bottom_h_0 = bottom_rect_0.height();
+
+    let divider_mid = egui::pos2(
+        central_rect_0.center().x,
+        (top_rect_0.max.y + bottom_rect_0.min.y) * 0.5,
+    );
+    let drag_end = divider_mid + egui::vec2(0.0, -80.0);
+
+    // Drag the main shell divider upward by 80 px.
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(divider_mid));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: divider_mid,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(drag_end));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: drag_end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.run();
+
+    let top_rect_dragged = harness.state().gui.last_top_pane_rect;
+    let bottom_rect_dragged = harness.state().gui.last_bottom_pane_rect;
+    assert!(
+        bottom_rect_dragged.height() > bottom_h_0 + 40.0,
+        "bottom pane should grow by > 40 px after upward drag: initial={bottom_h_0}, after={}",
+        bottom_rect_dragged.height()
+    );
+    assert!(
+        top_rect_dragged.height() < top_h_0 - 40.0,
+        "top pane should shrink by > 40 px after upward drag: initial={top_h_0}, after={}",
+        top_rect_dragged.height()
+    );
+
+    // Double-click the new divider midpoint to reset back to default proportions.
+    let new_divider_mid = egui::pos2(
+        harness.state().gui.last_central_rect.center().x,
+        (top_rect_dragged.max.y + bottom_rect_dragged.min.y) * 0.5,
+    );
+    let t0 = harness.ctx.input(|i| i.time);
+    for (idx, pressed) in [true, false, true, false].into_iter().enumerate() {
+        harness.input_mut().time = Some(0.02_f64.mul_add((idx + 1) as f64, t0));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(new_divider_mid));
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: new_divider_mid,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+
+    let bottom_h_reset = harness.state().gui.last_bottom_pane_rect.height();
+    assert!(
+        (bottom_h_reset - bottom_h_0).abs() <= 2.0,
+        "double-click should reset bottom pane height within 2 px of {bottom_h_0}, got {bottom_h_reset}"
+    );
+
+    // Collapse bottom dock: split becomes non-resizable and ignores drags.
+    harness.state_mut().gui.bottom_dock_collapsed = true;
+    harness.run();
+
+    let collapsed_top = harness.state().gui.last_top_pane_rect;
+    let collapsed_bottom = harness.state().gui.last_bottom_pane_rect;
+    let collapsed_h = collapsed_bottom.height();
+    let collapsed_mid = egui::pos2(
+        harness.state().gui.last_central_rect.center().x,
+        (collapsed_top.max.y + collapsed_bottom.min.y) * 0.5,
+    );
+    let collapsed_drag_end = collapsed_mid + egui::vec2(0.0, -80.0);
+
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(collapsed_mid));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: collapsed_mid,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(collapsed_drag_end));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: collapsed_drag_end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.run();
+
+    let collapsed_h_after = harness.state().gui.last_bottom_pane_rect.height();
+    assert!(
+        (collapsed_h_after - collapsed_h).abs() <= 1.0,
+        "collapsed bottom dock must stay locked within 1 px of {collapsed_h}, got {collapsed_h_after}"
+    );
+}

@@ -159,6 +159,7 @@ impl RealTimeValuesTab {
 
         // Two plots share ~2/3 of the row; table gets the remaining ~1/3.
         Split::horizontal("realtime_values_split")
+            .resizable(true)
             .pane(
                 SizeSpec::Fraction {
                     ratio: 0.66,
@@ -168,6 +169,7 @@ impl RealTimeValuesTab {
                 ScrollMode::None,
                 |ui| {
                     Split::horizontal("realtime_plots_split")
+                        .resizable(true)
                         .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
                             if let Some(plot) = cps_plot {
                                 draw_strip_plot(

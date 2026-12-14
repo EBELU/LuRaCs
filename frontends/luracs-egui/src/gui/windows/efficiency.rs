@@ -645,9 +645,10 @@ impl EfficiencyWindow {
 
         let win_cell = std::cell::RefCell::new(&mut *self);
         Split::vertical("efficiency_main_split")
+            .resizable(true)
             .pane(
                 SizeSpec::Fraction {
-                    ratio: 0.62,
+                    ratio: 0.65,
                     min: 180.0,
                     max: None,
                 },

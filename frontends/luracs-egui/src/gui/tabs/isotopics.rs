@@ -207,6 +207,7 @@ impl DebugViewState {
         let mut r2 = egui::Rect::NOTHING;
 
         Split::vertical("spectrum_derivatives_split")
+            .resizable(true)
             .pane(SizeSpec::Fill { min: 100.0 }, ScrollMode::None, |ui| {
                 #[cfg(test)]
                 {
@@ -593,6 +594,7 @@ impl IsotopicsTab {
 
         let state_cell = std::cell::RefCell::new(&mut *self);
         Split::horizontal("isotopics_main_split")
+            .resizable(true)
             .pane(
                 SizeSpec::Fraction {
                     ratio: 0.30,

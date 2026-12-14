@@ -189,6 +189,7 @@ impl SpectrogramRoisTab {
         let metrics = UiMetrics::from_ui(ui);
 
         Split::horizontal("spectrogram_rois_split")
+            .resizable(true)
             .pane(
                 SizeSpec::Fraction {
                     ratio: 0.72,

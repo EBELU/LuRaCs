@@ -456,6 +456,7 @@ impl SpectrogramScreen {
 
         ui.add_enabled_ui(!local_modal_open, |ui| {
             Split::horizontal("spectrogram_main_split")
+                .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
                     let (screen, cmds) = &mut *state_cell.borrow_mut();
                     screen.render_controls(spectrogram_manager, cmds, devices, ui);
@@ -476,37 +477,45 @@ impl SpectrogramScreen {
                         screen.time_selector_enabled
                     };
 
-                    let mut right_split = Split::vertical("spectrogram_right_split")
-                        .pane(
-                            SizeSpec::Fraction {
-                                ratio: 0.22,
-                                min: 100.0,
-                                max: Some(220.0),
-                            },
-                            ScrollMode::None,
-                            |ui| {
-                                let (screen, cmds) = &mut *state_cell.borrow_mut();
-                                screen.last_bar_rect = ui.max_rect();
-                                screen.draw_bar_plot(
-                                    spectrogram_manager,
-                                    spectrogram_data,
-                                    cmds,
-                                    ui,
-                                );
-                            },
-                        )
-                        .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
-                            let (screen, cmds) = &mut *state_cell.borrow_mut();
-                            screen.last_waterfall_rect = ui.max_rect();
-                            screen.draw_waterfall_plot(
-                                spectrogram_manager,
-                                spectrogram_data,
-                                theme_def,
-                                settings,
-                                cmds,
-                                ui,
-                            );
-                        });
+                    let mut right_split = Split::vertical("spectrogram_right_split").pane(
+                        SizeSpec::Fill { min: 260.0 },
+                        ScrollMode::None,
+                        |ui| {
+                            Split::vertical("spectrogram_plots_split")
+                                .resizable(true)
+                                .pane(
+                                    SizeSpec::Fraction {
+                                        ratio: 0.25,
+                                        min: 100.0,
+                                        max: Some(220.0),
+                                    },
+                                    ScrollMode::None,
+                                    |ui| {
+                                        let (screen, cmds) = &mut *state_cell.borrow_mut();
+                                        screen.last_bar_rect = ui.max_rect();
+                                        screen.draw_bar_plot(
+                                            spectrogram_manager,
+                                            spectrogram_data,
+                                            cmds,
+                                            ui,
+                                        );
+                                    },
+                                )
+                                .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::None, |ui| {
+                                    let (screen, cmds) = &mut *state_cell.borrow_mut();
+                                    screen.last_waterfall_rect = ui.max_rect();
+                                    screen.draw_waterfall_plot(
+                                        spectrogram_manager,
+                                        spectrogram_data,
+                                        theme_def,
+                                        settings,
+                                        cmds,
+                                        ui,
+                                    );
+                                })
+                                .show(ui);
+                        },
+                    );
 
                     if time_selector_enabled {
                         right_split =

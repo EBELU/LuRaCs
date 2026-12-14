@@ -485,8 +485,10 @@ impl Gui {
                         max: None,
                     }
                 };
+                let collapsed = self.bottom_dock_collapsed;
                 let gui_cell = std::cell::RefCell::new(&mut *self);
                 Split::vertical("main_shell_split")
+                    .resizable(!collapsed)
                     .pane(SizeSpec::Fill { min: 260.0 }, ScrollMode::None, |ui| {
                         let mut gui = gui_cell.borrow_mut();
                         gui.last_top_pane_rect = ui.max_rect();

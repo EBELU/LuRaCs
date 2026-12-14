@@ -430,6 +430,7 @@ impl SettingsDialog {
 
         ui.add_enabled_ui(!modal_open, |ui| {
             Split::horizontal("settings_two_pane")
+                .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
                     #[cfg(test)]
                     {
