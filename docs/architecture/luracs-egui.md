@@ -1,43 +1,55 @@
 # `luracs-egui` — Subsystem Architecture
 
-Desktop GUI built on `eframe 0.38` (`wgpu`), `egui_dock`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses an `egui_dock` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json`, proportional internal splits (`gui::layout`), and a single viewport/modal gateway (`gui::chrome`).
+Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses the native Craft `DockWorkspace` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v2, with automatic fallback from legacy v1), 38 geometric vector `IconId`s, `CommandRegistry`-backed `Ctrl+K` Command Palette, proportional internal splits (`gui::layout`), and a single viewport/modal gateway (`gui::chrome`).
 
 ```mermaid
 flowchart TD
-    subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
-        RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
-        APP["app.rs (EguiApp / Gui · Frontend impl · DockArea workbench shell · AppCommand queue)"]
-        THM["theme_egui.rs (Visuals · dock_style_from_theme · font_size 2..=48 scaling)"]
+    subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
+        CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · WCAG AA · egui Bridge · atomic_write)"]
+        CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar · ToolRail · TabStrip + GripMarks · CraftDialog · AppShell)"]
+        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · Tear-Off FloatingGroup · Locked SI Mode)"]
+        CKIT --> CTHM
+        CDOCK --> CKIT
     end
 
-    subgraph WORKBENCH["egui_dock Workbench (gui/workbench/)"]
-        WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json · WorkbenchState)"]
-        WB_VIEW["viewer.rs (WorkbenchTabViewer · DockModalFlags)"]
-        WB_CHROME["ribbon.rs & rail.rs (Top Instrument Ribbon · 42 px Activity Rail · Bottom Status Strip)"]
-        WB_OVR["command_palette.rs & connections_hub.rs (Ctrl+K Fuzzy Command Palette · 5-Tab Connections Hub Overlay)"]
-        WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext)"]
+    subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
+        RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
+        APP["app.rs (EguiApp / Gui · Frontend impl · Craft AppShell + DockArea · AppCommand queue)"]
+        THM["theme_egui.rs (Scheme/Brightness bridge · apply_craft_appearance · font_size 2..=48 scaling)"]
+    end
+
+    subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
+        WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json v2 · WorkbenchState)"]
+        WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalFlags)"]
+        WB_CHROME["ribbon.rs & rail.rs (Craft Options Bar · 40 px ToolRail · Craft Status Bar)"]
+        WB_OVR["command_palette.rs & connections_hub.rs (CommandRegistry Ctrl+K Palette · 5-Tab Connections Hub Overlay)"]
+        WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext · SectionStack)"]
     end
 
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
-        CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · ModalShell · FooterBar · StatusStrip)"]
+        CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · ModalShell via CraftDialog · FooterBar · StatusStrip)"]
         WID["gui/widgets/ (menu_bar · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines)"]
     end
 
     subgraph PANELS["20 Dockable Panels (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
         P_SCR["4 Main Screens: Spectrum · Spectrogram · Map · Measure"]
-        P_TAB["8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors · Isotopics · Console · SystemLog"]
+        P_TAB["8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors (Badge) · Isotopics · Console · SystemLog"]
         P_ANA["6 Promoted Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures"]
         P_WB["2 Workbench Panels: SpectrumDerivatives · Inspector"]
     end
 
     subgraph OVERLAYS["Overlays & Secondary Viewports (gui/windows/)"]
         W_OV["Connections Hub Overlay: connections/ (usb · ble · network · serial_gps · driver_library)"]
-        W_VP["Secondary OS Viewports: settings (+ detector_settings · Layouts section) · documentation (+ Bibliography)"]
+        W_VP["Secondary OS Viewports: settings (Craft Flat/Quiet + Brightness · detector_settings · Layouts) · documentation (+ Bibliography)"]
     end
 
     RUN --> APP
+    CTHM --> THM
     THM --> APP
+    CKIT --> APP
+    CDOCK --> WB_LAY
+    CDOCK --> WB_VIEW
     APP --> WORKBENCH
     APP --> LAY
     APP --> CHR

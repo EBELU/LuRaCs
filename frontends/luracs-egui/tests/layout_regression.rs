@@ -32,6 +32,8 @@ use luracs_egui::gui::{
     CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, GuiAction, InfoModal, Modal,
     ModalKind, PlotMode, ResolutionWindow, SettingsDialog, UsbWindow,
 };
+use luracs_egui::theme_egui::{active_craft_brightness, active_craft_scheme, set_craft_brightness};
+use luracs_ui_theme::{Brightness, Scheme};
 use ndarray::Array1;
 
 struct TempDirGuard(PathBuf);
@@ -1139,6 +1141,15 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         app.gui.workbench.save_if_dirty();
         assert_eq!(app.gui.workbench.store.active_preset_id(), new_id);
         assert!(app.gui.workbench.layouts_path.exists());
+        let raw_v2 = std::fs::read_to_string(&app.gui.workbench.layouts_path)
+            .expect("read v2 layouts.json");
+        let parsed_v2: serde_json::Value =
+            serde_json::from_str(&raw_v2).expect("parse v2 layouts.json");
+        assert_eq!(
+            parsed_v2.get("schema_version").and_then(serde_json::Value::as_u64),
+            Some(2),
+            "persisted layouts.json must use Craft schema_version 2"
+        );
         app.gui.workbench.layouts_path.clone()
     };
 
@@ -1228,6 +1239,55 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
     let recovered = LayoutStore::load_or_default(&layouts_path);
     assert_eq!(recovered.active_preset_id(), "analysis");
     assert_eq!(recovered.presets().len(), 5);
+
+    // 6. Legacy schema_version 1 (pre-Craft egui_dock format) cleanly falls back to v2 defaults
+    //    without panicking and renders all panels in a fresh EguiApp.
+    let legacy_v1_json = r#"{
+        "schema_version": 1,
+        "active_preset_id": "custom-legacy",
+        "presets": [
+            {
+                "id": "custom-legacy",
+                "name": "Custom Legacy",
+                "built_in": false,
+                "locked": false,
+                "dock_state": {
+                    "main_surface": {
+                        "tree": [
+                            { "Leaf": { "rect": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "viewport": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "tabs": ["Spectrum"], "active": 0 } }
+                        ]
+                    }
+                }
+            }
+        ]
+    }"#;
+    std::fs::write(&layouts_path, legacy_v1_json).expect("write legacy v1 layouts.json");
+    {
+        let recovered_v1 = LayoutStore::load_or_default(&layouts_path);
+        assert_eq!(recovered_v1.active_preset_id(), "analysis");
+        assert_eq!(recovered_v1.presets().len(), 5);
+
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
+        assert_eq!(app.gui.workbench.store.presets().len(), 5);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            "legacy-v1-fallback/analysis",
+        );
+    }
 }
 
 #[test]
@@ -1656,4 +1716,201 @@ fn workbench_isotopics_filter_overlay_escape_and_modal_isolation() {
         !harness.state().gui.isotopics_tab.is_filter_overlay_open(),
         "second Escape must close the Isotopics filter overlay"
     );
+}
+
+#[test]
+fn workbench_tool_rail_toggles_and_command_registry_availability() {
+    let tmp = TempDirGuard::new("wb_rail_and_cmd_avail");
+    let app = make_headless_app(tmp.path(), None);
+    let size = egui::vec2(1280.0, 800.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. ToolRail "Data Library" icon toggles PanelId::DataLibrary open and closed cleanly.
+    let lib_initially_open = harness
+        .state()
+        .gui
+        .workbench
+        .is_panel_open(PanelId::DataLibrary);
+    harness.get_by_label("Data Library").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_open(PanelId::DataLibrary),
+        !lib_initially_open,
+        "clicking ToolRail Data Library must toggle DataLibrary panel"
+    );
+    assert_all_visible_panels_positive_and_non_overlapping(
+        &harness.state().gui.last_panel_rects,
+        "rail_toggle_data_library_1",
+    );
+
+    harness.get_by_label("Data Library").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_open(PanelId::DataLibrary),
+        lib_initially_open,
+        "clicking ToolRail Data Library a second time must restore DataLibrary panel state"
+    );
+
+    // 2. ToolRail "Detectors" icon toggles PanelId::Detectors cleanly.
+    let det_initially_open = harness
+        .state()
+        .gui
+        .workbench
+        .is_panel_open(PanelId::Detectors);
+    harness.get_by_label("Detectors").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_open(PanelId::Detectors),
+        !det_initially_open,
+        "clicking ToolRail Detectors must toggle Detectors panel"
+    );
+    assert_all_visible_panels_positive_and_non_overlapping(
+        &harness.state().gui.last_panel_rects,
+        "rail_toggle_detectors_1",
+    );
+
+    harness.get_by_label("Detectors").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_open(PanelId::Detectors),
+        det_initially_open,
+        "clicking ToolRail Detectors a second time must restore Detectors panel state"
+    );
+
+    // 3. Command Palette respects live CommandRegistry availability:
+    //    with no detector connected, needs_detector commands ("Start Acquisition",
+    //    "Disconnect All") must be excluded from the palette.
+    assert!(
+        harness.state().core.run_manager().list_devices().is_empty(),
+        "test fixture must have no connected detectors"
+    );
+    for detector_only_query in ["Start Acquisition", "Disconnect All"] {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        harness.step();
+        harness.run();
+        assert!(harness.state().gui.command_palette.is_open());
+
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::Text(detector_only_query.into()));
+        harness.step();
+        harness.run();
+
+        assert!(
+            harness.query_by_label(detector_only_query).is_none(),
+            "needs_detector command '{detector_only_query}' must be excluded when no detector is connected"
+        );
+
+        // Pressing Enter with no matching command must not activate anything or close the palette.
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert!(
+            harness.state().gui.command_palette.is_open(),
+            "Enter on empty detector-only search '{detector_only_query}' must keep palette open"
+        );
+
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(!harness.state().gui.command_palette.is_open());
+    }
+
+    // 4. Non-detector commands remain available and executable via Command Palette.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    harness.run();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("Preset: Calibration".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    harness.run();
+    assert!(!harness.state().gui.command_palette.is_open());
+    assert_eq!(
+        harness.state().gui.workbench.store.active_preset_id(),
+        "calibration",
+        "available non-detector command must execute cleanly from Command Palette"
+    );
+}
+
+#[test]
+fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
+    for (label, brightness) in [
+        ("quiet_light", Brightness::Light),
+        ("quiet_dark", Brightness::Dark),
+    ] {
+        let tmp = TempDirGuard::new(&format!("wb_{label}"));
+        let app = make_headless_app(tmp.path(), None);
+
+        // Note: intentionally NOT setting MissingGlyphPolicy::Tofu so any missing-glyph
+        // tofu in Craft vector-icon chrome or preset panels would fail the test.
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, app: &mut EguiApp| {
+                    set_craft_brightness(ui.ctx(), Scheme::Quiet, brightness, 13.5);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        for preset_id in UNLOCKED_PRESETS {
+            assert!(
+                harness.state_mut().gui.workbench.select_preset(preset_id),
+                "{label}: built-in preset '{preset_id}' must exist"
+            );
+            harness.run();
+
+            assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Quiet);
+            assert_eq!(active_craft_brightness(&harness.ctx), Some(brightness));
+            assert_all_visible_panels_positive_and_non_overlapping(
+                &harness.state().gui.last_panel_rects,
+                &format!("{label}/{preset_id}"),
+            );
+        }
+
+        // Also verify locked SI Mode under Scheme::Quiet + Light/Dark.
+        harness.state_mut().gui.set_si_mode(true);
+        harness.run();
+        assert!(harness.state().gui.workbench.is_locked());
+        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            &format!("{label}/si_mode"),
+        );
+
+        harness.state_mut().gui.set_si_mode(false);
+        harness.run();
+    }
 }

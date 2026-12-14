@@ -39,6 +39,7 @@ flowchart TD
     subgraph SHARED["Shared Services"]
         SET["settings.rs (SharedSettings · unified .config/luracs paths · Category::Scanning live sync)"]
         THM["theme/ (ThemeManager · ColorRotator · serde_color)"]
+        REG["command_registry.rs (CommandRegistry · AvailabilityContext · shared by luracs-egui & luracs-headless)"]
         LOG["logging.rs (LogBuffer ring buffer · tracing subscriber)"]
     end
 
