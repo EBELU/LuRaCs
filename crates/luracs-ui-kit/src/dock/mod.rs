@@ -9,7 +9,9 @@ pub mod drop;
 pub mod workspace;
 
 pub use area::{DockArea, DockTabViewer};
-pub use drop::{DropZone, SplitAxis, drop_preview_rect, drop_zone_for_point, paint_drop_overlay};
+pub use drop::{
+    DropZone, SplitAxis, compass_cells, drop_preview_rect, drop_zone_for_point, paint_drop_overlay,
+};
 pub use workspace::{
     DockNode, DockWorkspace, FloatingGroup, LeafId, MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION,
 };

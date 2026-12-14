@@ -41,6 +41,7 @@ pub trait DockTabViewer {
 struct ActiveTabDrag<K> {
     tab: K,
     source_leaf: LeafId,
+    is_sole_tab: bool,
     pointer: Pos2,
 }
 
@@ -141,9 +142,10 @@ impl DockArea {
             ));
             for &(leaf_id, lrect) in &leaf_rects {
                 if lrect.contains(drag.pointer) {
-                    let zone = drop_zone_for_point(lrect, drag.pointer);
-                    paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
-                    let _ = leaf_id;
+                    if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
+                        let zone = drop_zone_for_point(lrect, drag.pointer);
+                        paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
+                    }
                     break;
                 }
             }
@@ -378,6 +380,7 @@ fn render_leaf<K, V>(
             *rcx.active_drag = Some(ActiveTabDrag {
                 tab: tab.clone(),
                 source_leaf: leaf_id,
+                is_sole_tab: tabs.len() == 1,
                 pointer: pos,
             });
         }
@@ -493,10 +496,17 @@ fn render_floating<K, V>(
                         *rcx.active_drag = Some(ActiveTabDrag {
                             tab: tab.clone(),
                             source_leaf: group.id,
+                            is_sole_tab: group.tabs.len() == 1,
                             pointer: pos,
                         });
                     }
                     if let Some(pos) = strip_out.drag_pos
+                        && let Some(drag) = rcx.active_drag.as_mut()
+                        && drag.source_leaf == group.id
+                    {
+                        drag.pointer = pos;
+                    }
+                    if let Some((_, pos)) = strip_out.drag_stopped
                         && let Some(drag) = rcx.active_drag.as_mut()
                         && drag.source_leaf == group.id
                     {

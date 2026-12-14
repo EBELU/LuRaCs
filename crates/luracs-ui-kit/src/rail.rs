@@ -103,6 +103,8 @@ impl<'a> ToolRail<'a> {
         let gap = 4.0;
         let top_pad = 6.0;
 
+        let base_id = ui.make_persistent_id(self.id);
+
         // Top section items.
         let mut y = rail_rect.top() + top_pad;
         for (idx, item) in self.top_items.iter().enumerate() {
@@ -113,7 +115,7 @@ impl<'a> ToolRail<'a> {
             y += slot_h + gap;
             if let Some(id) = paint_rail_item(
                 ui,
-                self.id.with(("top", idx, &item.id)),
+                base_id.with(("top", idx, &item.id)),
                 slot,
                 item,
                 &tokens,
@@ -138,7 +140,7 @@ impl<'a> ToolRail<'a> {
             bottom_y += slot_h + gap;
             if let Some(id) = paint_rail_item(
                 ui,
-                self.id.with(("bottom", idx, &item.id)),
+                base_id.with(("bottom", idx, &item.id)),
                 slot,
                 item,
                 &tokens,

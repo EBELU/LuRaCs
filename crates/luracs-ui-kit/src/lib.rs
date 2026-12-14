@@ -18,7 +18,7 @@ pub use bars::{Bar, BarKind, StatusPill, StatusReadout};
 pub use dialog::{CraftDialog, CraftDialogOutput};
 pub use dock::{
     DockArea, DockNode, DockTabViewer, DockWorkspace, DropZone, FloatingGroup, LeafId,
-    MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION, SplitAxis,
+    MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION, SplitAxis, compass_cells, drop_zone_for_point,
 };
 pub use icons::{IconId, icon_rect_in, paint_icon};
 pub use rail::{RailItem, RailOutput, ToolRail};
@@ -399,6 +399,26 @@ mod tests {
         let y = harness.state().strip_rect.center().y;
         click_at(&mut harness, Pos2::new(150.0, y));
         assert_eq!(harness.state().active, 1);
+
+        // Middle-click the second tab to close it and verify `out.closed == Some(1)`.
+        let close_pos = Pos2::new(150.0, y);
+        harness.input_mut().events.push(Event::PointerMoved(close_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: close_pos,
+            button: PointerButton::Middle,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: close_pos,
+            button: PointerButton::Middle,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(harness.state().closed, Some(1));
     }
 
     #[test]
@@ -705,5 +725,195 @@ mod tests {
             dock_rect.height(),
             locked_body.height()
         );
+    }
+
+    #[test]
+    fn compass_cells_hit_test_before_edge_fallback() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, 300.0));
+        let cells = compass_cells(rect).expect("400x300 fits compass");
+        for (expected_zone, cell_rect) in cells {
+            assert_eq!(
+                drop_zone_for_point(rect, cell_rect.center()),
+                Some(expected_zone),
+                "compass cell {expected_zone:?} at {:?} should resolve to itself",
+                cell_rect.center()
+            );
+        }
+        // Tiny rect omits compass and still resolves outer edges.
+        let tiny = Rect::from_min_size(Pos2::ZERO, Vec2::new(40.0, 40.0));
+        assert!(compass_cells(tiny).is_none());
+        assert_eq!(
+            drop_zone_for_point(tiny, Pos2::new(2.0, 20.0)),
+            Some(DropZone::Left)
+        );
+    }
+
+    #[test]
+    fn scoped_sections_with_same_salt_do_not_collide() {
+        struct State {
+            hdr_a: Rect,
+            open_a: bool,
+            open_b: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 240.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    ui.push_id("panel_a", |ui| {
+                        let r = Section::new("same_salt", "Alpha")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.label("A");
+                            });
+                        st.hdr_a = r.header_response.rect;
+                        st.open_a = r.open;
+                    });
+                    ui.push_id("panel_b", |ui| {
+                        let r = Section::new("same_salt", "Beta")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.label("B");
+                            });
+                        st.open_b = r.open;
+                    });
+                },
+                State {
+                    hdr_a: Rect::NOTHING,
+                    open_a: true,
+                    open_b: true,
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().open_a);
+        assert!(harness.state().open_b);
+
+        let pos = harness.state().hdr_a.center();
+        click_at(&mut harness, pos);
+        assert!(!harness.state().open_a);
+        assert!(
+            harness.state().open_b,
+            "second section in separate push_id scope must stay open"
+        );
+    }
+
+    #[test]
+    fn dock_area_drag_to_dock_compass_and_tear_off() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    // Reserve a 40 px margin around the dock so we can drag outside it to tear off.
+                    let outer = ui.available_rect_before_wrap();
+                    let inner = outer.shrink(40.0);
+                    st.dock_rect = inner;
+                    let mut dock_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                    DockArea::new("drag_dock").show(&mut dock_ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+
+        // 1. Drag the second tab ("Spectrogram") onto the Right compass cell to split horizontally.
+        let tab2_start = Pos2::new(dock_rect.left() + 140.0, dock_rect.top() + 14.0);
+        let right_compass = compass_cells(dock_rect)
+            .expect("compass cells")
+            .into_iter()
+            .find_map(|(z, r)| (z == DropZone::Right).then(|| r.center()))
+            .expect("Right compass cell");
+
+        harness.input_mut().events.push(Event::PointerMoved(tab2_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: tab2_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(right_compass));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: right_compass,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        match &harness.state().ws.root {
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                first,
+                second,
+                ..
+            } => {
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Spectrum]
+                ));
+                assert!(matches!(
+                    second.as_ref(),
+                    DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Spectrogram]
+                ));
+            }
+            other => panic!("expected Horizontal split after compass drop, got {other:?}"),
+        }
+
+        // 2. Drag the right leaf's "Spectrogram" tab outside `dock_rect` to tear off into a FloatingGroup.
+        let right_tab_start = Pos2::new(dock_rect.center().x + 40.0, dock_rect.top() + 14.0);
+        let outside_pos = Pos2::new(dock_rect.left() - 20.0, dock_rect.top() + 80.0);
+
+        harness.input_mut().events.push(Event::PointerMoved(right_tab_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: right_tab_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(outside_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: outside_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert_eq!(
+            harness.state().ws.floating.len(),
+            1,
+            "expected 1 floating group after tear-off"
+        );
+        assert_eq!(
+            harness.state().ws.floating[0].tabs,
+            vec![TestTab::Spectrogram]
+        );
+        assert!(matches!(
+            harness.state().ws.root,
+            DockNode::Leaf { ref tabs, .. } if tabs == &[TestTab::Spectrum]
+        ));
     }
 }

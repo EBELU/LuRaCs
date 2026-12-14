@@ -267,6 +267,7 @@ impl Segmented {
             );
         }
 
+        let base_id = ui.make_persistent_id(self.id);
         let mut cursor_x = track_rect.left() + track_pad;
         let mut changed = false;
         for (idx, ((val, label), &w)) in items.iter().zip(item_widths.iter()).enumerate() {
@@ -276,7 +277,7 @@ impl Segmented {
             );
             cursor_x += w;
 
-            let seg_id = self.id.with(idx);
+            let seg_id = base_id.with(idx);
             let resp = ui.interact(pill_rect, seg_id, Sense::click());
             let selected = *current == *val;
 

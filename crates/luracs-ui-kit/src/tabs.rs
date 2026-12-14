@@ -221,6 +221,7 @@ impl<'a> TabStrip<'a> {
             Sense::hover()
         };
 
+        let base_id = ui.make_persistent_id(self.id);
         let mut x = strip_rect.left();
         for (idx, (tab, &ideal_w)) in self.tabs.iter().zip(ideal_widths.iter()).enumerate() {
             let tab_w = (ideal_w * scale).max(40.0).min(strip_rect.right() - x);
@@ -243,14 +244,14 @@ impl<'a> TabStrip<'a> {
                 None
             };
 
-            let tab_resp = ui.interact(tab_rect, self.id.with(("tab", idx)), sense);
+            let tab_resp = ui.interact(tab_rect, base_id.with(("tab", idx)), sense);
             let close_resp = close_rect.map(|r| {
                 let csense = if self.interactive {
                     Sense::click()
                 } else {
                     Sense::hover()
                 };
-                ui.interact(r, self.id.with(("tab_close", idx)), csense)
+                ui.interact(r, base_id.with(("tab_close", idx)), csense)
             });
 
             let close_clicked = close_resp.as_ref().is_some_and(Response::clicked);
@@ -393,7 +394,7 @@ impl<'a> TabStrip<'a> {
             } else {
                 Sense::hover()
             };
-            let grip_resp = ui.interact(grip_rect, self.id.with("grip_band"), grip_sense);
+            let grip_resp = ui.interact(grip_rect, base_id.with("grip_band"), grip_sense);
             if self.interactive && grip_resp.double_clicked() {
                 grip_double_clicked = true;
             }

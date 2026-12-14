@@ -28,11 +28,56 @@ pub enum DropZone {
     Bottom,
 }
 
+/// Compute the 5 compass cell rectangles (`Center`, `Left`, `Right`, `Top`, `Bottom`) centered in `rect`.
+///
+/// Returns `None` if `rect` is too small to host the compass without overflowing.
+#[must_use]
+pub fn compass_cells(rect: Rect) -> Option<[(DropZone, Rect); 5]> {
+    let cell = 20.0;
+    let gap = 4.0;
+    let step = cell + gap;
+    let min_span = 2.0f32.mul_add(step, cell) + 4.0;
+    if rect.width() < min_span || rect.height() < min_span {
+        return None;
+    }
+    let c = rect.center();
+    let size = Vec2::splat(cell);
+    Some([
+        (DropZone::Center, Rect::from_center_size(c, size)),
+        (
+            DropZone::Left,
+            Rect::from_center_size(Pos2::new(c.x - step, c.y), size),
+        ),
+        (
+            DropZone::Right,
+            Rect::from_center_size(Pos2::new(c.x + step, c.y), size),
+        ),
+        (
+            DropZone::Top,
+            Rect::from_center_size(Pos2::new(c.x, c.y - step), size),
+        ),
+        (
+            DropZone::Bottom,
+            Rect::from_center_size(Pos2::new(c.x, c.y + step), size),
+        ),
+    ])
+}
+
 /// Determine which [`DropZone`] of `rect` contains `pos`, or `None` if outside `rect`.
+///
+/// Hit-tests the centered 5-zone compass squares first before falling back to the outer 25% edge zones.
 #[must_use]
 pub fn drop_zone_for_point(rect: Rect, pos: Pos2) -> Option<DropZone> {
     if !rect.contains(pos) || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return None;
+    }
+
+    if let Some(cells) = compass_cells(rect) {
+        for (zone, cell_rect) in cells {
+            if cell_rect.contains(pos) {
+                return Some(zone);
+            }
+        }
     }
 
     let nx = (pos.x - rect.left()) / rect.width();
@@ -94,20 +139,11 @@ pub fn paint_drop_overlay(
     }
 
     // Compact 5-zone compass in the center of the hovered leaf.
-    let c = rect.center();
-    let cell = 20.0;
-    let gap = 4.0;
-    let step = cell + gap;
-    let zones = [
-        (DropZone::Center, c),
-        (DropZone::Left, Pos2::new(c.x - step, c.y)),
-        (DropZone::Right, Pos2::new(c.x + step, c.y)),
-        (DropZone::Top, Pos2::new(c.x, c.y - step)),
-        (DropZone::Bottom, Pos2::new(c.x, c.y + step)),
-    ];
+    let Some(cells) = compass_cells(rect) else {
+        return;
+    };
 
-    for (zone, center) in zones {
-        let cell_rect = Rect::from_center_size(center, Vec2::splat(cell));
+    for (zone, cell_rect) in cells {
         let active = hovered_zone == Some(zone);
         let bg = if active {
             accent

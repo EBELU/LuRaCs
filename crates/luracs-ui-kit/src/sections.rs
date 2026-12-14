@@ -64,7 +64,7 @@ impl Section {
         add_body: impl FnOnce(&mut Ui) -> R,
     ) -> SectionResponse<R> {
         let tokens = tokens_from_ctx(ui.ctx());
-        let state_id = self.id.with("craft_section_open");
+        let state_id = ui.make_persistent_id(self.id).with("craft_section_open");
         let mut open = ui
             .ctx()
             .data_mut(|d| d.get_temp::<bool>(state_id).unwrap_or(self.default_open));
