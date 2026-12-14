@@ -957,6 +957,7 @@ impl Gui {
 
         let active_id = self.workbench.store.active_preset_id().to_owned();
         let active_locked = self.workbench.is_locked();
+        self.ribbon_state.command_palette_open = self.command_palette.is_open();
         let mut actions = Vec::new();
 
         egui::Panel::top("menu_bar")

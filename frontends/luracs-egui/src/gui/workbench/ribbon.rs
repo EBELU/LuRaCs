@@ -3,8 +3,8 @@
 
 use eframe::egui;
 use luracs_ui_kit::{
-    Badge, BadgeTone, Bar, BarKind, Divider, IconButton, IconId, Segmented, StatusPill,
-    StatusReadout,
+    Badge, BadgeTone, Bar, BarKind, Divider, IconButton, IconId, StatusPill, StatusReadout,
+    paint_icon,
 };
 use luracs_ui_theme::tokens_from_ctx;
 
@@ -25,7 +25,7 @@ pub enum RibbonAction {
     ToggleAcquisition,
 }
 
-/// Live instrument telemetry displayed on the right side of the options bar.
+/// Live instrument telemetry displayed on the left side of the options bar.
 #[derive(Debug, Clone, Default)]
 pub struct RibbonTelemetry {
     pub connected_devices: Vec<String>,
@@ -35,12 +35,14 @@ pub struct RibbonTelemetry {
     pub acquiring: bool,
 }
 
-/// Persistent UI state for interactive controls inside the options bar (Save As & inline rename).
+/// Persistent UI state for interactive controls inside the options bar (Save As, inline rename,
+/// and command palette highlight).
 #[derive(Debug, Clone, Default)]
 pub struct RibbonState {
     pub save_as_name: String,
     pub renaming_preset_id: Option<String>,
     pub rename_buffer: String,
+    pub command_palette_open: bool,
 }
 
 /// Summary fields rendered in the slim bottom status strip.
@@ -51,8 +53,6 @@ pub struct StatusStripInfo {
     pub active_layout_name: String,
     pub locked: bool,
 }
-
-const MAX_INLINE_PRESETS: usize = 4;
 
 fn apply_flat_menu_bar_style(
     ui: &mut egui::Ui,
@@ -84,9 +84,8 @@ fn apply_flat_menu_bar_style(
 /// Renders Row 1: the Craft desktop Menu Bar (`BarKind::Menu`):
 /// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
 ///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
-///   menus into `...` only on very narrow large-font viewports so `File`, `View`, `Options`,
-///   `Help`, and `Ctrl+K` never clip).
-/// - Right: compact `Command…  Ctrl+K` (or `Ctrl+K`) palette trigger.
+///   menus into `...` only on narrow/large-font viewports so `File`, `View`, `Options`,
+///   and `Help` never clip).
 pub fn render_menu_bar(
     ui: &mut egui::Ui,
     menu_state: &mut MenuBarViewState,
@@ -95,11 +94,9 @@ pub fn render_menu_bar(
     let tokens = tokens_from_ctx(ui.ctx());
     let total_width = ui.available_width();
     let em = ui.text_style_height(&egui::TextStyle::Body);
-    let compact = total_width < 960.0 || em >= 18.0;
     let ultra_compact = total_width < (em * 42.0).max(580.0);
 
     let bar = Bar::new("top_menu_bar", BarKind::Menu);
-    let btn_h = (bar.height(&tokens) - 4.0).max(20.0);
 
     bar.show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
@@ -113,34 +110,176 @@ pub fn render_menu_bar(
             for cmd in cmds {
                 actions.push(RibbonAction::Menu(cmd));
             }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cmd_label = if compact {
-                    "Ctrl+K"
-                } else {
-                    "Command…  Ctrl+K"
-                };
-                if IconButton::new(IconId::Search)
-                    .label(cmd_label)
-                    .size(btn_h)
-                    .tooltip("Open Command Palette (Ctrl+K)")
-                    .show(ui)
-                    .clicked()
-                {
-                    actions.push(RibbonAction::OpenCommandPalette);
-                }
-            });
         });
     });
 
     actions
 }
 
+fn draw_workspace_switcher_button(
+    ui: &mut egui::Ui,
+    active_name: &str,
+    compact_icon_only: bool,
+    height: f32,
+    is_open: bool,
+) -> egui::Response {
+    let tokens = tokens_from_ctx(ui.ctx());
+    let height = height.max(20.0);
+    let icon_side = (height * 0.56).clamp(12.0, 20.0);
+    let chevron_side = (height * 0.38).clamp(9.0, 14.0);
+    let font = egui::FontId::proportional(tokens.typography.body);
+    let pad_x = tokens.size.pad_sm + 2.0;
+    let gap = tokens.size.gap_sm;
+
+    let galley = (!compact_icon_only).then(|| {
+        ui.painter()
+            .layout_no_wrap(active_name.to_owned(), font.clone(), tokens.colors.text.primary)
+    });
+    let width = galley.as_ref().map_or_else(
+        || 2.0f32.mul_add(pad_x, gap.mul_add(0.5, icon_side) + chevron_side),
+        |g| 2.0f32.mul_add(pad_x, icon_side + gap + g.size().x + gap + chevron_side),
+    );
+
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Choose a Workspace")
+    });
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let pressed = response.is_pointer_button_down_on();
+        let (bg, icon_fg, text_fg) = if pressed {
+            (
+                tokens.colors.state.pressed,
+                tokens.colors.text.primary,
+                tokens.colors.text.primary,
+            )
+        } else if is_open {
+            (
+                tokens.colors.accent.selected,
+                tokens.colors.accent.accent,
+                tokens.colors.accent.accent,
+            )
+        } else if hovered {
+            (
+                tokens.colors.state.hover,
+                tokens.colors.text.primary,
+                tokens.colors.text.primary,
+            )
+        } else {
+            (
+                egui::Color32::TRANSPARENT,
+                tokens.colors.text.muted,
+                tokens.colors.text.primary,
+            )
+        };
+
+        let cr = egui::CornerRadius::same(
+            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+        );
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+
+        let icon_box = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + pad_x, icon_side.mul_add(-0.5, rect.center().y)),
+            egui::Vec2::splat(icon_side),
+        );
+        paint_icon(ui.painter(), icon_box, IconId::Layers, icon_fg);
+
+        let chevron_x = galley.map_or_else(
+            || gap.mul_add(0.5, icon_box.right()),
+            |g| {
+                let text_pos = egui::pos2(icon_box.right() + gap, rect.center().y);
+                ui.painter()
+                    .text(text_pos, egui::Align2::LEFT_CENTER, active_name, font, text_fg);
+                text_pos.x + g.size().x + gap
+            },
+        );
+
+        let chevron_box = egui::Rect::from_min_size(
+            egui::pos2(chevron_x, chevron_side.mul_add(-0.5, rect.center().y)),
+            egui::Vec2::splat(chevron_side),
+        );
+        paint_icon(ui.painter(), chevron_box, IconId::ChevronDown, icon_fg);
+    }
+
+    response = response.on_hover_text("Choose a Workspace");
+    response
+}
+
+fn draw_workspace_menu_item(
+    ui: &mut egui::Ui,
+    name: &str,
+    selected: bool,
+    full_width: bool,
+) -> egui::Response {
+    let tokens = tokens_from_ctx(ui.ctx());
+    let font = egui::FontId::proportional(tokens.typography.body);
+    let fg = if selected {
+        tokens.colors.accent.accent
+    } else {
+        tokens.colors.text.primary
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font.clone(), fg);
+    let pad_x = tokens.size.pad_sm;
+    let dot_room = 12.0;
+    let height = (galley.size().y + 6.0).max(24.0);
+    let min_w = 2.0f32.mul_add(pad_x, dot_room + galley.size().x);
+    let width = if full_width {
+        ui.available_width().max(min_w)
+    } else {
+        min_w
+    };
+
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
+    });
+
+    if ui.is_rect_visible(rect) {
+        let bg = if response.is_pointer_button_down_on() {
+            tokens.colors.state.pressed
+        } else if response.hovered() {
+            tokens.colors.state.hover
+        } else if selected {
+            tokens.colors.accent.selected
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            let cr = egui::CornerRadius::same(
+                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+            );
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+        if selected {
+            ui.painter().circle_filled(
+                egui::pos2(rect.left() + pad_x + 3.5, rect.center().y),
+                3.0,
+                tokens.colors.accent.accent,
+            );
+        }
+        ui.painter().text(
+            egui::pos2(rect.left() + pad_x + dot_room, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            name,
+            font,
+            fg,
+        );
+    }
+
+    response
+}
+
 /// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar (`BarKind::Options`):
-/// - Left: workspace preset switcher (`Segmented` pills + `More…` overflow + `+` layout
-///   manager menu), or `SI Mode` warning badge + `Exit SI Mode…` button when locked.
-/// - Right: live instrument telemetry cluster (device/connections badge, CPS / μSv/h readout,
-///   GPS status pill, and `Start`/`Stop` acquisition button).
+/// - Left: live instrument telemetry & acquisition cluster (clickable connected detector
+///   `StatusPill`, live `CPS` / `μSv/h` `StatusReadout`, `GPS` `StatusPill`, and `Start`/`Stop`
+///   acquisition `IconButton`).
+/// - Right: PhotoCraft-style trailing `Search` `IconButton` + `Workspace Switcher` dropdown
+///   (or `SI Mode` warning badge + `Exit SI Mode…` button when locked).
 pub fn render_options_bar(
     ui: &mut egui::Ui,
     presets: &[WorkspacePreset],
@@ -154,13 +293,7 @@ pub fn render_options_bar(
     let total_width = ui.available_width();
     let em = ui.text_style_height(&egui::TextStyle::Body);
     let compact = total_width < 960.0 || em >= 18.0;
-    let max_inline_presets = if total_width < 960.0 && em >= 18.0 {
-        1
-    } else if compact {
-        2
-    } else {
-        MAX_INLINE_PRESETS
-    };
+    let compact_ws = total_width < 700.0;
 
     let bar = Bar::new("top_options_bar", BarKind::Options);
     let ctrl_h = (bar.height(&tokens) - 8.0).max(24.0);
@@ -170,257 +303,273 @@ pub fn render_options_bar(
             ui.spacing_mut().item_spacing.x = 4.0;
         }
 
-        // --- Left cluster: Workspace Preset pills + '+' menu (or SI Mode lock controls) ---
-        if active_locked {
-            if ribbon_state.renaming_preset_id.is_some() {
-                ribbon_state.renaming_preset_id = None;
-                ribbon_state.rename_buffer.clear();
-            }
-            Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
-            if IconButton::new(IconId::SiMode)
-                .label("Exit SI Mode…")
-                .size(ctrl_h)
-                .show(ui)
-                .clicked()
-            {
-                actions.push(RibbonAction::Menu(MenuBarCommand::ToggleSiMode(false)));
-            }
+        // --- Left cluster: Live Instrument Telemetry & Acquisition controls ---
+        let has_devices = !telemetry.connected_devices.is_empty();
+        let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
+        let dev_pill = if has_devices {
+            StatusPill::new(dev_label).tone(BadgeTone::Success)
         } else {
-            let unlocked: Vec<&WorkspacePreset> = presets.iter().filter(|p| !p.locked).collect();
-            let inline_count = unlocked.len().min(max_inline_presets);
-            let inline_presets = &unlocked[..inline_count];
-            if !inline_presets.is_empty() {
-                let mut current_idx = inline_presets
-                    .iter()
-                    .position(|p| p.id == active_preset_id);
-                let items: Vec<(Option<usize>, &str)> = inline_presets
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, p)| (Some(idx), p.name.as_str()))
-                    .collect();
-                let seg_resp = Segmented::new("workbench_preset_pills")
-                    .height(ctrl_h)
-                    .show(ui, &mut current_idx, &items);
-                if seg_resp.changed()
-                    && let Some(idx) = current_idx
-                    && let Some(preset) = inline_presets.get(idx)
-                {
-                    actions.push(RibbonAction::SelectPreset(preset.id.clone()));
-                }
-            }
-
-            if unlocked.len() > inline_count {
-                let overflow = &unlocked[inline_count..];
-                let overflow_active = overflow.iter().any(|p| p.id == active_preset_id);
-                let more_label = if overflow_active {
-                    egui::RichText::new("More…").strong()
-                } else {
-                    egui::RichText::new("More…")
-                };
-                ui.menu_button(more_label, |ui| {
-                    for preset in overflow {
-                        let selected = preset.id == active_preset_id;
-                        if ui.selectable_label(selected, &preset.name).clicked() {
-                            if !selected {
-                                actions.push(RibbonAction::SelectPreset(preset.id.clone()));
-                            }
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Additional workspace presets");
-            }
-
-            let active_is_builtin = presets
-                .iter()
-                .find(|p| p.id == active_preset_id)
-                .is_some_and(|p| p.built_in);
-
-            let mut plus_menu_rendered = false;
-            egui::containers::menu::MenuButton::new("+")
-                .config(
-                    egui::containers::menu::MenuConfig::new()
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
-                    plus_menu_rendered = true;
-                    ui.set_min_width(240.0);
-                    ui.strong("Save Current Layout As…");
-                    ui.horizontal(|ui| {
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
-                                .desired_width(150.0)
-                                .hint_text("Layout name…"),
-                        );
-                        let enter_pressed =
-                            edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let can_save = !ribbon_state.save_as_name.trim().is_empty();
-                        if ui.add_enabled(can_save, egui::Button::new("Save")).clicked()
-                            || (enter_pressed && can_save)
-                        {
-                            let name = ribbon_state.save_as_name.trim().to_owned();
-                            ribbon_state.save_as_name.clear();
-                            actions.push(RibbonAction::SavePresetAs(name));
-                            ui.close();
-                        }
-                    });
-
-                    Divider::horizontal().show(ui);
-
-                    if ui
-                        .add_enabled(active_is_builtin, egui::Button::new("Reset Active Preset"))
-                        .clicked()
-                    {
-                        actions.push(RibbonAction::ResetActivePreset);
-                        ui.close();
-                    }
-
-                    let user_presets: Vec<&WorkspacePreset> =
-                        presets.iter().filter(|p| !p.built_in).collect();
-                    if !user_presets.is_empty() {
-                        Divider::horizontal().show(ui);
-                        ui.label(egui::RichText::new("User Presets").small().weak());
-                        for preset in user_presets {
-                            let is_renaming = ribbon_state.renaming_preset_id.as_deref()
-                                == Some(preset.id.as_str());
-                            ui.horizontal(|ui| {
-                                if is_renaming {
-                                    let edit = ui.add(
-                                        egui::TextEdit::singleline(
-                                            &mut ribbon_state.rename_buffer,
-                                        )
-                                        .desired_width(115.0)
-                                        .hint_text("New name…"),
-                                    );
-                                    let enter_pressed = edit.lost_focus()
-                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                    let can_apply = !ribbon_state.rename_buffer.trim().is_empty();
-                                    if ui
-                                        .add_enabled(can_apply, egui::Button::new("Apply").small())
-                                        .clicked()
-                                        || (enter_pressed && can_apply)
-                                    {
-                                        let new_name = ribbon_state.rename_buffer.trim().to_owned();
-                                        ribbon_state.renaming_preset_id = None;
-                                        ribbon_state.rename_buffer.clear();
-                                        actions.push(RibbonAction::RenameUserPreset {
-                                            id: preset.id.clone(),
-                                            new_name,
-                                        });
-                                        ui.close();
-                                    }
-                                    if ui.small_button("Cancel").clicked() {
-                                        ribbon_state.renaming_preset_id = None;
-                                        ribbon_state.rename_buffer.clear();
-                                    }
-                                } else {
-                                    ui.label(&preset.name);
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.small_button("Delete").clicked() {
-                                                if ribbon_state.renaming_preset_id.as_deref()
-                                                    == Some(preset.id.as_str())
-                                                {
-                                                    ribbon_state.renaming_preset_id = None;
-                                                    ribbon_state.rename_buffer.clear();
-                                                }
-                                                actions.push(RibbonAction::DeleteUserPreset(
-                                                    preset.id.clone(),
-                                                ));
-                                                ui.close();
-                                            }
-                                            if ui.small_button("Rename").clicked() {
-                                                ribbon_state.renaming_preset_id =
-                                                    Some(preset.id.clone());
-                                                ribbon_state.rename_buffer = preset.name.clone();
-                                            }
-                                        },
-                                    );
-                                }
-                            });
-                        }
-                    }
-                })
-                .0
-                .on_hover_text("Manage workspace layouts");
-            if !plus_menu_rendered && ribbon_state.renaming_preset_id.is_some() {
-                ribbon_state.renaming_preset_id = None;
-                ribbon_state.rename_buffer.clear();
-            }
+            StatusPill::new(dev_label).dot(tokens.colors.text.disabled)
+        };
+        if dev_pill
+            .clickable(true)
+            .show(ui)
+            .on_hover_text(dev_tip)
+            .clicked()
+        {
+            actions.push(RibbonAction::ToggleConnectionsHub);
         }
 
-        // --- Right cluster: Telemetry pills + Start/Stop ---
+        // Live CPS / μSv/h readout (when available)
+        if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
+            Divider::vertical().show(ui);
+            StatusReadout::new("", display_text)
+                .show(ui)
+                .on_hover_text(full_text);
+        }
+
+        // GPS status indicator pill
+        Divider::vertical().show(ui);
+        let gps_color = if telemetry.gps_connected {
+            tokens.colors.status.success
+        } else {
+            tokens.colors.text.disabled
+        };
+        let gps_tip = if telemetry.gps_connected {
+            "GPS connected"
+        } else {
+            "GPS disconnected"
+        };
+        StatusPill::new("GPS")
+            .dot(gps_color)
+            .show(ui)
+            .on_hover_text(gps_tip);
+
+        // Start / Stop acquisition toggle (disabled with tooltip when no connected devices)
+        Divider::vertical().show(ui);
+        let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
+        let acq_icon = if telemetry.acquiring {
+            IconId::Stop
+        } else {
+            IconId::Play
+        };
+        let acq_tooltip = if !has_devices {
+            "Connect a detector to start acquisition"
+        } else if telemetry.acquiring {
+            "Stop acquisition on all connected detectors"
+        } else {
+            "Start acquisition on all connected detectors"
+        };
+        if IconButton::new(acq_icon)
+            .label(acq_label)
+            .accent(has_devices && !telemetry.acquiring)
+            .danger(telemetry.acquiring)
+            .enabled(has_devices)
+            .size(ctrl_h)
+            .tooltip(acq_tooltip)
+            .show(ui)
+            .clicked()
+        {
+            actions.push(RibbonAction::ToggleAcquisition);
+        }
+
+        // --- Right cluster (PhotoCraft right_end): Search + Workspace Switcher ---
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if compact {
                 ui.spacing_mut().item_spacing.x = 4.0;
             }
 
-            // Start / Stop acquisition toggle (rightmost; disabled with no connected devices)
-            let has_devices = !telemetry.connected_devices.is_empty();
-            let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
-            let acq_icon = if telemetry.acquiring {
-                IconId::Stop
-            } else {
-                IconId::Play
-            };
-            let acq_tooltip = if !has_devices {
-                "Connect a detector to start acquisition"
-            } else if telemetry.acquiring {
-                "Stop acquisition on all connected detectors"
-            } else {
-                "Start acquisition on all connected detectors"
-            };
-            if IconButton::new(acq_icon)
-                .label(acq_label)
-                .accent(has_devices && !telemetry.acquiring)
-                .danger(telemetry.acquiring)
-                .enabled(has_devices)
-                .size(ctrl_h)
-                .tooltip(acq_tooltip)
-                .show(ui)
-                .clicked()
-            {
-                actions.push(RibbonAction::ToggleAcquisition);
-            }
-
-            // GPS status indicator pill
-            let gps_color = if telemetry.gps_connected {
-                tokens.colors.status.success
-            } else {
-                tokens.colors.text.disabled
-            };
-            let gps_tip = if telemetry.gps_connected {
-                "GPS connected"
-            } else {
-                "GPS disconnected"
-            };
-            StatusPill::new("GPS")
-                .dot(gps_color)
-                .show(ui)
-                .on_hover_text(gps_tip);
-
-            // Live CPS / μSv/h readout (when available)
-            if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
-                Divider::vertical().show(ui);
-                StatusReadout::new("", display_text)
+            if active_locked {
+                if ribbon_state.renaming_preset_id.is_some() {
+                    ribbon_state.renaming_preset_id = None;
+                    ribbon_state.rename_buffer.clear();
+                }
+                if IconButton::new(IconId::SiMode)
+                    .label("Exit SI Mode…")
+                    .size(ctrl_h)
                     .show(ui)
-                    .on_hover_text(full_text);
+                    .clicked()
+                {
+                    actions.push(RibbonAction::Menu(MenuBarCommand::ToggleSiMode(false)));
+                }
+                Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
+            } else {
+                let active_preset = presets.iter().find(|p| p.id == active_preset_id);
+                let active_name = active_preset.map_or("Workspace", |p| p.name.as_str());
+                let active_is_builtin = active_preset.is_some_and(|p| p.built_in);
+
+                let popup_id = ui.make_persistent_id("workspace_switcher_menu");
+                let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+                let btn_resp = draw_workspace_switcher_button(
+                    ui,
+                    active_name,
+                    compact_ws,
+                    ctrl_h,
+                    is_open,
+                );
+
+                let mut menu_rendered = false;
+                egui::Popup::menu(&btn_resp)
+                    .id(popup_id)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .align(egui::RectAlign::BOTTOM_END)
+                    .show(|ui| {
+                        menu_rendered = true;
+                        ui.set_min_width(250.0);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+
+                        // 1. Built-in presets
+                        for preset in presets.iter().filter(|p| p.built_in && !p.locked) {
+                            let selected = preset.id == active_preset_id;
+                            if draw_workspace_menu_item(ui, &preset.name, selected, true).clicked()
+                            {
+                                if !selected {
+                                    actions.push(RibbonAction::SelectPreset(preset.id.clone()));
+                                }
+                                ui.close();
+                            }
+                        }
+
+                        // 2. User presets (select + inline Rename / Delete)
+                        let user_presets: Vec<&WorkspacePreset> =
+                            presets.iter().filter(|p| !p.built_in && !p.locked).collect();
+                        if !user_presets.is_empty() {
+                            Divider::horizontal().show(ui);
+                            ui.label(egui::RichText::new("User Workspaces").small().weak());
+                            for preset in user_presets {
+                                let selected = preset.id == active_preset_id;
+                                let is_renaming = ribbon_state.renaming_preset_id.as_deref()
+                                    == Some(preset.id.as_str());
+                                ui.horizontal(|ui| {
+                                    if is_renaming {
+                                        let edit = ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut ribbon_state.rename_buffer,
+                                            )
+                                            .desired_width(115.0)
+                                            .hint_text("New name…"),
+                                        );
+                                        let enter_pressed = edit.lost_focus()
+                                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        let can_apply =
+                                            !ribbon_state.rename_buffer.trim().is_empty();
+                                        if ui
+                                            .add_enabled(
+                                                can_apply,
+                                                egui::Button::new("Apply").small(),
+                                            )
+                                            .clicked()
+                                            || (enter_pressed && can_apply)
+                                        {
+                                            let new_name =
+                                                ribbon_state.rename_buffer.trim().to_owned();
+                                            ribbon_state.renaming_preset_id = None;
+                                            ribbon_state.rename_buffer.clear();
+                                            actions.push(RibbonAction::RenameUserPreset {
+                                                id: preset.id.clone(),
+                                                new_name,
+                                            });
+                                            ui.close();
+                                        }
+                                        if ui.small_button("Cancel").clicked() {
+                                            ribbon_state.renaming_preset_id = None;
+                                            ribbon_state.rename_buffer.clear();
+                                        }
+                                    } else {
+                                        if draw_workspace_menu_item(
+                                            ui,
+                                            &preset.name,
+                                            selected,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            if !selected {
+                                                actions.push(RibbonAction::SelectPreset(
+                                                    preset.id.clone(),
+                                                ));
+                                            }
+                                            ui.close();
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("Delete").clicked() {
+                                                    if ribbon_state.renaming_preset_id.as_deref()
+                                                        == Some(preset.id.as_str())
+                                                    {
+                                                        ribbon_state.renaming_preset_id = None;
+                                                        ribbon_state.rename_buffer.clear();
+                                                    }
+                                                    actions.push(RibbonAction::DeleteUserPreset(
+                                                        preset.id.clone(),
+                                                    ));
+                                                    ui.close();
+                                                }
+                                                if ui.small_button("Rename").clicked() {
+                                                    ribbon_state.renaming_preset_id =
+                                                        Some(preset.id.clone());
+                                                    ribbon_state.rename_buffer =
+                                                        preset.name.clone();
+                                                }
+                                            },
+                                        );
+                                    }
+                                });
+                            }
+                        }
+
+                        // 3. Reset Active Preset
+                        Divider::horizontal().show(ui);
+                        if ui
+                            .add_enabled(
+                                active_is_builtin,
+                                egui::Button::new("Reset Active Preset"),
+                            )
+                            .clicked()
+                        {
+                            actions.push(RibbonAction::ResetActivePreset);
+                            ui.close();
+                        }
+
+                        // 4. New Workspace…
+                        Divider::horizontal().show(ui);
+                        ui.label(egui::RichText::new("New Workspace…").small().weak());
+                        ui.horizontal(|ui| {
+                            let edit = ui.add(
+                                egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
+                                    .desired_width(155.0)
+                                    .hint_text("Workspace name…"),
+                            );
+                            let enter_pressed =
+                                edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let can_save = !ribbon_state.save_as_name.trim().is_empty();
+                            if ui.add_enabled(can_save, egui::Button::new("Save")).clicked()
+                                || (enter_pressed && can_save)
+                            {
+                                let name = ribbon_state.save_as_name.trim().to_owned();
+                                ribbon_state.save_as_name.clear();
+                                actions.push(RibbonAction::SavePresetAs(name));
+                                ui.close();
+                            }
+                        });
+                    });
+
+                if !menu_rendered && ribbon_state.renaming_preset_id.is_some() {
+                    ribbon_state.renaming_preset_id = None;
+                    ribbon_state.rename_buffer.clear();
+                }
             }
 
-            // Connected device badge -> ToggleConnectionsHub
-            Divider::vertical().show(ui);
-            let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
-            if IconButton::new(IconId::Detectors)
-                .label(dev_label)
-                .active(has_devices)
+            // Search IconButton (to the left of Workspace Switcher)
+            if IconButton::new(IconId::Search)
+                .active(ribbon_state.command_palette_open)
                 .size(ctrl_h)
-                .tooltip(dev_tip)
+                .tooltip("Search commands & panels (Ctrl+K)")
                 .show(ui)
                 .clicked()
             {
-                actions.push(RibbonAction::ToggleConnectionsHub);
+                actions.push(RibbonAction::OpenCommandPalette);
             }
         });
     });
@@ -607,7 +756,9 @@ mod tests {
                 harness.state().last_ribbon_rect.right()
             );
 
-            // Preset pill switches preset.
+            // Workspace Switcher dropdown selects built-in preset.
+            harness.get_by_label("Choose a Workspace").click();
+            harness.run();
             harness.get_by_label("Survey").click();
             harness.run();
             assert!(
@@ -615,23 +766,20 @@ mod tests {
                     .state()
                     .actions
                     .contains(&RibbonAction::SelectPreset("survey".into())),
-                "clicking Survey pill must emit SelectPreset(\"survey\")"
+                "selecting Survey in Workspace Switcher must emit SelectPreset(\"survey\")"
             );
 
-            // Command palette trigger & Connections badge & Start/Stop telemetry controls.
-            let cmd_label = if size.x < 960.0 {
-                "Ctrl+K"
-            } else {
-                "Command…  Ctrl+K"
-            };
-            harness.get_by_label(cmd_label).click();
+            // Command palette Search button & Connections StatusPill & Start/Stop telemetry controls.
+            harness
+                .get_by_label("Search commands & panels (Ctrl+K)")
+                .click();
             harness.run();
             assert!(
                 harness
                     .state()
                     .actions
                     .contains(&RibbonAction::OpenCommandPalette),
-                "clicking command palette trigger must emit OpenCommandPalette"
+                "clicking Search button must emit OpenCommandPalette"
             );
 
             let dev_label = if size.x < 960.0 {
@@ -646,7 +794,7 @@ mod tests {
                     .state()
                     .actions
                     .contains(&RibbonAction::ToggleConnectionsHub),
-                "clicking device badge must emit ToggleConnectionsHub"
+                "clicking device StatusPill must emit ToggleConnectionsHub"
             );
 
             harness.get_by_label("Start").click();
@@ -741,6 +889,7 @@ mod tests {
             );
 
         harness.run();
+        assert!(harness.query_by_label("Choose a Workspace").is_none());
         assert!(harness.query_by_label("Analysis").is_none());
         assert!(harness.query_by_label("Survey").is_none());
         assert!(harness.query_by_label("SI Mode").is_some());
@@ -760,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn ribbon_plus_menu_save_rename_delete_reset_and_overflow_presets() {
+    fn ribbon_workspace_switcher_select_save_rename_delete_and_reset() {
         struct State {
             store: LayoutStore,
             menu_state: MenuBarViewState,
@@ -817,11 +966,11 @@ mod tests {
         harness.run();
         assert!(
             harness.state().last_ribbon_rect.right() <= 801.0,
-            "ribbon with many user presets must stay within 800px via overflow dropdown"
+            "ribbon with many user presets must stay within 800px via Workspace Switcher dropdown"
         );
 
-        // Overflow "More…" dropdown selects user preset cleanly.
-        harness.get_by_label("More…").click();
+        // Workspace Switcher dropdown selects user preset cleanly.
+        harness.get_by_label("Choose a Workspace").click();
         harness.run();
         harness.get_by_label("Field Run").click();
         harness.run();
@@ -832,9 +981,9 @@ mod tests {
                 .contains(&RibbonAction::SelectPreset(user_id.clone()))
         );
 
-        // '+' menu: Save Current Layout As…
+        // Workspace Switcher dropdown: New Workspace… -> Save
         harness.state_mut().ribbon_state.save_as_name = "Lab Bench".into();
-        harness.get_by_label("+").click();
+        harness.get_by_label("Choose a Workspace").click();
         harness.run();
         harness.get_by_label("Save").click();
         harness.run();
@@ -845,8 +994,8 @@ mod tests {
                 .contains(&RibbonAction::SavePresetAs("Lab Bench".into()))
         );
 
-        // '+' menu: Reset Active Preset (built-in analysis is active)
-        harness.get_by_label("+").click();
+        // Workspace Switcher dropdown: Reset Active Preset (built-in analysis is active)
+        harness.get_by_label("Choose a Workspace").click();
         harness.run();
         harness.get_by_label("Reset Active Preset").click();
         harness.run();
@@ -857,8 +1006,8 @@ mod tests {
                 .contains(&RibbonAction::ResetActivePreset)
         );
 
-        // '+' menu: Rename first user preset inline
-        harness.get_by_label("+").click();
+        // Workspace Switcher dropdown: Rename first user preset inline
+        harness.get_by_label("Choose a Workspace").click();
         harness.run();
         harness
             .get_all_by_label("Rename")
@@ -880,8 +1029,8 @@ mod tests {
                 })
         );
 
-        // '+' menu: Delete first user preset
-        harness.get_by_label("+").click();
+        // Workspace Switcher dropdown: Delete first user preset
+        harness.get_by_label("Choose a Workspace").click();
         harness.run();
         harness
             .get_all_by_label("Delete")
@@ -983,18 +1132,35 @@ mod tests {
 
         harness.run();
 
-        for label in ["File", "View", "...", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
+        for label in [
+            "File",
+            "View",
+            "...",
+            "Options",
+            "Help",
+            "0 dev",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "Choose a Workspace",
+        ] {
             let rect = harness.get_by_label(label).rect();
             assert!(
                 rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
                 "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
             );
         }
-        let help_rect = harness.get_by_label("Help").rect();
-        let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
         assert!(
-            help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
-            "Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+        );
+        assert!(
+            search_rect.max.x <= ws_rect.min.x + 1.0,
+            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
         );
 
         // Overflow '...' menu exposes all 4 folded instrument menus.

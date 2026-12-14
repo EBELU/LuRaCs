@@ -1084,14 +1084,30 @@ fn workbench_large_font_24_presets_and_ribbon() {
                 &harness.state().gui.last_panel_rects,
                 &ctx_label,
             );
-            for label in ["File", "View", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
+            for label in [
+                "File",
+                "View",
+                "Options",
+                "Help",
+                "0 dev",
+                "Start",
+                "Search commands & panels (Ctrl+K)",
+                "Choose a Workspace",
+            ] {
                 assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
             }
-            let help_rect = harness.get_by_label("Help").rect();
-            let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+            let start_rect = harness.get_by_label("Start").rect();
+            let search_rect = harness
+                .get_by_label("Search commands & panels (Ctrl+K)")
+                .rect();
+            let ws_rect = harness.get_by_label("Choose a Workspace").rect();
             assert!(
-                help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
-                "{ctx_label}: Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+                start_rect.max.x <= search_rect.min.x + 1.0,
+                "{ctx_label}: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+            );
+            assert!(
+                search_rect.max.x <= ws_rect.min.x + 1.0,
+                "{ctx_label}: Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
             );
         }
 
@@ -1108,7 +1124,17 @@ fn workbench_large_font_24_presets_and_ribbon() {
             .copied()
             .expect("Measure must render in SI mode at 24 pt");
         assert_positive_rect(measure_rect, &format!("font24/{vp_label}/si_mode Measure"));
-        for label in ["File", "View", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
+        for label in [
+            "File",
+            "View",
+            "Options",
+            "Help",
+            "0 dev",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "SI Mode",
+            "Exit SI Mode…",
+        ] {
             assert_button_visible_in_viewport(
                 &harness,
                 label,
@@ -1116,11 +1142,18 @@ fn workbench_large_font_24_presets_and_ribbon() {
                 &format!("font24/{vp_label}/si_mode"),
             );
         }
-        let help_rect = harness.get_by_label("Help").rect();
-        let ctrl_k_rect = harness.get_by_label("Ctrl+K").rect();
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let si_badge_rect = harness.get_by_label("SI Mode").rect();
         assert!(
-            help_rect.max.x <= ctrl_k_rect.min.x + 1.0,
-            "font24/{vp_label}/si_mode: Help ({help_rect:?}) must not overlap Ctrl+K ({ctrl_k_rect:?})"
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+        );
+        assert!(
+            search_rect.max.x <= si_badge_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: Search ({search_rect:?}) must not overlap SI Mode ({si_badge_rect:?})"
         );
     }
 }

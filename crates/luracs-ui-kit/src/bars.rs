@@ -194,6 +194,7 @@ pub struct StatusPill {
     text: String,
     dot: Option<Color32>,
     tone: Option<BadgeTone>,
+    clickable: bool,
 }
 
 impl StatusPill {
@@ -204,6 +205,7 @@ impl StatusPill {
             text: text.into(),
             dot: None,
             tone: None,
+            clickable: false,
         }
     }
 
@@ -221,12 +223,19 @@ impl StatusPill {
         self
     }
 
+    /// Make the pill clickable with subtle hover/pressed background feedback.
+    #[must_use]
+    pub const fn clickable(mut self, clickable: bool) -> Self {
+        self.clickable = clickable;
+        self
+    }
+
     /// Render the status pill into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let font = FontId::proportional(tokens.typography.small);
 
-        let (bg, fg, default_dot) = self.tone.map_or(
+        let (base_bg, fg, default_dot) = self.tone.map_or(
             (Color32::TRANSPARENT, tokens.colors.text.primary, None),
             |tone| {
                 let (bg, fg) = tone.colors(&tokens);
@@ -238,20 +247,39 @@ impl StatusPill {
         let galley = ui
             .painter()
             .layout_no_wrap(self.text.clone(), font.clone(), fg);
-        let pad_x = if bg == Color32::TRANSPARENT {
+        let pad_x = if base_bg == Color32::TRANSPARENT && !self.clickable {
             2.0
         } else {
             tokens.size.pad_sm
         };
         let dot_room = if dot_color.is_some() { 11.0 } else { 0.0 };
         let width = 2.0f32.mul_add(pad_x, dot_room + galley.size().x);
-        let height = (galley.size().y + 4.0).max(18.0);
+        let height = if self.clickable {
+            (galley.size().y + 6.0).max(22.0)
+        } else {
+            (galley.size().y + 4.0).max(18.0)
+        };
 
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.text)
-        });
+        let sense = if self.clickable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+        let role = if self.clickable {
+            egui::Role::Button
+        } else {
+            egui::Role::Label
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(role, ui.is_enabled(), &self.text));
         if ui.is_rect_visible(rect) {
+            let bg = if self.clickable && response.is_pointer_button_down_on() {
+                tokens.colors.state.pressed
+            } else if self.clickable && response.hovered() {
+                tokens.colors.state.hover
+            } else {
+                base_bg
+            };
             if bg != Color32::TRANSPARENT {
                 let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
                 ui.painter().rect_filled(rect, cr, bg);
