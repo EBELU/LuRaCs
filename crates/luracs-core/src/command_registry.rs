@@ -77,11 +77,11 @@ impl CommandCategory {
             "file" => Some(Self::File),
             "view" => Some(Self::View),
             "detector" => Some(Self::Detector),
-            "devices" => Some(Self::Devices),
+            "devices" | "device" => Some(Self::Devices),
             "gamma_tools" | "gammatools" | "gamma" => Some(Self::GammaTools),
             "tools" => Some(Self::Tools),
             "panel" | "panels" => Some(Self::Panel),
-            "workspace" | "presets" => Some(Self::Workspace),
+            "workspace" | "presets" | "preset" => Some(Self::Workspace),
             "options" => Some(Self::Options),
             "help" => Some(Self::Help),
             _ => None,
@@ -409,7 +409,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Tools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: true,
+        needs_spectrum: false,
         needs_detector: false,
         available_in_si_mode: false,
     },
@@ -641,7 +641,7 @@ const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "workspace.preset.calibration",
-        label: "Preset: Calibration",
+        label: "Preset: Calibration & QA",
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
@@ -910,6 +910,9 @@ mod tests {
         let si_toggle = CommandRegistry::find("options.si_mode.toggle").unwrap();
         assert!(CommandRegistry::is_enabled(si_toggle, &si_ctx));
 
+        let file_exit = CommandRegistry::find("file.exit").unwrap();
+        assert!(CommandRegistry::is_enabled(file_exit, &si_ctx));
+
         let spectrum = CommandRegistry::find("panel.spectrum.focus").unwrap();
         assert!(!CommandRegistry::is_enabled(spectrum, &si_ctx));
         assert_eq!(
@@ -956,14 +959,26 @@ mod tests {
         assert_eq!(CommandRegistry::disabled_reason(start, &with_detector), None);
 
         let calc_roi = CommandRegistry::find("tools.calc_roi.add").unwrap();
-        assert!(!CommandRegistry::is_enabled(calc_roi, &empty));
+        assert!(CommandRegistry::is_enabled(calc_roi, &empty));
+
+        let spectrum_only = CommandSpec {
+            id: "test.spectrum_only",
+            label: "Spectrum Only",
+            category: CommandCategory::Tools,
+            shortcut: None,
+            destructive: false,
+            needs_spectrum: true,
+            needs_detector: false,
+            available_in_si_mode: false,
+        };
+        assert!(!CommandRegistry::is_enabled(&spectrum_only, &empty));
         assert_eq!(
-            CommandRegistry::disabled_reason(calc_roi, &empty),
+            CommandRegistry::disabled_reason(&spectrum_only, &empty),
             Some("Requires a loaded spectrum")
         );
-        assert!(CommandRegistry::is_enabled(calc_roi, &with_spectrum));
+        assert!(CommandRegistry::is_enabled(&spectrum_only, &with_spectrum));
         assert_eq!(
-            CommandRegistry::disabled_reason(calc_roi, &with_spectrum),
+            CommandRegistry::disabled_reason(&spectrum_only, &with_spectrum),
             None
         );
 
@@ -974,7 +989,7 @@ mod tests {
             si_mode: true,
         };
         assert_eq!(
-            CommandRegistry::disabled_reason(calc_roi, &si_empty),
+            CommandRegistry::disabled_reason(&spectrum_only, &si_empty),
             Some("Not available in SI Mode")
         );
     }
