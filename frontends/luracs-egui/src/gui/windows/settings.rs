@@ -1201,12 +1201,13 @@ impl SettingsDialog {
             });
             ui.end_row();
 
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Energy x max");
             luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
                 .range(100.0..=10_000.0)
                 .suffix(" keV")
                 .speed(10.0)
-                .width(120.0)
+                .width(120.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1236,13 +1237,14 @@ impl SettingsDialog {
     }
 
     fn render_scanning(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_scanning_grid", 2, |ui| {
             ui.label("Update loop delay");
             luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
                 .range(0.5..=1024.0)
                 .speed(0.5)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1251,7 +1253,7 @@ impl SettingsDialog {
                 .range(0.5..=1024.0)
                 .speed(0.5)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1259,7 +1261,7 @@ impl SettingsDialog {
             luracs_ui_kit::NumberField::new(&mut self.draft.ui_scan_length)
                 .range(1..=100)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1267,20 +1269,21 @@ impl SettingsDialog {
             luracs_ui_kit::NumberField::new(&mut self.draft.headless_scan_length)
                 .range(1..=100)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
         });
     }
 
     fn render_gps(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_gps_grid", 2, |ui| {
             ui.label("Sample frequency");
             luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
                 .range(0.1..=100.0)
                 .speed(0.1)
                 .suffix(" Hz")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1296,7 +1299,7 @@ impl SettingsDialog {
                 .range(0.1..=60.0)
                 .speed(0.1)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1317,11 +1320,12 @@ impl SettingsDialog {
     }
 
     fn render_optimizer(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_optimizer_grid", 2, |ui| {
             ui.label("Max iterations");
             luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
                 .range(1..=10_000)
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1329,7 +1333,8 @@ impl SettingsDialog {
             luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_tolerance)
                 .range(1e-9..=1.0)
                 .speed(1e-6)
-                .width(110.0)
+                .decimals(9)
+                .width(120.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1340,22 +1345,24 @@ impl SettingsDialog {
     }
 
     fn render_real_time(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_real_time_grid", 2, |ui| {
             ui.label("Values buffer length");
             luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
                 .range(1..=10_000)
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
         });
     }
 
     fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
             ui.label("History length");
             luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
                 .range(32..=100_000)
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
@@ -1364,13 +1371,14 @@ impl SettingsDialog {
                 .range(1.0..=3600.0)
                 .speed(1.0)
                 .suffix(" s")
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
         });
     }
 
     fn render_logging(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_logging_grid", 2, |ui| {
             ui.label("Calculations");
             ui.checkbox(
@@ -1397,7 +1405,7 @@ impl SettingsDialog {
             ui.label("Log buffer length");
             luracs_ui_kit::NumberField::new(&mut self.draft.logging_buffer_length)
                 .range(10..=100_000)
-                .width(110.0)
+                .width(110.0 * em)
                 .show(ui);
             ui.end_row();
         });

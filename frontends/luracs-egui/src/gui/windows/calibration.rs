@@ -632,19 +632,22 @@ impl CalibrationWindow {
             sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
             ui.strong("");
             ui.end_row();
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             for (idx, row) in self.rows.iter_mut().enumerate() {
                 ui.checkbox(&mut row.checked, "");
                 ui.label(&row.roi_name);
                 ui.label(&row.nuclide);
                 luracs_ui_kit::NumberField::new(&mut row.measured)
+                    .id_salt(("cal_measured", idx))
                     .speed(0.5)
                     .decimals(2)
-                    .width(84.0)
+                    .width(88.0 * em)
                     .show(ui);
                 luracs_ui_kit::NumberField::new(&mut row.reference)
+                    .id_salt(("cal_reference", idx))
                     .speed(0.5)
                     .decimals(2)
-                    .width(84.0)
+                    .width(88.0 * em)
                     .show(ui);
                 ui.label(format!("{:.2}", row.reference - row.measured));
                 if row.tag.is_none() {
@@ -687,19 +690,22 @@ impl CalibrationWindow {
         }
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
             luracs_ui_kit::NumberField::new(&mut self.poly_degree)
+                .id_salt("cal_poly_degree")
                 .range(0..=3)
-                .width(56.0)
+                .width(60.0 * em)
                 .show(ui);
             for i in 0..4 {
                 ui.add_enabled_ui(i <= self.poly_degree, |ui| {
                     luracs_ui_kit::NumberField::new(&mut self.poly_coeffs_asc[i])
+                        .id_salt(("cal_poly_coeff", i))
                         .prefix(format!("a{i}"))
                         .speed(0.01)
                         .decimals(6)
-                        .width(104.0)
+                        .width(132.0 * em)
                         .show(ui);
                 });
             }

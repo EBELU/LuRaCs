@@ -216,11 +216,13 @@ fn render_roi_edit_modal(
                     ui.text_edit_singleline(&mut draft.alias);
                     ui.end_row();
 
+                    let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
+                        .max(1.0);
                     ui.label("Lower bound:");
                     luracs_ui_kit::NumberField::new(&mut draft.roi_bound.0)
                         .speed(0.5)
                         .suffix(" keV")
-                        .width(120.0)
+                        .width(124.0 * em)
                         .range(0.0..=(draft.roi_bound.1 - MIN_ROI_WIDTH).max(0.0))
                         .show(ui);
                     ui.end_row();
@@ -229,16 +231,18 @@ fn render_roi_edit_modal(
                     luracs_ui_kit::NumberField::new(&mut draft.roi_bound.1)
                         .speed(0.5)
                         .suffix(" keV")
-                        .width(120.0)
+                        .width(124.0 * em)
                         .range((draft.roi_bound.0 + MIN_ROI_WIDTH)..=f64::MAX)
                         .show(ui);
                     ui.end_row();
 
                     ui.label("Fit model:");
-                    luracs_ui_kit::CraftSelect::new(
-                        "roi_edit_fit_type",
-                        format!("{:?}", draft.fit_type),
-                    )
+                    let fit_type_label = match draft.fit_type {
+                        FitType::Gaussian => "Gaussian",
+                        FitType::SkewedGaussian => "Skewed Gaussian",
+                        FitType::None => "None",
+                    };
+                    luracs_ui_kit::CraftSelect::new("roi_edit_fit_type", fit_type_label)
                     .width(160.0)
                     .show(ui, |ui| {
                         luracs_ui_kit::CraftSelect::option_value(
@@ -300,7 +304,7 @@ fn render_roi_edit_modal(
                     luracs_ui_kit::NumberField::new(&mut draft.bkg_est_channels)
                         .range(1..=64)
                         .suffix(" ch")
-                        .width(100.0)
+                        .width(104.0 * em)
                         .show(ui);
                     ui.end_row();
 

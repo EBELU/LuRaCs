@@ -1,29 +1,52 @@
 //! Craft form controls: [`NumberField`], [`CraftSlider`], and [`CraftSelect`].
 //!
 //! All three controls are styled exclusively from the active [`luracs_ui_theme::Tokens`],
-//! respect `ui.is_enabled()`, render crisp focus rings, and emit AccessKit `WidgetInfo`.
+//! respect `ui.is_enabled()`, scale heights with typography, render crisp focus rings,
+//! and emit AccessKit `WidgetInfo`.
 
-use std::hash::Hash;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 
 use egui::emath::Numeric;
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Pos2,
-    PopupCloseBehavior, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Key, Margin, PopupCloseBehavior,
+    Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
 // ---------------------------------------------------------------------------
-// Shared formatting helpers
+// Shared helpers
 // ---------------------------------------------------------------------------
+
+fn hash_salt(salt: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    salt.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn craft_control_height(tokens: &Tokens, override_h: Option<f32>) -> f32 {
+    let base = override_h.unwrap_or(tokens.size.control_height);
+    base.max(tokens.typography.body + 6.0).max(20.0)
+}
+
+fn format_scientific_clean(val: f64) -> String {
+    let raw = format!("{val:.6e}");
+    let Some((mantissa, exp)) = raw.split_once('e') else {
+        return raw;
+    };
+    let clean_mantissa = trim_trailing_zeros(mantissa.to_owned());
+    format!("{clean_mantissa}e{exp}")
+}
 
 fn format_numeric_value(
     val: f64,
     integral: bool,
     fixed_decimals: Option<usize>,
     max_decimals: Option<usize>,
+    speed: Option<f64>,
 ) -> String {
     if !val.is_finite() {
         return "0".to_owned();
@@ -39,16 +62,18 @@ fn format_numeric_value(
     }
     let abs = val.abs();
     if abs < 1e-4 || abs >= 1e9 {
-        // Compact scientific notation for tiny/huge floats (e.g. optimizer tolerance 1e-6).
         if let Some(d) = max_decimals {
             let threshold = 10_f64.powi(-(d as i32));
             if abs >= threshold && abs < 1e9 {
                 return trim_trailing_zeros(format!("{val:.d$}"));
             }
         }
-        return format!("{val:e}");
+        return format_scientific_clean(val);
     }
-    let d = max_decimals.unwrap_or(2);
+    let inferred = speed
+        .filter(|&s| s > 0.0 && s < 1.0)
+        .map_or(2, |s| (-s.log10().floor()).clamp(2.0, 9.0) as usize);
+    let d = max_decimals.unwrap_or(inferred);
     trim_trailing_zeros(format!("{val:.d$}"))
 }
 
@@ -87,18 +112,19 @@ fn clamp_and_convert<T: Numeric>(val: f64, range: Option<&RangeInclusive<f64>>) 
 #[derive(Clone, Debug, Default)]
 struct NumberEditState {
     text: String,
+    original_value: f64,
     select_all_pending: bool,
 }
 
 /// Craft numeric input field supporting both horizontal drag-to-scrub and click-to-type editing.
 ///
 /// Supports optional muted inline prefix/label (`E₀`, `Width`) and suffix/unit (` keV`, ` pt`),
-/// numeric range clamping, configurable scrub speed, focus ring, disabled dimming, and AccessKit
-/// `WidgetInfo`.
+/// numeric range clamping, configurable scrub speed, live valid commit while typing with
+/// `Escape` rollback, focus ring, disabled dimming, and AccessKit `WidgetInfo`.
 #[derive(Debug)]
 pub struct NumberField<'a, T: Numeric> {
     value: &'a mut T,
-    id_salt: Option<Id>,
+    id_salt: Option<u64>,
     range: Option<RangeInclusive<f64>>,
     speed: Option<f64>,
     prefix: Option<String>,
@@ -131,8 +157,8 @@ impl<'a, T: Numeric> NumberField<'a, T> {
 
     /// Set an explicit persistent ID salt (defaults to egui's auto ID).
     #[must_use]
-    pub fn id_salt(mut self, salt: impl Hash + std::fmt::Debug) -> Self {
-        self.id_salt = Some(Id::unique(salt));
+    pub fn id_salt(mut self, salt: impl Hash) -> Self {
+        self.id_salt = Some(hash_salt(salt));
         self
     }
 
@@ -192,14 +218,15 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         self
     }
 
-    /// Override the field width in logical points (default `96.0 px`).
+    /// Override the field width in logical points (default `96.0 px`, scaled with font size).
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// Override the field height in logical points (defaults to `tokens.size.control_height`).
+    /// Override the field height in logical points (defaults to `tokens.size.control_height`,
+    /// always at least `tokens.typography.body + 6.0`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -218,8 +245,9 @@ impl<'a, T: Numeric> NumberField<'a, T> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let enabled = ui.is_enabled();
-        let height = self.height.unwrap_or(tokens.size.control_height).max(20.0);
-        let width = self.width.unwrap_or(96.0).max(44.0);
+        let height = craft_control_height(&tokens, self.height);
+        let em = (tokens.typography.body / 13.5).max(1.0);
+        let width = self.width.unwrap_or(96.0 * em).max(44.0);
         let pad_x = tokens.size.pad_sm;
         let gap = tokens.size.gap_xs;
 
@@ -283,6 +311,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         if let Some(mut edit_state) = existing_edit {
             // --- Click-to-type inline TextEdit mode ---
             let bg = tokens.colors.surface.field;
+            let clip_rect = rect.shrink2(Vec2::new(pad_x * 0.5, 1.0));
             if ui.is_rect_visible(rect) {
                 ui.painter().rect_filled(rect, cr, bg);
                 ui.painter().rect_stroke(
@@ -291,8 +320,9 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                     Stroke::new(1.5, tokens.colors.accent.accent),
                     StrokeKind::Inside,
                 );
+                let painter = ui.painter().with_clip_rect(clip_rect);
                 if let Some(pg) = &prefix_galley {
-                    ui.painter().galley(
+                    painter.galley(
                         Pos2::new(
                             rect.left() + pad_x,
                             pg.size().y.mul_add(-0.5, rect.center().y),
@@ -302,7 +332,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                     );
                 }
                 if let Some(sg) = &suffix_galley {
-                    ui.painter().galley(
+                    painter.galley(
                         Pos2::new(
                             rect.right() - pad_x - sg.size().x,
                             sg.size().y.mul_add(-0.5, rect.center().y),
@@ -314,15 +344,34 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             }
 
             let inner_left = rect.left() + pad_x + prefix_w;
-            let inner_right = (rect.right() - pad_x - suffix_w).max(inner_left + 12.0);
+            let max_right = rect.right() - pad_x - suffix_w;
+            let inner_right = max_right.max(inner_left + 12.0).min(rect.right() - pad_x);
             let inner_rect = Rect::from_min_max(
                 Pos2::new(inner_left, rect.top() + 2.0),
                 Pos2::new(inner_right, rect.bottom() - 2.0),
             );
 
             let just_entered = edit_state.select_all_pending;
-            let escape_pressed = ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-            let enter_pressed = ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+            if just_entered {
+                ui.memory_mut(|m| m.request_focus(text_edit_id));
+                let mut state =
+                    egui::TextEdit::load_state(ui.ctx(), text_edit_id).unwrap_or_default();
+                let len = edit_state.text.chars().count();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(len),
+                )));
+                state.store(ui.ctx(), text_edit_id);
+                edit_state.select_all_pending = false;
+                ui.ctx().request_repaint();
+            }
+
+            let escape_pressed = ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            let enter_pressed = ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
 
             let mut child_ui = ui.new_child(
                 UiBuilder::new()
@@ -338,25 +387,19 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                     .text_color(tokens.colors.text.primary),
             );
 
-            if just_entered {
-                ui.memory_mut(|m| m.request_focus(text_edit_id));
-                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), text_edit_id) {
-                    let len = edit_state.text.chars().count();
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        egui::text::CCursor::new(len),
-                    )));
-                    state.store(ui.ctx(), text_edit_id);
-                }
-                edit_state.select_all_pending = false;
-            }
-
             if escape_pressed {
+                // Roll back any live-committed value to the pre-edit snapshot.
+                let restored: T = clamp_and_convert(edit_state.original_value, self.range.as_ref());
+                if restored != *self.value {
+                    *self.value = restored;
+                }
                 ui.ctx()
                     .data_mut(|d| d.remove_temp::<NumberEditState>(edit_state_id));
                 ui.memory_mut(|m| m.surrender_focus(text_edit_id));
-            } else if enter_pressed || (!just_entered && edit_resp.lost_focus()) {
-                if let Ok(parsed) = edit_state.text.trim().parse::<f64>()
+            } else {
+                // Live commit while typing when valid & finite, so clicking footer Apply sees it on frame 1.
+                if (edit_resp.changed() || enter_pressed || (!just_entered && edit_resp.lost_focus()))
+                    && let Ok(parsed) = edit_state.text.trim().parse::<f64>()
                     && parsed.is_finite()
                 {
                     let new_val: T = clamp_and_convert(parsed, self.range.as_ref());
@@ -365,12 +408,15 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                         changed = true;
                     }
                 }
-                ui.ctx()
-                    .data_mut(|d| d.remove_temp::<NumberEditState>(edit_state_id));
-                ui.memory_mut(|m| m.surrender_focus(text_edit_id));
-            } else {
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(edit_state_id, edit_state));
+
+                if enter_pressed || (!just_entered && edit_resp.lost_focus()) {
+                    ui.ctx()
+                        .data_mut(|d| d.remove_temp::<NumberEditState>(edit_state_id));
+                    ui.memory_mut(|m| m.surrender_focus(text_edit_id));
+                } else {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(edit_state_id, edit_state));
+                }
             }
 
             let mut resp = base_resp;
@@ -477,6 +523,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             T::INTEGRAL,
             self.fixed_decimals,
             self.decimals,
+            self.speed,
         );
 
         if enter_edit_mode {
@@ -485,6 +532,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                     edit_state_id,
                     NumberEditState {
                         text: formatted.clone(),
+                        original_value: self.value.to_f64(),
                         select_all_pending: true,
                     },
                 );
@@ -586,7 +634,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
 pub struct CraftSlider<'a, T: Numeric> {
     value: &'a mut T,
     range: RangeInclusive<f64>,
-    id_salt: Option<Id>,
+    id_salt: Option<u64>,
     step: Option<f64>,
     width: Option<f32>,
     suffix: Option<String>,
@@ -616,8 +664,8 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
 
     /// Set an explicit persistent ID salt (defaults to egui's auto ID).
     #[must_use]
-    pub fn id_salt(mut self, salt: impl Hash + std::fmt::Debug) -> Self {
-        self.id_salt = Some(Id::unique(salt));
+    pub fn id_salt(mut self, salt: impl Hash) -> Self {
+        self.id_salt = Some(hash_salt(salt));
         self
     }
 
@@ -686,7 +734,7 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let enabled = ui.is_enabled();
-        let height = tokens.size.control_height.max(20.0);
+        let height = craft_control_height(&tokens, None);
         let track_area_w = self.width.unwrap_or(160.0).max(48.0);
         let mono_font = FontId::monospace(tokens.typography.mono);
         let gap = tokens.size.gap_sm;
@@ -695,26 +743,44 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         let max = *self.range.end();
         let span = (max - min).abs();
 
-        // Measure readout width conservatively using max endpoint so the slider doesn't jitter.
+        // Measure readout width conservatively using min, max, fractional sample, and current value.
         let suffix_str = self.suffix.as_deref().unwrap_or("");
+        let current_val_text = format!(
+            "{}{}",
+            format_numeric_value(
+                self.value.to_f64(),
+                T::INTEGRAL,
+                self.decimals,
+                self.decimals,
+                self.step,
+            ),
+            suffix_str
+        );
         let readout_w = if self.show_value {
             let max_sample = format!(
                 "{}{}",
-                format_numeric_value(max, T::INTEGRAL, self.decimals, self.decimals),
+                format_numeric_value(max, T::INTEGRAL, self.decimals, self.decimals, self.step),
                 suffix_str
             );
             let min_sample = format!(
                 "{}{}",
-                format_numeric_value(min, T::INTEGRAL, self.decimals, self.decimals),
+                format_numeric_value(min, T::INTEGRAL, self.decimals, self.decimals, self.step),
                 suffix_str
             );
-            let g_max = ui
-                .painter()
-                .layout_no_wrap(max_sample, mono_font.clone(), tokens.colors.text.primary);
-            let g_min = ui
-                .painter()
-                .layout_no_wrap(min_sample, mono_font.clone(), tokens.colors.text.primary);
-            g_max.size().x.max(g_min.size().x).max(28.0)
+            let frac_sample = if T::INTEGRAL {
+                max_sample.clone()
+            } else {
+                let d = self.decimals.unwrap_or(2);
+                format!("{max:.d$}{suffix_str}")
+            };
+            let mut w = 28.0_f32;
+            for sample in [max_sample, min_sample, frac_sample, current_val_text] {
+                let g = ui
+                    .painter()
+                    .layout_no_wrap(sample, mono_font.clone(), tokens.colors.text.primary);
+                w = w.max(g.size().x);
+            }
+            w
         } else {
             0.0
         };
@@ -746,7 +812,9 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         let mut resp = ui.interact(track_area_rect, id, sense);
 
         let a11y_label = self.a11y_label.clone().unwrap_or_default();
-        resp.widget_info(|| egui::WidgetInfo::slider(enabled, self.value.to_f64(), a11y_label.clone()));
+        resp.widget_info(|| {
+            egui::WidgetInfo::slider(enabled, self.value.to_f64(), a11y_label.clone())
+        });
 
         let mut changed = false;
 
@@ -889,7 +957,8 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
                         self.value.to_f64(),
                         T::INTEGRAL,
                         self.decimals,
-                        self.decimals
+                        self.decimals,
+                        self.step,
                     ),
                     suffix_str
                 );
@@ -898,8 +967,12 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
                 } else {
                     tokens.colors.text.disabled
                 };
-                ui.painter().text(
-                    Pos2::new(outer_rect.right(), cy),
+                let readout_rect = Rect::from_min_max(
+                    Pos2::new(track_area_rect.right() + gap, outer_rect.top()),
+                    outer_rect.max,
+                );
+                ui.painter().with_clip_rect(readout_rect).text(
+                    Pos2::new(readout_rect.right(), cy),
                     Align2::RIGHT_CENTER,
                     text,
                     mono_font,
@@ -920,27 +993,29 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
 // ---------------------------------------------------------------------------
 
 /// Flat Craft dropdown select control with a vector `ChevronDown` trigger and a
-/// Craft-styled popup menu listing options with `IconId::Check` on the active option.
+/// Craft-styled scrollable popup menu listing options with `IconId::Check` on the active option.
 #[derive(Clone, Debug)]
 pub struct CraftSelect {
-    id_salt: Id,
+    id_salt: u64,
     selected_text: String,
     width: Option<f32>,
     height: Option<f32>,
     popup_width: Option<f32>,
+    max_height: Option<f32>,
     a11y_label: Option<String>,
 }
 
 impl CraftSelect {
     /// Create a new Craft select trigger keyed by `id_salt` displaying `selected_text`.
     #[must_use]
-    pub fn new(id_salt: impl Hash + std::fmt::Debug, selected_text: impl Into<String>) -> Self {
+    pub fn new(id_salt: impl Hash, selected_text: impl Into<String>) -> Self {
         Self {
-            id_salt: Id::unique(id_salt),
+            id_salt: hash_salt(id_salt),
             selected_text: selected_text.into(),
             width: None,
             height: None,
             popup_width: None,
+            max_height: None,
             a11y_label: None,
         }
     }
@@ -952,7 +1027,8 @@ impl CraftSelect {
         self
     }
 
-    /// Override the trigger height in logical points (defaults to `tokens.size.control_height`).
+    /// Override the trigger height in logical points (defaults to `tokens.size.control_height`,
+    /// always at least `tokens.typography.body + 6.0`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -963,6 +1039,13 @@ impl CraftSelect {
     #[must_use]
     pub const fn popup_width(mut self, width: f32) -> Self {
         self.popup_width = Some(width);
+        self
+    }
+
+    /// Override the maximum popup menu scroll height in logical points.
+    #[must_use]
+    pub const fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
         self
     }
 
@@ -978,7 +1061,7 @@ impl CraftSelect {
     /// Paints Craft hover/selected fills and a leading [`IconId::Check`] when `selected` is true.
     pub fn option(ui: &mut Ui, selected: bool, label: &str) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
-        let height = tokens.size.control_height.max(22.0);
+        let height = craft_control_height(&tokens, None);
         let pad_x = tokens.size.pad_sm;
         let check_w = 14.0_f32;
         let gap = tokens.size.gap_xs;
@@ -1064,7 +1147,7 @@ impl CraftSelect {
     /// and returning the trigger [`Response`] with `changed()` set whenever `current` changes.
     pub fn from_slice<T: PartialEq + Clone>(
         ui: &mut Ui,
-        id_salt: impl Hash + std::fmt::Debug,
+        id_salt: impl Hash,
         current: &mut T,
         options: &[T],
         label_fn: impl Fn(&T) -> String,
@@ -1085,14 +1168,14 @@ impl CraftSelect {
         resp
     }
 
-    /// Render the select trigger and popup menu into `ui`.
+    /// Render the select trigger and scrollable popup menu into `ui`.
     ///
     /// Returns the trigger [`Response`]. Use [`Self::option`] or [`Self::option_value`] inside
     /// `add_contents` for Craft-styled rows with `IconId::Check`.
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let enabled = ui.is_enabled();
-        let height = self.height.unwrap_or(tokens.size.control_height).max(20.0);
+        let height = craft_control_height(&tokens, self.height);
         let pad_x = tokens.size.pad_sm;
         let chevron_w = 14.0_f32;
         let gap = tokens.size.gap_sm;
@@ -1115,13 +1198,29 @@ impl CraftSelect {
         let trigger_id = ui.make_persistent_id(self.id_salt);
         let popup_id = trigger_id.with("craft_select_popup");
 
+        if !enabled {
+            egui::Popup::close_id(ui.ctx(), popup_id);
+        }
+
         let sense = if enabled {
             Sense::click()
         } else {
             Sense::hover()
         };
         let resp = ui.interact(rect, trigger_id, sense);
-        let is_open = enabled && egui::Popup::is_id_open(ui.ctx(), popup_id);
+
+        // Consume Escape before Popup::menu so pressing Escape closes ONLY this dropdown
+        // and never propagates to close an enclosing CraftDialog / ModalShell / ViewportShell.
+        let was_open = enabled && egui::Popup::is_id_open(ui.ctx(), popup_id);
+        let escape_closed = was_open
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        if escape_closed {
+            egui::Popup::close_id(ui.ctx(), popup_id);
+        }
+
+        let is_open = enabled && !escape_closed && egui::Popup::is_id_open(ui.ctx(), popup_id);
 
         let a11y_label = self
             .a11y_label
@@ -1201,8 +1300,11 @@ impl CraftSelect {
             );
         }
 
-        if enabled {
+        if enabled && !escape_closed {
             let popup_min_w = self.popup_width.unwrap_or(width).max(width);
+            let max_popup_h = self
+                .max_height
+                .unwrap_or_else(|| (ui.ctx().content_rect().height() * 0.45).clamp(160.0, 320.0));
             let popup_cr = control_corner_radius(tokens.shape.floating_radius);
             let popup_frame = Frame::NONE
                 .fill(tokens.colors.surface.panel)
@@ -1218,9 +1320,15 @@ impl CraftSelect {
                 .frame(popup_frame)
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
-                    ui.set_min_width(popup_min_w - 8.0);
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    add_contents(ui);
+                    ui.set_min_width((popup_min_w - 8.0).max(80.0));
+                    egui::ScrollArea::vertical()
+                        .id_salt(popup_id.with("scroll"))
+                        .max_height(max_popup_h)
+                        .show(ui, |ui| {
+                            ui.set_min_width((popup_min_w - 8.0).max(80.0));
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            add_contents(ui);
+                        });
                 });
         }
 
