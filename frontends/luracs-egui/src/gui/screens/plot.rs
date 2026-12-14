@@ -47,8 +47,7 @@ use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
 use luracs_core::theme;
-use luracs_domain::Emission;
-use luracs_domain::Roi;
+use luracs_domain::{Emission, Roi, RoiEditDraft};
 
 fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiActionQueue) {
     let rect = ui.available_rect_before_wrap();
@@ -190,6 +189,28 @@ impl SpectrumScreen {
                 .tabs
                 .values()
                 .any(|tab| tab.roi_view.edit_draft.is_some())
+    }
+
+    /// Opens the ROI edit modal on the active plot matching `spectrum`.
+    pub fn open_roi_edit(&mut self, spectrum: &str, roi: &Roi) {
+        let draft = RoiEditDraft::from_roi(roi);
+        match self.mode {
+            PlotMode::Combined => {
+                self.combined.roi_view.edit_draft = Some(draft);
+            }
+            PlotMode::Tabbed => {
+                if let Some(tab) = self.tabs.get_mut(spectrum) {
+                    self.current_tab = Some(spectrum.to_owned());
+                    tab.roi_view.edit_draft = Some(draft);
+                } else if let Some(active) = self.current_tab.as_deref()
+                    && let Some(tab) = self.tabs.get_mut(active)
+                {
+                    tab.roi_view.edit_draft = Some(draft);
+                } else {
+                    self.combined.roi_view.edit_draft = Some(draft);
+                }
+            }
+        }
     }
 
     pub fn new(render_state: Option<&RenderState>) -> Self {

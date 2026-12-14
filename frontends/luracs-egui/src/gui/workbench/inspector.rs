@@ -185,6 +185,12 @@ fn render_roi_inspector(
             ui.ctx()
                 .copy_text(format_roi_summary(spectrum_name, roi));
         }
+        if ui.button("Edit").clicked() {
+            actions.push(GuiAction::EditRoi {
+                spectrum: spectrum_name.to_owned(),
+                roi_tag: roi_tag.to_owned(),
+            });
+        }
         if ui.button("Refit").clicked() {
             actions.push(GuiAction::Command(Box::new(AppCommand::FitRoi {
                 tag: roi_tag.to_owned(),
@@ -223,6 +229,9 @@ fn format_matched_nuclide(roi: &Roi) -> String {
 }
 
 fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
+    let gross = roi
+        .get_count_data(CountField::RoiCounts, false)
+        .unwrap_or(roi.roi_counts);
     let mut lines = vec![
         format!("ROI: {} ({})", roi.alias, roi.tag),
         format!("Spectrum: {spectrum_name}"),
@@ -230,7 +239,7 @@ fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
             "Bounds: {:.2} - {:.2} keV",
             roi.roi_bound.0, roi.roi_bound.1
         ),
-        format!("Gross Counts: {:.0}", roi.roi_counts),
+        format!("Gross Counts: {gross:.0}"),
     ];
     if let Some(fit) = &roi.fit {
         lines.push(format!(
@@ -815,6 +824,7 @@ mod tests {
         };
         harness.run();
         assert!(harness.query_by_label("Copy").is_some());
+        assert!(harness.query_by_label("Edit").is_some());
         assert!(harness.query_by_label("Refit").is_some());
         assert!(harness.query_by_label("Delete").is_some());
 
@@ -998,5 +1008,212 @@ mod tests {
             harness.state().gui.workbench.selection,
             SelectionContext::Spectrum("SpecSync".to_owned())
         );
+    }
+
+    #[test]
+    fn roi_lifecycle_combined_row_selection_and_inspector_actions() {
+        let dir = TempDirGuard::new("roi_lifecycle_actions");
+
+        let paths = Paths::with_overrides(
+            PathOverrides::default()
+                .config(dir.0.join("cfg"))
+                .appdata(dir.0.join("app"))
+                .last_opened_dir(dir.0.clone()),
+        )
+        .expect("build test paths");
+        let settings = Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .paths(paths)
+                .build()
+                .expect("build settings"),
+        ));
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.0.join("app").join("unique_instrument_library"),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .expect("spectrum manager");
+        sm.create_spectrum("SpecA", 256, None, false)
+            .expect("create SpecA");
+        sm.create_spectrum("SpecB", 256, None, false)
+            .expect("create SpecB");
+
+        let io = IoManager::from_settings(&settings.read_settings());
+        let rm = RunManager::new(8, PollConfig::default()).expect("run manager");
+        let mut sg = SpectrogramManager::new();
+        sg.spectrogram_registry.insert("Sg1".to_owned());
+        sg.spectrogram_registry.insert("Sg2".to_owned());
+        let log_buffer = Arc::new(LogBuffer::new(100));
+        let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
+
+        app.gui
+            .pending_commands
+            .push(AppCommand::AddAndFitRoi(Box::new(
+                luracs_core::NewRoi::new(50.0, 120.0),
+            )));
+        app.core.tick(&mut app.gui);
+        let roi_tag = app
+            .core
+            .roi_manager()
+            .registry()
+            .keys()
+            .next()
+            .expect("seeded ROI")
+            .clone();
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Inspector);
+        harness.run();
+
+        // 1. Select ROI then deselect -> transitions back to SelectionContext::Spectrum("SpecA").
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::SelectRoi(Some(roi_tag.clone())));
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Roi {
+                spectrum: "SpecA".to_owned(),
+                roi_tag: roi_tag.clone(),
+            }
+        );
+
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::SelectRoi(None));
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("SpecA".to_owned())
+        );
+
+        // 2. Combined-mode ROI row click for non-first spectrum ("SpecB") must NOT be clobbered.
+        let ctx = harness.ctx.clone();
+        {
+            let app = harness.state_mut();
+            app.gui.handle_gui_actions(
+                &ctx,
+                &app.core,
+                vec![
+                    GuiAction::Command(Box::new(AppCommand::SelectRoi(Some(roi_tag.clone())))),
+                    GuiAction::SetSelection(SelectionContext::Roi {
+                        spectrum: "SpecB".to_owned(),
+                        roi_tag: roi_tag.clone(),
+                    }),
+                ],
+            );
+        }
+        harness.run();
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Roi {
+                spectrum: "SpecB".to_owned(),
+                roi_tag: roi_tag.clone(),
+            }
+        );
+
+        // 3. Clicking Inspector "Refit" runs without panic and keeps ROI selected.
+        harness.get_by_label("Refit").click();
+        harness.run();
+        assert!(harness.state().core.roi_manager().get_roi(&roi_tag).is_some());
+
+        // 4. Clicking Inspector "Edit" opens RoiEditDraft on SpectrumScreen and focuses Spectrum.
+        harness.get_by_label("Edit").click();
+        harness.run();
+        assert!(
+            harness.state().gui.spectrum_screen.has_open_modal(),
+            "clicking Inspector Edit must open RoiEditDraft on SpectrumScreen"
+        );
+        assert_eq!(
+            harness
+                .state()
+                .gui
+                .spectrum_screen
+                .combined
+                .roi_view
+                .edit_draft
+                .as_ref()
+                .map(|d| d.tag.as_str()),
+            Some(roi_tag.as_str())
+        );
+        // Clear the draft (headless mode has no wgpu Plot1D to render the modal) so Inspector is interactive again.
+        harness
+            .state_mut()
+            .gui
+            .spectrum_screen
+            .combined
+            .roi_view
+            .edit_draft = None;
+        harness.run();
+        assert!(!harness.state().gui.spectrum_screen.has_open_modal());
+
+        // 5. Clicking Inspector "Delete" removes the ROI and transitions back to Spectrum("SpecA").
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Inspector);
+        harness.run();
+        harness.get_by_label("Delete").click();
+        harness.run();
+        harness.run();
+        assert!(
+            harness.state().core.roi_manager().get_roi(&roi_tag).is_none(),
+            "clicking Inspector Delete must remove the ROI"
+        );
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("SpecA".to_owned()),
+            "deleting the inspected ROI must fall back to the active spectrum"
+        );
+
+        // 6. Switching selected_spectrogram inside an already-focused Spectrogram updates selection.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Spectrogram);
+        harness.run();
+        harness
+            .state_mut()
+            .gui
+            .spectrogram_screen
+            .selected_spectrogram = Some("Sg2".to_owned());
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrogram("Sg2".to_owned())
+        );
+
+        // 7. DetectorsTab row highlight clears when SelectionContext leaves Detector.
+        harness.state_mut().gui.workbench.selection = SelectionContext::Detector("DetX".into());
+        harness.run();
+        assert_eq!(harness.state().gui.devices_tab.selected_device(), Some("DetX"));
+        harness.state_mut().gui.workbench.selection = SelectionContext::Map;
+        harness.run();
+        assert_eq!(harness.state().gui.devices_tab.selected_device(), None);
     }
 }

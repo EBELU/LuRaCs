@@ -63,6 +63,18 @@ impl DetectorsTab {
             .map_or((None, None), |r| (r.state, r.status.as_ref()))
     }
 
+    pub fn set_selected_device(&mut self, name: Option<&str>) {
+        if self.selected_device.as_deref() != name {
+            self.selected_device = name.map(str::to_owned);
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn selected_device(&self) -> Option<&str> {
+        self.selected_device.as_deref()
+    }
+
     pub fn on_device_wrapped(&mut self, name: &str) {
         self.rows.entry(name.to_string()).or_default();
     }

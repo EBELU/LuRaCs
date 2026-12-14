@@ -21,6 +21,10 @@ pub enum GuiAction {
     SelectSpectrogram(String),
     FocusOrOpenPanel(PanelId),
     SetSelection(SelectionContext),
+    EditRoi {
+        spectrum: String,
+        roi_tag: String,
+    },
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),

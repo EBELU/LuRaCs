@@ -278,6 +278,7 @@ pub struct Gui {
     last_selected_roi: Option<String>,
     last_focused_panel: Option<PanelId>,
     last_spectrum_tab: Option<String>,
+    last_selected_spectrogram: Option<String>,
     pub si_mode: bool,
     #[doc(hidden)]
     pub last_central_rect: egui::Rect,
@@ -406,6 +407,7 @@ impl Gui {
             last_selected_roi: None,
             last_focused_panel: None,
             last_spectrum_tab: None,
+            last_selected_spectrogram: None,
             si_mode,
             last_central_rect: egui::Rect::NOTHING,
             last_top_pane_rect: egui::Rect::NOTHING,
@@ -489,16 +491,35 @@ impl Gui {
     }
 
     fn sync_selection_context(&mut self, core: &AppCore) {
-        let current_roi = core.roi_manager().selected_roi().map(str::to_owned);
-        if current_roi != self.last_selected_roi {
+        let current_roi = core
+            .roi_manager()
+            .selected_roi()
+            .filter(|tag| core.roi_manager().get_roi(tag).is_some())
+            .map(str::to_owned);
+        let roi_deleted = self
+            .last_selected_roi
+            .as_deref()
+            .is_some_and(|tag| core.roi_manager().get_roi(tag).is_none());
+
+        if current_roi != self.last_selected_roi || roi_deleted {
             self.last_selected_roi = current_roi.clone();
-            if let Some(tag) = current_roi
-                && let Some(spectrum) = self.resolve_roi_spectrum(core, &tag)
-            {
-                self.workbench.selection = SelectionContext::Roi {
-                    spectrum,
-                    roi_tag: tag,
-                };
+            if let Some(tag) = current_roi {
+                let already_selected = matches!(
+                    &self.workbench.selection,
+                    SelectionContext::Roi { roi_tag, .. } if roi_tag == &tag
+                );
+                if !already_selected
+                    && let Some(spectrum) = self.resolve_roi_spectrum(core, &tag)
+                {
+                    self.workbench.selection = SelectionContext::Roi {
+                        spectrum,
+                        roi_tag: tag,
+                    };
+                }
+            } else if matches!(self.workbench.selection, SelectionContext::Roi { .. }) {
+                self.workbench.selection = self
+                    .active_spectrum_name(core)
+                    .map_or(SelectionContext::None, SelectionContext::Spectrum);
             }
         }
 
@@ -533,6 +554,22 @@ impl Gui {
                 self.workbench.selection = SelectionContext::Spectrum(name.clone());
             }
         }
+
+        if self.spectrogram_screen.selected_spectrogram != self.last_selected_spectrogram {
+            self.last_selected_spectrogram = self.spectrogram_screen.selected_spectrogram.clone();
+            if (focused == Some(PanelId::Spectrogram)
+                || matches!(self.workbench.selection, SelectionContext::Spectrogram(_)))
+                && let Some(name) = &self.spectrogram_screen.selected_spectrogram
+            {
+                self.workbench.selection = SelectionContext::Spectrogram(name.clone());
+            }
+        }
+
+        let active_detector = match &self.workbench.selection {
+            SelectionContext::Detector(name) => Some(name.as_str()),
+            _ => None,
+        };
+        self.devices_tab.set_selected_device(active_detector);
     }
 
     fn resolve_roi_spectrum(&self, core: &AppCore, tag: &str) -> Option<String> {
@@ -1482,7 +1519,33 @@ impl Gui {
                     self.workbench.save_if_dirty();
                 }
                 GuiAction::SetSelection(selection) => {
+                    if let SelectionContext::Roi { ref roi_tag, .. } = selection {
+                        self.last_selected_roi = Some(roi_tag.clone());
+                    }
+                    let active_detector = match &selection {
+                        SelectionContext::Detector(name) => Some(name.as_str()),
+                        _ => None,
+                    };
+                    self.devices_tab.set_selected_device(active_detector);
                     self.workbench.selection = selection;
+                }
+                GuiAction::EditRoi { spectrum, roi_tag } => {
+                    let roi = core
+                        .spectrum_manager()
+                        .spectrum_registry
+                        .get(&spectrum)
+                        .and_then(|s| s.rois.get(&roi_tag))
+                        .or_else(|| core.roi_manager().get_roi(&roi_tag));
+                    if let Some(roi) = roi {
+                        self.spectrum_screen.open_roi_edit(&spectrum, roi);
+                        let screen_leaf = find_first_leaf_with_any(
+                            &self.workbench.store.active_preset().dock_state,
+                            &SCREEN_PANELS,
+                        );
+                        self.workbench
+                            .focus_or_open_in_leaf(PanelId::Spectrum, screen_leaf);
+                        self.workbench.save_if_dirty();
+                    }
                 }
                 GuiAction::Spectrogram(s_cmd) => {
                     self.handle_spectrogram_commands(core, vec![s_cmd])
