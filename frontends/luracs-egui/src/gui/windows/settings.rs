@@ -544,15 +544,15 @@ impl SettingsDialog {
                         .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new("Application")
-                                    .small()
+                                egui::RichText::new("APPLICATION")
+                                    .size(tokens.typography.small.max(10.5))
                                     .strong()
                                     .color(tokens.colors.text.muted),
                             );
-                            ui.add_space(2.0);
+                            ui.add_space(4.0);
                             for sec in AppSettingsSection::ALL {
                                 let is_sel = active_nav == SettingsNavSelection::App(sec);
-                                if ui.selectable_label(is_sel, sec.label()).clicked() {
+                                if settings_nav_item(ui, is_sel, sec.label()).clicked() {
                                     next_nav = Some(SettingsNavSelection::App(sec));
                                 }
                             }
@@ -561,12 +561,12 @@ impl SettingsDialog {
                             luracs_ui_kit::Divider::horizontal().show(ui);
                             ui.add_space(6.0);
                             ui.label(
-                                egui::RichText::new("Connected Detectors")
-                                    .small()
+                                egui::RichText::new("CONNECTED DETECTORS")
+                                    .size(tokens.typography.small.max(10.5))
                                     .strong()
                                     .color(tokens.colors.text.muted),
                             );
-                            ui.add_space(2.0);
+                            ui.add_space(4.0);
                             if connected.is_empty() {
                                 ui.label(
                                     egui::RichText::new("None connected")
@@ -581,10 +581,8 @@ impl SettingsDialog {
                                     let model_suffix = run_manager
                                         .get_device(name)
                                         .map_or_else(String::new, |d| format!(" ({})", d.model));
-                                    if ui
-                                        .selectable_label(is_sel, format!("{name}{model_suffix}"))
-                                        .clicked()
-                                    {
+                                    let label = format!("{name}{model_suffix}");
+                                    if settings_nav_item(ui, is_sel, &label).clicked() {
                                         next_nav =
                                             Some(SettingsNavSelection::Detector(name.clone()));
                                     }
@@ -1418,6 +1416,67 @@ impl Default for SettingsDialog {
 // Helpers
 // ===========================================================================
 
+/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight
+/// and a 2 px left accent indicator bar when active.
+fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(tokens.typography.body + 10.0);
+    let width = ui.available_width().max(1.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+
+    if ui.is_rect_visible(rect) {
+        let cr = egui::CornerRadius::same(
+            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+        );
+        let bg = if selected {
+            tokens.colors.accent.selected
+        } else if response.is_pointer_button_down_on() {
+            tokens.colors.state.pressed
+        } else if response.hovered() {
+            tokens.colors.state.hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+        if selected {
+            let accent_bar = egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.top() + 3.0),
+                egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0),
+            );
+            ui.painter()
+                .rect_filled(accent_bar, egui::CornerRadius::ZERO, tokens.colors.accent.accent);
+        }
+        let fg = if selected || response.hovered() {
+            tokens.colors.text.primary
+        } else {
+            tokens.colors.text.muted
+        };
+        let text_clip = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 10.0, rect.top()),
+            egui::pos2((rect.right() - 6.0).max(rect.left() + 10.0), rect.bottom()),
+        );
+        ui.painter().with_clip_rect(text_clip).text(
+            egui::pos2(rect.left() + 10.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(tokens.typography.body),
+            fg,
+        );
+    }
+
+    response
+}
+
 /// Render one settings section with a Craft heading and hairline divider.
 fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
@@ -1431,6 +1490,7 @@ fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     luracs_ui_kit::Divider::horizontal().show(ui);
     ui.add_space(tokens.size.gap_md);
     body(ui);
+    ui.add_space(tokens.size.gap_md);
 }
 
 fn color_scheme_label(scheme: ColorScheme) -> &'static str {

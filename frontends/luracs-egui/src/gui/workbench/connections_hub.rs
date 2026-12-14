@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use eframe::egui;
-use luracs_ui_kit::{Divider, IconButton, IconId};
+use luracs_ui_kit::{Divider, IconButton, IconId, TabItem, TabStrip};
 use luracs_ui_theme::tokens_from_ctx;
 use tokio::runtime::Handle;
 
@@ -252,24 +252,28 @@ impl ConnectionsHubState {
                         });
                         ui.add_space(4.0);
 
-                        // 5-tab strip with Craft vector icons
-                        ui.horizontal_wrapped(|ui| {
-                            for tab in ConnectionTab::ALL {
-                                if IconButton::new(tab.icon())
-                                    .label(tab.label())
-                                    .active(self.active_tab == tab)
-                                    .size(26.0)
-                                    .show(ui)
-                                    .clicked()
-                                    && self.active_tab != tab
-                                {
-                                    switched_tab = Some(tab);
-                                }
-                            }
+                        // 5-tab Craft TabStrip with vector icons and overflow support
+                        let tab_items: [TabItem; 5] = ConnectionTab::ALL.map(|tab| {
+                            TabItem::new(tab.label())
+                                .icon(Some(tab.icon()))
+                                .closable(false)
                         });
-                        ui.add_space(4.0);
-                        Divider::horizontal().show(ui);
-                        ui.add_space(4.0);
+                        let active_idx = ConnectionTab::ALL
+                            .iter()
+                            .position(|t| *t == self.active_tab)
+                            .unwrap_or(0);
+                        let tab_out = TabStrip::new("connections_hub_tabs", &tab_items, active_idx)
+                            .show_grip(false)
+                            .focused(true)
+                            .interactive(!interaction_blocked)
+                            .show(ui);
+                        if let Some(sel_idx) = tab_out.selected
+                            && let Some(&tab) = ConnectionTab::ALL.get(sel_idx)
+                            && tab != self.active_tab
+                        {
+                            switched_tab = Some(tab);
+                        }
+                        ui.add_space(6.0);
 
                         // Active tab body
                         let body_height =
@@ -667,6 +671,80 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.step();
         assert!(!harness.state().hub.is_open());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn connections_hub_craft_tabs_render_cleanly_at_800x600_font_24() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_connections_hub_24pt_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        struct State {
+            hub: ConnectionsHubState,
+            usb: UsbWindow,
+            ble: BluetoothWindow,
+            net: NetworkWindow,
+            gps: SerialGpsWindow,
+            drivers: DriverLibraryDialog,
+            handle: tokio::runtime::Handle,
+            drivers_dir: PathBuf,
+        }
+
+        let mut hub = ConnectionsHubState::new();
+        hub.open_tab(ConnectionTab::Usb);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::resolve_tokens(
+                        luracs_ui_theme::Scheme::Flat,
+                        luracs_ui_theme::Brightness::MediumDark,
+                    );
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    st.hub.show(
+                        ui,
+                        ConnectionsHubContext {
+                            usb: &mut st.usb,
+                            ble: &mut st.ble,
+                            network: &mut st.net,
+                            serial_gps: &mut st.gps,
+                            drivers: &mut st.drivers,
+                            runtime_handle: &st.handle,
+                            drivers_dir: &st.drivers_dir,
+                            gps_connected: false,
+                            recent_ble: &[],
+                            last_network_ip: "",
+                            blocked_by_modal: false,
+                        },
+                    );
+                },
+                State {
+                    hub,
+                    usb: UsbWindow::new(),
+                    ble: BluetoothWindow::new(),
+                    net: NetworkWindow::new(),
+                    gps: SerialGpsWindow::new(),
+                    drivers: DriverLibraryDialog::new(),
+                    handle: rt.handle().clone(),
+                    drivers_dir: dir.clone(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().hub.is_open());
+        assert!(harness.query_by_label("USB").is_some());
+        assert!(harness.query_by_label("BLE").is_some());
+        harness.get_by_label("BLE").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
 
         drop(std::fs::remove_dir_all(&dir));
     }

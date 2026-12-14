@@ -141,7 +141,7 @@ impl UsbWindow {
                 });
         });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         if self.scanning {
             ui.label("Scanning USB bus...");

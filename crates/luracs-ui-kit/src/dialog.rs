@@ -30,8 +30,10 @@ pub struct CraftDialog {
     min_size: Vec2,
     max_size: Vec2,
     closable: bool,
+    close_on_backdrop: bool,
     close_on_escape: bool,
     confirm_on_enter: bool,
+    auto_height: bool,
 }
 
 impl CraftDialog {
@@ -48,8 +50,10 @@ impl CraftDialog {
             min_size: Vec2::new(280.0, 160.0),
             max_size: Vec2::new(920.0, 720.0),
             closable: true,
+            close_on_backdrop: true,
             close_on_escape: true,
             confirm_on_enter: false,
+            auto_height: false,
         }
     }
 
@@ -81,6 +85,13 @@ impl CraftDialog {
         self
     }
 
+    /// Enable or disable closing when clicking the dimmed backdrop (default `true`).
+    #[must_use]
+    pub const fn close_on_backdrop(mut self, enabled: bool) -> Self {
+        self.close_on_backdrop = enabled;
+        self
+    }
+
     /// Enable or disable closing on Escape (default `true`).
     #[must_use]
     pub const fn close_on_escape(mut self, enabled: bool) -> Self {
@@ -92,6 +103,14 @@ impl CraftDialog {
     #[must_use]
     pub const fn confirm_on_enter(mut self, enabled: bool) -> Self {
         self.confirm_on_enter = enabled;
+        self
+    }
+
+    /// Size the dialog height to fit its body and wrapping footer up to `max_size.y`
+    /// (default `false`, which uses a fixed `default_size` box).
+    #[must_use]
+    pub const fn auto_height(mut self, enabled: bool) -> Self {
+        self.auto_height = enabled;
         self
     }
 
@@ -116,39 +135,35 @@ impl CraftDialog {
         let mut closed = false;
         let mut confirmed = false;
 
-        if self.close_on_escape && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            closed = true;
-        }
-        if self.confirm_on_enter
-            && !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(Key::Enter))
-        {
-            confirmed = true;
-        }
-
-        // Dimmed backdrop absorbing clicks behind the dialog.
+        // Dimmed backdrop absorbing clicks and drags behind the dialog.
         let backdrop_color = Color32::from_black_alpha(128);
+        let mut backdrop_interacted = false;
         let backdrop_resp = Area::new(self.id.with("backdrop"))
             .order(Order::Foreground)
             .fixed_pos(screen.min)
             .interactable(true)
             .show(ctx, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                backdrop_interacted = resp.clicked()
+                    || resp.drag_started()
+                    || resp.is_pointer_button_down_on();
                 ui.painter()
                     .rect_filled(rect, CornerRadius::ZERO, backdrop_color);
-                if self.closable && resp.clicked() {
+                if self.closable && self.close_on_backdrop && resp.clicked() {
                     closed = true;
                 }
             });
+        backdrop_interacted |= backdrop_resp.response.clicked()
+            || backdrop_resp.response.drag_started()
+            || backdrop_resp.response.is_pointer_button_down_on();
 
         // Compute centered floating size clamped to viewport.
         let avail = (screen.size() - Vec2::splat(32.0)).max(Vec2::splat(160.0));
         let max_w = self.max_size.x.min(avail.x);
         let max_h = self.max_size.y.min(avail.y);
-        let size = Vec2::new(
-            self.default_size.x.clamp(self.min_size.x.min(max_w), max_w),
-            self.default_size.y.clamp(self.min_size.y.min(max_h), max_h),
-        );
+        let dialog_w = self.default_size.x.clamp(self.min_size.x.min(max_w), max_w);
+        let dialog_h = self.default_size.y.clamp(self.min_size.y.min(max_h), max_h);
 
         let cr = CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let frame = Frame::NONE
@@ -157,9 +172,11 @@ impl CraftDialog {
                 tokens.shape.stroke_width,
                 tokens.colors.line.border,
             ))
+            .shadow(egui::epaint::Shadow::NONE)
             .corner_radius(cr)
             .inner_margin(Margin::ZERO);
 
+        let header_h = (tokens.typography.heading + 20.0).max(40.0);
         let mut inner_result = None;
 
         let dialog_resp = Area::new(self.id)
@@ -167,16 +184,37 @@ impl CraftDialog {
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_min_size(size);
-                    ui.set_max_size(size);
+                    if self.auto_height {
+                        ui.set_width(dialog_w);
+                        ui.set_max_height(max_h);
+                    } else {
+                        let size = Vec2::new(dialog_w, dialog_h);
+                        ui.set_min_size(size);
+                        ui.set_max_size(size);
+                    }
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                    // Header bar (40 px).
-                    let header_h = 40.0;
-                    let (header_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(size.x, header_h), Sense::hover());
+                    // Flat Craft header bar with title and optional close IconButton.
+                    let (header_rect, header_resp) =
+                        ui.allocate_exact_size(Vec2::new(dialog_w, header_h), Sense::hover());
+                    header_resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Label,
+                            ui.is_enabled(),
+                            &self.title,
+                        )
+                    });
                     if ui.is_rect_visible(header_rect) {
-                        ui.painter().text(
+                        let title_right = if self.closable {
+                            header_rect.right() - 40.0
+                        } else {
+                            header_rect.right() - 14.0
+                        };
+                        let title_clip = Rect::from_min_max(
+                            Pos2::new(header_rect.left() + 14.0, header_rect.top()),
+                            Pos2::new(title_right.max(header_rect.left() + 14.0), header_rect.bottom()),
+                        );
+                        ui.painter().with_clip_rect(title_clip).text(
                             Pos2::new(header_rect.left() + 14.0, header_rect.center().y),
                             Align2::LEFT_CENTER,
                             &self.title,
@@ -203,48 +241,95 @@ impl CraftDialog {
                     Divider::horizontal().show(ui);
 
                     // Scrollable body.
-                    let footer_h = 46.0;
-                    let body_h = (size.y - header_h - footer_h - 2.0).max(40.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(size.x, body_h),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ScrollArea::vertical()
-                                .id_salt(self.id.with("body_scroll"))
-                                .max_height(body_h)
-                                .show(ui, |ui| {
-                                    Frame::NONE
-                                        .inner_margin(Margin::same(14))
-                                        .show(ui, |ui| {
-                                            ui.set_width((size.x - 28.0).max(40.0));
-                                            ui.spacing_mut().item_spacing =
-                                                Vec2::splat(tokens.size.gap_md);
-                                            inner_result = Some(body(ui));
-                                        });
-                                });
-                        },
-                    );
+                    if self.auto_height {
+                        let footer_reserve = tokens.typography.body.mul_add(2.5, 36.0).max(56.0);
+                        let body_max_h = (max_h - header_h - footer_reserve - 2.0).max(60.0);
+                        ScrollArea::vertical()
+                            .id_salt(self.id.with("body_scroll"))
+                            .max_height(body_max_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                Frame::NONE
+                                    .inner_margin(Margin::same(14))
+                                    .show(ui, |ui| {
+                                        ui.set_width((dialog_w - 28.0).max(40.0));
+                                        ui.spacing_mut().item_spacing =
+                                            Vec2::splat(tokens.size.gap_md);
+                                        inner_result = Some(body(ui));
+                                    });
+                            });
 
-                    Divider::horizontal().show(ui);
+                        Divider::horizontal().show(ui);
 
-                    // Footer bar.
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(size.x, footer_h),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            Frame::NONE
-                                .inner_margin(Margin::symmetric(14, 8))
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.x = tokens.size.gap_md;
-                                    footer(ui);
-                                });
-                        },
-                    );
+                        // Wrapping Craft footer bar.
+                        Frame::NONE
+                            .inner_margin(Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.set_width((dialog_w - 28.0).max(40.0));
+                                ui.spacing_mut().item_spacing = Vec2::splat(tokens.size.gap_md);
+                                footer(ui);
+                            });
+                    } else {
+                        let footer_h = (tokens.typography.body + 32.0).max(46.0);
+                        let body_h = (dialog_h - header_h - footer_h - 2.0).max(40.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(dialog_w, body_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt(self.id.with("body_scroll"))
+                                    .max_height(body_h)
+                                    .show(ui, |ui| {
+                                        Frame::NONE
+                                            .inner_margin(Margin::same(14))
+                                            .show(ui, |ui| {
+                                                ui.set_width((dialog_w - 28.0).max(40.0));
+                                                ui.spacing_mut().item_spacing =
+                                                    Vec2::splat(tokens.size.gap_md);
+                                                inner_result = Some(body(ui));
+                                            });
+                                    });
+                            },
+                        );
+
+                        Divider::horizontal().show(ui);
+
+                        // Fixed-height right-aligned footer bar.
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(dialog_w, footer_h),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                Frame::NONE
+                                    .inner_margin(Margin::symmetric(14, 8))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.x = tokens.size.gap_md;
+                                        footer(ui);
+                                    });
+                            },
+                        );
+                    }
                 });
             });
 
-        if ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
+        // Clicking or dragging an interactable backdrop Area in Order::Foreground promotes it
+        // above the dialog Area; restore the dialog layer on top whenever that happens.
+        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
             ctx.move_to_top(dialog_resp.response.layer_id);
+        }
+
+        // Keyboard shortcuts evaluated after body/footer so inner popups/inputs take priority.
+        if !closed
+            && self.close_on_escape
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            closed = true;
+        }
+        if !closed
+            && self.confirm_on_enter
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+        {
+            confirmed = true;
         }
 
         if closed {

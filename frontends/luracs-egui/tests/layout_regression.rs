@@ -1778,7 +1778,9 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
         .gui
         .workbench
         .is_panel_open(PanelId::DataLibrary);
-    harness.get_by_label("Data Library").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Data Library")
+        .click();
     harness.run();
     assert_eq!(
         harness
@@ -1794,7 +1796,9 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
         "rail_toggle_data_library_1",
     );
 
-    harness.get_by_label("Data Library").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Data Library")
+        .click();
     harness.run();
     assert_eq!(
         harness
@@ -1812,7 +1816,9 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
         .gui
         .workbench
         .is_panel_open(PanelId::Detectors);
-    harness.get_by_label("Detectors").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Detectors")
+        .click();
     harness.run();
     assert_eq!(
         harness
@@ -1828,7 +1834,9 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
         "rail_toggle_detectors_1",
     );
 
-    harness.get_by_label("Detectors").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Detectors")
+        .click();
     harness.run();
     assert_eq!(
         harness

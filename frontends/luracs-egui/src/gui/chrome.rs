@@ -19,7 +19,6 @@ const MODAL_VIEWPORT_MARGIN: f32 = 48.0;
 const MIN_MODAL_WIDTH: f32 = 160.0;
 const MIN_MODAL_HEIGHT: f32 = 120.0;
 const DEFAULT_MODAL_MAX_WIDTH: f32 = 460.0;
-const BACKDROP_ALPHA: u8 = 120;
 
 const fn sanitize_dim(value: f32) -> f32 {
     if value.is_finite() {
@@ -540,73 +539,26 @@ impl<'a> ModalShell<'a> {
     ) -> ModalOutcome {
         let ctx = ui.ctx();
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
-        let metrics = UiMetrics::from_ui(ui);
+        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
 
-        // 1. Dimmed click-blocking backdrop covering the entire viewport.
-        let mut backdrop_interacted = false;
-        let backdrop_resp = egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
-            .order(egui::Order::Foreground)
-            .fixed_pos(viewport_rect.min)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let (rect, response) =
-                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
-                backdrop_interacted = response.clicked()
-                    || response.drag_started()
-                    || response.is_pointer_button_down_on();
-                ui.painter().rect_filled(
-                    rect,
-                    0.0,
-                    egui::Color32::from_black_alpha(BACKDROP_ALPHA),
-                );
-            });
-        backdrop_interacted |= backdrop_resp.response.clicked()
-            || backdrop_resp.response.drag_started()
-            || backdrop_resp.response.is_pointer_button_down_on();
-
-        // 2. Centered, non-movable, non-resizable modal window clamped to viewport bounds.
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
             .max(MIN_MODAL_WIDTH)
             .min(sanitize_dim(self.max_width).max(MIN_MODAL_WIDTH));
         let max_h = (viewport_rect.height() - MODAL_VIEWPORT_MARGIN).max(MIN_MODAL_HEIGHT);
-        let chrome_reserve = metrics.row_h.mul_add(4.0, metrics.gap.y * 3.0);
-        let body_max_h = (max_h - chrome_reserve).max(60.0);
 
         let mut outcome = ModalOutcome::None;
-        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
-        let floating_cr = egui::CornerRadius::same(
-            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
-        );
-        let modal_frame = egui::Frame::NONE
-            .fill(tokens.colors.surface.panel)
-            .corner_radius(floating_cr)
-            .stroke(egui::Stroke::new(
-                tokens.shape.stroke_width,
-                tokens.colors.line.border,
-            ))
-            .shadow(egui::epaint::Shadow::NONE)
-            .inner_margin(egui::Margin::same(14));
+        let mut open = true;
 
-        let window_resp = egui::Window::new(self.title)
-            .id(egui::Id::unique((self.id, "modal_window")))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .frame(modal_frame)
-            .movable(false)
-            .resizable(false)
-            .collapsible(false)
-            .max_width(max_w)
-            .max_height(max_h)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt((self.id, "modal_body_scroll"))
-                    .max_height(body_max_h)
-                    .show(ui, body);
-
-                ui.add_space(metrics.gap.y);
-                luracs_ui_kit::Divider::horizontal().show(ui);
-                ui.add_space(metrics.gap.y * 0.5);
-
+        let dialog_out = luracs_ui_kit::CraftDialog::new((self.id, "modal_dialog"), self.title)
+            .default_size(egui::vec2(max_w, max_h))
+            .min_size(egui::vec2(MIN_MODAL_WIDTH, MIN_MODAL_HEIGHT))
+            .max_size(egui::vec2(max_w, max_h))
+            .closable(true)
+            .close_on_backdrop(false)
+            .close_on_escape(true)
+            .confirm_on_enter(!self.destructive)
+            .auto_height(true)
+            .show(ctx, &mut open, body, |ui| {
                 render_footer_bar(ui, footer_left, |ui| {
                     if let Some(cancel) = self.cancel_label {
                         let cancel_button = egui::Button::new(
@@ -637,28 +589,12 @@ impl<'a> ModalShell<'a> {
                 });
             });
 
-        // Clicking an interactable Area in the same Order promotes it above the Window;
-        // keep the modal window above the backdrop whenever the backdrop is interacted with
-        // or currently sits on top.
-        if let Some(resp) = window_resp
-            && (backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id))
-        {
-            ctx.move_to_top(resp.response.layer_id);
-        }
-
-        // 3. Keyboard shortcuts: Escape always cancels; Enter confirms only non-destructive modals.
-        if outcome == ModalOutcome::None
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            outcome = ModalOutcome::Cancelled;
-        }
-
-        if outcome == ModalOutcome::None
-            && !self.destructive
-            && !ctx.egui_wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-        {
-            outcome = ModalOutcome::Confirmed;
+        if outcome == ModalOutcome::None {
+            if dialog_out.closed {
+                outcome = ModalOutcome::Cancelled;
+            } else if dialog_out.confirmed {
+                outcome = ModalOutcome::Confirmed;
+            }
         }
 
         outcome

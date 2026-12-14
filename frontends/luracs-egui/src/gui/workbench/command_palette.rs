@@ -7,7 +7,7 @@ use eframe::egui;
 use luracs_core::command_registry::{
     AvailabilityContext, CommandCategory, CommandRegistry, CommandSpec,
 };
-use luracs_ui_kit::{Divider, IconId, paint_icon};
+use luracs_ui_kit::{Badge, BadgeTone, Divider, IconId, paint_icon};
 use luracs_ui_theme::tokens_from_ctx;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -31,7 +31,8 @@ pub enum PaletteCommand {
 #[derive(Debug, Clone)]
 struct PaletteEntry {
     label: String,
-    badge: &'static str,
+    badge_label: &'static str,
+    badge_tone: BadgeTone,
     shortcut: Option<&'static str>,
     priority: u8,
     command: PaletteCommand,
@@ -308,7 +309,12 @@ impl CommandPaletteState {
                                 .max_height(PALETTE_MAX_RESULTS_HEIGHT)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
-                                    let row_height = ui.spacing().interact_size.y.max(24.0);
+                                    let row_height = ui
+                                        .spacing()
+                                        .interact_size
+                                        .y
+                                        .max(tokens.typography.small + 12.0)
+                                        .max(26.0);
                                     let pad_x = tokens.size.pad_md;
                                     for (idx, entry) in matched.iter().enumerate() {
                                         let selected = idx == self.selected_index;
@@ -336,42 +342,37 @@ impl CommandPaletteState {
                                             let mut row_ui = ui.new_child(
                                                 egui::UiBuilder::new()
                                                     .max_rect(content_rect)
-                                                    .layout(egui::Layout::left_to_right(
+                                                    .layout(egui::Layout::right_to_left(
                                                         egui::Align::Center,
                                                     )),
                                             );
-                                            row_ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(&entry.label)
-                                                        .color(text_color),
-                                                )
-                                                .selectable(false)
-                                                .truncate(),
-                                            );
+                                            Badge::new(entry.badge_label)
+                                                .tone(entry.badge_tone)
+                                                .show(&mut row_ui);
+                                            if let Some(shortcut) = entry.shortcut {
+                                                row_ui.add_space(tokens.size.gap_sm);
+                                                row_ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(shortcut)
+                                                            .small()
+                                                            .monospace()
+                                                            .color(tokens.colors.text.muted),
+                                                    )
+                                                    .selectable(false),
+                                                );
+                                            }
+                                            row_ui.add_space(tokens.size.gap_sm);
                                             row_ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                egui::Layout::left_to_right(egui::Align::Center),
                                                 |ui| {
                                                     ui.add(
                                                         egui::Label::new(
-                                                            egui::RichText::new(entry.badge)
-                                                                .small()
-                                                                .color(tokens.colors.text.muted),
+                                                            egui::RichText::new(&entry.label)
+                                                                .color(text_color),
                                                         )
-                                                        .selectable(false),
+                                                        .selectable(false)
+                                                        .truncate(),
                                                     );
-                                                    if let Some(shortcut) = entry.shortcut {
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                egui::RichText::new(shortcut)
-                                                                    .small()
-                                                                    .monospace()
-                                                                    .color(
-                                                                        tokens.colors.text.muted,
-                                                                    ),
-                                                            )
-                                                            .selectable(false),
-                                                        );
-                                                    }
                                                 },
                                             );
                                         }
@@ -548,9 +549,13 @@ fn build_catalog(
         let Some(command) = map_command_spec(spec, si_mode) else {
             continue;
         };
-        let (label, badge, priority) = match spec.category {
-            CommandCategory::Panel => (format!("Panel: {}", spec.label), "[Panel]", 0),
-            CommandCategory::Workspace => (spec.label.to_owned(), "[Preset]", 1),
+        let (label, badge_label, badge_tone, priority) = match spec.category {
+            CommandCategory::Panel => {
+                (format!("Panel: {}", spec.label), "Panel", BadgeTone::Accent, 0)
+            }
+            CommandCategory::Workspace => {
+                (spec.label.to_owned(), "Preset", BadgeTone::Success, 1)
+            }
             _ => {
                 let text = if spec.id == "options.si_mode.toggle" {
                     if si_mode {
@@ -561,12 +566,13 @@ fn build_catalog(
                 } else {
                     format!("{}: {}", spec.category.label(), spec.label)
                 };
-                (text, "[Menu]", 2)
+                (text, "Menu", BadgeTone::Neutral, 2)
             }
         };
         entries.push(PaletteEntry {
             label,
-            badge,
+            badge_label,
+            badge_tone,
             shortcut: spec.shortcut,
             priority,
             command,
@@ -578,7 +584,8 @@ fn build_catalog(
         for preset in presets.iter().filter(|p| !p.locked && !p.built_in) {
             entries.push(PaletteEntry {
                 label: format!("Preset: {}", preset.name),
-                badge: "[Preset]",
+                badge_label: "Preset",
+                badge_tone: BadgeTone::Success,
                 shortcut: None,
                 priority: 1,
                 command: PaletteCommand::SelectPreset(preset.id.clone()),
@@ -594,7 +601,8 @@ fn build_catalog(
             .map_or_else(|| path.display().to_string(), str::to_owned);
         entries.push(PaletteEntry {
             label: format!("File: Open Recent - {name}"),
-            badge: "[Menu]",
+            badge_label: "Menu",
+            badge_tone: BadgeTone::Neutral,
             shortcut: None,
             priority: 2,
             command: PaletteCommand::Menu(MenuBarCommand::OpenRecentFile(path.clone())),
@@ -603,7 +611,8 @@ fn build_catalog(
     for name in recent_connections {
         entries.push(PaletteEntry {
             label: format!("Devices: Retry Bluetooth - {name}"),
-            badge: "[Menu]",
+            badge_label: "Menu",
+            badge_tone: BadgeTone::Neutral,
             shortcut: None,
             priority: 2,
             command: PaletteCommand::Menu(MenuBarCommand::RetryBluetooth(name.clone())),
@@ -675,8 +684,24 @@ mod tests {
 
         harness.run();
 
+        // Craft semantic Badges render in visible palette rows ("Menu" at top of unfiltered list).
+        use egui_kittest::kittest::Queryable;
+        assert!(
+            harness.query_all_by_label("Menu").next().is_some(),
+            "CommandPalette must render Craft Badge labels for Menu entries"
+        );
+
         // Query "cal" and assert Panel: Calibration and Preset: Calibration & QA rank at top.
         harness.state_mut().palette.set_query_for_test("cal");
+        harness.run();
+        assert!(
+            harness.query_all_by_label("Panel").next().is_some(),
+            "CommandPalette must render Craft Badge labels for Panel entries"
+        );
+        assert!(
+            harness.query_all_by_label("Preset").next().is_some(),
+            "CommandPalette must render Craft Badge labels for Preset entries"
+        );
         let presets_clone = harness.state().presets.clone();
         let files_clone = harness.state().recent_files.clone();
         let conns_clone = harness.state().recent_connections.clone();

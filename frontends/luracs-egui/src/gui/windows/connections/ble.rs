@@ -164,7 +164,7 @@ impl BluetoothWindow {
                 });
         });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         if self.scanning {
             let remaining = self.scan_started_at.map_or(0, |t| {

@@ -461,6 +461,14 @@ impl<'a> TabStrip<'a> {
             };
 
             let tab_resp = ui.interact(tab_rect, base_id.with(("tab", idx)), sense);
+            tab_resp.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Tab,
+                    ui.is_enabled() && self.interactive,
+                    is_active,
+                    &tab.title,
+                )
+            });
             let close_resp = close_rect.map(|r| {
                 let csense = if self.interactive {
                     Sense::click()

@@ -3307,4 +3307,66 @@ mod tests {
             "interactive(false) must suppress context menus"
         );
     }
+
+    #[test]
+    fn craft_dialog_auto_height_backdrop_isolation_and_close_button() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            open: bool,
+            closed: bool,
+            confirmed: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let out = CraftDialog::new("auto_dialog", "Craft Modal")
+                        .auto_height(true)
+                        .close_on_backdrop(false)
+                        .confirm_on_enter(true)
+                        .show(
+                            ui.ctx(),
+                            &mut st.open,
+                            |ui| {
+                                ui.label("Short confirmation body.");
+                            },
+                            |ui| {
+                                if ui.button("Confirm").clicked() {
+                                    st.confirmed = true;
+                                }
+                            },
+                        );
+                    if out.closed {
+                        st.closed = true;
+                    }
+                    if out.confirmed {
+                        st.confirmed = true;
+                    }
+                },
+                State {
+                    open: true,
+                    closed: false,
+                    confirmed: false,
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().open);
+        assert!(harness.query_by_label("Craft Modal").is_some());
+
+        // Clicking backdrop corner must NOT close when close_on_backdrop(false).
+        click_at(&mut harness, Pos2::new(10.0, 10.0));
+        assert!(harness.state().open);
+        assert!(!harness.state().closed);
+
+        // Header close IconButton ("Close") must close the dialog.
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(!harness.state().open);
+        assert!(harness.state().closed);
+    }
 }

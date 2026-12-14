@@ -178,7 +178,9 @@ pub fn render_detector_settings_pane(
         }
     });
 
-    ui.separator();
+    ui.add_space(4.0);
+    luracs_ui_kit::Divider::horizontal().show(ui);
+    ui.add_space(4.0);
 
     // ---- Hardware Settings Grouped by Descriptor Group ----
     if dev.settings_schema.is_empty() {
@@ -218,7 +220,7 @@ pub fn render_detector_settings_pane(
     let hw_feedback = run_manager.device_setting_feedback(&dev.name);
     if let Some((id, res)) = hw_feedback {
         ui.add_space(6.0);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
         match res {
             Ok(()) => {
                 ui.weak(format!("Applied '{id}' successfully."));
@@ -232,7 +234,7 @@ pub fn render_detector_settings_pane(
         }
     } else if let Some(note) = &draft.local_note {
         ui.add_space(6.0);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
         ui.weak(note);
     }
 }
