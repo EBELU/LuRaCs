@@ -103,6 +103,63 @@ pub fn active_craft_brightness(ctx: &egui::Context) -> Option<Brightness> {
         .flatten()
 }
 
+/// Parse a persisted Craft surface scheme string (`"flat"` | `"quiet"`), defaulting to
+/// [`Scheme::Flat`] when absent or unrecognised.
+#[must_use]
+pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("quiet") => Scheme::Quiet,
+        _ => Scheme::Flat,
+    }
+}
+
+/// Format a Craft surface [`Scheme`] for persistence in `settings.json`.
+#[must_use]
+pub const fn format_craft_scheme(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::Flat => "flat",
+        Scheme::Quiet => "quiet",
+    }
+}
+
+/// Parse a persisted Craft brightness tone string
+/// (`"dark"` | `"medium_dark"` | `"medium_light"` | `"light"`).
+#[must_use]
+pub fn parse_craft_brightness(raw: Option<&str>) -> Option<Brightness> {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("dark") => Some(Brightness::Dark),
+        Some("medium_dark") => Some(Brightness::MediumDark),
+        Some("medium_light") => Some(Brightness::MediumLight),
+        Some("light") => Some(Brightness::Light),
+        _ => None,
+    }
+}
+
+/// Format an optional Craft [`Brightness`] override for persistence in `settings.json`.
+#[must_use]
+pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&'static str> {
+    match brightness {
+        Some(Brightness::Dark) => Some("dark"),
+        Some(Brightness::MediumDark) => Some("medium_dark"),
+        Some(Brightness::MediumLight) => Some("medium_light"),
+        Some(Brightness::Light) => Some("light"),
+        None => None,
+    }
+}
+
+/// Apply persisted Craft scheme/brightness settings from `theme_settings` together with
+/// `theme_def` to `ctx` on application startup.
+pub fn apply_startup_theme(
+    theme_def: &ThemeDefinition,
+    theme_settings: &luracs_core::settings::Theme,
+    ctx: &egui::Context,
+) {
+    let scheme = parse_craft_scheme(theme_settings.craft_scheme.as_deref());
+    let brightness = parse_craft_brightness(theme_settings.craft_brightness.as_deref());
+    let font_size = theme_settings.font_size as f32;
+    apply_craft_appearance(Some(theme_def), ctx, scheme, brightness, font_size);
+}
+
 /// Store `scheme` in `ctx` and immediately re-apply `theme` (or the active Craft palette when
 /// `theme` is `None`) using the new Craft [`Scheme`].
 pub fn set_craft_scheme(theme: Option<&ThemeDefinition>, ctx: &egui::Context, scheme: Scheme) {
@@ -345,5 +402,61 @@ mod tests {
         assert_eq!(active_craft_scheme(&ctx), Scheme::Flat);
         assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Flat);
         assert_eq!(tokens_from_ctx(&ctx).brightness, Brightness::Light);
+    }
+
+    #[test]
+    fn craft_scheme_and_brightness_parse_format_and_startup_restore() {
+        for scheme in Scheme::ALL {
+            assert_eq!(parse_craft_scheme(Some(format_craft_scheme(scheme))), scheme);
+        }
+        assert_eq!(parse_craft_scheme(None), Scheme::Flat);
+        assert_eq!(parse_craft_scheme(Some("unknown")), Scheme::Flat);
+
+        for brightness in Brightness::ALL {
+            let formatted = format_craft_brightness(Some(brightness)).unwrap();
+            assert_eq!(parse_craft_brightness(Some(formatted)), Some(brightness));
+        }
+        assert_eq!(format_craft_brightness(None), None);
+        assert_eq!(parse_craft_brightness(None), None);
+        assert_eq!(parse_craft_brightness(Some("unknown")), None);
+
+        // Startup restoration: Quiet + MediumDark
+        let dark_def = catppuccin_mocha();
+        let ctx_dark = egui::Context::default();
+        let theme_cfg_dark = luracs_core::settings::Theme {
+            craft_scheme: Some("quiet".into()),
+            craft_brightness: Some("medium_dark".into()),
+            font_size: 13,
+            ..Default::default()
+        };
+        apply_startup_theme(&dark_def, &theme_cfg_dark, &ctx_dark);
+        assert_eq!(active_craft_scheme(&ctx_dark), Scheme::Quiet);
+        assert_eq!(
+            active_craft_brightness(&ctx_dark),
+            Some(Brightness::MediumDark)
+        );
+        let tokens_dark = tokens_from_ctx(&ctx_dark);
+        assert_eq!(tokens_dark.scheme, Scheme::Quiet);
+        assert_eq!(tokens_dark.brightness, Brightness::MediumDark);
+        assert!(tokens_dark.dark_mode);
+
+        // Startup restoration: Quiet + MediumLight
+        let ctx_light = egui::Context::default();
+        let theme_cfg_light = luracs_core::settings::Theme {
+            craft_scheme: Some("quiet".into()),
+            craft_brightness: Some("medium_light".into()),
+            font_size: 14,
+            ..Default::default()
+        };
+        apply_startup_theme(&dark_def, &theme_cfg_light, &ctx_light);
+        assert_eq!(active_craft_scheme(&ctx_light), Scheme::Quiet);
+        assert_eq!(
+            active_craft_brightness(&ctx_light),
+            Some(Brightness::MediumLight)
+        );
+        let tokens_light = tokens_from_ctx(&ctx_light);
+        assert_eq!(tokens_light.scheme, Scheme::Quiet);
+        assert_eq!(tokens_light.brightness, Brightness::MediumLight);
+        assert!(!tokens_light.dark_mode);
     }
 }

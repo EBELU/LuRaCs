@@ -158,8 +158,10 @@ impl SettingsDraft {
     fn from_settings(s: &Settings) -> Self {
         Self {
             theme_name: s.theme.name.clone(),
-            craft_scheme: luracs_ui_theme::Scheme::Flat,
-            craft_brightness: None,
+            craft_scheme: crate::theme_egui::parse_craft_scheme(s.theme.craft_scheme.as_deref()),
+            craft_brightness: crate::theme_egui::parse_craft_brightness(
+                s.theme.craft_brightness.as_deref(),
+            ),
             color_rotator_scheme: s.theme.color_rotator_scheme,
             font_size: s.theme.font_size,
 
@@ -309,8 +311,12 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::from_settings(settings),
-            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
-            committed_craft_brightness: None,
+            committed_craft_scheme: crate::theme_egui::parse_craft_scheme(
+                settings.theme.craft_scheme.as_deref(),
+            ),
+            committed_craft_brightness: crate::theme_egui::parse_craft_brightness(
+                settings.theme.craft_brightness.as_deref(),
+            ),
             sync_craft_from_ctx_pending: false,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
@@ -1069,9 +1075,9 @@ impl SettingsDialog {
         }
 
         // ---- 0. Craft Surface Style & Tone ----
-        if self.draft.craft_scheme != self.committed_craft_scheme
-            || self.draft.craft_brightness != self.committed_craft_brightness
-        {
+        let craft_appearance_changed = self.draft.craft_scheme != self.committed_craft_scheme
+            || self.draft.craft_brightness != self.committed_craft_brightness;
+        if craft_appearance_changed {
             let theme_def = registry
                 .get(&self.draft.theme_name)
                 .or_else(|| registry.iter().next());
@@ -1122,6 +1128,20 @@ impl SettingsDialog {
             }
 
             // Theme (remaining)
+            if craft_appearance_changed {
+                let scheme_val = Some(
+                    crate::theme_egui::format_craft_scheme(self.draft.craft_scheme).to_string(),
+                );
+                if s.theme.craft_scheme != scheme_val {
+                    put!(Category::Theme, "craft_scheme", scheme_val);
+                }
+                let brightness_val =
+                    crate::theme_egui::format_craft_brightness(self.draft.craft_brightness)
+                        .map(str::to_string);
+                if s.theme.craft_brightness != brightness_val {
+                    put!(Category::Theme, "craft_brightness", brightness_val);
+                }
+            }
             if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {
                 put!(
                     Category::Theme,
@@ -1329,6 +1349,9 @@ impl SettingsDialog {
                 logging_console_changed = Some(self.draft.logging_write_to_console);
             }
 
+            if let Err(e) = s.save() {
+                tracing::warn!(error = %e, "failed to persist settings after Apply");
+            }
             drop(s);
         } // write lock released
 
@@ -1994,6 +2017,19 @@ mod tests {
         assert_eq!(tokens.scheme, Scheme::Quiet);
         assert_eq!(tokens.brightness, Brightness::Dark);
         assert!(!harness.state().dlg.is_dirty(&harness.state().app.core.settings.read_settings()));
+
+        // Verify persisted into settings.theme and written to settings.json.
+        {
+            let s = harness.state().app.core.settings.read_settings();
+            assert_eq!(s.theme.craft_scheme.as_deref(), Some("quiet"));
+            assert_eq!(s.theme.craft_brightness.as_deref(), Some("dark"));
+            let paths = s.paths.clone();
+            drop(s);
+            let mut reloaded = Settings::with_paths(paths);
+            reloaded.load().unwrap();
+            assert_eq!(reloaded.theme.craft_scheme.as_deref(), Some("quiet"));
+            assert_eq!(reloaded.theme.craft_brightness.as_deref(), Some("dark"));
+        }
 
         drop(std::fs::remove_dir_all(&dir));
     }

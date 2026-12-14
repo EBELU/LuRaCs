@@ -72,6 +72,10 @@ impl<T> PendingFileSlot<T> {
     pub const fn new() -> Self {
         Self { rx: None }
     }
+
+    pub const fn is_pending(&self) -> bool {
+        self.rx.is_some()
+    }
 }
 
 impl<T: Send + 'static> PendingFileSlot<T> {

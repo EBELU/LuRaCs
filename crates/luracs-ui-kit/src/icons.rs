@@ -46,11 +46,14 @@ pub enum IconId {
     Reset,
     Float,
     Layers,
+    Check,
+    AlertTriangle,
+    XCircle,
 }
 
 impl IconId {
     /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 41] = [
         Self::Menu,
         Self::Library,
         Self::Detectors,
@@ -89,6 +92,9 @@ impl IconId {
         Self::Reset,
         Self::Float,
         Self::Layers,
+        Self::Check,
+        Self::AlertTriangle,
+        Self::XCircle,
     ];
 }
 
@@ -530,6 +536,24 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.poly(painter, &[(0.12, 0.54), (0.50, 0.74), (0.88, 0.54)], false);
             c.poly(painter, &[(0.12, 0.70), (0.50, 0.90), (0.88, 0.70)], false);
+        }
+        IconId::Check => {
+            c.circle(painter, 0.50, 0.50, 0.40);
+            c.poly(painter, &[(0.31, 0.52), (0.45, 0.66), (0.71, 0.36)], false);
+        }
+        IconId::AlertTriangle => {
+            c.poly(
+                painter,
+                &[(0.50, 0.14), (0.88, 0.84), (0.12, 0.84)],
+                true,
+            );
+            c.line(painter, 0.50, 0.38, 0.50, 0.58);
+            c.dot(painter, 0.50, 0.72, 0.045);
+        }
+        IconId::XCircle => {
+            c.circle(painter, 0.50, 0.50, 0.40);
+            c.line(painter, 0.35, 0.35, 0.65, 0.65);
+            c.line(painter, 0.65, 0.35, 0.35, 0.65);
         }
     }
 }

@@ -257,8 +257,9 @@ fn render_one_plot(
     plot.set_x_min_pos(Some(0.0));
 
     if let Some(y) = y_data {
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
         let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
-        plot.add_curve(&x, y, Color32::WHITE);
+        plot.add_curve(&x, y, tokens.colors.text.primary);
     }
     if let Some(peaks) = peaks {
         for (le, ce, re) in peaks {
@@ -656,10 +657,15 @@ impl IsotopicsTab {
         let filter_btn_w = row_h + 4.0;
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
+            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
             let font_id = egui::TextStyle::Button.resolve(ui.style());
             let text_w = ui
                 .painter()
-                .layout_no_wrap("Clear Selected".to_owned(), font_id, Color32::WHITE)
+                .layout_no_wrap(
+                    "Clear Selected".to_owned(),
+                    font_id,
+                    tokens.colors.text.primary,
+                )
                 .size()
                 .x;
             ui.spacing()

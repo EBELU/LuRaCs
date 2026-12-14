@@ -127,7 +127,13 @@ impl Category {
     /// Every field name in this category, in declaration order.
     pub const fn fields(self) -> &'static [&'static str] {
         match self {
-            Self::Theme => &["name", "color_rotator_scheme", "font_size"],
+            Self::Theme => &[
+                "name",
+                "color_rotator_scheme",
+                "font_size",
+                "craft_scheme",
+                "craft_brightness",
+            ],
             Self::Plotting => &["pen", "brush", "energy_max", "tabbed_spectrum_view"],
             Self::Importing => &["load_rois", "load_instrument", "load_calibration"],
             Self::Scanning => &[
@@ -206,6 +212,12 @@ pub struct Theme {
     /// Palette used by the auto colour-rotator.
     pub color_rotator_scheme: ColorScheme,
     pub font_size: u32,
+    /// Optional Craft surface scheme (`"flat"` | `"quiet"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_scheme: Option<String>,
+    /// Optional Craft brightness tone (`"dark"` | `"medium_dark"` | `"medium_light"` | `"light"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_brightness: Option<String>,
 }
 
 impl Default for Theme {
@@ -214,6 +226,8 @@ impl Default for Theme {
             name: crate::theme::names::DEFAULT.into(),
             color_rotator_scheme: ColorScheme::Catppuccin,
             font_size: 10,
+            craft_scheme: None,
+            craft_brightness: None,
         }
     }
 }
@@ -1019,7 +1033,7 @@ where
             category: category.as_str().to_string(),
             field: field.to_string(),
         })?;
-    if !obj.contains_key(field) {
+    if !obj.contains_key(field) && !category.contains_field(field) {
         return Err(SettingsError::UnknownField {
             category: category.as_str().to_string(),
             field: field.to_string(),
@@ -1294,6 +1308,75 @@ mod tests {
             assert_eq!(lib.parent(), Some(root.as_path()));
             assert!(lib.is_dir(), "expected library dir to be created: {}", lib.display());
         }
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_theme_craft_scheme_and_brightness_roundtrip_and_backwards_compat() {
+        // Legacy settings.json without craft_scheme / craft_brightness deserializes cleanly.
+        let legacy_json = r#"{
+            "theme": {
+                "name": "catppuccin-mocha",
+                "color_rotator_scheme": "Catppuccin",
+                "font_size": 12
+            }
+        }"#;
+        let legacy: SettingsFile = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.theme.name, "catppuccin-mocha");
+        assert_eq!(legacy.theme.font_size, 12);
+        assert_eq!(legacy.theme.craft_scheme, None);
+        assert_eq!(legacy.theme.craft_brightness, None);
+
+        // When None, fields are omitted from serialized JSON.
+        let serialized_default = serde_json::to_value(&legacy.theme).unwrap();
+        assert!(serialized_default.get("craft_scheme").is_none());
+        assert!(serialized_default.get("craft_brightness").is_none());
+
+        // Round-trip when populated + Settings::update support on None fields.
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_craft_settings_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut s = Settings::with_paths(paths.clone());
+        s.update(
+            Category::Theme,
+            "craft_scheme",
+            Value::String("quiet".into()),
+        )
+        .unwrap();
+        s.update(
+            Category::Theme,
+            "craft_brightness",
+            Value::String("medium_dark".into()),
+        )
+        .unwrap();
+        assert_eq!(s.theme.craft_scheme.as_deref(), Some("quiet"));
+        assert_eq!(s.theme.craft_brightness.as_deref(), Some("medium_dark"));
+
+        s.save().unwrap();
+        let mut reloaded = Settings::with_paths(paths);
+        reloaded.load().unwrap();
+        assert_eq!(reloaded.theme.craft_scheme.as_deref(), Some("quiet"));
+        assert_eq!(
+            reloaded.theme.craft_brightness.as_deref(),
+            Some("medium_dark")
+        );
+
+        // Clearing back to None via update works too.
+        reloaded
+            .update(Category::Theme, "craft_brightness", Value::Null)
+            .unwrap();
+        assert_eq!(reloaded.theme.craft_brightness, None);
 
         drop(std::fs::remove_dir_all(&dir));
     }

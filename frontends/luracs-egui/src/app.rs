@@ -43,7 +43,8 @@ use luracs_core::{
     SpectrumManager, resolve_connection_command,
 };
 use luracs_ui_kit::dock::DockArea;
-use luracs_ui_theme::{apply_tokens_to_ctx, tokens_from_ctx};
+use luracs_ui_kit::{IconButton, IconId, paint_icon};
+use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::{
     ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
@@ -69,9 +70,20 @@ use crate::theme_egui::ThemeManagerExt;
 // UI Types & Tab Enums
 // ===========================================================================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastTone {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastMessage {
+    pub id: u64,
     pub text: String,
+    pub tone: ToastTone,
     pub expires_at: std::time::Instant,
 }
 
@@ -205,14 +217,18 @@ impl EguiApp {
         }
 
         if let Some(ctx) = egui_ctx {
-            // Apply the initial theme once so egui has correct visuals.
-            if let Err(e) = theme_manager.apply_current(ctx) {
+            let theme_settings = settings.read_settings().theme.clone();
+            if let Err(e) = theme_manager.refresh_current() {
                 tracing::warn!(
                     theme = %preferred_theme,
-                    "could not apply initial theme: {e}"
+                    "could not refresh initial theme: {e}"
                 );
             }
-            apply_font_size(ctx, &settings);
+            crate::theme_egui::apply_startup_theme(
+                theme_manager.current(),
+                &theme_settings,
+                ctx,
+            );
         }
         // The startup apply is not a user change — discard its event so we
         // don't persist a no-op write.
@@ -340,6 +356,7 @@ pub struct Gui {
     pub view_spectrogram_rois_compact: bool,
     pub spectrogram_data: HashMap<String, Arc<WrappedSpectrogramData>>,
     pub toasts: Vec<ToastMessage>,
+    next_toast_id: u64,
 
     /// Commands queued during UI rendering/interaction for `AppCore`.
     pub pending_commands: Vec<AppCommand>,
@@ -459,6 +476,7 @@ impl Gui {
             view_spectrogram_rois_compact: false,
             spectrogram_data: HashMap::new(),
             toasts: Vec::new(),
+            next_toast_id: 1,
             pending_commands: Vec::new(),
         }
     }
@@ -698,15 +716,31 @@ impl Gui {
             || deconvolution_modal_open
             || driver_modal_open;
 
-        if !any_modal_shell_open
-            && ui
+        let availability = luracs_core::command_registry::AvailabilityContext {
+            has_spectrum: !core.spectrum_manager().spectrum_registry.is_empty(),
+            has_detector: !core.run_manager().list_devices().is_empty(),
+            si_mode: self.si_mode,
+        };
+
+        if !any_modal_shell_open {
+            if luracs_core::command_registry::CommandRegistry::is_available(
+                "options.command_palette.open",
+                &availability,
+            ) && ui
                 .ctx()
                 .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
-        {
-            self.command_palette.toggle();
-            if self.command_palette.is_open() {
-                egui::Popup::close_all(ui.ctx());
-                self.close_connections_hub();
+            {
+                self.command_palette.toggle();
+                if self.command_palette.is_open() {
+                    egui::Popup::close_all(ui.ctx());
+                    self.close_connections_hub();
+                }
+            } else if !self.command_palette.is_open()
+                && !self.connections_hub.is_open()
+                && !ui.ctx().egui_wants_keyboard_input()
+                && let Some(cmd) = poll_global_shortcut_command(ui.ctx(), &availability)
+            {
+                self.handle_menu_command(ui.ctx(), core, cmd);
             }
         }
 
@@ -1362,20 +1396,91 @@ impl Gui {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
 
+        let tokens = tokens_from_ctx(ui.ctx());
+        let cr = egui::CornerRadius::same(
+            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
+        );
+        let mut dismissed_ids: Vec<u64> = Vec::new();
+
         egui::Area::new(ui.make_persistent_id("status_toasts"))
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -34.0))
-            .interactable(false)
             .show(ui.ctx(), |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
                 ui.vertical(|ui| {
                     for toast in &self.toasts {
-                        egui::Frame::popup(ui.style())
-                            .inner_margin(egui::Margin::symmetric(10, 6))
+                        let (stripe_color, icon) = match toast.tone {
+                            ToastTone::Info => (tokens.colors.accent.accent, IconId::Info),
+                            ToastTone::Success => (tokens.colors.status.success, IconId::Check),
+                            ToastTone::Warning => {
+                                (tokens.colors.status.warning, IconId::AlertTriangle)
+                            }
+                            ToastTone::Error => (tokens.colors.status.error, IconId::XCircle),
+                        };
+
+                        let card = egui::Frame::NONE
+                            .fill(tokens.colors.surface.panel)
+                            .stroke(egui::Stroke::new(
+                                tokens.shape.stroke_width,
+                                tokens.colors.line.border,
+                            ))
+                            .corner_radius(cr)
+                            .shadow(egui::epaint::Shadow::NONE)
+                            .inner_margin(egui::Margin {
+                                left: 11,
+                                right: 8,
+                                top: 8,
+                                bottom: 8,
+                            })
                             .show(ui, |ui| {
-                                ui.label(&toast.text);
+                                ui.set_min_width(220.0);
+                                ui.set_max_width(360.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(14.0, 14.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_icon(ui.painter(), icon_rect, icon, stripe_color);
+
+                                    ui.label(
+                                        egui::RichText::new(&toast.text)
+                                            .size(tokens.typography.body)
+                                            .color(tokens.colors.text.primary),
+                                    );
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.push_id(toast.id, |ui| {
+                                                if IconButton::new(IconId::Close)
+                                                    .size(20.0)
+                                                    .tooltip("Dismiss")
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
+                                                    dismissed_ids.push(toast.id);
+                                                }
+                                            });
+                                        },
+                                    );
+                                });
                             });
+
+                        // Paint left 3 px semantic accent stripe inset inside the card border.
+                        let rect = card.response.rect;
+                        let stripe_rect = egui::Rect::from_min_max(
+                            egui::pos2(rect.left() + 1.0, rect.top() + 3.0),
+                            egui::pos2(rect.left() + 4.0, rect.bottom() - 3.0),
+                        );
+                        ui.painter().rect_filled(stripe_rect, 1.5, stripe_color);
                     }
                 });
             });
+
+        if !dismissed_ids.is_empty() {
+            self.toasts.retain(|t| !dismissed_ids.contains(&t.id));
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2069,8 +2174,17 @@ impl Gui {
 
     /// Push a transient status toast (auto-expires after 3.5 seconds).
     pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toast_with_tone(ToastTone::Info, msg);
+    }
+
+    /// Push a transient status toast with an explicit semantic [`ToastTone`].
+    pub fn toast_with_tone(&mut self, tone: ToastTone, msg: impl Into<String>) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
         self.toasts.push(ToastMessage {
+            id,
             text: msg.into(),
+            tone,
             expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
         });
         if self.toasts.len() > 3 {
@@ -2157,10 +2271,33 @@ const fn panel_for_bottom_tab(tab: BottomTab) -> PanelId {
     }
 }
 
-fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {
-    let size = settings.read_settings().theme.font_size as f32;
-    let tokens = tokens_from_ctx(ctx);
-    apply_tokens_to_ctx(ctx, &tokens, size);
+fn poll_global_shortcut_command(
+    ctx: &egui::Context,
+    availability: &luracs_core::command_registry::AvailabilityContext,
+) -> Option<MenuBarCommand> {
+    use luracs_core::command_registry::CommandRegistry;
+
+    if CommandRegistry::is_available("file.import", availability)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O))
+    {
+        return Some(MenuBarCommand::Import);
+    }
+    if CommandRegistry::is_available("file.exit", availability)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q))
+    {
+        return Some(MenuBarCommand::Exit);
+    }
+    if CommandRegistry::is_available("options.settings.open", availability)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma))
+    {
+        return Some(MenuBarCommand::OpenSettings);
+    }
+    if CommandRegistry::is_available("help.documentation.open", availability)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1))
+    {
+        return Some(MenuBarCommand::OpenDocumentation);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -2946,6 +3083,185 @@ pub mod tests {
         assert!(
             harness.query_by_label("imported_new_driver.so").is_some(),
             "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_global_shortcuts_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+
+        // 1. Pure shortcut polling verifies Ctrl+O, Ctrl+Q, Ctrl+,, and F1 dispatch.
+        let avail = luracs_core::command_registry::AvailabilityContext::default();
+        for (mods, key, expected) in [
+            (egui::Modifiers::COMMAND, egui::Key::O, MenuBarCommand::Import),
+            (egui::Modifiers::COMMAND, egui::Key::Q, MenuBarCommand::Exit),
+            (
+                egui::Modifiers::COMMAND,
+                egui::Key::Comma,
+                MenuBarCommand::OpenSettings,
+            ),
+            (
+                egui::Modifiers::NONE,
+                egui::Key::F1,
+                MenuBarCommand::OpenDocumentation,
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: mods,
+                }],
+                ..Default::default()
+            };
+            ctx.begin_pass(raw);
+            let got = poll_global_shortcut_command(&ctx, &avail);
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+            assert_eq!(got, Some(expected));
+        }
+
+        // 2. End-to-end EguiApp harness: Ctrl+, opens Settings, F1 opens Documentation,
+        //    Ctrl+Q emits ViewportCommand::Close, and all are blocked while a ModalShell is open.
+        struct ShortcutTestState {
+            app: EguiApp,
+            close_cmd_count: usize,
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui_state(
+                |ui, st: &mut ShortcutTestState| {
+                    st.app.render_ui(ui);
+                    let saw_close = ui.ctx().viewport(|v| {
+                        v.commands
+                            .iter()
+                            .any(|c| matches!(c, egui::ViewportCommand::Close))
+                    });
+                    if saw_close {
+                        st.close_cmd_count += 1;
+                    }
+                },
+                ShortcutTestState {
+                    app,
+                    close_cmd_count: 0,
+                },
+            );
+        harness
+            .ctx
+            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        harness.run();
+        assert!(!harness.state().app.gui.settings_dialog.open);
+        assert!(!harness.state().app.gui.documentation_dialog.open);
+
+        // Block with a root ModalShell -> Ctrl+,, F1, Ctrl+O, Ctrl+Q must not fire.
+        harness
+            .state_mut()
+            .app
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                "Notice",
+                "Blocking modal",
+            ))));
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        harness.step();
+        harness.key_press(egui::Key::F1);
+        harness.step();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::O);
+        harness.step();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Q);
+        harness.step();
+        assert!(
+            !harness.state().app.gui.settings_dialog.open,
+            "Ctrl+, must be blocked while a modal is open"
+        );
+        assert!(
+            !harness.state().app.gui.documentation_dialog.open,
+            "F1 must be blocked while a modal is open"
+        );
+        assert!(
+            !harness.state().app.gui.menu_file_dialog.slot.is_pending(),
+            "Ctrl+O must be blocked while a modal is open"
+        );
+        assert_eq!(
+            harness.state().close_cmd_count,
+            0,
+            "Ctrl+Q must be blocked while a modal is open"
+        );
+
+        // Clear modal -> Ctrl+, opens Settings and F1 opens Documentation.
+        harness.state_mut().app.gui.modal_stack.clear();
+        harness.run();
+
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        harness.step();
+        assert!(
+            harness.state().app.gui.settings_dialog.open,
+            "Ctrl+, must open Settings dialog"
+        );
+        harness.state_mut().app.gui.settings_dialog.open = false;
+        harness.run();
+
+        harness.key_press(egui::Key::F1);
+        harness.step();
+        assert!(
+            harness.state().app.gui.documentation_dialog.open,
+            "F1 must open Documentation dialog"
+        );
+        harness.state_mut().app.gui.documentation_dialog.open = false;
+        harness.run();
+
+        // Ctrl+Q sends ViewportCommand::Close.
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Q);
+        harness.step();
+        assert_eq!(
+            harness.state().close_cmd_count,
+            1,
+            "Ctrl+Q must send ViewportCommand::Close"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_craft_toasts_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+        app.gui
+            .toast_with_tone(ToastTone::Success, "Saved layout cleanly");
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.step();
+        assert_eq!(harness.state().gui.toasts.len(), 1);
+        assert!(harness.query_by_label("Saved layout cleanly").is_some());
+
+        harness.get_by_label("Dismiss").click();
+        harness.step();
+        assert!(
+            harness.state().gui.toasts.is_empty(),
+            "clicking toast Dismiss button must remove toast immediately"
         );
 
         drop(std::fs::remove_dir_all(&dir));

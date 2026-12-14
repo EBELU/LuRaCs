@@ -446,19 +446,25 @@ impl SpectrogramScreen {
         if self.roi_interaction.plot() == Some(plot_kind)
             && let Some((lo, hi)) = self.roi_interaction.active_range()
         {
+            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
             let text = format!("{lo:.1} – {hi:.1} keV");
             let font = egui::FontId::monospace(11.5);
-            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+            let galley = painter.layout_no_wrap(text, font, tokens.colors.text.primary);
             let pad = egui::vec2(6.0, 3.0);
             let box_size = galley.size() + pad * 2.0;
             let pos = egui::pos2(area.right() - box_size.x - 8.0, area.top() + 8.0);
             let bg_rect = egui::Rect::from_min_size(pos, box_size);
-            painter.rect_filled(
-                bg_rect,
-                4.0,
-                Color32::from_rgba_unmultiplied(15, 20, 30, 210),
+            let cr = egui::CornerRadius::same(
+                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
             );
-            painter.galley(pos + pad, galley, Color32::WHITE);
+            painter.rect(
+                bg_rect,
+                cr,
+                tokens.colors.surface.panel,
+                egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.border),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pos + pad, galley, tokens.colors.text.primary);
         }
 
         // 4. Hover tooltip when not actively dragging.

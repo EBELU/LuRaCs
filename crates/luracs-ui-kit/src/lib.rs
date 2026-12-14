@@ -164,7 +164,7 @@ mod tests {
                 });
             });
         harness.run();
-        assert_eq!(IconId::ALL.len(), 38);
+        assert_eq!(IconId::ALL.len(), 41);
     }
 
     // -----------------------------------------------------------------------

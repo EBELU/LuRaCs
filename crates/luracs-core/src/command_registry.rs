@@ -761,6 +761,12 @@ impl CommandRegistry {
         Self::disabled_reason(spec, ctx).is_none()
     }
 
+    /// Returns `true` if a command with `id` exists and is currently executable under `ctx`.
+    #[must_use]
+    pub fn is_available(id: &str, ctx: &AvailabilityContext) -> bool {
+        Self::find(id).is_some_and(|spec| Self::is_enabled(spec, ctx))
+    }
+
     /// Returns a human-readable explanation if `spec` is disabled under `ctx`,
     /// or `None` if it is enabled.
     #[must_use]
