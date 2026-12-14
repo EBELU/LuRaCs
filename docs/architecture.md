@@ -11,7 +11,7 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence |
 | `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `Settings`, `Theme`, `Logging` |
-| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — `gui::layout`, `gui::chrome`, 4 Screens, 8 Tabs, 15 Secondary Viewports |
+| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — `egui_dock` Workbench (20 Panels · `layouts.json` · Ribbon · Rail · Command Palette · Connections Hub · Inspector) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
 | `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
 | `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
@@ -35,7 +35,7 @@ flowchart TD
     BIN["LuRaCs Binary (src/main.rs · clap CLI)"]
 
     subgraph FRONTENDS["Frontends"]
-        EGUI["frontends/luracs-egui (Desktop · eframe/wgpu · rsplot · walkers)"]
+        EGUI["frontends/luracs-egui (Desktop · eframe/wgpu · egui_dock · rsplot · walkers)"]
         HEADLESS["frontends/luracs-headless (CLI REPL & Script Engine)"]
         MOBILE["frontends/luracs-mobile (Svelte 5 + Tauri 2 + Android Kotlin Plugin)"]
     end
@@ -269,14 +269,15 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui)"]
-        EAPP["EguiApp / Gui (app.rs · Split::vertical main shell resizable when expanded + dock toggle)"]
-        ECHROME["Shared Abstraction: gui::layout (Split opt-in resizable · grid_2x2 · UiMetrics · toolbar) + gui::chrome (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
-        ESCR["4 Screens: Spectrum · Spectrogram · Map · Measure"]
-        ETAB["8 Bottom Tabs: Spectrum Info · Spectrum ROIs · Spectrogram ROIs · Real Time Values · Detectors · Isotopics · Console · System Log"]
-        EWIN["15 Secondary Viewports: 7 Resizable (Calibration · Resolution · Efficiency · Data Library · Settings · Docs · Bibliography) + 8 Fixed Utility Dialogs"]
+        EAPP["EguiApp / Gui (app.rs · egui_dock Workbench · Ribbon · 42 px Activity Rail · Status Strip)"]
+        EWB["Workbench (layouts.rs · layouts.json 5 presets · Ctrl+K Command Palette · 5-Tab Connections Hub · Contextual Inspector)"]
+        ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · ModalShell · FooterBar)"]
+        EPAN["20 Dockable Panels: 4 Screens · 8 Tabs · 6 Analytical/Library Panels · SpectrumDerivatives · Inspector"]
+        EWIN["Secondary Viewports: Settings (+ Layouts section) · Documentation · Bibliography"]
+        EAPP --> EWB
         EAPP --> ECHROME
-        ECHROME --> ESCR
-        ECHROME --> ETAB
+        EWB --> EPAN
+        ECHROME --> EPAN
         ECHROME --> EWIN
     end
 

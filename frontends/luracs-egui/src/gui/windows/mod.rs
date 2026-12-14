@@ -8,7 +8,6 @@ mod efficiency;
 mod peak_features;
 mod resolution;
 pub mod settings;
-mod stubs;
 
 pub use calibration::CalibrationWindow;
 pub use connections::{
@@ -21,5 +20,3 @@ pub use efficiency::EfficiencyWindow;
 pub use peak_features::{PeakFeatureRow, PeakFeaturesWindow};
 pub use resolution::ResolutionWindow;
 pub use settings::*;
-#[allow(unused_imports)]
-pub use stubs::*;

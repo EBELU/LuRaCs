@@ -23,8 +23,8 @@ sequenceDiagram
         SGM->>SG: Append row (compress_spectrum -> SQLite, push to rolling deque, accumulate dose)
         SGM-->>UI: SpectrogramEvent::Updated
     end
-    UI->>UI: SpectrogramScreen renders resizable Split (Sidebar | nested spectrogram_plots_split Bar/Waterfall) + fixed TimeSel/LUT
-    UI->>UI: MapScreen plots GPS track points colored by CPS/DR over walkers + PMTiles
+    UI->>UI: Docked SpectrogramScreen (Survey/Analysis presets) renders resizable Split (Sidebar | nested Bar/Waterfall) + TimeSel/LUT + Inspector properties
+    UI->>UI: Docked MapScreen plots GPS track points colored by CPS/DR over walkers + PMTiles (synced with Inspector)
 
     Note over DEV,UI: 3. Spectrogram ROI Extraction & Export
     UI->>ED: Select time/energy ROI in Spectrogram -> Extract Spectrum or Export

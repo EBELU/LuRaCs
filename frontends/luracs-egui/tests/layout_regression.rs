@@ -27,10 +27,10 @@ use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 use luracs_egui::app::{BottomTab, EguiApp, TopTab};
 use luracs_egui::gui::chrome::{BASE_FONT_SIZE, WindowPolicy};
 use luracs_egui::gui::layout::{ScrollMode, SizeSpec, Split};
-use luracs_egui::gui::workbench::PanelId;
+use luracs_egui::gui::workbench::{ConnectionTab, LayoutStore, PanelId, WorkbenchState};
 use luracs_egui::gui::{
-    CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, Modal, ResolutionWindow,
-    SettingsDialog, UsbWindow,
+    CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, InfoModal, Modal, ModalKind,
+    ResolutionWindow, SettingsDialog, UsbWindow,
 };
 use ndarray::Array1;
 
@@ -955,4 +955,355 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
         "restored_top",
         "restored_bottom",
     );
+}
+
+// ===========================================================================
+// Workbench Regression Matrix: Presets, SI Mode, 24 pt Font, Persistence, Overlays
+// ===========================================================================
+
+const UNLOCKED_PRESETS: [&str; 4] = ["analysis", "survey", "calibration", "measure"];
+
+fn assert_all_visible_panels_positive_and_non_overlapping(
+    panel_rects: &std::collections::HashMap<PanelId, egui::Rect>,
+    context: &str,
+) {
+    assert!(
+        !panel_rects.is_empty(),
+        "{context}: at least one dock panel must be rendered"
+    );
+    let entries: Vec<(PanelId, egui::Rect)> = panel_rects.iter().map(|(&id, &r)| (id, r)).collect();
+    for &(id, rect) in &entries {
+        assert_positive_rect(rect, &format!("{context} panel {id:?}"));
+    }
+    for i in 0..entries.len() {
+        for j in (i + 1)..entries.len() {
+            let (id_a, rect_a) = entries[i];
+            let (id_b, rect_b) = entries[j];
+            assert_no_overlap(
+                rect_a,
+                rect_b,
+                &format!("{context}:{id_a:?}"),
+                &format!("{context}:{id_b:?}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn workbench_all_presets_and_si_mode_across_viewports() {
+    let viewports = [
+        ("800x600", egui::vec2(800.0, 600.0)),
+        ("1280x800", egui::vec2(1280.0, 800.0)),
+        ("1920x1080", egui::vec2(1920.0, 1080.0)),
+    ];
+
+    for (vp_name, size) in viewports {
+        let tmp = TempDirGuard::new(&format!("wb_presets_{vp_name}"));
+        let app = make_headless_app(tmp.path(), None);
+
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        for preset_id in UNLOCKED_PRESETS {
+            assert!(
+                harness.state_mut().gui.workbench.select_preset(preset_id),
+                "{vp_name}: built-in preset '{preset_id}' must exist"
+            );
+            harness.run();
+
+            let ctx_label = format!("{vp_name}/{preset_id}");
+            assert_positive_rect(harness.state().gui.last_central_rect, &ctx_label);
+            assert_all_visible_panels_positive_and_non_overlapping(
+                &harness.state().gui.last_panel_rects,
+                &ctx_label,
+            );
+        }
+
+        // Enter locked SI mode: full-bleed Measure panel only.
+        harness.state_mut().gui.set_si_mode(true);
+        harness.run();
+        assert!(harness.state().gui.workbench.is_locked());
+        assert_eq!(
+            harness.state().gui.last_panel_rects.len(),
+            1,
+            "{vp_name}/si_mode must render exactly 1 panel (Measure)"
+        );
+        let central = harness.state().gui.last_central_rect;
+        let measure_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Measure)
+            .copied()
+            .expect("Measure panel must be visible in si_mode");
+        assert_positive_rect(measure_rect, &format!("{vp_name}/si_mode Measure"));
+        assert!(
+            measure_rect.width() >= central.width() * 0.90
+                && measure_rect.height() >= central.height() * 0.90,
+            "{vp_name}/si_mode Measure ({measure_rect:?}) must be full-bleed inside central ({central:?})"
+        );
+
+        // Exit SI mode: previous preset ('measure') restored unlocked.
+        harness.state_mut().gui.set_si_mode(false);
+        harness.run();
+        assert!(!harness.state().gui.workbench.is_locked());
+        assert_eq!(
+            harness.state().gui.workbench.store.active_preset_id(),
+            "measure"
+        );
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            &format!("{vp_name}/si_exit"),
+        );
+    }
+}
+
+#[test]
+fn workbench_large_font_24_presets_and_ribbon() {
+    let tmp = TempDirGuard::new("wb_font24_presets");
+    let app = make_headless_app(tmp.path(), Some(24));
+    let size = egui::vec2(1280.0, 800.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                apply_font_size(ui.ctx(), 24.0);
+                app.render_ui(ui);
+            },
+            app,
+        );
+
+    for preset_id in UNLOCKED_PRESETS {
+        assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
+        harness.run();
+
+        let ctx_label = format!("font24/{preset_id}");
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            &ctx_label,
+        );
+        assert_button_visible_in_viewport(&harness, "LuRaCs", size, &ctx_label);
+    }
+
+    // Also verify locked SI mode at 24 pt font scale.
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+    assert!(harness.state().gui.workbench.is_locked());
+    assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
+    let measure_rect = harness
+        .state()
+        .gui
+        .last_panel_rects
+        .get(&PanelId::Measure)
+        .copied()
+        .expect("Measure must render in SI mode at 24 pt");
+    assert_positive_rect(measure_rect, "font24/si_mode Measure");
+    assert_button_visible_in_viewport(&harness, "LuRaCs", size, "font24/si_mode");
+}
+
+#[test]
+fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
+    let tmp = TempDirGuard::new("wb_persistence");
+
+    // 1. Create a user preset with an extra docked panel and persist layouts.json.
+    let layouts_path = {
+        let mut app = make_headless_app(tmp.path(), None);
+        let new_id = app.gui.workbench.store.save_current_as("Field Run");
+        app.gui.workbench.focus_or_open(PanelId::PeakFeatures);
+        app.gui.workbench.mark_dirty();
+        app.gui.workbench.save_if_dirty();
+        assert_eq!(app.gui.workbench.store.active_preset_id(), new_id);
+        assert!(app.gui.workbench.layouts_path.exists());
+        app.gui.workbench.layouts_path.clone()
+    };
+
+    // 2. Reload a fresh EguiApp from the same directory: user preset round-trips cleanly.
+    {
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "field-run");
+        assert!(app.gui.workbench.is_panel_open(PanelId::PeakFeatures));
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            "reloaded/field-run",
+        );
+    }
+
+    // 3. Factory reset restores modified built-in presets while preserving user presets.
+    {
+        let mut wb = WorkbenchState::load(layouts_path.clone());
+        assert!(wb.select_preset("analysis"));
+        wb.focus_or_open(PanelId::Deconvolution);
+        assert!(wb.is_panel_open(PanelId::Deconvolution));
+
+        wb.store.reset_all_built_ins();
+        assert!(!wb.is_panel_open(PanelId::Deconvolution));
+        assert!(
+            wb.store.preset("field-run").is_some(),
+            "reset_all_built_ins must preserve user presets"
+        );
+    }
+
+    // 4. Corrupt JSON recovery falls back cleanly to built-in defaults.
+    std::fs::write(&layouts_path, "{ not valid json !!!").expect("write corrupt layouts.json");
+    {
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
+        assert_eq!(app.gui.workbench.store.presets().len(), 5);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            "corrupt-recovery/analysis",
+        );
+    }
+
+    // 5. Unsupported schema_version also recovers cleanly to built-in defaults.
+    std::fs::write(
+        &layouts_path,
+        r#"{"schema_version": 999, "active_preset_id": "analysis", "presets": []}"#,
+    )
+    .expect("write unsupported schema layouts.json");
+    let recovered = LayoutStore::load_or_default(&layouts_path);
+    assert_eq!(recovered.active_preset_id(), "analysis");
+    assert_eq!(recovered.presets().len(), 5);
+}
+
+#[test]
+fn workbench_command_palette_connections_hub_and_modal_isolation() {
+    let tmp = TempDirGuard::new("wb_overlays_modals");
+    let app = make_headless_app(tmp.path(), None);
+    let size = egui::vec2(1280.0, 800.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. Ctrl+K opens Command Palette; Escape closes it.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(harness.state().gui.command_palette.is_open());
+
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(!harness.state().gui.command_palette.is_open());
+
+    // 2. Connections Hub renders all 5 tabs cleanly without panic.
+    for tab in ConnectionTab::ALL {
+        harness.state_mut().gui.connections_hub.open_tab(tab);
+        harness.run();
+        assert!(harness.state().gui.connections_hub.is_open());
+        assert_eq!(harness.state().gui.connections_hub.active_tab(), tab);
+    }
+
+    // Opening Command Palette via Ctrl+K closes Connections Hub.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(harness.state().gui.command_palette.is_open());
+    assert!(!harness.state().gui.connections_hub.is_open());
+
+    // 3. Modal input-blocking isolation above Command Palette:
+    //    First Escape dismisses only the root modal; Command Palette stays open.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Alert",
+            "Root modal above palette",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        harness.state().gui.modal_stack.is_empty(),
+        "first Escape must dismiss root ModalShell"
+    );
+    assert!(
+        harness.state().gui.command_palette.is_open(),
+        "Command Palette must stay open while blocked by root ModalShell"
+    );
+
+    // Second Escape closes the now-unblocked Command Palette.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(!harness.state().gui.command_palette.is_open());
+
+    // 4. Modal input-blocking isolation above Connections Hub + Ctrl+K blocked by modal.
+    harness
+        .state_mut()
+        .gui
+        .connections_hub
+        .open_tab(ConnectionTab::Network);
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Alert",
+            "Root modal above connections hub",
+        ))));
+    harness.run();
+
+    // Ctrl+K must not open Command Palette while a root modal is active.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(!harness.state().gui.command_palette.is_open());
+    assert!(harness.state().gui.connections_hub.is_open());
+
+    // First Escape dismisses only the root modal; Connections Hub remains open.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().gui.modal_stack.is_empty());
+    assert!(harness.state().gui.connections_hub.is_open());
+
+    // Second Escape closes Connections Hub.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(!harness.state().gui.connections_hub.is_open());
 }
