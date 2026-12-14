@@ -157,7 +157,12 @@ impl TypeTokens {
     /// Derive a harmonious typography scale from a base `font_size`.
     #[must_use]
     pub fn from_base(font_size: f32) -> Self {
-        let body = font_size.clamp(8.0, 48.0);
+        let safe_size = if font_size.is_finite() {
+            font_size
+        } else {
+            Self::DEFAULT_BASE
+        };
+        let body = safe_size.clamp(8.0, 48.0);
         Self {
             body,
             small: (body - 2.0).max(8.0),

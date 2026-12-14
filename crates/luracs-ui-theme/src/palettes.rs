@@ -185,7 +185,7 @@ const fn flat(brightness: Brightness) -> RawPalette {
             button_edge: 0x9a9ea6,
             accent: 0x2f6be0,
             strong: 0x2a60cc,
-            ..base
+            shade: 0xd5d7db,
         },
         Brightness::Light => RawPalette {
             chrome: 0xedeef0,
@@ -206,7 +206,7 @@ const fn flat(brightness: Brightness) -> RawPalette {
             button_edge: 0xa9adb4,
             accent: 0x2f6be0,
             strong: 0x2a60cc,
-            ..base
+            shade: 0xe4e5e8,
         },
     }
 }
