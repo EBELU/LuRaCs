@@ -17,16 +17,17 @@ pub mod widgets;
 pub use bars::{Bar, BarKind, StatusPill, StatusReadout};
 pub use dialog::{CraftDialog, CraftDialogOutput};
 pub use dock::{
-    DockArea, DockNode, DockTabViewer, DockWorkspace, DropZone, FloatingGroup, LeafId,
-    MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION, SplitAxis, compass_cells, drop_zone_for_point,
+    COLLAPSED_STRIP_WIDTH, DEFAULT_FLYOUT_WIDTH, DockArea, DockNode, DockTabViewer, DockWorkspace,
+    DropZone, FloatingGroup, LeafId, MAX_FLYOUT_WIDTH, MAX_SPLIT_FRACTION, MIN_FLYOUT_WIDTH,
+    MIN_SPLIT_FRACTION, SplitAxis, compass_cells, drop_zone_for_point,
 };
 pub use icons::{IconId, icon_rect_in, paint_icon};
 pub use rail::{RailItem, RailOutput, ToolRail};
 pub use sections::{Section, SectionResponse, SectionStack};
 pub use shell::{AppShell, AppShellOutput};
 pub use tabs::{
-    GripMarks, TabContextAction, TabItem, TabStrip, TabStripOutput, compute_tab_insert_slot,
-    paint_tab_insert_bar,
+    CollapseSide, GripMarks, TabContextAction, TabItem, TabStrip, TabStripOutput,
+    compute_tab_insert_slot, paint_tab_insert_bar,
 };
 pub use widgets::{Badge, BadgeTone, Divider, DividerAxis, IconButton, Segmented};
 
@@ -165,7 +166,7 @@ mod tests {
                 });
             });
         harness.run();
-        assert_eq!(IconId::ALL.len(), 43);
+        assert_eq!(IconId::ALL.len(), 45);
     }
 
     // -----------------------------------------------------------------------
@@ -1007,6 +1008,7 @@ mod tests {
                     native: false,
                 },
             ],
+            ..DockWorkspace::default()
         };
 
         ws.sanitize();
@@ -3843,6 +3845,7 @@ mod tests {
                 size: [30.0, f32::NEG_INFINITY],
                 native: true,
             }],
+            ..DockWorkspace::default()
         };
 
         ws.sanitize();
@@ -4078,5 +4081,314 @@ mod tests {
             returned.pos,
             viewport
         );
+    }
+
+    #[test]
+    fn dock_workspace_collapsed_side_serde_sanitize_and_fingerprint() {
+        // 1. Legacy v2 JSON without collapsed/flyout fields deserializes cleanly with defaults.
+        let legacy_json = r#"{
+            "root": {
+                "Split": {
+                    "axis": "Horizontal",
+                    "fraction": 0.74,
+                    "first": { "Leaf": { "id": 1, "tabs": ["Spectrum"], "active": 0 } },
+                    "second": { "Leaf": { "id": 2, "tabs": ["Inspector", "Console"], "active": 0 } }
+                }
+            },
+            "focused_leaf": 1,
+            "next_leaf_id": 3,
+            "floating": []
+        }"#;
+        let mut ws: DockWorkspace<TestTab> =
+            serde_json::from_str(legacy_json).expect("legacy v2 json deserializes");
+        assert!(!ws.collapsed_left);
+        assert!(!ws.collapsed_right);
+        assert_eq!(ws.flyout_width_left, None);
+        assert_eq!(ws.flyout_width_right, None);
+        assert!(ws.has_collapsible_right());
+        assert_eq!(ws.collect_tabs_in_right_branch().len(), 2);
+
+        // 2. Fingerprint tracks collapsed flags and quantized flyout widths.
+        let fp_base = ws.fingerprint();
+        ws.set_collapsed_right(true);
+        assert!(ws.collapsed_right);
+        let fp_collapsed = ws.fingerprint();
+        assert_ne!(fp_base, fp_collapsed);
+
+        ws.flyout_width_right = Some(340.0);
+        let fp_resized = ws.fingerprint();
+        assert_ne!(fp_collapsed, fp_resized);
+
+        // 3. Round-trip preserves collapsed & flyout fields.
+        let round_trip: DockWorkspace<TestTab> =
+            serde_json::from_str(&serde_json::to_string(&ws).expect("serialize"))
+                .expect("deserialize");
+        assert!(round_trip.collapsed_right);
+        assert_eq!(round_trip.flyout_width_right, Some(340.0));
+
+        // 4. focus_or_open on a tab inside a collapsed branch expands that branch.
+        assert!(!ws.focus_or_open(TestTab::Console));
+        assert!(
+            !ws.collapsed_right,
+            "focus_or_open must expand collapsed right branch"
+        );
+        assert!(ws.is_panel_active(&TestTab::Console));
+
+        // 5. sanitize() clamps flyout widths to 220..=560 and clears non-finite values.
+        ws.flyout_width_left = Some(100.0);
+        ws.flyout_width_right = Some(900.0);
+        ws.sanitize();
+        assert_eq!(ws.flyout_width_left, Some(MIN_FLYOUT_WIDTH));
+        assert_eq!(ws.flyout_width_right, Some(MAX_FLYOUT_WIDTH));
+
+        ws.flyout_width_left = Some(f32::NAN);
+        ws.flyout_width_right = Some(f32::INFINITY);
+        ws.sanitize();
+        assert_eq!(ws.flyout_width_left, None);
+        assert_eq!(ws.flyout_width_right, None);
+
+        // Single-leaf workspace clears invalid collapsed flags during sanitize().
+        let mut single = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        single.collapsed_left = true;
+        single.collapsed_right = true;
+        single.sanitize();
+        assert!(!single.collapsed_left);
+        assert!(!single.collapsed_right);
+    }
+
+    #[test]
+    fn dock_area_collapse_right_side_flyout_resize_dismiss_and_expand() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let main = ws.first_leaf_id().unwrap();
+        let _right = ws.split_leaf(
+            main,
+            DropZone::Right,
+            0.74,
+            vec![TestTab::Inspector, TestTab::Console],
+        );
+        let _bottom = ws.split_leaf(main, DropZone::Bottom, 0.62, vec![TestTab::Log]);
+        ws.focused_leaf = Some(main);
+
+        assert!(!ws.has_collapsible_left());
+        assert!(ws.has_collapsible_right());
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(900.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_bodies.clear();
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    DockArea::new("collapse_right_test").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+        harness.run();
+
+        // Only right collapse button is shown (protects main vertical Spectrum+Log column).
+        assert!(harness.query_by_label("Collapse left panel").is_none());
+        let collapse_btn = harness.get_by_label("Collapse right panel");
+        let spec_before = harness
+            .state()
+            .viewer
+            .rendered_bodies
+            .iter()
+            .find(|(t, _)| *t == TestTab::Spectrum)
+            .expect("spectrum rendered")
+            .1;
+        assert!(spec_before.width() < 700.0);
+
+        // 1. Click collapse button -> right column collapses to 36 px strip, Spectrum expands.
+        collapse_btn.click();
+        harness.run();
+        assert!(harness.state().ws.collapsed_right);
+        let spec_after = harness
+            .state()
+            .viewer
+            .rendered_bodies
+            .iter()
+            .find(|(t, _)| *t == TestTab::Spectrum)
+            .expect("spectrum rendered")
+            .1;
+        assert!(
+            (spec_after.width() - (900.0 - COLLAPSED_STRIP_WIDTH)).abs() < 20.0,
+            "Spectrum should expand to full width minus 36 px strip, got {}",
+            spec_after.width()
+        );
+        assert!(
+            !harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "Inspector must not render while collapsed with flyout closed"
+        );
+
+        // 2. Click Inspector icon in collapsed strip -> opens Craft Flyout.
+        harness.get_by_label("Inspector").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "Clicking collapsed strip icon must open flyout and render viewer.ui"
+        );
+
+        // 3. Drag the left inner edge of the right flyout to resize flyout_width_right.
+        let dock_right = harness.state().dock_rect.right();
+        let edge_x = dock_right - COLLAPSED_STRIP_WIDTH - DEFAULT_FLYOUT_WIDTH + 2.0;
+        let drag_start = Pos2::new(edge_x, 300.0);
+        let drag_end = Pos2::new(edge_x - 60.0, 300.0);
+        drag_between(&mut harness, drag_start, drag_end);
+        let resized_w = harness
+            .state()
+            .ws
+            .flyout_width_right
+            .expect("flyout_width_right updated after resize drag");
+        assert!(
+            resized_w > DEFAULT_FLYOUT_WIDTH + 20.0,
+            "Dragging right flyout inner edge left should widen flyout, got {resized_w}"
+        );
+
+        // 4. Press Escape -> dismisses flyout.
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "Escape must dismiss active flyout"
+        );
+
+        // 5. Re-open flyout, then click outside on Spectrum -> dismisses flyout.
+        harness.get_by_label("Inspector").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector)
+        );
+        click_at(&mut harness, Pos2::new(100.0, 200.0));
+        assert!(
+            !harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "Clicking outside flyout and icon strip must dismiss flyout"
+        );
+
+        // 6. Click Expand panel -> restores full horizontal split.
+        harness.get_by_label("Expand panel").click();
+        harness.run();
+        assert!(!harness.state().ws.collapsed_right);
+        assert!(
+            harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "Expanding right panel must restore docked Inspector"
+        );
+    }
+
+    #[test]
+    fn dock_area_collapse_left_side_flyout_and_locked_suppression() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            locked: bool,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let main = ws.first_leaf_id().unwrap();
+        let _left = ws.split_leaf(main, DropZone::Left, 0.25, vec![TestTab::Console]);
+        let _bottom = ws.split_leaf(main, DropZone::Bottom, 0.65, vec![TestTab::Log]);
+        ws.focused_leaf = Some(main);
+
+        assert!(ws.has_collapsible_left());
+        assert!(!ws.has_collapsible_right());
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(880.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("collapse_left_test")
+                        .locked(st.locked)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    locked: false,
+                },
+            );
+        harness.run();
+
+        // Collapse left sidebar.
+        harness.get_by_label("Collapse left panel").click();
+        harness.run();
+        assert!(harness.state().ws.collapsed_left);
+        let spec = harness
+            .state()
+            .viewer
+            .rendered_bodies
+            .iter()
+            .find(|(t, _)| *t == TestTab::Spectrum)
+            .expect("spectrum rendered")
+            .1;
+        assert!(
+            (spec.width() - (880.0 - COLLAPSED_STRIP_WIDTH)).abs() < 20.0,
+            "Spectrum should expand to full width minus left 36 px strip, got {}",
+            spec.width()
+        );
+
+        // Open left flyout.
+        harness.get_by_label("Console").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Console)
+        );
+
+        // Locking DockArea must close flyout and hide collapse/expand controls.
+        harness.state_mut().locked = true;
+        harness.run();
+        assert!(harness.query_by_label("Expand panel").is_none());
+        assert!(harness.query_by_label("Close flyout").is_none());
     }
 }

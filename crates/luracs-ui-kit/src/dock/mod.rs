@@ -8,10 +8,11 @@ pub mod area;
 pub mod drop;
 pub mod workspace;
 
-pub use area::{DockArea, DockTabViewer};
+pub use area::{COLLAPSED_STRIP_WIDTH, DockArea, DockTabViewer};
 pub use drop::{
     DropZone, SplitAxis, compass_cells, drop_preview_rect, drop_zone_for_point, paint_drop_overlay,
 };
 pub use workspace::{
-    DockNode, DockWorkspace, FloatingGroup, LeafId, MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION,
+    DEFAULT_FLYOUT_WIDTH, DockNode, DockWorkspace, FloatingGroup, LeafId, MAX_FLYOUT_WIDTH,
+    MAX_SPLIT_FRACTION, MIN_FLYOUT_WIDTH, MIN_SPLIT_FRACTION,
 };

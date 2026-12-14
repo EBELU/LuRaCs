@@ -22,6 +22,15 @@ const OVERFLOW_MIN_TAB_W: f32 = 56.0;
 const OVERFLOW_BTN_W: f32 = 22.0;
 /// Width of the floating native-window toggle button in logical points.
 const NATIVE_TOGGLE_BTN_W: f32 = 22.0;
+/// Width of the docked side-column collapse button in logical points.
+const COLLAPSE_BTN_W: f32 = 22.0;
+
+/// Side of a horizontal dock workspace that a panel strip can collapse into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CollapseSide {
+    Left,
+    Right,
+}
 
 /// Craft 11-tick upright grip marks painted in `tokens.colors.line.grip`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +150,10 @@ pub struct TabStripOutput {
     pub overflow_rect: Option<Rect>,
     /// Bounding rectangle of the floating native-window toggle button, if shown.
     pub native_toggle_rect: Option<Rect>,
+    /// Whether the docked side-column collapse button was clicked during this frame.
+    pub collapse_clicked: bool,
+    /// Bounding rectangle of the docked side-column collapse button, if shown.
+    pub collapse_rect: Option<Rect>,
     /// Bounding rectangle of the trailing grip band, if wide enough to render.
     pub grip_rect: Option<Rect>,
     /// Bounding rectangle of the entire tab strip.
@@ -217,6 +230,7 @@ pub struct TabStrip<'a> {
     focused: bool,
     is_floating: bool,
     is_native_window: bool,
+    collapse_side: Option<CollapseSide>,
     enable_context_menu: bool,
     top_corner_radius: u8,
 }
@@ -238,6 +252,7 @@ impl<'a> TabStrip<'a> {
             focused: false,
             is_floating: false,
             is_native_window: false,
+            collapse_side: None,
             enable_context_menu: false,
             top_corner_radius: 0,
         }
@@ -310,6 +325,13 @@ impl<'a> TabStrip<'a> {
         self
     }
 
+    /// Show a compact `«`/`»` collapse button at the trailing edge of a docked side-column strip.
+    #[must_use]
+    pub const fn collapse_side(mut self, side: Option<CollapseSide>) -> Self {
+        self.collapse_side = side;
+        self
+    }
+
     /// Enable or disable right-click context menus on tabs and the trailing grip band.
     #[must_use]
     pub const fn context_menu(mut self, enable: bool) -> Self {
@@ -361,7 +383,15 @@ impl<'a> TabStrip<'a> {
         // Compute ideal tab widths and clamp/overflow if needed.
         // Reserve space for the trailing grip band whenever `show_grip` is enabled and the strip
         // is wide enough so narrow multi-tab windows never starve the grip handle below 8 px.
-        let grip_reserve = if self.show_grip && strip_rect.width() > 48.0 {
+        let show_collapse_btn = self.collapse_side.is_some()
+            && !self.is_floating
+            && strip_rect.width() > COLLAPSE_BTN_W + 40.0;
+        let collapse_reserve = if show_collapse_btn {
+            COLLAPSE_BTN_W
+        } else {
+            0.0
+        };
+        let grip_reserve = if self.show_grip && (strip_rect.width() - collapse_reserve) > 48.0 {
             36.0
         } else {
             0.0
@@ -373,19 +403,27 @@ impl<'a> TabStrip<'a> {
         } else {
             0.0
         };
-        let raw_avail_for_tabs =
-            (strip_rect.width() - grip_reserve - native_toggle_reserve).max(40.0);
+        let raw_avail_for_tabs = (strip_rect.width()
+            - grip_reserve
+            - native_toggle_reserve
+            - collapse_reserve)
+            .max(40.0);
         let has_overflow = self.tabs.len() > 1
             && (self.tabs.len() as f32) * OVERFLOW_MIN_TAB_W > raw_avail_for_tabs
-            && (strip_rect.width() - grip_reserve - native_toggle_reserve) > OVERFLOW_BTN_W + 24.0;
+            && (strip_rect.width() - grip_reserve - native_toggle_reserve - collapse_reserve)
+                > OVERFLOW_BTN_W + 24.0;
         let overflow_reserve = if has_overflow { OVERFLOW_BTN_W } else { 0.0 };
-        let avail_for_tabs =
-            (strip_rect.width() - grip_reserve - native_toggle_reserve - overflow_reserve)
-                .max(24.0);
+        let avail_for_tabs = (strip_rect.width()
+            - grip_reserve
+            - native_toggle_reserve
+            - overflow_reserve
+            - collapse_reserve)
+            .max(24.0);
         let tabs_right_limit = (strip_rect.right()
             - grip_reserve
             - native_toggle_reserve
-            - overflow_reserve)
+            - overflow_reserve
+            - collapse_reserve)
             .max(strip_rect.left());
         let ideal_widths: Vec<f32> = self
             .tabs
@@ -911,6 +949,83 @@ impl<'a> TabStrip<'a> {
             strip_resp = strip_resp.union(toggle_resp);
         }
 
+        // Compact docked side-column collapse button (`«`/`»`, right before GripMarks).
+        let mut collapse_clicked = false;
+        let mut collapse_rect_out = None;
+        if let Some(side) = self.collapse_side
+            && show_collapse_btn
+        {
+            let btn_rect = Rect::from_min_size(
+                Pos2::new(x, strip_rect.top()),
+                Vec2::new(COLLAPSE_BTN_W, height),
+            );
+            collapse_rect_out = Some(btn_rect);
+            x += COLLAPSE_BTN_W;
+
+            let (tooltip, icon) = match side {
+                CollapseSide::Left => ("Collapse left panel", IconId::ChevronsLeft),
+                CollapseSide::Right => ("Collapse right panel", IconId::ChevronsRight),
+            };
+            let btn_sense = if self.interactive {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let mut col_resp = ui.interact(btn_rect, base_id.with("collapse_side_btn"), btn_sense);
+            if self.interactive {
+                col_resp = col_resp.on_hover_text(tooltip);
+            }
+            col_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled() && self.interactive,
+                    tooltip,
+                )
+            });
+
+            if self.interactive && col_resp.clicked() {
+                collapse_clicked = true;
+            }
+
+            if ui.is_rect_visible(btn_rect) {
+                if self.interactive && col_resp.hovered() {
+                    let hover_rect = Rect::from_min_max(
+                        btn_rect.min,
+                        Pos2::new(btn_rect.right(), btn_rect.bottom() - 1.0),
+                    );
+                    ui.painter().rect_filled(
+                        hover_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.state.hover,
+                    );
+                }
+                if self.interactive && col_resp.has_focus() {
+                    ui.painter().rect_stroke(
+                        btn_rect.shrink(1.0),
+                        CornerRadius::same(2),
+                        egui::Stroke::new(1.5, tokens.colors.accent.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let sep = Rect::from_min_max(
+                    Pos2::new(btn_rect.right() - 1.0, btn_rect.top() + 4.0),
+                    Pos2::new(btn_rect.right(), btn_rect.bottom() - 4.0),
+                );
+                ui.painter()
+                    .rect_filled(sep, CornerRadius::ZERO, tokens.colors.line.divider);
+                let icon_color = if !self.interactive {
+                    tokens.colors.text.disabled
+                } else if col_resp.hovered() {
+                    tokens.colors.text.primary
+                } else {
+                    tokens.colors.text.muted
+                };
+                paint_icon(ui.painter(), icon_rect_in(btn_rect, 12.0), icon, icon_color);
+            }
+
+            strip_resp = strip_resp.union(col_resp);
+        }
+
         // Trailing grip band with Craft 11-tick GripMarks (gated on `self.show_grip`).
         let mut grip_drag_started = false;
         let mut grip_drag_pos = None;
@@ -1050,6 +1165,8 @@ impl<'a> TabStrip<'a> {
             grip_double_clicked,
             overflow_rect: overflow_rect_out,
             native_toggle_rect: native_toggle_rect_out,
+            collapse_clicked,
+            collapse_rect: collapse_rect_out,
             grip_rect: grip_rect_out,
             strip_rect,
             visible_start,

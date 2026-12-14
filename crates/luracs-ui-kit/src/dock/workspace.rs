@@ -10,6 +10,12 @@ use crate::dock::drop::{DropZone, SplitAxis};
 pub const MIN_SPLIT_FRACTION: f32 = 0.12;
 /// Maximum allowed split fraction.
 pub const MAX_SPLIT_FRACTION: f32 = 0.88;
+/// Minimum allowed Craft flyout overlay width in logical points.
+pub const MIN_FLYOUT_WIDTH: f32 = 220.0;
+/// Maximum allowed Craft flyout overlay width in logical points.
+pub const MAX_FLYOUT_WIDTH: f32 = 560.0;
+/// Default Craft flyout overlay width in logical points.
+pub const DEFAULT_FLYOUT_WIDTH: f32 = 300.0;
 
 /// Unique identifier for a docked leaf or floating tab group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -62,6 +68,14 @@ pub struct DockWorkspace<K> {
     pub next_leaf_id: u64,
     #[serde(default = "Vec::new")]
     pub floating: Vec<FloatingGroup<K>>,
+    #[serde(default)]
+    pub collapsed_left: bool,
+    #[serde(default)]
+    pub collapsed_right: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flyout_width_left: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flyout_width_right: Option<f32>,
 }
 
 impl<K> Default for DockWorkspace<K> {
@@ -79,6 +93,10 @@ impl<K> DockWorkspace<K> {
             focused_leaf: None,
             next_leaf_id: 1,
             floating: Vec::new(),
+            collapsed_left: false,
+            collapsed_right: false,
+            flyout_width_left: None,
+            flyout_width_right: None,
         }
     }
 
@@ -104,6 +122,10 @@ impl<K> DockWorkspace<K> {
             focused_leaf: Some(id),
             next_leaf_id: 2,
             floating: Vec::new(),
+            collapsed_left: false,
+            collapsed_right: false,
+            flyout_width_left: None,
+            flyout_width_right: None,
         }
     }
 
@@ -213,7 +235,145 @@ impl<K> DockWorkspace<K> {
             .max(max_existing.saturating_add(1))
             .max(1);
 
+        self.flyout_width_left = sanitize_flyout_width(self.flyout_width_left);
+        self.flyout_width_right = sanitize_flyout_width(self.flyout_width_right);
+        self.repair_collapsed();
         self.repair_focus();
+    }
+
+    /// Return `true` when the workspace has an outer left side column that can be collapsed into
+    /// a compact vertical Craft icon strip.
+    #[must_use]
+    pub fn has_collapsible_left(&self) -> bool {
+        left_branch(&self.root)
+            .is_some_and(|(node, is_narrow)| is_collapsible_side_node(node, is_narrow))
+    }
+
+    /// Return `true` when the workspace has an outer right side column that can be collapsed into
+    /// a compact vertical Craft icon strip.
+    #[must_use]
+    pub fn has_collapsible_right(&self) -> bool {
+        right_branch(&self.root)
+            .is_some_and(|(node, is_narrow)| is_collapsible_side_node(node, is_narrow))
+    }
+
+    /// Return `true` when the root horizontal split contains at least three horizontal columns
+    /// (allowing both outer left and outer right columns to collapse while leaving a center area).
+    #[must_use]
+    pub fn has_distinct_center(&self) -> bool {
+        match &self.root {
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                first,
+                second,
+                ..
+            } => {
+                matches!(
+                    first.as_ref(),
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        ..
+                    }
+                ) || matches!(
+                    second.as_ref(),
+                    DockNode::Split {
+                        axis: SplitAxis::Horizontal,
+                        ..
+                    }
+                )
+            }
+            _ => false,
+        }
+    }
+
+    /// Collapse or expand the outer left side column.
+    pub fn set_collapsed_left(&mut self, collapsed: bool) {
+        if collapsed {
+            if self.has_collapsible_left() {
+                self.collapsed_left = true;
+                if self.collapsed_right && !self.has_distinct_center() {
+                    self.collapsed_right = false;
+                }
+            }
+        } else {
+            self.collapsed_left = false;
+        }
+    }
+
+    /// Collapse or expand the outer right side column.
+    pub fn set_collapsed_right(&mut self, collapsed: bool) {
+        if collapsed {
+            if self.has_collapsible_right() {
+                self.collapsed_right = true;
+                if self.collapsed_left && !self.has_distinct_center() {
+                    self.collapsed_left = false;
+                }
+            }
+        } else {
+            self.collapsed_right = false;
+        }
+    }
+
+    /// Collect `(leaf_id, tab_index, &tab)` for every tab in the collapsible left side branch.
+    #[must_use]
+    pub fn collect_tabs_in_left_branch(&self) -> Vec<(LeafId, usize, &K)> {
+        let mut out = Vec::new();
+        if let Some((node, is_narrow)) = left_branch(&self.root)
+            && is_collapsible_side_node(node, is_narrow)
+        {
+            collect_indexed_tabs(node, &mut out);
+        }
+        out
+    }
+
+    /// Collect `(leaf_id, tab_index, &tab)` for every tab in the collapsible right side branch.
+    #[must_use]
+    pub fn collect_tabs_in_right_branch(&self) -> Vec<(LeafId, usize, &K)> {
+        let mut out = Vec::new();
+        if let Some((node, is_narrow)) = right_branch(&self.root)
+            && is_collapsible_side_node(node, is_narrow)
+        {
+            collect_indexed_tabs(node, &mut out);
+        }
+        out
+    }
+
+    pub(crate) fn top_leaf_in_left_branch(&self) -> Option<LeafId> {
+        let (node, is_narrow) = left_branch(&self.root)?;
+        is_collapsible_side_node(node, is_narrow)
+            .then(|| first_leaf_id_in(node))
+            .flatten()
+    }
+
+    pub(crate) fn top_leaf_in_right_branch(&self) -> Option<LeafId> {
+        let (node, is_narrow) = right_branch(&self.root)?;
+        is_collapsible_side_node(node, is_narrow)
+            .then(|| first_leaf_id_in(node))
+            .flatten()
+    }
+
+    pub(crate) fn leaf_in_left_branch(&self, leaf: LeafId) -> bool {
+        left_branch(&self.root).is_some_and(|(node, is_narrow)| {
+            is_collapsible_side_node(node, is_narrow) && contains_leaf(node, leaf)
+        })
+    }
+
+    pub(crate) fn leaf_in_right_branch(&self, leaf: LeafId) -> bool {
+        right_branch(&self.root).is_some_and(|(node, is_narrow)| {
+            is_collapsible_side_node(node, is_narrow) && contains_leaf(node, leaf)
+        })
+    }
+
+    fn repair_collapsed(&mut self) {
+        if self.collapsed_left && !self.has_collapsible_left() {
+            self.collapsed_left = false;
+        }
+        if self.collapsed_right && !self.has_collapsible_right() {
+            self.collapsed_right = false;
+        }
+        if self.collapsed_left && self.collapsed_right && !self.has_distinct_center() {
+            self.collapsed_right = false;
+        }
     }
 
     /// Fill missing `default_fraction` values on matching splits from `reference`
@@ -319,6 +479,12 @@ impl<K: PartialEq> DockWorkspace<K> {
     pub fn focus_or_open_in_leaf(&mut self, tab: K, target_leaf: Option<LeafId>) -> bool {
         if let Some(found_leaf) = focus_existing_in(&mut self.root, &tab) {
             self.focused_leaf = Some(found_leaf);
+            if self.collapsed_left && self.leaf_in_left_branch(found_leaf) {
+                self.collapsed_left = false;
+            }
+            if self.collapsed_right && self.leaf_in_right_branch(found_leaf) {
+                self.collapsed_right = false;
+            }
             return false;
         }
         for group in &mut self.floating {
@@ -336,6 +502,12 @@ impl<K: PartialEq> DockWorkspace<K> {
         if let Some(leaf_id) = chosen {
             let _ = append_tabs_to_leaf(&mut self.root, leaf_id, vec![tab]);
             self.focused_leaf = Some(leaf_id);
+            if self.collapsed_left && self.leaf_in_left_branch(leaf_id) {
+                self.collapsed_left = false;
+            }
+            if self.collapsed_right && self.leaf_in_right_branch(leaf_id) {
+                self.collapsed_right = false;
+            }
         } else {
             let id = self.alloc_leaf_id();
             self.root = DockNode::Leaf {
@@ -370,6 +542,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
 
         if removed {
+            self.repair_collapsed();
             self.repair_focus();
         }
         removed
@@ -663,6 +836,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
         let (tabs, active) = take_leaf_in(&mut self.root, source_leaf)?;
         prune_node(&mut self.root);
+        self.repair_collapsed();
         if tabs.is_empty() {
             self.repair_focus();
             return None;
@@ -771,6 +945,14 @@ impl<K: Hash> DockWorkspace<K> {
             ((g.size[0] * 2.0).round() as i32).hash(&mut h);
             ((g.size[1] * 2.0).round() as i32).hash(&mut h);
         }
+        self.collapsed_left.hash(&mut h);
+        self.collapsed_right.hash(&mut h);
+        self.flyout_width_left
+            .map(|w| (w * 2.0).round() as i32)
+            .hash(&mut h);
+        self.flyout_width_right
+            .map(|w| (w * 2.0).round() as i32)
+            .hash(&mut h);
         h.finish()
     }
 }
@@ -1225,6 +1407,87 @@ fn max_leaf_id_in<K>(node: &DockNode<K>) -> u64 {
         DockNode::Empty => 0,
         DockNode::Leaf { id, .. } => id.0,
         DockNode::Split { first, second, .. } => max_leaf_id_in(first).max(max_leaf_id_in(second)),
+    }
+}
+
+const fn sanitize_flyout_width(width: Option<f32>) -> Option<f32> {
+    match width {
+        Some(w) if w.is_finite() => Some(w.clamp(MIN_FLYOUT_WIDTH, MAX_FLYOUT_WIDTH)),
+        _ => None,
+    }
+}
+
+fn left_branch<K>(root: &DockNode<K>) -> Option<(&DockNode<K>, bool)> {
+    match root {
+        DockNode::Split {
+            axis: SplitAxis::Horizontal,
+            fraction,
+            first,
+            ..
+        } => match first.as_ref() {
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                fraction: inner_fraction,
+                first: outer_left,
+                ..
+            } => Some((outer_left.as_ref(), *inner_fraction <= 0.45)),
+            other => Some((other, *fraction <= 0.45)),
+        },
+        _ => None,
+    }
+}
+
+fn right_branch<K>(root: &DockNode<K>) -> Option<(&DockNode<K>, bool)> {
+    match root {
+        DockNode::Split {
+            axis: SplitAxis::Horizontal,
+            fraction,
+            second,
+            ..
+        } => match second.as_ref() {
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                fraction: inner_fraction,
+                second: outer_right,
+                ..
+            } => Some((outer_right.as_ref(), *inner_fraction >= 0.55)),
+            other => Some((other, *fraction >= 0.55)),
+        },
+        _ => None,
+    }
+}
+
+fn has_any_tab<K>(node: &DockNode<K>) -> bool {
+    match node {
+        DockNode::Empty => false,
+        DockNode::Leaf { tabs, .. } => !tabs.is_empty(),
+        DockNode::Split { first, second, .. } => has_any_tab(first) || has_any_tab(second),
+    }
+}
+
+fn is_collapsible_side_node<K>(node: &DockNode<K>, is_narrow: bool) -> bool {
+    match node {
+        DockNode::Leaf { tabs, .. } => !tabs.is_empty(),
+        DockNode::Split {
+            axis: SplitAxis::Vertical,
+            ..
+        } => is_narrow && has_any_tab(node),
+        _ => false,
+    }
+}
+
+fn collect_indexed_tabs<'a, K>(node: &'a DockNode<K>, out: &mut Vec<(LeafId, usize, &'a K)>) {
+    match node {
+        DockNode::Empty => {}
+        DockNode::Leaf { id, tabs, .. } => {
+            for (idx, tab) in tabs.iter().enumerate() {
+                out.push((*id, idx, tab));
+            }
+        }
+        DockNode::Split { first, second, .. } => {
+            collect_indexed_tabs(first, out);
+            collect_indexed_tabs(second, out);
+        }
     }
 }
 

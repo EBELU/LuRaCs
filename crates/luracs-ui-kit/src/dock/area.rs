@@ -10,11 +10,21 @@ use egui::{
 use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point, paint_drop_overlay};
-use crate::dock::workspace::{DockNode, DockWorkspace, FloatingGroup, LeafId, clamp_fraction};
-use crate::icons::IconId;
-use crate::tabs::{
-    TabContextAction, TabItem, TabStrip, compute_tab_insert_slot, paint_tab_insert_bar,
+use crate::dock::workspace::{
+    DEFAULT_FLYOUT_WIDTH, DockNode, DockWorkspace, FloatingGroup, LeafId, MAX_FLYOUT_WIDTH,
+    MIN_FLYOUT_WIDTH, clamp_fraction,
 };
+use crate::icons::{IconId, icon_rect_in, paint_icon};
+use crate::tabs::{
+    CollapseSide, TabContextAction, TabItem, TabStrip, compute_tab_insert_slot,
+    paint_tab_insert_bar,
+};
+use crate::widgets::{Divider, IconButton};
+
+/// Width of the collapsed vertical Craft icon strip in logical points.
+pub const COLLAPSED_STRIP_WIDTH: f32 = 36.0;
+/// Hit strip width for resizing a Craft flyout overlay in logical points.
+const FLYOUT_RESIZE_HIT_WIDTH: f32 = 6.0;
 
 /// Minimum width of a floating dock window in logical points.
 const FLOATING_MIN_WIDTH: f32 = 200.0;
@@ -118,6 +128,12 @@ enum DragKind<K> {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveFlyout<K> {
+    side: CollapseSide,
+    tab: K,
+}
+
 #[derive(Clone)]
 struct ActiveDrag<K> {
     source_leaf: LeafId,
@@ -152,6 +168,8 @@ enum DockAction<K> {
     },
     RedockFloatingGroup(LeafId),
     SetFloatingNative { id: LeafId, native: bool },
+    CollapseSide(CollapseSide),
+    ExpandSide(CollapseSide),
 }
 
 /// Native Craft docking area renderer.
@@ -200,10 +218,12 @@ impl DockArea {
 
         let drag_state_id = self.id.with("active_tab_drag");
         let resize_state_id = self.id.with("active_floating_resize");
+        let flyout_state_id = self.id.with("active_flyout");
         if matches!(workspace.root, DockNode::Empty) && workspace.floating.is_empty() {
             ui.ctx().data_mut(|d| {
                 d.remove::<ActiveDrag<K>>(drag_state_id);
                 d.remove::<ActiveResize>(resize_state_id);
+                d.remove::<ActiveFlyout<K>>(flyout_state_id);
             });
             ui.painter()
                 .rect_filled(dock_rect, CornerRadius::ZERO, tokens.colors.surface.canvas);
@@ -224,6 +244,15 @@ impl DockArea {
             None
         } else {
             ui.ctx().data(|d| d.get_temp::<ActiveResize>(resize_state_id))
+        };
+
+        let mut active_flyout: Option<ActiveFlyout<K>> = if self.locked || !self.interactive {
+            ui.ctx()
+                .data_mut(|d| d.remove::<ActiveFlyout<K>>(flyout_state_id));
+            None
+        } else {
+            ui.ctx()
+                .data(|d| d.get_temp::<ActiveFlyout<K>>(flyout_state_id))
         };
 
         // Discard stale drag/resize if the source leaf/group was removed or popped out to native mid-gesture.
@@ -292,6 +321,13 @@ impl DockArea {
                 d.remove::<ActiveDrag<K>>(drag_state_id);
                 d.remove::<ActiveResize>(resize_state_id);
             });
+        } else if active_flyout.is_some()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            active_flyout = None;
+            ui.ctx()
+                .data_mut(|d| d.remove::<ActiveFlyout<K>>(flyout_state_id));
         }
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
@@ -301,12 +337,86 @@ impl DockArea {
         let allow_chrome = !self.locked;
         let allow_interact = !self.locked && self.interactive;
 
+        let has_distinct_center = workspace.has_distinct_center();
+        let left_collapsed =
+            allow_chrome && workspace.collapsed_left && workspace.has_collapsible_left();
+        let right_collapsed = allow_chrome
+            && workspace.collapsed_right
+            && workspace.has_collapsible_right()
+            && (!left_collapsed || has_distinct_center);
+
+        // Validate active flyout against current collapsed state & tabs.
+        if let Some(ref flyout) = active_flyout {
+            let valid = match flyout.side {
+                CollapseSide::Left => {
+                    left_collapsed
+                        && workspace
+                            .collect_tabs_in_left_branch()
+                            .iter()
+                            .any(|(_, _, t)| *t == &flyout.tab)
+                }
+                CollapseSide::Right => {
+                    right_collapsed
+                        && workspace
+                            .collect_tabs_in_right_branch()
+                            .iter()
+                            .any(|(_, _, t)| *t == &flyout.tab)
+                }
+            };
+            if !valid {
+                active_flyout = None;
+            }
+        }
+
+        let mut main_rect = dock_rect;
+        let left_strip_rect =
+            if left_collapsed && main_rect.width() > COLLAPSED_STRIP_WIDTH + 40.0 {
+                let r = Rect::from_min_max(
+                    main_rect.min,
+                    Pos2::new(main_rect.left() + COLLAPSED_STRIP_WIDTH, main_rect.bottom()),
+                );
+                main_rect.min.x = r.right();
+                Some(r)
+            } else {
+                None
+            };
+        let right_strip_rect =
+            if right_collapsed && main_rect.width() > COLLAPSED_STRIP_WIDTH + 40.0 {
+                let r = Rect::from_min_max(
+                    Pos2::new(main_rect.right() - COLLAPSED_STRIP_WIDTH, main_rect.top()),
+                    main_rect.max,
+                );
+                main_rect.max.x = r.left();
+                Some(r)
+            } else {
+                None
+            };
+
+        let collapse_left_leaf = if allow_interact
+            && left_strip_rect.is_none()
+            && (right_strip_rect.is_none() || has_distinct_center)
+        {
+            workspace.top_leaf_in_left_branch()
+        } else {
+            None
+        };
+        let collapse_right_leaf = if allow_interact
+            && right_strip_rect.is_none()
+            && (left_strip_rect.is_none() || has_distinct_center)
+        {
+            workspace.top_leaf_in_right_branch()
+        } else {
+            None
+        };
+
         let mut render_ctx = RenderCtx {
             dock_id: self.id,
             tokens: &tokens,
             focused_leaf: workspace.focused_leaf,
             allow_chrome,
             allow_interact,
+            collapse_left_leaf,
+            collapse_right_leaf,
             cancelled_floating_snap,
             active_drag: &mut active_drag,
             active_resize: &mut active_resize,
@@ -316,11 +426,102 @@ impl DockArea {
             floating_targets: &mut floating_targets,
         };
 
-        render_node(ui, &mut workspace.root, dock_rect, 0, viewer, &mut render_ctx);
+        render_visible_root(
+            ui,
+            &mut workspace.root,
+            main_rect,
+            left_strip_rect.is_some(),
+            right_strip_rect.is_some(),
+            viewer,
+            &mut render_ctx,
+        );
 
         // Render floating windows when unlocked.
         if allow_chrome {
             render_floating(ui, &mut workspace.floating, viewer, &mut render_ctx);
+        }
+
+        // Render collapsed vertical Craft icon strip(s).
+        let mut flyout_toggled_this_frame = false;
+        if let Some(strip_rect) = left_strip_rect {
+            let tabs: Vec<K> = workspace
+                .collect_tabs_in_left_branch()
+                .into_iter()
+                .map(|(_, _, t)| t.clone())
+                .collect();
+            if render_collapsed_strip(
+                ui,
+                self.id,
+                CollapseSide::Left,
+                strip_rect,
+                &tabs,
+                allow_interact,
+                &tokens,
+                viewer,
+                &mut active_flyout,
+                &mut actions,
+            ) {
+                flyout_toggled_this_frame = true;
+            }
+        }
+        if let Some(strip_rect) = right_strip_rect {
+            let tabs: Vec<K> = workspace
+                .collect_tabs_in_right_branch()
+                .into_iter()
+                .map(|(_, _, t)| t.clone())
+                .collect();
+            if render_collapsed_strip(
+                ui,
+                self.id,
+                CollapseSide::Right,
+                strip_rect,
+                &tabs,
+                allow_interact,
+                &tokens,
+                viewer,
+                &mut active_flyout,
+                &mut actions,
+            ) {
+                flyout_toggled_this_frame = true;
+            }
+        }
+
+        // Render active Craft Flyout overlay when a collapsed strip icon is toggled open.
+        if allow_interact
+            && let Some(flyout) = active_flyout.clone()
+        {
+            let strip_rect = match flyout.side {
+                CollapseSide::Left => left_strip_rect,
+                CollapseSide::Right => right_strip_rect,
+            };
+            if let Some(strip_rect) = strip_rect {
+                let close_flyout = render_flyout(
+                    ui,
+                    self.id,
+                    &flyout,
+                    dock_rect,
+                    strip_rect,
+                    flyout_toggled_this_frame,
+                    &tokens,
+                    workspace,
+                    viewer,
+                    &mut actions,
+                );
+                if close_flyout {
+                    active_flyout = None;
+                }
+            } else {
+                active_flyout = None;
+            }
+        }
+
+        // Persist or clear flyout state.
+        if let Some(flyout) = active_flyout {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(flyout_state_id, flyout));
+        } else {
+            ui.ctx()
+                .data_mut(|d| d.remove::<ActiveFlyout<K>>(flyout_state_id));
         }
 
         let primary_down = ui.ctx().input(|i| i.pointer.primary_down());
@@ -693,6 +894,14 @@ impl DockArea {
                         let _ = workspace.set_floating_native(id, false);
                     }
                 }
+                DockAction::CollapseSide(side) => match side {
+                    CollapseSide::Left => workspace.set_collapsed_left(true),
+                    CollapseSide::Right => workspace.set_collapsed_right(true),
+                },
+                DockAction::ExpandSide(side) => match side {
+                    CollapseSide::Left => workspace.set_collapsed_left(false),
+                    CollapseSide::Right => workspace.set_collapsed_right(false),
+                },
             }
         }
     }
@@ -723,6 +932,8 @@ struct RenderCtx<'a, K> {
     focused_leaf: Option<LeafId>,
     allow_chrome: bool,
     allow_interact: bool,
+    collapse_left_leaf: Option<LeafId>,
+    collapse_right_leaf: Option<LeafId>,
     cancelled_floating_snap: Option<(LeafId, Pos2)>,
     active_drag: &'a mut Option<ActiveDrag<K>>,
     active_resize: &'a mut Option<ActiveResize>,
@@ -730,6 +941,104 @@ struct RenderCtx<'a, K> {
     leaf_rects: &'a mut Vec<(LeafId, Rect)>,
     docked_strips: &'a mut Vec<StripTarget>,
     floating_targets: &'a mut Vec<FloatingTarget>,
+}
+
+fn render_visible_root<K, V>(
+    ui: &mut Ui,
+    root: &mut DockNode<K>,
+    rect: Rect,
+    left_collapsed: bool,
+    right_collapsed: bool,
+    viewer: &mut V,
+    rcx: &mut RenderCtx<'_, K>,
+) where
+    K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
+    V: DockTabViewer<Tab = K>,
+{
+    if !left_collapsed && !right_collapsed {
+        render_node(ui, root, rect, 0, viewer, rcx);
+        return;
+    }
+
+    if let DockNode::Split {
+        axis: SplitAxis::Horizontal,
+        fraction,
+        default_fraction,
+        first,
+        second,
+    } = root
+    {
+        match (left_collapsed, right_collapsed) {
+            (true, false) => {
+                if let DockNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    second: mid,
+                    ..
+                } = first.as_mut()
+                {
+                    render_split_children(
+                        ui,
+                        SplitAxis::Horizontal,
+                        fraction,
+                        *default_fraction,
+                        mid,
+                        second,
+                        rect,
+                        0,
+                        viewer,
+                        rcx,
+                    );
+                } else {
+                    render_node(ui, second, rect, 2, viewer, rcx);
+                }
+            }
+            (false, true) => {
+                if let DockNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    first: mid,
+                    ..
+                } = second.as_mut()
+                {
+                    render_split_children(
+                        ui,
+                        SplitAxis::Horizontal,
+                        fraction,
+                        *default_fraction,
+                        first,
+                        mid,
+                        rect,
+                        0,
+                        viewer,
+                        rcx,
+                    );
+                } else {
+                    render_node(ui, first, rect, 1, viewer, rcx);
+                }
+            }
+            (true, true) => {
+                if let DockNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    second: mid,
+                    ..
+                } = first.as_mut()
+                {
+                    render_node(ui, mid, rect, 4, viewer, rcx);
+                } else if let DockNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    first: mid,
+                    ..
+                } = second.as_mut()
+                {
+                    render_node(ui, mid, rect, 5, viewer, rcx);
+                } else {
+                    render_node(ui, first, rect, 1, viewer, rcx);
+                }
+            }
+            (false, false) => unreachable!(),
+        }
+    } else {
+        render_node(ui, root, rect, 0, viewer, rcx);
+    }
 }
 
 fn render_node<K, V>(
@@ -765,73 +1074,430 @@ fn render_node<K, V>(
             first,
             second,
         } => {
-            *fraction = clamp_fraction(*fraction);
-            let (first_rect, second_rect, line_rect, hit_rect) =
-                split_rects(rect, *axis, *fraction);
+            render_split_children(
+                ui,
+                *axis,
+                fraction,
+                *default_fraction,
+                first,
+                second,
+                rect,
+                path,
+                viewer,
+                rcx,
+            );
+        }
+    }
+}
 
-            render_node(ui, first, first_rect, path.wrapping_mul(2).wrapping_add(1), viewer, rcx);
-            render_node(ui, second, second_rect, path.wrapping_mul(2).wrapping_add(2), viewer, rcx);
+#[allow(clippy::too_many_arguments)]
+fn render_split_children<K, V>(
+    ui: &mut Ui,
+    axis: SplitAxis,
+    fraction: &mut f32,
+    default_fraction: Option<f32>,
+    first: &mut DockNode<K>,
+    second: &mut DockNode<K>,
+    rect: Rect,
+    path: u64,
+    viewer: &mut V,
+    rcx: &mut RenderCtx<'_, K>,
+) where
+    K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
+    V: DockTabViewer<Tab = K>,
+{
+    *fraction = clamp_fraction(*fraction);
+    let (first_rect, second_rect, line_rect, hit_rect) = split_rects(rect, axis, *fraction);
 
-            // Paint 1 px hairline splitter; widen to 2 px accent on hover/drag.
-            let splitter_id = rcx.dock_id.with(("splitter", path));
-            let sense = if rcx.allow_interact {
-                Sense::click_and_drag()
-            } else {
-                Sense::hover()
+    render_node(ui, first, first_rect, path.wrapping_mul(2).wrapping_add(1), viewer, rcx);
+    render_node(ui, second, second_rect, path.wrapping_mul(2).wrapping_add(2), viewer, rcx);
+
+    // Paint 1 px hairline splitter; widen to 2 px accent on hover/drag.
+    let splitter_id = rcx.dock_id.with(("splitter", path));
+    let sense = if rcx.allow_interact {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(hit_rect, splitter_id, sense);
+
+    if rcx.allow_interact {
+        if resp.hovered() || resp.dragged() {
+            let cursor = match axis {
+                SplitAxis::Horizontal => CursorIcon::ResizeHorizontal,
+                SplitAxis::Vertical => CursorIcon::ResizeVertical,
             };
-            let resp = ui.interact(hit_rect, splitter_id, sense);
+            ui.ctx().set_cursor_icon(cursor);
+        }
 
-            if rcx.allow_interact {
-                if resp.hovered() || resp.dragged() {
-                    let cursor = match axis {
-                        SplitAxis::Horizontal => CursorIcon::ResizeHorizontal,
-                        SplitAxis::Vertical => CursorIcon::ResizeVertical,
-                    };
-                    ui.ctx().set_cursor_icon(cursor);
-                }
-
-                if resp.double_clicked() {
-                    *fraction = default_fraction.map(clamp_fraction).unwrap_or(0.5);
-                } else if resp.dragged() {
-                    let delta = resp.drag_delta();
-                    let span = match axis {
-                        SplitAxis::Horizontal => rect.width(),
-                        SplitAxis::Vertical => rect.height(),
-                    };
-                    if span > 1.0 {
-                        let d = match axis {
-                            SplitAxis::Horizontal => delta.x,
-                            SplitAxis::Vertical => delta.y,
-                        };
-                        *fraction = clamp_fraction(*fraction + d / span);
-                    }
-                }
-            }
-
-            let active_highlight = rcx.allow_interact && (resp.hovered() || resp.dragged());
-            if active_highlight {
-                let wide = match axis {
-                    SplitAxis::Horizontal => Rect::from_min_max(
-                        Pos2::new(line_rect.left() - 0.5, line_rect.top()),
-                        Pos2::new(line_rect.right() + 0.5, line_rect.bottom()),
-                    ),
-                    SplitAxis::Vertical => Rect::from_min_max(
-                        Pos2::new(line_rect.left(), line_rect.top() - 0.5),
-                        Pos2::new(line_rect.right(), line_rect.bottom() + 0.5),
-                    ),
+        if resp.double_clicked() {
+            *fraction = default_fraction.map(clamp_fraction).unwrap_or(0.5);
+        } else if resp.dragged() {
+            let delta = resp.drag_delta();
+            let span = match axis {
+                SplitAxis::Horizontal => rect.width(),
+                SplitAxis::Vertical => rect.height(),
+            };
+            if span > 1.0 {
+                let d = match axis {
+                    SplitAxis::Horizontal => delta.x,
+                    SplitAxis::Vertical => delta.y,
                 };
-                ui.painter().rect_filled(
-                    wide,
-                    CornerRadius::ZERO,
-                    rcx.tokens.colors.accent.accent,
-                );
+                *fraction = clamp_fraction(*fraction + d / span);
+            }
+        }
+    }
+
+    let active_highlight = rcx.allow_interact && (resp.hovered() || resp.dragged());
+    if active_highlight {
+        let wide = match axis {
+            SplitAxis::Horizontal => Rect::from_min_max(
+                Pos2::new(line_rect.left() - 0.5, line_rect.top()),
+                Pos2::new(line_rect.right() + 0.5, line_rect.bottom()),
+            ),
+            SplitAxis::Vertical => Rect::from_min_max(
+                Pos2::new(line_rect.left(), line_rect.top() - 0.5),
+                Pos2::new(line_rect.right(), line_rect.bottom() + 0.5),
+            ),
+        };
+        ui.painter().rect_filled(
+            wide,
+            CornerRadius::ZERO,
+            rcx.tokens.colors.accent.accent,
+        );
+    } else {
+        ui.painter().rect_filled(
+            line_rect,
+            CornerRadius::ZERO,
+            rcx.tokens.colors.line.divider,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_collapsed_strip<K, V>(
+    ui: &mut Ui,
+    dock_id: Id,
+    side: CollapseSide,
+    strip_rect: Rect,
+    tabs: &[K],
+    allow_interact: bool,
+    tokens: &Tokens,
+    viewer: &mut V,
+    active_flyout: &mut Option<ActiveFlyout<K>>,
+    actions: &mut Vec<DockAction<K>>,
+) -> bool
+where
+    K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
+    V: DockTabViewer<Tab = K>,
+{
+    ui.painter()
+        .rect_filled(strip_rect, CornerRadius::ZERO, tokens.colors.surface.chrome);
+    let inner_border = match side {
+        CollapseSide::Left => Rect::from_min_max(
+            Pos2::new(strip_rect.right() - 1.0, strip_rect.top()),
+            strip_rect.max,
+        ),
+        CollapseSide::Right => Rect::from_min_max(
+            strip_rect.min,
+            Pos2::new(strip_rect.left() + 1.0, strip_rect.bottom()),
+        ),
+    };
+    ui.painter()
+        .rect_filled(inner_border, CornerRadius::ZERO, tokens.colors.line.border);
+
+    let mut strip_ui = ui.new_child(
+        UiBuilder::new()
+            .id_salt(dock_id.with(("collapsed_strip", side)))
+            .max_rect(strip_rect)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    strip_ui.set_clip_rect(strip_rect);
+    strip_ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+    strip_ui.add_space(4.0);
+
+    let expand_icon = match side {
+        CollapseSide::Left => IconId::ChevronsRight,
+        CollapseSide::Right => IconId::ChevronsLeft,
+    };
+    if IconButton::new(expand_icon)
+        .size(28.0)
+        .tooltip("Expand panel")
+        .enabled(allow_interact)
+        .show(&mut strip_ui)
+        .clicked()
+    {
+        actions.push(DockAction::ExpandSide(side));
+        if active_flyout.as_ref().is_some_and(|f| f.side == side) {
+            *active_flyout = None;
+        }
+    }
+
+    Divider::horizontal().show(&mut strip_ui);
+
+    let mut toggled = false;
+    for tab in tabs {
+        let icon = viewer.icon(tab).unwrap_or(IconId::Layers);
+        let title = viewer.title(tab);
+        let is_open = active_flyout
+            .as_ref()
+            .is_some_and(|f| f.side == side && &f.tab == tab);
+        if IconButton::new(icon)
+            .size(28.0)
+            .active(is_open)
+            .tooltip(title)
+            .enabled(allow_interact)
+            .show(&mut strip_ui)
+            .clicked()
+        {
+            toggled = true;
+            if is_open {
+                *active_flyout = None;
             } else {
-                ui.painter().rect_filled(
-                    line_rect,
-                    CornerRadius::ZERO,
-                    rcx.tokens.colors.line.divider,
+                *active_flyout = Some(ActiveFlyout {
+                    side,
+                    tab: tab.clone(),
+                });
+            }
+        }
+    }
+
+    toggled
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_flyout<K, V>(
+    ui: &Ui,
+    dock_id: Id,
+    flyout: &ActiveFlyout<K>,
+    dock_rect: Rect,
+    strip_rect: Rect,
+    toggled_this_frame: bool,
+    tokens: &Tokens,
+    workspace: &mut DockWorkspace<K>,
+    viewer: &mut V,
+    actions: &mut Vec<DockAction<K>>,
+) -> bool
+where
+    K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
+    V: DockTabViewer<Tab = K>,
+{
+    let max_w = (dock_rect.width() * 0.6).max(MIN_FLYOUT_WIDTH);
+    let raw_w = match flyout.side {
+        CollapseSide::Left => workspace.flyout_width_left,
+        CollapseSide::Right => workspace.flyout_width_right,
+    }
+    .unwrap_or(DEFAULT_FLYOUT_WIDTH);
+    let flyout_w = raw_w.clamp(MIN_FLYOUT_WIDTH, max_w);
+
+    let flyout_rect = match flyout.side {
+        CollapseSide::Left => Rect::from_min_max(
+            Pos2::new(strip_rect.right(), dock_rect.top()),
+            Pos2::new(strip_rect.right() + flyout_w, dock_rect.bottom()),
+        ),
+        CollapseSide::Right => Rect::from_min_max(
+            Pos2::new(strip_rect.left() - flyout_w, dock_rect.top()),
+            Pos2::new(strip_rect.left(), dock_rect.bottom()),
+        ),
+    };
+
+    let mut close_flyout = false;
+    let mut expand_side = false;
+    let mut flyout_resizing = false;
+    let area_id = dock_id.with(("flyout", flyout.side));
+
+    Area::new(area_id)
+        .order(Order::Foreground)
+        .fixed_pos(flyout_rect.min)
+        .movable(false)
+        .interactable(true)
+        .show(ui.ctx(), |ui| {
+            let size = flyout_rect.size();
+            ui.set_min_size(size);
+            ui.set_max_size(size);
+            let (panel_rect, _) = ui.allocate_exact_size(size, Sense::hover());
+
+            ui.painter()
+                .rect_filled(panel_rect, CornerRadius::ZERO, tokens.colors.surface.panel);
+            ui.painter().rect_stroke(
+                panel_rect,
+                CornerRadius::ZERO,
+                Stroke::new(tokens.shape.stroke_width, tokens.colors.line.border),
+                StrokeKind::Inside,
+            );
+
+            let header_h = TabStrip::height_for_tokens(tokens).min(panel_rect.height());
+            let header_rect = Rect::from_min_size(
+                Pos2::new(panel_rect.left() + 1.0, panel_rect.top() + 1.0),
+                Vec2::new((panel_rect.width() - 2.0).max(1.0), (header_h - 1.0).max(1.0)),
+            );
+            ui.painter().rect_filled(
+                header_rect,
+                CornerRadius::ZERO,
+                tokens.colors.surface.chrome,
+            );
+            let header_bottom = Rect::from_min_max(
+                Pos2::new(panel_rect.left(), panel_rect.top() + header_h - 1.0),
+                Pos2::new(panel_rect.right(), panel_rect.top() + header_h),
+            );
+            ui.painter().rect_filled(
+                header_bottom,
+                CornerRadius::ZERO,
+                tokens.colors.line.divider,
+            );
+
+            // Header title + expand/close buttons.
+            let title = viewer.title(&flyout.tab);
+            let icon = viewer.icon(&flyout.tab);
+            let mut header_ui = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(area_id.with("header"))
+                    .max_rect(header_rect.shrink2(Vec2::new(6.0, 0.0)))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            header_ui.spacing_mut().item_spacing.x = 4.0;
+            if let Some(ic) = icon {
+                let (ic_rect, _) = header_ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+                paint_icon(
+                    header_ui.painter(),
+                    icon_rect_in(ic_rect, 13.0),
+                    ic,
+                    tokens.colors.text.primary,
                 );
             }
+            let title_max_w = (header_ui.available_width() - 52.0).max(16.0);
+            let (title_rect, _) = header_ui.allocate_exact_size(
+                Vec2::new(title_max_w, header_rect.height()),
+                Sense::hover(),
+            );
+            header_ui.painter().with_clip_rect(title_rect).text(
+                Pos2::new(title_rect.left(), title_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &title,
+                FontId::proportional(tokens.typography.small),
+                tokens.colors.text.primary,
+            );
+
+            header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if IconButton::new(IconId::Close)
+                    .size(22.0)
+                    .tooltip("Close flyout")
+                    .show(ui)
+                    .clicked()
+                {
+                    close_flyout = true;
+                }
+                let expand_icon = match flyout.side {
+                    CollapseSide::Left => IconId::ChevronsRight,
+                    CollapseSide::Right => IconId::ChevronsLeft,
+                };
+                if IconButton::new(expand_icon)
+                    .size(22.0)
+                    .tooltip("Expand panel")
+                    .show(ui)
+                    .clicked()
+                {
+                    expand_side = true;
+                    close_flyout = true;
+                }
+            });
+
+            // Flyout body.
+            let body_rect = Rect::from_min_max(
+                Pos2::new(panel_rect.left() + 1.0, panel_rect.top() + header_h),
+                Pos2::new(panel_rect.right() - 1.0, panel_rect.bottom() - 1.0),
+            );
+            if body_rect.width() > 1.0
+                && body_rect.height() > 1.0
+                && let Some(tab_mut) = find_tab_mut(&mut workspace.root, &flyout.tab)
+            {
+                let mut body_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(area_id.with(("body", hash_tab(tab_mut))))
+                        .max_rect(body_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                body_ui.set_clip_rect(body_rect);
+                viewer.ui(&mut body_ui, tab_mut);
+            }
+
+            // Resizable inner edge (6 px hit strip flush inside the flyout's inner edge).
+            let resize_hit_rect = match flyout.side {
+                CollapseSide::Left => Rect::from_min_max(
+                    Pos2::new(panel_rect.right() - FLYOUT_RESIZE_HIT_WIDTH, panel_rect.top()),
+                    Pos2::new(panel_rect.right(), panel_rect.bottom()),
+                ),
+                CollapseSide::Right => Rect::from_min_max(
+                    Pos2::new(panel_rect.left(), panel_rect.top()),
+                    Pos2::new(panel_rect.left() + FLYOUT_RESIZE_HIT_WIDTH, panel_rect.bottom()),
+                ),
+            };
+            let resize_resp = ui.interact(
+                resize_hit_rect,
+                area_id.with("resize_edge"),
+                Sense::drag(),
+            );
+            if resize_resp.hovered() || resize_resp.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                let edge_x = match flyout.side {
+                    CollapseSide::Left => panel_rect.right(),
+                    CollapseSide::Right => panel_rect.left(),
+                };
+                let highlight = Rect::from_min_max(
+                    Pos2::new(edge_x - 1.0, panel_rect.top()),
+                    Pos2::new(edge_x + 1.0, panel_rect.bottom()),
+                );
+                ui.painter().rect_filled(
+                    highlight,
+                    CornerRadius::ZERO,
+                    tokens.colors.accent.accent,
+                );
+            }
+            if resize_resp.dragged() {
+                flyout_resizing = true;
+                let dx = resize_resp.drag_delta().x;
+                let upper = max_w.clamp(MIN_FLYOUT_WIDTH, MAX_FLYOUT_WIDTH);
+                let new_w = match flyout.side {
+                    CollapseSide::Left => (flyout_w + dx).clamp(MIN_FLYOUT_WIDTH, upper),
+                    CollapseSide::Right => (flyout_w - dx).clamp(MIN_FLYOUT_WIDTH, upper),
+                };
+                match flyout.side {
+                    CollapseSide::Left => workspace.flyout_width_left = Some(new_w),
+                    CollapseSide::Right => workspace.flyout_width_right = Some(new_w),
+                }
+            }
+        });
+
+    if !toggled_this_frame
+        && !flyout_resizing
+        && !close_flyout
+        && ui.ctx().input(|i| i.pointer.any_pressed())
+        && let Some(ptr) = ui
+            .ctx()
+            .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()))
+        && !flyout_rect
+            .expand(FLYOUT_RESIZE_HIT_WIDTH * 0.5)
+            .contains(ptr)
+        && !strip_rect.contains(ptr)
+        && !egui::Popup::is_any_open(ui.ctx())
+    {
+        close_flyout = true;
+    }
+
+    if expand_side {
+        actions.push(DockAction::ExpandSide(flyout.side));
+    }
+
+    close_flyout
+}
+
+fn find_tab_mut<'a, K: PartialEq>(node: &'a mut DockNode<K>, target: &K) -> Option<&'a mut K> {
+    match node {
+        DockNode::Empty => None,
+        DockNode::Leaf { tabs, .. } => tabs.iter_mut().find(|t| *t == target),
+        DockNode::Split { first, second, .. } => {
+            find_tab_mut(first, target).or_else(|| find_tab_mut(second, target))
         }
     }
 }
@@ -871,12 +1537,26 @@ fn render_leaf<K, V>(
                 .max_rect(strip_rect)
                 .layout(Layout::top_down(Align::Min)),
         );
+        let collapse_side = if rcx.collapse_left_leaf == Some(leaf_id) {
+            Some(CollapseSide::Left)
+        } else if rcx.collapse_right_leaf == Some(leaf_id) {
+            Some(CollapseSide::Right)
+        } else {
+            None
+        };
         let strip_out = TabStrip::new(rcx.dock_id.with(("tabs", leaf_id)), &tab_items, active)
             .interactive(rcx.allow_interact)
             .focused(rcx.focused_leaf == Some(leaf_id))
             .floating(false)
+            .collapse_side(collapse_side)
             .context_menu(rcx.allow_interact)
             .show(&mut strip_ui);
+
+        if strip_out.collapse_clicked
+            && let Some(side) = collapse_side
+        {
+            rcx.actions.push(DockAction::CollapseSide(side));
+        }
 
         rcx.docked_strips.push(StripTarget {
             leaf_id,

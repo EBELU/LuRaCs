@@ -38,6 +38,8 @@ pub enum IconId {
     Close,
     ChevronDown,
     ChevronRight,
+    ChevronsLeft,
+    ChevronsRight,
     Usb,
     Bluetooth,
     Network,
@@ -55,7 +57,7 @@ pub enum IconId {
 
 impl IconId {
     /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 45] = [
         Self::Menu,
         Self::Library,
         Self::Detectors,
@@ -86,6 +88,8 @@ impl IconId {
         Self::Close,
         Self::ChevronDown,
         Self::ChevronRight,
+        Self::ChevronsLeft,
+        Self::ChevronsRight,
         Self::Usb,
         Self::Bluetooth,
         Self::Network,
@@ -449,6 +453,14 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
         }
         IconId::ChevronRight => {
             c.poly(painter, &[(0.34, 0.20), (0.66, 0.50), (0.34, 0.80)], false);
+        }
+        IconId::ChevronsLeft => {
+            c.poly(painter, &[(0.48, 0.22), (0.20, 0.50), (0.48, 0.78)], false);
+            c.poly(painter, &[(0.80, 0.22), (0.52, 0.50), (0.80, 0.78)], false);
+        }
+        IconId::ChevronsRight => {
+            c.poly(painter, &[(0.20, 0.22), (0.48, 0.50), (0.20, 0.78)], false);
+            c.poly(painter, &[(0.52, 0.22), (0.80, 0.50), (0.52, 0.78)], false);
         }
         IconId::Usb => {
             c.line(painter, 0.50, 0.14, 0.50, 0.86);
