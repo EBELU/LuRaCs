@@ -1,0 +1,416 @@
+//! Craft flat `TabStrip` with 0 px square docked corners, 2 px top accent bar,
+//! vector `×` close button, and exact Craft 11-tick `GripMarks`.
+
+use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
+use luracs_ui_theme::tokens_from_ctx;
+
+use crate::icons::{IconId, icon_rect_in, paint_icon};
+
+/// Exact Craft grip-mark geometry (matching `craft-libs/crates/ui-panels/src/docking/group.rs`).
+pub const GRIP_TICK_COUNT: u16 = 11;
+/// Height of each grip tick in logical points.
+pub const GRIP_TICK_LENGTH: f32 = 5.0;
+/// Width of each grip tick in logical points.
+pub const GRIP_TICK_WIDTH: f32 = 1.0;
+/// Horizontal gap between adjacent grip ticks in logical points.
+pub const GRIP_TICK_GAP: f32 = 1.0;
+
+/// Craft 11-tick upright grip marks painted in `tokens.colors.line.grip`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GripMarks {
+    pub color: Color32,
+}
+
+impl GripMarks {
+    /// Construct grip marks with `color`.
+    #[must_use]
+    pub const fn new(color: Color32) -> Self {
+        Self { color }
+    }
+
+    /// Paint the centered 11-tick row inside `strip`.
+    pub fn paint_in(self, painter: &egui::Painter, strip: Rect) {
+        let count = f32::from(GRIP_TICK_COUNT);
+        let total_w = count.mul_add(GRIP_TICK_WIDTH, (count - 1.0) * GRIP_TICK_GAP);
+        if strip.width() < total_w + 4.0 {
+            return;
+        }
+        let center = strip.center();
+        let start_x = total_w.mul_add(-0.5, center.x);
+        let top_y = GRIP_TICK_LENGTH.mul_add(-0.5, center.y);
+        let step = GRIP_TICK_WIDTH + GRIP_TICK_GAP;
+
+        for idx in 0..GRIP_TICK_COUNT {
+            let x = f32::from(idx).mul_add(step, start_x);
+            let tick = Rect::from_min_size(
+                Pos2::new(x, top_y),
+                Vec2::new(GRIP_TICK_WIDTH, GRIP_TICK_LENGTH),
+            );
+            painter.rect_filled(tick, CornerRadius::ZERO, self.color);
+        }
+    }
+}
+
+/// Descriptor for a single tab in [`TabStrip`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabItem {
+    pub title: String,
+    pub icon: Option<IconId>,
+    pub closable: bool,
+}
+
+impl TabItem {
+    /// Create a closable tab item without an icon.
+    #[must_use]
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            icon: None,
+            closable: true,
+        }
+    }
+
+    /// Attach an optional leading vector icon.
+    #[must_use]
+    pub const fn icon(mut self, icon: Option<IconId>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// Set whether this tab displays a close button.
+    #[must_use]
+    pub const fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+}
+
+/// Interaction output produced by [`TabStrip::show`].
+#[derive(Debug)]
+pub struct TabStripOutput {
+    /// Tab index clicked to select during this frame.
+    pub selected: Option<usize>,
+    /// Tab index closed via `×` or middle-click during this frame.
+    pub closed: Option<usize>,
+    /// Tab index whose drag started during this frame.
+    pub drag_started: Option<usize>,
+    /// Current pointer position while dragging a tab.
+    pub drag_pos: Option<Pos2>,
+    /// `(tab_index, release_pos)` when a tab drag ended during this frame.
+    pub drag_stopped: Option<(usize, Pos2)>,
+    /// Whether the trailing grip band was double-clicked.
+    pub grip_double_clicked: bool,
+    /// Overall strip response.
+    pub response: Response,
+}
+
+/// Custom-painted Craft flat tab strip (`28 px` height, 0 px square docked corners).
+#[derive(Clone, Debug)]
+pub struct TabStrip<'a> {
+    id: Id,
+    tabs: &'a [TabItem],
+    active: usize,
+    show_grip: bool,
+    interactive: bool,
+    focused: bool,
+}
+
+impl<'a> TabStrip<'a> {
+    /// Create a new [`TabStrip`] for `tabs` with `active` index highlighted.
+    #[must_use]
+    pub fn new(
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        tabs: &'a [TabItem],
+        active: usize,
+    ) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            tabs,
+            active,
+            show_grip: true,
+            interactive: true,
+            focused: false,
+        }
+    }
+
+    /// Show or hide the trailing 11-tick [`GripMarks`] (default `true`).
+    #[must_use]
+    pub const fn show_grip(mut self, show: bool) -> Self {
+        self.show_grip = show;
+        self
+    }
+
+    /// Enable or disable pointer interactions (e.g. when a modal is open).
+    #[must_use]
+    pub const fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
+    /// Highlight the strip as the currently focused dock leaf.
+    #[must_use]
+    pub const fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    /// Render the tab strip into `ui`.
+    pub fn show(self, ui: &mut Ui) -> TabStripOutput {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let height = tokens.size.tab_height;
+        let width = ui.available_width().max(1.0);
+        let (strip_rect, mut strip_resp) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+
+        if ui.is_rect_visible(strip_rect) {
+            // Flat chrome strip background with 0 px square corners.
+            ui.painter()
+                .rect_filled(strip_rect, CornerRadius::ZERO, tokens.colors.surface.chrome);
+            // Bottom hairline separating strip from body (overdrawn by active tab).
+            let bottom_line = Rect::from_min_max(
+                Pos2::new(strip_rect.left(), strip_rect.bottom() - 1.0),
+                strip_rect.max,
+            );
+            ui.painter()
+                .rect_filled(bottom_line, CornerRadius::ZERO, tokens.colors.line.divider);
+        }
+
+        let font = FontId::proportional(tokens.typography.small);
+        let pad_x = tokens.size.pad_md;
+        let icon_side = 13.0;
+        let close_side = 14.0;
+        let gap = tokens.size.gap_xs;
+
+        let mut selected = None;
+        let mut closed = None;
+        let mut drag_started = None;
+        let mut drag_pos = None;
+        let mut drag_stopped = None;
+
+        // Compute ideal tab widths and clamp if overflowing.
+        let grip_reserve = if self.show_grip { 36.0 } else { 0.0 };
+        let avail_for_tabs = (strip_rect.width() - grip_reserve).max(40.0);
+        let ideal_widths: Vec<f32> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let text_w = ui
+                    .painter()
+                    .layout_no_wrap(tab.title.clone(), font.clone(), tokens.colors.text.primary)
+                    .size()
+                    .x;
+                let icon_w = if tab.icon.is_some() {
+                    icon_side + gap
+                } else {
+                    0.0
+                };
+                let close_w = if tab.closable { close_side + gap } else { 0.0 };
+                (2.0f32.mul_add(pad_x, text_w) + icon_w + close_w).clamp(64.0, 220.0)
+            })
+            .collect();
+        let sum_w: f32 = ideal_widths.iter().sum();
+        let scale = if sum_w > avail_for_tabs && sum_w > 0.0 {
+            avail_for_tabs / sum_w
+        } else {
+            1.0
+        };
+
+        let sense = if self.interactive {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+
+        let mut x = strip_rect.left();
+        for (idx, (tab, &ideal_w)) in self.tabs.iter().zip(ideal_widths.iter()).enumerate() {
+            let tab_w = (ideal_w * scale).max(40.0).min(strip_rect.right() - x);
+            if tab_w <= 2.0 {
+                break;
+            }
+            let tab_rect = Rect::from_min_size(Pos2::new(x, strip_rect.top()), Vec2::new(tab_w, height));
+            x += tab_w;
+
+            let is_active = idx == self.active;
+            let close_rect = if tab.closable && tab_w >= 48.0 {
+                Some(Rect::from_center_size(
+                    Pos2::new(
+                        close_side.mul_add(-0.5, tab_rect.right() - pad_x) + 2.0,
+                        tab_rect.center().y,
+                    ),
+                    Vec2::splat(close_side),
+                ))
+            } else {
+                None
+            };
+
+            let tab_resp = ui.interact(tab_rect, self.id.with(("tab", idx)), sense);
+            let close_resp = close_rect.map(|r| {
+                let csense = if self.interactive {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                ui.interact(r, self.id.with(("tab_close", idx)), csense)
+            });
+
+            let close_clicked = close_resp.as_ref().is_some_and(Response::clicked);
+            let middle_clicked = self.interactive && tab.closable && tab_resp.middle_clicked();
+
+            if close_clicked || middle_clicked {
+                closed = Some(idx);
+            } else if self.interactive && tab_resp.clicked() {
+                selected = Some(idx);
+            }
+
+            if self.interactive {
+                if tab_resp.drag_started() {
+                    drag_started = Some(idx);
+                }
+                if tab_resp.dragged() {
+                    drag_pos = tab_resp.interact_pointer_pos();
+                }
+                if tab_resp.drag_stopped() {
+                    let pos = tab_resp
+                        .interact_pointer_pos()
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                        .unwrap_or_else(|| tab_rect.center());
+                    drag_stopped = Some((idx, pos));
+                }
+            }
+
+            let hovered = tab_resp.hovered() || close_resp.as_ref().is_some_and(Response::hovered);
+
+            if ui.is_rect_visible(tab_rect) {
+                if is_active {
+                    // Active tab seamlessly merges into panel body (0 px square corners).
+                    ui.painter().rect_filled(
+                        tab_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.surface.panel,
+                    );
+                    // Crisp 2 px top accent bar.
+                    let accent_bar = Rect::from_min_max(
+                        tab_rect.min,
+                        Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
+                    );
+                    let accent_color = if self.focused {
+                        tokens.colors.accent.accent
+                    } else {
+                        tokens.colors.accent.accent.gamma_multiply(0.85)
+                    };
+                    ui.painter()
+                        .rect_filled(accent_bar, CornerRadius::ZERO, accent_color);
+                } else if hovered && self.interactive {
+                    let hover_rect = Rect::from_min_max(
+                        tab_rect.min,
+                        Pos2::new(tab_rect.right(), tab_rect.bottom() - 1.0),
+                    );
+                    ui.painter().rect_filled(
+                        hover_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.state.hover,
+                    );
+                }
+
+                // Right hairline separator between tabs.
+                let sep = Rect::from_min_max(
+                    Pos2::new(tab_rect.right() - 1.0, tab_rect.top() + 4.0),
+                    Pos2::new(tab_rect.right(), tab_rect.bottom() - 4.0),
+                );
+                ui.painter()
+                    .rect_filled(sep, CornerRadius::ZERO, tokens.colors.line.divider);
+
+                let fg = if is_active || hovered {
+                    tokens.colors.text.primary
+                } else {
+                    tokens.colors.text.muted
+                };
+
+                let mut content_x = tab_rect.left() + pad_x;
+                if let Some(icon) = tab.icon {
+                    let icon_rect = Rect::from_center_size(
+                        Pos2::new(icon_side.mul_add(0.5, content_x), tab_rect.center().y),
+                        Vec2::splat(icon_side),
+                    );
+                    paint_icon(ui.painter(), icon_rect, icon, fg);
+                    content_x += icon_side + gap;
+                }
+
+                let text_right =
+                    close_rect.map_or_else(|| tab_rect.right() - pad_x, |r| r.left() - gap);
+                let text_clip = Rect::from_min_max(
+                    Pos2::new(content_x, tab_rect.top()),
+                    Pos2::new(text_right.max(content_x), tab_rect.bottom()),
+                );
+                if text_clip.width() > 2.0 {
+                    ui.painter().with_clip_rect(text_clip).text(
+                        Pos2::new(content_x, tab_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &tab.title,
+                        font.clone(),
+                        fg,
+                    );
+                }
+
+                if let (Some(c_rect), Some(c_resp)) = (close_rect, close_resp.as_ref()) {
+                    let show_close = is_active || hovered;
+                    if show_close {
+                        let c_hovered = self.interactive && c_resp.hovered();
+                        if c_hovered {
+                            ui.painter().rect_filled(
+                                c_rect,
+                                CornerRadius::same(3),
+                                tokens.colors.state.hover,
+                            );
+                        }
+                        let c_color = if c_hovered {
+                            tokens.colors.text.primary
+                        } else {
+                            tokens.colors.text.muted
+                        };
+                        paint_icon(
+                            ui.painter(),
+                            icon_rect_in(c_rect, 10.0),
+                            IconId::Close,
+                            c_color,
+                        );
+                    }
+                }
+            }
+
+            strip_resp = strip_resp.union(tab_resp);
+            if let Some(c_resp) = close_resp {
+                strip_resp = strip_resp.union(c_resp);
+            }
+        }
+
+        // Trailing grip band with Craft 11-tick GripMarks.
+        let mut grip_double_clicked = false;
+        let grip_rect = Rect::from_min_max(Pos2::new(x, strip_rect.top()), strip_rect.max);
+        if grip_rect.width() > 8.0 {
+            let grip_sense = if self.interactive {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let grip_resp = ui.interact(grip_rect, self.id.with("grip_band"), grip_sense);
+            if self.interactive && grip_resp.double_clicked() {
+                grip_double_clicked = true;
+            }
+            if self.show_grip && ui.is_rect_visible(grip_rect) {
+                GripMarks::new(tokens.colors.line.grip).paint_in(ui.painter(), grip_rect);
+            }
+            strip_resp = strip_resp.union(grip_resp);
+        }
+
+        TabStripOutput {
+            selected,
+            closed,
+            drag_started,
+            drag_pos,
+            drag_stopped,
+            grip_double_clicked,
+            response: strip_resp,
+        }
+    }
+}

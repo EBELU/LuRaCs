@@ -1,0 +1,235 @@
+//! Craft chrome bars (`Options` top bar and `Status` bottom bar) plus status readouts and pills.
+
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Id, InnerResponse, Layout, Pos2, Rect, Response,
+    Sense, Ui, UiBuilder, Vec2,
+};
+use luracs_ui_theme::tokens_from_ctx;
+
+use crate::widgets::BadgeTone;
+
+/// Semantic kind of a Craft [`Bar`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BarKind {
+    /// Top options / command bar (`36 px` tall, 1 px bottom hairline divider).
+    Options,
+    /// Bottom status bar (`24 px` tall, 1 px top hairline divider).
+    Status,
+}
+
+/// Crisp Craft chrome bar (`tokens.colors.surface.chrome`) with hairline edge divider.
+#[derive(Clone, Copy, Debug)]
+pub struct Bar {
+    id: Id,
+    kind: BarKind,
+}
+
+impl Bar {
+    /// Create a new chrome bar with the given `id_salt` and [`BarKind`].
+    #[must_use]
+    pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, kind: BarKind) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            kind,
+        }
+    }
+
+    /// Resolve the nominal height for this bar kind from the active tokens.
+    #[must_use]
+    pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
+        match self.kind {
+            BarKind::Options => tokens.size.bar_height,
+            BarKind::Status => tokens.size.status_height,
+        }
+    }
+
+    /// Render the bar into `ui` and invoke `add_contents` in a horizontally centered row.
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<R> {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let height = self.height(&tokens);
+        let width = ui.available_width().max(1.0);
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+
+        if ui.is_rect_visible(rect) {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::ZERO, tokens.colors.surface.chrome);
+
+            let line_rect = match self.kind {
+                BarKind::Options => {
+                    Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 1.0), rect.max)
+                }
+                BarKind::Status => {
+                    Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 1.0))
+                }
+            };
+            ui.painter()
+                .rect_filled(line_rect, CornerRadius::ZERO, tokens.colors.line.divider);
+        }
+
+        let pad_x = tokens.size.pad_md;
+        let inner_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + pad_x, rect.top() + 1.0),
+            Pos2::new((rect.right() - pad_x).max(rect.left() + pad_x), rect.bottom() - 1.0),
+        );
+
+        let mut child_ui = ui.new_child(
+            UiBuilder::new()
+                .id_salt(self.id)
+                .max_rect(inner_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child_ui.spacing_mut().item_spacing.x = tokens.size.gap_sm;
+        let inner = add_contents(&mut child_ui);
+
+        InnerResponse::new(inner, response)
+    }
+}
+
+/// Compact label + monospace value readout for [`BarKind::Status`] bars.
+#[derive(Clone, Debug)]
+pub struct StatusReadout {
+    label: String,
+    value: String,
+}
+
+impl StatusReadout {
+    /// Create a status readout with `label` and monospace `value`.
+    #[must_use]
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Render the readout into `ui`.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let label_font = FontId::proportional(tokens.typography.small);
+        let value_font = FontId::monospace(tokens.typography.small);
+
+        let label_galley = ui.painter().layout_no_wrap(
+            self.label.clone(),
+            label_font.clone(),
+            tokens.colors.text.muted,
+        );
+        let value_galley = ui.painter().layout_no_wrap(
+            self.value.clone(),
+            value_font.clone(),
+            tokens.colors.text.primary,
+        );
+
+        let gap = tokens.size.gap_xs;
+        let width = label_galley.size().x + gap + value_galley.size().x;
+        let height = label_galley.size().y.max(value_galley.size().y).max(16.0);
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+
+        if ui.is_rect_visible(rect) {
+            let cy = rect.center().y;
+            ui.painter().text(
+                Pos2::new(rect.left(), cy),
+                Align2::LEFT_CENTER,
+                self.label,
+                label_font,
+                tokens.colors.text.muted,
+            );
+            ui.painter().text(
+                Pos2::new(rect.left() + label_galley.size().x + gap, cy),
+                Align2::LEFT_CENTER,
+                self.value,
+                value_font,
+                tokens.colors.text.primary,
+            );
+        }
+
+        response
+    }
+}
+
+/// Compact status pill with an optional colored indicator dot and text.
+#[derive(Clone, Debug)]
+pub struct StatusPill {
+    text: String,
+    dot: Option<Color32>,
+    tone: Option<BadgeTone>,
+}
+
+impl StatusPill {
+    /// Create a status pill with `text` and no dot.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            dot: None,
+            tone: None,
+        }
+    }
+
+    /// Set an explicit indicator dot color.
+    #[must_use]
+    pub const fn dot(mut self, color: Color32) -> Self {
+        self.dot = Some(color);
+        self
+    }
+
+    /// Set a semantic [`BadgeTone`] for the pill background and dot.
+    #[must_use]
+    pub const fn tone(mut self, tone: BadgeTone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+
+    /// Render the status pill into `ui`.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let font = FontId::proportional(tokens.typography.small);
+
+        let (bg, fg, default_dot) = self.tone.map_or(
+            (Color32::TRANSPARENT, tokens.colors.text.primary, None),
+            |tone| {
+                let (bg, fg) = tone.colors(&tokens);
+                (bg, fg, Some(fg))
+            },
+        );
+        let dot_color = self.dot.or(default_dot);
+
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.text.clone(), font.clone(), fg);
+        let pad_x = if bg == Color32::TRANSPARENT {
+            2.0
+        } else {
+            tokens.size.pad_sm
+        };
+        let dot_room = if dot_color.is_some() { 11.0 } else { 0.0 };
+        let width = 2.0f32.mul_add(pad_x, dot_room + galley.size().x);
+        let height = (galley.size().y + 4.0).max(18.0);
+
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            if bg != Color32::TRANSPARENT {
+                let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
+                ui.painter().rect_filled(rect, cr, bg);
+            }
+            let mut text_x = rect.left() + pad_x;
+            if let Some(color) = dot_color {
+                ui.painter()
+                    .circle_filled(Pos2::new(text_x + 3.5, rect.center().y), 3.0, color);
+                text_x += dot_room;
+            }
+            ui.painter().text(
+                Pos2::new(text_x, rect.center().y),
+                Align2::LEFT_CENTER,
+                self.text,
+                font,
+                fg,
+            );
+        }
+
+        response
+    }
+}

@@ -25,6 +25,7 @@ members = [
     "crates/luracs-io",
     "crates/luracs-numerics",
     "crates/luracs-ui-theme",
+    "crates/luracs-ui-kit",
     "frontends/luracs-egui",
     "frontends/luracs-headless",
 ]
@@ -96,6 +97,7 @@ luracs-egui = { path = "frontends/luracs-egui" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }
+luracs-ui-kit = { path = "crates/luracs-ui-kit" }
 luracs-ui-theme = { path = "crates/luracs-ui-theme" }
 nalgebra = "0.35.0"
 ndarray = "0.17.2"

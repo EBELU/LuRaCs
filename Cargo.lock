@@ -2926,6 +2926,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "luracs-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "luracs-ui-theme",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "luracs-ui-theme"
 version = "0.1.0"
 dependencies = [

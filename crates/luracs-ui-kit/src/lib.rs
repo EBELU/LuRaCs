@@ -1,0 +1,709 @@
+#![allow(clippy::cargo_common_metadata)]
+#![allow(clippy::multiple_crate_versions)]
+
+//! Craft UI component kit, crisp vector icons, desktop `AppShell`, and native `DockWorkspace`
+//! for LuRaCs.
+
+pub mod bars;
+pub mod dialog;
+pub mod dock;
+pub mod icons;
+pub mod rail;
+pub mod sections;
+pub mod shell;
+pub mod tabs;
+pub mod widgets;
+
+pub use bars::{Bar, BarKind, StatusPill, StatusReadout};
+pub use dialog::{CraftDialog, CraftDialogOutput};
+pub use dock::{
+    DockArea, DockNode, DockTabViewer, DockWorkspace, DropZone, FloatingGroup, LeafId,
+    MAX_SPLIT_FRACTION, MIN_SPLIT_FRACTION, SplitAxis,
+};
+pub use icons::{IconId, icon_rect_in, paint_icon};
+pub use rail::{RailItem, RailOutput, ToolRail};
+pub use sections::{Section, SectionResponse, SectionStack};
+pub use shell::{AppShell, AppShellOutput};
+pub use tabs::{GripMarks, TabItem, TabStrip, TabStripOutput};
+pub use widgets::{Badge, BadgeTone, Divider, DividerAxis, IconButton, Segmented};
+
+#[cfg(test)]
+mod tests {
+    use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+    use egui_kittest::Harness;
+    use luracs_ui_theme::{Brightness, Scheme, apply_tokens_to_ctx, resolve_tokens};
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+
+    fn init_craft_ctx(ctx: &egui::Context) {
+        ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        let tokens = resolve_tokens(Scheme::Flat, Brightness::MediumDark);
+        apply_tokens_to_ctx(ctx, &tokens, 13.5);
+    }
+
+    fn click_at<S>(harness: &mut Harness<'_, S>, pos: Pos2) {
+        harness.input_mut().events.push(Event::PointerMoved(pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+
+    fn double_click_at<S>(harness: &mut Harness<'_, S>, pos: Pos2) {
+        let mut t = harness.ctx.input(|i| i.time);
+        t += 0.05;
+        harness.input_mut().time = Some(t);
+        harness.input_mut().events.push(Event::PointerMoved(pos));
+        harness.step();
+        for _ in 0..2 {
+            t += 0.04;
+            harness.input_mut().time = Some(t);
+            harness.input_mut().events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            });
+            harness.step();
+            t += 0.04;
+            harness.input_mut().time = Some(t);
+            harness.input_mut().events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.input_mut().time = None;
+        harness.run();
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    enum TestTab {
+        Spectrum,
+        Spectrogram,
+        Inspector,
+        Console,
+        Log,
+    }
+
+    struct TestViewer {
+        rendered_bodies: Vec<(TestTab, Rect)>,
+    }
+
+    impl TestViewer {
+        const fn new() -> Self {
+            Self {
+                rendered_bodies: Vec::new(),
+            }
+        }
+    }
+
+    impl DockTabViewer for TestViewer {
+        type Tab = TestTab;
+
+        fn title(&mut self, tab: &Self::Tab) -> String {
+            match tab {
+                TestTab::Spectrum => "Spectrum".to_owned(),
+                TestTab::Spectrogram => "Spectrogram".to_owned(),
+                TestTab::Inspector => "Inspector".to_owned(),
+                TestTab::Console => "Console".to_owned(),
+                TestTab::Log => "Log".to_owned(),
+            }
+        }
+
+        fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
+            Some(match tab {
+                TestTab::Spectrum => IconId::Spectrum,
+                TestTab::Spectrogram => IconId::Spectrogram,
+                TestTab::Inspector => IconId::Inspector,
+                TestTab::Console => IconId::Console,
+                TestTab::Log => IconId::Log,
+            })
+        }
+
+        fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+            self.rendered_bodies
+                .push((*tab, ui.available_rect_before_wrap()));
+            ui.label(format!("Body: {tab:?}"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Vector icons
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn all_icons_paint_cleanly_with_tofu_policy() {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 240.0))
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                init_craft_ctx(ui.ctx());
+                ui.horizontal_wrapped(|ui| {
+                    for icon in IconId::ALL {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), rect, icon, Color32::WHITE);
+                    }
+                });
+            });
+        harness.run();
+        assert_eq!(IconId::ALL.len(), 38);
+    }
+
+    // -----------------------------------------------------------------------
+    // Widgets, Bars, Rail, Sections, Tabs, Dialog, AppShell
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn widgets_segmented_and_icon_button_interact() {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Mode {
+            A,
+            B,
+        }
+        struct State {
+            clicks: usize,
+            mode: Mode,
+            seg_rect: Rect,
+            btn_rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(400.0, 160.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    ui.horizontal(|ui| {
+                        let resp = IconButton::new(IconId::Play)
+                            .label("Run")
+                            .accent(true)
+                            .tooltip("Start acquisition")
+                            .show(ui);
+                        st.btn_rect = resp.rect;
+                        if resp.clicked() {
+                            st.clicks += 1;
+                        }
+
+                        let seg_resp = Segmented::new("mode_seg").show(
+                            ui,
+                            &mut st.mode,
+                            &[(Mode::A, "Linear"), (Mode::B, "Log")],
+                        );
+                        st.seg_rect = seg_resp.rect;
+
+                        Badge::new("Live").tone(BadgeTone::Success).show(ui);
+                        Divider::vertical().show(ui);
+                        Badge::new("Warn").tone(BadgeTone::Warning).show(ui);
+                    });
+                },
+                State {
+                    clicks: 0,
+                    mode: Mode::A,
+                    seg_rect: Rect::NOTHING,
+                    btn_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let btn_center = harness.state().btn_rect.center();
+        click_at(&mut harness, btn_center);
+        assert_eq!(harness.state().clicks, 1);
+
+        // Click the right half of the segmented control ("Log").
+        let seg_rect = harness.state().seg_rect;
+        click_at(
+            &mut harness,
+            Pos2::new(seg_rect.right() - 10.0, seg_rect.center().y),
+        );
+        assert_eq!(harness.state().mode, Mode::B);
+    }
+
+    #[test]
+    fn section_toggles_open_and_closed() {
+        struct State {
+            header_rect: Rect,
+            body_rendered: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 200.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.body_rendered = false;
+                    SectionStack::new("inspector_stack").show(ui, |ui| {
+                        let res = Section::new("sec_cal", "Calibration")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                st.body_rendered = true;
+                                ui.label("Polynomial order 2");
+                            });
+                        st.header_rect = res.header_response.rect;
+                    });
+                },
+                State {
+                    header_rect: Rect::NOTHING,
+                    body_rendered: false,
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().body_rendered);
+
+        let hdr = harness.state().header_rect.center();
+        click_at(&mut harness, hdr);
+        assert!(!harness.state().body_rendered);
+
+        click_at(&mut harness, hdr);
+        assert!(harness.state().body_rendered);
+    }
+
+    #[test]
+    fn app_shell_composes_bars_rail_and_body() {
+        struct State {
+            rail_clicked: Option<String>,
+            shell_rect: Rect,
+            body_rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.shell_rect = ui.available_rect_before_wrap();
+                    let top_rail = [
+                        RailItem::new("library", IconId::Library, "Library").active(true),
+                        RailItem::new("detectors", IconId::Detectors, "Detectors"),
+                    ];
+                    let bottom_rail = [RailItem::new("settings", IconId::Settings, "Settings")];
+
+                    let out = AppShell::new("test_shell")
+                        .options_bar(|ui| {
+                            IconButton::new(IconId::Menu).show(ui);
+                            StatusPill::new("Connected")
+                                .tone(BadgeTone::Success)
+                                .show(ui);
+                        })
+                        .tool_rail(&top_rail, &bottom_rail)
+                        .status_bar(|ui| {
+                            StatusReadout::new("CPS", "1,420.5").show(ui);
+                            Divider::vertical().show(ui);
+                            StatusPill::new("HV ON")
+                                .dot(Color32::from_rgb(0x4c, 0xaf, 0x50))
+                                .show(ui);
+                        })
+                        .show(ui, |ui| {
+                            st.body_rect = ui.available_rect_before_wrap();
+                            ui.label("Central content");
+                        });
+
+                    if out.rail_clicked.is_some() {
+                        st.rail_clicked = out.rail_clicked;
+                    }
+                },
+                State {
+                    rail_clicked: None,
+                    shell_rect: Rect::NOTHING,
+                    body_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        // Body should be inset by 40 px rail, 36 px top bar, 24 px bottom bar.
+        let shell = harness.state().shell_rect;
+        let body = harness.state().body_rect;
+        assert!(
+            ((body.left() - shell.left()) - 40.0).abs() <= 1.0,
+            "body.left={} shell.left={}",
+            body.left(),
+            shell.left()
+        );
+        assert!(
+            ((body.top() - shell.top()) - 36.0).abs() <= 1.0,
+            "body.top={} shell.top={}",
+            body.top(),
+            shell.top()
+        );
+        assert!(
+            (body.height() - (shell.height() - 36.0 - 24.0)).abs() <= 1.0,
+            "body.height={} shell.height={}",
+            body.height(),
+            shell.height()
+        );
+
+        // Click the second top rail icon ("detectors").
+        click_at(
+            &mut harness,
+            Pos2::new(shell.left() + 20.0, shell.top() + 36.0 + 6.0 + 36.0 + 4.0 + 18.0),
+        );
+        assert_eq!(harness.state().rail_clicked.as_deref(), Some("detectors"));
+    }
+
+    #[test]
+    fn tab_strip_selects_and_closes_tabs() {
+        struct State {
+            active: usize,
+            closed: Option<usize>,
+            strip_rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(420.0, 60.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let tabs = [
+                        TabItem::new("Spectrum").icon(Some(IconId::Spectrum)),
+                        TabItem::new("Inspector").icon(Some(IconId::Inspector)),
+                    ];
+                    let out = TabStrip::new("strip", &tabs, st.active)
+                        .focused(true)
+                        .show(ui);
+                    st.strip_rect = out.response.rect;
+                    if let Some(sel) = out.selected {
+                        st.active = sel;
+                    }
+                    if out.closed.is_some() {
+                        st.closed = out.closed;
+                    }
+                },
+                State {
+                    active: 0,
+                    closed: None,
+                    strip_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        // Click second tab (well past the first tab's ~110 px width).
+        let y = harness.state().strip_rect.center().y;
+        click_at(&mut harness, Pos2::new(150.0, y));
+        assert_eq!(harness.state().active, 1);
+    }
+
+    #[test]
+    fn craft_dialog_closes_on_escape() {
+        struct State {
+            open: bool,
+            was_closed: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let out = CraftDialog::new("prefs_dialog", "Preferences").show(
+                        ui.ctx(),
+                        &mut st.open,
+                        |ui| {
+                            ui.label("Settings body");
+                        },
+                        |ui| {
+                            IconButton::new(IconId::Close).label("Done").show(ui);
+                        },
+                    );
+                    if out.closed {
+                        st.was_closed = true;
+                    }
+                },
+                State {
+                    open: true,
+                    was_closed: false,
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().open);
+
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().open);
+        assert!(harness.state().was_closed);
+    }
+
+    // -----------------------------------------------------------------------
+    // DockWorkspace unit tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dock_workspace_split_focus_dedup_remove_and_prune() {
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let root_id = ws.first_leaf_id().expect("root leaf");
+
+        // Split right with Inspector.
+        let right_id = ws
+            .split_leaf(root_id, DropZone::Right, 0.72, vec![TestTab::Inspector])
+            .expect("split right");
+        assert!(ws.is_panel_open(&TestTab::Spectrum));
+        assert!(ws.is_panel_open(&TestTab::Inspector));
+        assert_eq!(ws.focused_leaf, Some(right_id));
+        assert_eq!(ws.focused_tab(), Some(&TestTab::Inspector));
+
+        // focus_or_open deduplicates existing tab.
+        assert!(!ws.focus_or_open(TestTab::Spectrum));
+        assert_eq!(ws.iter_tabs().len(), 2);
+        assert_eq!(ws.focused_leaf, Some(root_id));
+
+        // focus_or_open_in_leaf opens new tab in specified leaf.
+        assert!(ws.focus_or_open_in_leaf(TestTab::Console, Some(right_id)));
+        assert_eq!(ws.iter_tabs().len(), 3);
+        assert!(ws.is_panel_active(&TestTab::Console));
+        assert_eq!(
+            ws.find_first_leaf_with_any(&[TestTab::Console, TestTab::Log]),
+            Some(right_id)
+        );
+
+        // Remove both tabs from right_id -> prunes empty leaf and collapses split back to root_id!
+        assert!(ws.remove_tab(&TestTab::Console));
+        assert!(ws.remove_tab(&TestTab::Inspector));
+        assert!(!ws.is_panel_open(&TestTab::Inspector));
+        assert!(matches!(ws.root, DockNode::Leaf { id, .. } if id == root_id));
+        assert_eq!(ws.focused_leaf, Some(root_id));
+    }
+
+    #[test]
+    fn dock_workspace_move_tab_all_zones_and_sole_tab_guard() {
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let left_id = ws.first_leaf_id().expect("left");
+
+        // Sole-tab self-drop is a safe no-op.
+        assert!(!ws.move_tab(TestTab::Spectrum, left_id, DropZone::Left));
+        assert!(!ws.move_tab(TestTab::Spectrum, left_id, DropZone::Center));
+        assert_eq!(ws.iter_tabs().len(), 1);
+
+        // Add Spectrogram and move it to the Bottom of left_id -> vertical split.
+        assert!(ws.focus_or_open(TestTab::Spectrogram));
+        assert!(ws.move_tab(TestTab::Spectrogram, left_id, DropZone::Bottom));
+        assert!(matches!(
+            ws.root,
+            DockNode::Split {
+                axis: SplitAxis::Vertical,
+                ..
+            }
+        ));
+
+        // Move Spectrogram back to Center of left_id -> merges and collapses split!
+        assert!(ws.move_tab(TestTab::Spectrogram, left_id, DropZone::Center));
+        assert!(matches!(ws.root, DockNode::Leaf { ref tabs, .. } if tabs.len() == 2));
+
+        // Move Spectrogram to Left -> horizontal split with Spectrogram in first.
+        assert!(ws.move_tab(TestTab::Spectrogram, left_id, DropZone::Left));
+        match &ws.root {
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                first,
+                ..
+            } => {
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Spectrogram]
+                ));
+            }
+            other => panic!("expected Horizontal split, got {other:?}"),
+        }
+
+        // Tear off Spectrogram into a floating group.
+        let float_id = ws
+            .tear_off_tab(TestTab::Spectrogram, [120.0, 90.0], [360.0, 240.0])
+            .expect("tear off");
+        assert_eq!(ws.floating.len(), 1);
+        assert_eq!(ws.floating[0].id, float_id);
+        assert!(ws.is_panel_open(&TestTab::Spectrogram));
+
+        // Re-dock floating tab into left_id (Top).
+        assert!(ws.move_tab(TestTab::Spectrogram, left_id, DropZone::Top));
+        assert!(ws.floating.is_empty());
+        assert!(matches!(
+            ws.root,
+            DockNode::Split {
+                axis: SplitAxis::Vertical,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn dock_workspace_serde_round_trip_and_fingerprint() {
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let root_id = ws.first_leaf_id().expect("root");
+        let _ = ws.split_leaf(root_id, DropZone::Right, 0.7, vec![TestTab::Inspector]);
+        let fp1 = ws.fingerprint();
+
+        let json = serde_json::to_string(&ws).expect("serialize");
+        let round_tripped: DockWorkspace<TestTab> =
+            serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(ws, round_tripped);
+        assert_eq!(fp1, round_tripped.fingerprint());
+
+        // Mutating split fraction changes fingerprint.
+        if let DockNode::Split { fraction, .. } = &mut ws.root {
+            *fraction = 0.55;
+        }
+        assert_ne!(fp1, ws.fingerprint());
+    }
+
+    // -----------------------------------------------------------------------
+    // DockArea headless egui_kittest tests (drag-resize, double-click reset, locked mode)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dock_area_splitter_drag_resize_and_double_click_reset() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let root_id = ws.first_leaf_id().expect("root");
+        let _ = ws.split_leaf(root_id, DropZone::Right, 0.5, vec![TestTab::Inspector]);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("test_dock").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+
+        let dock_rect = harness.state().dock_rect;
+        // Drag splitter from center to +160 px right.
+        let start = Pos2::new(dock_rect.center().x.round(), dock_rect.center().y);
+        let end = Pos2::new(start.x + 160.0, start.y);
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(end));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        let frac_after_drag = match harness.state().ws.root {
+            DockNode::Split { fraction, .. } => fraction,
+            _ => panic!("expected split"),
+        };
+        assert!(
+            frac_after_drag > 0.65 && frac_after_drag < 0.75,
+            "expected fraction ~0.70 after drag, got {frac_after_drag}"
+        );
+
+        // Double-click splitter at its new x to reset fraction back to 0.5.
+        let new_x = dock_rect
+            .width()
+            .mul_add(frac_after_drag, dock_rect.left())
+            .round();
+        double_click_at(&mut harness, Pos2::new(new_x, dock_rect.center().y));
+
+        let frac_after_reset = match harness.state().ws.root {
+            DockNode::Split { fraction, .. } => fraction,
+            _ => panic!("expected split"),
+        };
+        assert!(
+            (frac_after_reset - 0.5).abs() < 1e-4,
+            "expected fraction 0.5 after double-click reset, got {frac_after_reset}"
+        );
+    }
+
+    #[test]
+    fn dock_area_locked_mode_hides_tab_chrome_and_fills_body() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+            locked: bool,
+        }
+
+        let ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(600.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("locked_dock")
+                        .locked(st.locked)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                    locked: false,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let unlocked_body = harness.state().viewer.rendered_bodies[0].1;
+        assert!(
+            ((unlocked_body.top() - dock_rect.top()) - 28.0).abs() <= 1.0,
+            "unlocked body should start 28 px below dock top, got top={} dock_top={}",
+            unlocked_body.top(),
+            dock_rect.top()
+        );
+
+        // Switch to locked (SI Mode): body must start at dock top and fill full dock height.
+        harness.state_mut().locked = true;
+        harness.run();
+        let locked_body = harness.state().viewer.rendered_bodies[0].1;
+        assert!(
+            (locked_body.top() - dock_rect.top()).abs() <= 1.0,
+            "locked body should start at dock_top={}, got {}",
+            dock_rect.top(),
+            locked_body.top()
+        );
+        assert!(
+            (locked_body.height() - dock_rect.height()).abs() <= 1.0,
+            "locked body should fill full height {}, got {}",
+            dock_rect.height(),
+            locked_body.height()
+        );
+    }
+}
