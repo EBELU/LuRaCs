@@ -68,6 +68,7 @@ pub struct ConnectionsHubContext<'a> {
     pub gps_connected: bool,
     pub recent_ble: &'a [String],
     pub last_network_ip: &'a str,
+    pub blocked_by_modal: bool,
 }
 
 impl std::fmt::Debug for ConnectionsHubContext<'_> {
@@ -142,10 +143,11 @@ impl ConnectionsHubState {
 
         let driver_modal_open =
             self.active_tab == ConnectionTab::Drivers && ctx_data.drivers.has_open_modal();
+        let interaction_blocked = driver_modal_open || ctx_data.blocked_by_modal;
 
-        // Escape closes the hub UNLESS DriverLibraryDialog's delete confirm modal is open,
-        // in which case the confirm modal consumes Escape itself.
-        if !driver_modal_open
+        // Escape closes the hub UNLESS DriverLibraryDialog's delete confirm modal
+        // or a foreground root ModalShell is open above the hub.
+        if !interaction_blocked
             && ui
                 .ctx()
                 .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -161,23 +163,30 @@ impl ConnectionsHubState {
         let mut close_requested = false;
         let mut switched_tab: Option<ConnectionTab> = None;
 
-        // 1. Dimmed backdrop (click outside closes hub unless sub-modal is open).
-        egui::Area::new(egui::Id::unique("connections_hub_backdrop"))
+        // 1. Dimmed backdrop (click outside closes hub unless a modal is open above it).
+        let mut backdrop_interacted = false;
+        let backdrop_resp = egui::Area::new(egui::Id::unique("connections_hub_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(viewport_rect.min)
             .interactable(true)
             .show(ctx, |ui| {
                 let (rect, resp) =
-                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click());
+                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
+                backdrop_interacted = resp.clicked()
+                    || resp.drag_started()
+                    || resp.is_pointer_button_down_on();
                 ui.painter().rect_filled(
                     rect,
                     egui::CornerRadius::ZERO,
                     egui::Color32::from_black_alpha(BACKDROP_ALPHA),
                 );
-                if !driver_modal_open && resp.clicked() {
+                if !interaction_blocked && resp.clicked() {
                     close_requested = true;
                 }
             });
+        backdrop_interacted |= backdrop_resp.response.clicked()
+            || backdrop_resp.response.drag_started()
+            || backdrop_resp.response.is_pointer_button_down_on();
 
         // 2. Centered Connections Hub card.
         let card_width = (viewport_rect.width() - 48.0).clamp(320.0, HUB_MAX_WIDTH);
@@ -186,7 +195,7 @@ impl ConnectionsHubState {
         let mut gps_rescan = false;
         let mut driver_delete = false;
 
-        egui::Area::new(egui::Id::unique("connections_hub_card"))
+        let card_resp = egui::Area::new(egui::Id::unique("connections_hub_card"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .interactable(true)
@@ -201,7 +210,7 @@ impl ConnectionsHubState {
                     });
                 frame.show(ui, |ui| {
                     ui.set_width(card_width - 28.0);
-                    ui.add_enabled_ui(!driver_modal_open, |ui| {
+                    ui.add_enabled_ui(!interaction_blocked, |ui| {
                         // Header row + Close button
                         ui.horizontal(|ui| {
                             ui.heading("Connections");
@@ -438,6 +447,11 @@ impl ConnectionsHubState {
                 });
             });
 
+        // Keep the hub card above its backdrop in Order::Foreground even on drag/click.
+        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
+            ctx.move_to_top(card_resp.response.layer_id);
+        }
+
         // 3. Render DriverLibraryDialog's destructive confirmation ModalShell above the hub.
         if self.active_tab == ConnectionTab::Drivers {
             ctx_data.drivers.render_confirm_modal(ui, ctx_data.drivers_dir);
@@ -549,6 +563,7 @@ mod tests {
                             gps_connected: true,
                             recent_ble: &st.recent_ble,
                             last_network_ip: "192.168.1.50",
+                            blocked_by_modal: false,
                         },
                     );
                     if outcome.connection.is_some()

@@ -106,15 +106,8 @@ impl CommandPaletteState {
         recent_files: &[PathBuf],
         recent_connections: &[String],
         si_mode: bool,
-        tabbed_spectrum_view: bool,
     ) -> Vec<String> {
-        let entries = build_catalog(
-            presets,
-            recent_files,
-            recent_connections,
-            si_mode,
-            tabbed_spectrum_view,
-        );
+        let entries = build_catalog(presets, recent_files, recent_connections, si_mode);
         self.rank_entries(entries)
             .into_iter()
             .map(|e| e.label)
@@ -130,19 +123,13 @@ impl CommandPaletteState {
         recent_files: &[PathBuf],
         recent_connections: &[String],
         si_mode: bool,
-        tabbed_spectrum_view: bool,
+        blocked_by_modal: bool,
     ) -> Option<PaletteCommand> {
         if !self.open {
             return None;
         }
 
-        let entries = build_catalog(
-            presets,
-            recent_files,
-            recent_connections,
-            si_mode,
-            tabbed_spectrum_view,
-        );
+        let entries = build_catalog(presets, recent_files, recent_connections, si_mode);
         let matched = self.rank_entries(entries);
         if matched.is_empty() {
             self.selected_index = 0;
@@ -150,34 +137,38 @@ impl CommandPaletteState {
             self.selected_index = self.selected_index.min(matched.len() - 1);
         }
 
-        // Keyboard navigation & dismissal before TextEdit consumes keys.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.close();
-            return None;
-        }
-        let prev_selected = self.selected_index;
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
-            && !matched.is_empty()
-        {
-            self.selected_index = (self.selected_index + 1) % matched.len();
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
-            && !matched.is_empty()
-        {
-            self.selected_index = if self.selected_index == 0 {
-                matched.len() - 1
-            } else {
-                self.selected_index - 1
-            };
-        }
-        let selection_changed = self.selected_index != prev_selected;
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-            if let Some(entry) = matched.get(self.selected_index) {
-                let cmd = entry.command.clone();
+        // Keyboard navigation & dismissal before TextEdit consumes keys
+        // (skipped while a foreground root ModalShell is open above the palette).
+        let mut selection_changed = false;
+        if !blocked_by_modal {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.close();
-                return Some(cmd);
+                return None;
             }
-            return None;
+            let prev_selected = self.selected_index;
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
+                && !matched.is_empty()
+            {
+                self.selected_index = (self.selected_index + 1) % matched.len();
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+                && !matched.is_empty()
+            {
+                self.selected_index = if self.selected_index == 0 {
+                    matched.len() - 1
+                } else {
+                    self.selected_index - 1
+                };
+            }
+            selection_changed = self.selected_index != prev_selected;
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                if let Some(entry) = matched.get(self.selected_index) {
+                    let cmd = entry.command.clone();
+                    self.close();
+                    return Some(cmd);
+                }
+                return None;
+            }
         }
 
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
@@ -185,29 +176,36 @@ impl CommandPaletteState {
         let mut activated: Option<PaletteCommand> = None;
 
         // 1. Dimmed backdrop covering the full viewport (clicking outside closes).
-        egui::Area::new(egui::Id::unique("command_palette_backdrop"))
+        let mut backdrop_interacted = false;
+        let backdrop_resp = egui::Area::new(egui::Id::unique("command_palette_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(viewport_rect.min)
             .interactable(true)
             .show(ctx, |ui| {
                 let (rect, resp) =
-                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click());
+                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
+                backdrop_interacted = resp.clicked()
+                    || resp.drag_started()
+                    || resp.is_pointer_button_down_on();
                 ui.painter().rect_filled(
                     rect,
                     egui::CornerRadius::ZERO,
                     egui::Color32::from_black_alpha(BACKDROP_ALPHA),
                 );
-                if resp.clicked() {
+                if !blocked_by_modal && resp.clicked() {
                     close_requested = true;
                 }
             });
+        backdrop_interacted |= backdrop_resp.response.clicked()
+            || backdrop_resp.response.drag_started()
+            || backdrop_resp.response.is_pointer_button_down_on();
 
         // 2. Centered foreground palette card.
         let card_width = (viewport_rect.width() - 48.0).clamp(260.0, PALETTE_MAX_WIDTH);
         let top_y = viewport_rect.min.y + (viewport_rect.height() * 0.12).clamp(24.0, 96.0);
         let card_pos = egui::pos2(card_width.mul_add(-0.5, viewport_rect.center().x), top_y);
 
-        egui::Area::new(egui::Id::unique("command_palette_card"))
+        let card_resp = egui::Area::new(egui::Id::unique("command_palette_card"))
             .order(egui::Order::Foreground)
             .fixed_pos(card_pos)
             .interactable(true)
@@ -222,83 +220,124 @@ impl CommandPaletteState {
                     });
                 frame.show(ui, |ui| {
                     ui.set_width(card_width - 24.0);
+                    ui.add_enabled_ui(!blocked_by_modal, |ui| {
+                        ui.horizontal(|ui| {
+                            let edit_id = egui::Id::unique("command_palette_search_input");
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.query)
+                                    .id(edit_id)
+                                    .desired_width(ui.available_width())
+                                    .hint_text("Type a panel, preset, or command..."),
+                            );
+                            if self.just_opened && !blocked_by_modal {
+                                resp.request_focus();
+                                self.just_opened = false;
+                            }
+                            if resp.changed() {
+                                self.selected_index = 0;
+                            }
+                        });
 
-                    ui.horizontal(|ui| {
-                        let edit_id = egui::Id::unique("command_palette_search_input");
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.query)
-                                .id(edit_id)
-                                .desired_width(ui.available_width())
-                                .hint_text("Type a panel, preset, or command..."),
-                        );
-                        if self.just_opened {
-                            resp.request_focus();
-                            self.just_opened = false;
-                        }
-                        if resp.changed() {
-                            self.selected_index = 0;
-                        }
-                    });
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(4.0);
 
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-
-                    if matched.is_empty() {
-                        ui.label(
-                            egui::RichText::new("No matching commands.")
-                                .weak()
-                                .italics(),
-                        );
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .id_salt("command_palette_results_scroll")
-                            .max_height(PALETTE_MAX_RESULTS_HEIGHT)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                for (idx, entry) in matched.iter().enumerate() {
-                                    let selected = idx == self.selected_index;
-                                    let row_resp = ui.horizontal(|ui| {
-                                        let btn = ui.selectable_label(selected, &entry.label);
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(entry.badge)
-                                                        .small()
-                                                        .weak(),
-                                                );
-                                            },
+                        if matched.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No matching commands.")
+                                    .weak()
+                                    .italics(),
+                            );
+                        } else {
+                            let pointer_moved =
+                                ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+                            egui::ScrollArea::vertical()
+                                .id_salt("command_palette_results_scroll")
+                                .max_height(PALETTE_MAX_RESULTS_HEIGHT)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    let row_height = ui.spacing().interact_size.y;
+                                    let pad_x = ui.spacing().button_padding.x;
+                                    for (idx, entry) in matched.iter().enumerate() {
+                                        let selected = idx == self.selected_index;
+                                        let (row_rect, row_resp) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), row_height),
+                                            egui::Sense::click(),
                                         );
-                                        btn
-                                    });
-                                    let item_resp = row_resp.inner;
-                                    if selected && selection_changed {
-                                        item_resp.scroll_to_me(Some(egui::Align::Center));
+                                        if ui.is_rect_visible(row_rect) {
+                                            let visuals = ui
+                                                .style()
+                                                .interact_selectable(&row_resp, selected);
+                                            if selected || row_resp.hovered() {
+                                                ui.painter().rect(
+                                                    row_rect,
+                                                    visuals.corner_radius,
+                                                    visuals.bg_fill,
+                                                    visuals.bg_stroke,
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+                                            let content_rect =
+                                                row_rect.shrink2(egui::vec2(pad_x, 0.0));
+                                            let mut row_ui = ui.new_child(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(content_rect)
+                                                    .layout(egui::Layout::left_to_right(
+                                                        egui::Align::Center,
+                                                    )),
+                                            );
+                                            row_ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&entry.label)
+                                                        .color(visuals.text_color()),
+                                                )
+                                                .selectable(false)
+                                                .truncate(),
+                                            );
+                                            row_ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(entry.badge)
+                                                                .small()
+                                                                .weak(),
+                                                        )
+                                                        .selectable(false),
+                                                    );
+                                                },
+                                            );
+                                        }
+                                        if selected && selection_changed {
+                                            row_resp.scroll_to_me(Some(egui::Align::Center));
+                                        }
+                                        if row_resp.hovered() && pointer_moved {
+                                            self.selected_index = idx;
+                                        }
+                                        if row_resp.clicked() {
+                                            activated = Some(entry.command.clone());
+                                        }
                                     }
-                                    if item_resp.hovered() {
-                                        self.selected_index = idx;
-                                    }
-                                    if item_resp.clicked() {
-                                        activated = Some(entry.command.clone());
-                                    }
-                                }
-                            });
-                    }
+                                });
+                        }
 
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                "Up/Down: select   Enter: run   Esc: close",
-                            )
-                            .small()
-                            .weak(),
-                        );
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Up/Down: select   Enter: run   Esc: close")
+                                    .small()
+                                    .weak(),
+                            );
+                        });
                     });
                 });
             });
+
+        // Keep the palette card above its backdrop in Order::Foreground even on drag/click.
+        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
+            ctx.move_to_top(card_resp.response.layer_id);
+        }
 
         if let Some(cmd) = activated {
             self.close();
@@ -340,7 +379,6 @@ fn build_catalog(
     recent_files: &[PathBuf],
     recent_connections: &[String],
     si_mode: bool,
-    _tabbed_spectrum_view: bool,
 ) -> Vec<PaletteEntry> {
     let mut entries = Vec::with_capacity(
         PanelId::ALL.len() + presets.len() + 35 + recent_files.len() + recent_connections.len(),
@@ -587,7 +625,7 @@ mod tests {
         let top_labels: Vec<String> = harness
             .state_mut()
             .palette
-            .matched_labels(&presets_clone, &files_clone, &conns_clone, false, false)
+            .matched_labels(&presets_clone, &files_clone, &conns_clone, false)
             .into_iter()
             .take(2)
             .collect();
@@ -618,6 +656,5 @@ mod tests {
         harness.step();
         assert!(!harness.state().palette.is_open());
         assert_eq!(harness.state().executed.len(), 1);
-        let _ = PanelId::Calibration;
     }
 }

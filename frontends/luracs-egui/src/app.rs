@@ -1016,6 +1016,10 @@ impl Gui {
         if !self.connections_hub.is_open() {
             return;
         }
+        let blocked_by_modal = crate::gui::modals::has_modal_in_stack(
+            &self.modal_stack,
+            egui::ViewportId::ROOT,
+        );
         let (drivers_dir, recent_ble, last_network_ip) = {
             let s = core.settings.read_settings();
             (
@@ -1039,6 +1043,7 @@ impl Gui {
                 gps_connected,
                 recent_ble: &recent_ble,
                 last_network_ip: &last_network_ip,
+                blocked_by_modal,
             },
         );
         if let Some(req) = outcome.connection {
@@ -1057,12 +1062,15 @@ impl Gui {
         if !self.command_palette.is_open() {
             return;
         }
-        let (recent_files, recent_connections, tabbed_spectrum_view) = {
+        let blocked_by_modal = crate::gui::modals::has_modal_in_stack(
+            &self.modal_stack,
+            egui::ViewportId::ROOT,
+        );
+        let (recent_files, recent_connections) = {
             let s = core.settings.read_settings();
             (
                 s.session.recent_files.clone(),
                 s.connections.recent.iter().cloned().collect::<Vec<_>>(),
-                s.plotting.tabbed_spectrum_view,
             )
         };
         let presets = self.workbench.store.presets().to_vec();
@@ -1072,7 +1080,7 @@ impl Gui {
             &recent_files,
             &recent_connections,
             self.si_mode,
-            tabbed_spectrum_view,
+            blocked_by_modal,
         );
         if let Some(cmd) = cmd {
             match cmd {
@@ -1815,6 +1823,7 @@ impl Gui {
             MenuFileResult::ImportDrivers(Some(files)) => {
                 self.pending_commands
                     .push(AppCommand::ImportDriverFiles { files });
+                self.driver_dialog.invalidate_cache();
             }
             MenuFileResult::ImportFiles(Some(paths)) => {
                 self.pending_commands
@@ -2615,6 +2624,50 @@ pub mod tests {
             assert!(app.gui.command_palette.is_open());
             assert!(!app.gui.connections_hub.is_open());
         }
+
+        // 4. Foreground root ModalShell takes Escape priority over Command Palette & Connections Hub.
+        harness
+            .state_mut()
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                "Error",
+                "Modal above palette",
+            ))));
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().gui.modal_stack.is_empty(),
+            "Escape must dismiss foreground root ModalShell first"
+        );
+        assert!(
+            harness.state().gui.command_palette.is_open(),
+            "Command Palette behind a root ModalShell must remain open after first Escape"
+        );
+
+        harness.state_mut().gui.command_palette.close();
+        {
+            let app = harness.state_mut();
+            app.gui
+                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenNetwork);
+        }
+        harness
+            .state_mut()
+            .gui
+            .modal_stack
+            .push(Modal::root(ModalKind::Info(InfoModal::new(
+                "Error",
+                "Modal above connections hub",
+            ))));
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(harness.state().gui.modal_stack.is_empty());
+        assert!(
+            harness.state().gui.connections_hub.is_open(),
+            "Connections Hub behind a root ModalShell must remain open after first Escape"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

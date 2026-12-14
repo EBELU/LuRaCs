@@ -49,6 +49,10 @@ impl DriverLibraryDialog {
         self.pending_delete = None;
     }
 
+    pub(crate) fn invalidate_cache(&mut self) {
+        self.last_dir = None;
+    }
+
     pub(crate) fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
