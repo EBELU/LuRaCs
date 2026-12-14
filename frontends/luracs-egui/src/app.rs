@@ -308,6 +308,7 @@ pub struct Gui {
     // --- Windows ---
     pub data_library: DataLibraryWindow,
     pub driver_dialog: DriverLibraryDialog,
+    pending_driver_refresh: bool,
     pub settings_dialog: SettingsDialog,
     pub bluetooth_window: BluetoothWindow,
     pub usb_window: UsbWindow,
@@ -422,6 +423,7 @@ impl Gui {
 
             data_library: DataLibraryWindow::new(),
             driver_dialog: DriverLibraryDialog::new(),
+            pending_driver_refresh: false,
             settings_dialog,
             bluetooth_window: BluetoothWindow::new(),
             usb_window: UsbWindow::new(),
@@ -485,6 +487,10 @@ impl Gui {
     // -----------------------------------------------------------------------
 
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        if std::mem::take(&mut self.pending_driver_refresh) {
+            self.driver_dialog.invalidate_cache();
+        }
+
         // --- Theme version bump → retained widgets need re-theming ---
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
@@ -1823,7 +1829,7 @@ impl Gui {
             MenuFileResult::ImportDrivers(Some(files)) => {
                 self.pending_commands
                     .push(AppCommand::ImportDriverFiles { files });
-                self.driver_dialog.invalidate_cache();
+                self.pending_driver_refresh = true;
             }
             MenuFileResult::ImportFiles(Some(paths)) => {
                 self.pending_commands
@@ -1912,6 +1918,7 @@ fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {
 #[cfg(test)]
 pub mod tests {
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use luracs_clients::PollConfig;
     use luracs_core::settings::{PathOverrides, Paths, Settings};
     use luracs_core::{BleDeviceKind, NetworkDeviceKind, UsbDeviceKind};
@@ -2667,6 +2674,41 @@ pub mod tests {
         assert!(
             harness.state().gui.connections_hub.is_open(),
             "Connections Hub behind a root ModalShell must remain open after first Escape"
+        );
+
+        // 5. Drivers tab refreshes on the frame after ImportDriverFiles executes.
+        let src_driver = dir.join("imported_new_driver.so");
+        std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
+        {
+            let app = harness.state_mut();
+            app.gui
+                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenDrivers);
+        }
+        harness.run();
+        assert!(harness.query_by_label("imported_new_driver.so").is_none());
+
+        // Simulate MenuFileResult::ImportDrivers arriving during render_ribbon_panel:
+        // push ImportDriverFiles + arm pending_driver_refresh; post-render tick copies
+        // the file, and the next frame's Gui::render invalidates & reloads the list.
+        harness
+            .state_mut()
+            .gui
+            .menu_file_dialog
+            .slot
+            .spawn(&ctx, move || {
+                MenuFileResult::ImportDrivers(Some(vec![src_driver]))
+            });
+        // Wait briefly for the spawned thread to populate the slot, then run two frames.
+        for _ in 0..20 {
+            harness.step();
+            if harness.query_by_label("imported_new_driver.so").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            harness.query_by_label("imported_new_driver.so").is_some(),
+            "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
         );
 
         drop(std::fs::remove_dir_all(&dir));
