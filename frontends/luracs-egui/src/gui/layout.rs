@@ -1,7 +1,9 @@
-//! Non-movable proportional layout primitives for `luracs-egui`.
+//! Proportional layout primitives for `luracs-egui` with opt-in, session-only resizable splits.
 //!
 //! All internal panes compute deterministic rectangles from the current frame's
-//! available space without draggable splitters or persisted pixel heights.
+//! available space. By default [`Split`] dividers are fixed; calling
+//! `.resizable(true)` enables session-only draggable proportional splitters
+//! stored in egui temporary memory (double-click resets to defaults).
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
@@ -84,11 +86,53 @@ pub enum ScrollMode {
     Both,
 }
 
+const MIN_RESIZABLE_GAP: f32 = 6.0;
+
 const fn sanitize_non_neg(value: f32) -> f32 {
     if value.is_finite() {
         value.max(0.0)
     } else {
         0.0
+    }
+}
+
+const fn min_floor_for_spec(spec: SizeSpec) -> f32 {
+    match spec {
+        SizeSpec::Fill { min } | SizeSpec::Fraction { min, .. } => sanitize_non_neg(min),
+        SizeSpec::Fixed(px) => {
+            let px = sanitize_non_neg(px);
+            (px * 0.5).clamp(80.0_f32.min(px), px)
+        }
+    }
+}
+
+fn compute_usable(available: f32, gap: f32, pane_count: usize) -> f32 {
+    if !available.is_finite() || available <= 0.0 || pane_count == 0 {
+        return 0.0;
+    }
+    let gap = sanitize_non_neg(gap);
+    let total_gap = gap * pane_count.saturating_sub(1) as f32;
+    (available - total_gap).max(0.0)
+}
+
+fn valid_ratios(ratios: &[f32], expected_len: usize) -> Option<f32> {
+    if ratios.len() != expected_len || expected_len == 0 {
+        return None;
+    }
+    if !ratios.iter().all(|r| r.is_finite() && *r >= 0.0) {
+        return None;
+    }
+    let sum: f32 = ratios.iter().sum();
+    (sum.is_finite() && sum > 0.0).then_some(sum)
+}
+
+fn scale_to_usable(sizes: &mut [f32], usable: f32) {
+    let current_total: f32 = sizes.iter().sum();
+    if current_total > 0.0 {
+        let scale = usable / current_total;
+        for size in sizes {
+            *size *= scale;
+        }
     }
 }
 
@@ -134,13 +178,7 @@ pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
     if specs.is_empty() {
         return Vec::new();
     }
-    if !available.is_finite() || available <= 0.0 {
-        return vec![0.0; specs.len()];
-    }
-
-    let gap = sanitize_non_neg(gap);
-    let total_gap = gap * specs.len().saturating_sub(1) as f32;
-    let usable = (available - total_gap).max(0.0);
+    let usable = compute_usable(available, gap, specs.len());
     if usable <= 0.0 {
         return vec![0.0; specs.len()];
     }
@@ -200,17 +238,116 @@ pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
         }
 
         if deficit > 1e-6 {
-            let current_total: f32 = sizes.iter().sum();
-            if current_total > 0.0 {
-                let scale = usable / current_total;
-                for size in &mut sizes {
-                    *size *= scale;
-                }
-            }
+            scale_to_usable(&mut sizes, usable);
         }
     }
 
     sizes
+}
+
+/// Computes pane sizes from normalized session ratios, clamping each pane to its
+/// minimum floor while fitting within `available` minus inter-pane gaps.
+///
+/// Falls back to [`solve_axis`] when `ratios` length mismatches `specs` or contains
+/// non-finite, negative, or non-positive-sum entries.
+#[must_use]
+pub fn solve_ratios(available: f32, gap: f32, specs: &[SizeSpec], ratios: &[f32]) -> Vec<f32> {
+    let Some(ratio_sum) = valid_ratios(ratios, specs.len()) else {
+        return solve_axis(available, gap, specs);
+    };
+    let usable = compute_usable(available, gap, specs.len());
+    if usable <= 0.0 {
+        return vec![0.0; specs.len()];
+    }
+
+    let inv_sum = 1.0 / ratio_sum;
+    let mut sizes: Vec<f32> = specs
+        .iter()
+        .zip(ratios.iter())
+        .map(|(&spec, &ratio)| (usable * (ratio * inv_sum)).max(min_floor_for_spec(spec)))
+        .collect();
+
+    let total: f32 = sizes.iter().sum();
+    if total > usable {
+        let deficit = shrink_above_floor(&mut sizes, specs, total - usable, |spec| {
+            Some(min_floor_for_spec(spec))
+        });
+        if deficit > 1e-6 {
+            scale_to_usable(&mut sizes, usable);
+        }
+    }
+
+    sizes
+}
+
+/// Applies a pixel drag delta to the adjacent pane pair `(divider_idx, divider_idx + 1)`.
+///
+/// Clamps each pane in the pair to its minimum floor (`Fixed` panes may shrink to
+/// `(px * 0.5).clamp(80.0.min(px), px)`), preserves the total ratio sum of `1.0`,
+/// and returns `true` if the ratios changed.
+pub fn apply_drag_delta(
+    ratios: &mut [f32],
+    specs: &[SizeSpec],
+    available: f32,
+    gap: f32,
+    divider_idx: usize,
+    delta_px: f32,
+) -> bool {
+    if ratios.len() != specs.len()
+        || divider_idx + 1 >= ratios.len()
+        || !delta_px.is_finite()
+        || delta_px == 0.0
+    {
+        return false;
+    }
+    let Some(ratio_sum) = valid_ratios(ratios, specs.len()) else {
+        return false;
+    };
+    let usable = compute_usable(available, gap, specs.len());
+    if usable <= 0.0 {
+        return false;
+    }
+
+    let a = divider_idx;
+    let b = divider_idx + 1;
+    let inv_sum = 1.0 / ratio_sum;
+    let a_px = (ratios[a] * inv_sum) * usable;
+    let b_px = (ratios[b] * inv_sum) * usable;
+    let pair_px = a_px + b_px;
+    if !pair_px.is_finite() || pair_px <= 0.0 {
+        return false;
+    }
+
+    let min_a = min_floor_for_spec(specs[a]);
+    let min_b = min_floor_for_spec(specs[b]);
+    let min_sum = min_a + min_b;
+    let new_a_px = if pair_px >= min_sum {
+        let max_a = (pair_px - min_b).max(min_a);
+        (a_px + delta_px).clamp(min_a, max_a)
+    } else if min_sum > 0.0 {
+        pair_px * (min_a / min_sum)
+    } else {
+        pair_px * 0.5
+    };
+
+    if (new_a_px - a_px).abs() <= 1e-5 {
+        return false;
+    }
+
+    let new_b_px = (pair_px - new_a_px).max(0.0);
+    for ratio in ratios.iter_mut() {
+        *ratio *= inv_sum;
+    }
+    ratios[a] = new_a_px / usable;
+    ratios[b] = new_b_px / usable;
+    let final_sum: f32 = ratios.iter().sum();
+    if final_sum.is_finite() && final_sum > 0.0 {
+        for ratio in ratios.iter_mut() {
+            *ratio /= final_sum;
+        }
+    }
+
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,11 +368,15 @@ fn hash_id(id: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// Non-movable proportional split container along a horizontal or vertical axis.
+/// Proportional split container along a horizontal or vertical axis.
+///
+/// Dividers are non-movable by default; call [`Split::resizable`] to enable
+/// session-only draggable splitters.
 pub struct Split<'a> {
     id_hash: u64,
     axis: Axis,
     gap: Option<f32>,
+    resizable: bool,
     panes: Vec<Pane<'a>>,
 }
 
@@ -245,6 +386,7 @@ impl fmt::Debug for Split<'_> {
             .field("id_hash", &self.id_hash)
             .field("axis", &self.axis)
             .field("gap", &self.gap)
+            .field("resizable", &self.resizable)
             .field("pane_count", &self.panes.len())
             .finish()
     }
@@ -258,6 +400,7 @@ impl<'a> Split<'a> {
             id_hash: hash_id(id),
             axis: Axis::Horizontal,
             gap: None,
+            resizable: false,
             panes: Vec::new(),
         }
     }
@@ -269,6 +412,7 @@ impl<'a> Split<'a> {
             id_hash: hash_id(id),
             axis: Axis::Vertical,
             gap: None,
+            resizable: false,
             panes: Vec::new(),
         }
     }
@@ -277,6 +421,13 @@ impl<'a> Split<'a> {
     #[must_use]
     pub const fn gap(mut self, gap: f32) -> Self {
         self.gap = Some(gap);
+        self
+    }
+
+    /// Enables or disables session-only draggable dividers between panes.
+    #[must_use]
+    pub const fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
         self
     }
 
@@ -302,50 +453,102 @@ impl<'a> Split<'a> {
             return;
         }
 
+        let pane_count = self.panes.len();
+        let is_resizable = self.resizable && pane_count >= 2;
+        let split_id = ui.scope_id().with(("luracs_split", self.id_hash));
+
         let avail_rect = ui.available_rect_before_wrap();
         let default_gap = match self.axis {
             Axis::Horizontal => ui.spacing().item_spacing.x,
             Axis::Vertical => ui.spacing().item_spacing.y,
         };
-        let gap = sanitize_non_neg(self.gap.unwrap_or(default_gap));
+        let raw_gap = match self.gap {
+            Some(explicit) => explicit,
+            None if is_resizable => default_gap.max(MIN_RESIZABLE_GAP),
+            None => default_gap,
+        };
+        let gap = sanitize_non_neg(raw_gap);
         let available = match self.axis {
             Axis::Horizontal => avail_rect.width(),
             Axis::Vertical => avail_rect.height(),
         };
 
         let specs: Vec<SizeSpec> = self.panes.iter().map(|pane| pane.spec).collect();
-        let total_gap = gap * self.panes.len().saturating_sub(1) as f32;
+        let total_gap = gap * pane_count.saturating_sub(1) as f32;
         let effective_gap = if available.is_finite() && available > total_gap {
             gap
         } else {
             0.0
         };
-        let sizes = solve_axis(available, gap, &specs);
+
+        let stored_ratios = if is_resizable {
+            match ui.ctx().data(|d| d.get_temp::<Vec<f32>>(split_id)) {
+                Some(ratios) if valid_ratios(&ratios, specs.len()).is_some() => Some(ratios),
+                Some(_) => {
+                    ui.ctx().data_mut(|d| d.remove_temp::<Vec<f32>>(split_id));
+                    None
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let sizes = stored_ratios.as_ref().map_or_else(
+            || solve_axis(available, gap, &specs),
+            |ratios| solve_ratios(available, gap, &specs, ratios),
+        );
         let parent_clip = ui.clip_rect();
 
-        let (axis_min, axis_max) = match self.axis {
-            Axis::Horizontal => (avail_rect.min.x, avail_rect.max.x.max(avail_rect.min.x)),
-            Axis::Vertical => (avail_rect.min.y, avail_rect.max.y.max(avail_rect.min.y)),
+        let (axis_min, axis_max, cross_min, cross_max) = match self.axis {
+            Axis::Horizontal => (
+                avail_rect.min.x,
+                avail_rect.max.x.max(avail_rect.min.x),
+                avail_rect.min.y,
+                avail_rect.max.y.max(avail_rect.min.y),
+            ),
+            Axis::Vertical => (
+                avail_rect.min.y,
+                avail_rect.max.y.max(avail_rect.min.y),
+                avail_rect.min.x,
+                avail_rect.max.x.max(avail_rect.min.x),
+            ),
         };
         let mut cursor = axis_min;
+        let mut divider_centers = if is_resizable {
+            Vec::with_capacity(pane_count - 1)
+        } else {
+            Vec::new()
+        };
 
-        for (idx, (pane, size)) in self.panes.into_iter().zip(sizes).enumerate() {
+        let id_hash = self.id_hash;
+        let axis = self.axis;
+        for (idx, (pane, size)) in self
+            .panes
+            .into_iter()
+            .zip(sizes.iter().copied())
+            .enumerate()
+        {
             let start = cursor.clamp(axis_min, axis_max);
             let end = (start + size).clamp(start, axis_max);
             let pane_rect = match self.axis {
                 Axis::Horizontal => egui::Rect::from_min_max(
-                    egui::pos2(start, avail_rect.min.y),
-                    egui::pos2(end, avail_rect.max.y.max(avail_rect.min.y)),
+                    egui::pos2(start, cross_min),
+                    egui::pos2(end, cross_max),
                 ),
                 Axis::Vertical => egui::Rect::from_min_max(
-                    egui::pos2(avail_rect.min.x, start),
-                    egui::pos2(avail_rect.max.x.max(avail_rect.min.x), end),
+                    egui::pos2(cross_min, start),
+                    egui::pos2(cross_max, end),
                 ),
             };
-            cursor = (end + effective_gap).min(axis_max);
+            let next_cursor = (end + effective_gap).min(axis_max);
+            if is_resizable && idx + 1 < pane_count {
+                divider_centers.push(0.5 * (end + next_cursor));
+            }
+            cursor = next_cursor;
 
             let builder = egui::UiBuilder::new()
-                .id_salt((self.id_hash, idx))
+                .id_salt((id_hash, idx))
                 .max_rect(pane_rect)
                 .layout(egui::Layout::top_down(egui::Align::LEFT));
 
@@ -355,7 +558,7 @@ impl<'a> Split<'a> {
                     ScrollMode::None => (pane.body)(ui),
                     ScrollMode::Vertical => {
                         egui::ScrollArea::vertical()
-                            .id_salt((self.id_hash, "scroll", idx))
+                            .id_salt((id_hash, "scroll", idx))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 (pane.body)(ui);
@@ -363,7 +566,7 @@ impl<'a> Split<'a> {
                     }
                     ScrollMode::Both => {
                         egui::ScrollArea::both()
-                            .id_salt((self.id_hash, "scroll", idx))
+                            .id_salt((id_hash, "scroll", idx))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 (pane.body)(ui);
@@ -373,11 +576,153 @@ impl<'a> Split<'a> {
             });
         }
 
+        if is_resizable && axis_max > axis_min && cross_max > cross_min {
+            handle_resizers(
+                ui,
+                ResizerGeometry {
+                    split_id,
+                    axis,
+                    avail_rect,
+                    parent_clip,
+                    axis_min,
+                    axis_max,
+                    cross_min,
+                    cross_max,
+                    effective_gap,
+                    gap,
+                    available,
+                },
+                &specs,
+                &sizes,
+                stored_ratios,
+                &divider_centers,
+            );
+        }
+
         ui.advance_cursor_after_rect(avail_rect);
     }
 }
 
-/// Renders an equal 2x2 proportional grid built on nested [`Split`] containers.
+struct ResizerGeometry {
+    split_id: egui::Id,
+    axis: Axis,
+    avail_rect: egui::Rect,
+    parent_clip: egui::Rect,
+    axis_min: f32,
+    axis_max: f32,
+    cross_min: f32,
+    cross_max: f32,
+    effective_gap: f32,
+    gap: f32,
+    available: f32,
+}
+
+fn handle_resizers(
+    ui: &egui::Ui,
+    geom: ResizerGeometry,
+    specs: &[SizeSpec],
+    sizes: &[f32],
+    stored_ratios: Option<Vec<f32>>,
+    divider_centers: &[f32],
+) {
+    let handle_thickness = geom.effective_gap.max(MIN_RESIZABLE_GAP);
+    let half_thickness = 0.5 * handle_thickness;
+    let cursor_icon = match geom.axis {
+        Axis::Horizontal => egui::CursorIcon::ResizeHorizontal,
+        Axis::Vertical => egui::CursorIcon::ResizeVertical,
+    };
+    let painter = ui.painter_at(geom.avail_rect.intersect(geom.parent_clip));
+
+    let mut reset_requested = false;
+    let mut drag_event: Option<(usize, f32)> = None;
+
+    for (idx, &center) in divider_centers.iter().enumerate() {
+        let h_min = (center - half_thickness).max(geom.axis_min);
+        let h_max = (center + half_thickness).min(geom.axis_max).max(h_min);
+        let handle_rect = match geom.axis {
+            Axis::Horizontal => egui::Rect::from_min_max(
+                egui::pos2(h_min, geom.cross_min),
+                egui::pos2(h_max, geom.cross_max),
+            ),
+            Axis::Vertical => egui::Rect::from_min_max(
+                egui::pos2(geom.cross_min, h_min),
+                egui::pos2(geom.cross_max, h_max),
+            ),
+        };
+
+        let response = ui.interact(
+            handle_rect,
+            geom.split_id.with(("divider", idx)),
+            egui::Sense::click_and_drag(),
+        );
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(cursor_icon);
+        }
+
+        let stroke_color = if response.dragged() {
+            Some(ui.visuals().widgets.active.bg_stroke.color)
+        } else if response.hovered() {
+            Some(ui.visuals().widgets.hovered.bg_stroke.color)
+        } else {
+            None
+        };
+        if let Some(color) = stroke_color {
+            let line = match geom.axis {
+                Axis::Horizontal => [
+                    egui::pos2(center, geom.cross_min),
+                    egui::pos2(center, geom.cross_max),
+                ],
+                Axis::Vertical => [
+                    egui::pos2(geom.cross_min, center),
+                    egui::pos2(geom.cross_max, center),
+                ],
+            };
+            painter.line_segment(line, egui::Stroke::new(2.0, color));
+        }
+
+        if response.double_clicked() {
+            reset_requested = true;
+        } else if response.dragged() {
+            let delta_vec = response.drag_delta();
+            let axis_delta = match geom.axis {
+                Axis::Horizontal => delta_vec.x,
+                Axis::Vertical => delta_vec.y,
+            };
+            if axis_delta.is_finite() && axis_delta != 0.0 {
+                drag_event = Some((idx, axis_delta));
+            }
+        }
+    }
+
+    if reset_requested {
+        ui.ctx()
+            .data_mut(|d| d.remove_temp::<Vec<f32>>(geom.split_id));
+        ui.ctx().request_repaint();
+    } else if let Some((idx, delta_px)) = drag_event {
+        let mut next_ratios = stored_ratios.unwrap_or_else(|| {
+            let total: f32 = sizes.iter().sum();
+            if total.is_finite() && total > 0.0 {
+                sizes.iter().map(|&s| s / total).collect()
+            } else {
+                vec![1.0 / specs.len() as f32; specs.len()]
+            }
+        });
+        if apply_drag_delta(
+            &mut next_ratios,
+            specs,
+            geom.available,
+            geom.gap,
+            idx,
+            delta_px,
+        ) {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(geom.split_id, next_ratios));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Renders an equal 2x2 proportional grid built on nested resizable [`Split`] containers.
 pub fn grid_2x2(
     ui: &mut egui::Ui,
     id: impl Hash,
@@ -388,14 +733,17 @@ pub fn grid_2x2(
 ) {
     let base_id = hash_id(id);
     Split::vertical((base_id, "rows"))
+        .resizable(true)
         .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
             Split::horizontal((base_id, "row_top"))
+                .resizable(true)
                 .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, top_left)
                 .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, top_right)
                 .show(ui);
         })
         .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
             Split::horizontal((base_id, "row_bottom"))
+                .resizable(true)
                 .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, bottom_left)
                 .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, bottom_right)
                 .show(ui);
@@ -635,6 +983,274 @@ mod tests {
             assert!(
                 rect.min.x <= rect.max.x && approx_eq(rect.width(), 0.0),
                 "pane {i} must be non-inverted and zero-width when available <= total_gap, got {rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn solve_ratios_proportional_scaling_and_min_floor_clamping() {
+        let specs = [SizeSpec::Fill { min: 100.0 }, SizeSpec::Fill { min: 100.0 }];
+        let ratios = [0.25, 0.75];
+        let gap = 6.0;
+
+        let s_1000 = solve_ratios(1006.0, gap, &specs, &ratios);
+        assert!(approx_eq(s_1000[0], 250.0), "got {s_1000:?}");
+        assert!(approx_eq(s_1000[1], 750.0), "got {s_1000:?}");
+
+        let s_500 = solve_ratios(506.0, gap, &specs, &ratios);
+        assert!(approx_eq(s_500[0], 125.0), "got {s_500:?}");
+        assert!(approx_eq(s_500[1], 375.0), "got {s_500:?}");
+
+        let s_240 = solve_ratios(246.0, gap, &specs, &ratios);
+        assert!(approx_eq(s_240[0], 100.0), "got {s_240:?}");
+        assert!(approx_eq(s_240[1], 140.0), "got {s_240:?}");
+
+        let s_100 = solve_ratios(106.0, gap, &specs, &ratios);
+        assert!(approx_eq(s_100[0], 50.0), "got {s_100:?}");
+        assert!(approx_eq(s_100[1], 50.0), "got {s_100:?}");
+    }
+
+    #[test]
+    fn apply_drag_delta_clamps_to_min_floors_and_preserves_sum() {
+        let specs = [SizeSpec::Fixed(200.0), SizeSpec::Fill { min: 200.0 }];
+        let mut ratios = [0.4, 0.6];
+        let changed_left = apply_drag_delta(&mut ratios, &specs, 1006.0, 6.0, 0, -500.0);
+        assert!(changed_left);
+        assert!(approx_eq(ratios[0], 0.10), "got {ratios:?}");
+        assert!(approx_eq(ratios[1], 0.90), "got {ratios:?}");
+        assert!(approx_eq(ratios.iter().sum(), 1.0), "got {ratios:?}");
+
+        let changed_right = apply_drag_delta(&mut ratios, &specs, 1006.0, 6.0, 0, 2000.0);
+        assert!(changed_right);
+        assert!(approx_eq(ratios[0], 0.80), "got {ratios:?}");
+        assert!(approx_eq(ratios[1], 0.20), "got {ratios:?}");
+        assert!(approx_eq(ratios.iter().sum(), 1.0), "got {ratios:?}");
+    }
+
+    #[test]
+    fn resizable_split_drag_scales_proportionally_and_double_click_resets() {
+        let ctx = egui::Context::default();
+        let specs = [
+            SizeSpec::Fraction {
+                ratio: 0.30,
+                min: 100.0,
+                max: Some(250.0),
+            },
+            SizeSpec::Fill { min: 100.0 },
+        ];
+
+        let run_frame = |time: f64,
+                         width: f32,
+                         events: Vec<egui::Event>|
+         -> (egui::Rect, egui::Rect, egui::Rect) {
+            let mut avail = egui::Rect::NOTHING;
+            let mut r0 = egui::Rect::NOTHING;
+            let mut r1 = egui::Rect::NOTHING;
+            let raw_input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(width, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        avail = ui.available_rect_before_wrap();
+                        Split::horizontal("drag_test")
+                            .resizable(true)
+                            .pane(specs[0], ScrollMode::None, |ui| {
+                                r0 = ui.max_rect();
+                            })
+                            .pane(specs[1], ScrollMode::None, |ui| {
+                                r1 = ui.max_rect();
+                            })
+                            .show(ui);
+                    });
+            });
+            output.textures_delta.clear();
+            (avail, r0, r1)
+        };
+
+        // Frame 1 (untouched): pane 0 matches default solve_axis width.
+        let (avail_800, r0_init, r1_init) = run_frame(0.0, 800.0, Vec::new());
+        let gap = (r1_init.min.x - r0_init.max.x).max(MIN_RESIZABLE_GAP);
+        let default_sizes_800 = solve_axis(avail_800.width(), gap, &specs);
+        assert!(
+            approx_eq(r0_init.width(), default_sizes_800[0]),
+            "init r0={:?}, expected={}",
+            r0_init.width(),
+            default_sizes_800[0]
+        );
+
+        // Simulate pointer press + drag +120.0 px + release on the divider midpoint.
+        let div_mid = egui::pos2(0.5 * (r0_init.max.x + r1_init.min.x), avail_800.center().y);
+        run_frame(
+            0.02,
+            800.0,
+            vec![
+                egui::Event::PointerMoved(div_mid),
+                egui::Event::PointerButton {
+                    pos: div_mid,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let dragged_pos = div_mid + egui::vec2(120.0, 0.0);
+        run_frame(0.04, 800.0, vec![egui::Event::PointerMoved(dragged_pos)]);
+        let (_, r0_dragged, r1_dragged) = run_frame(
+            0.06,
+            800.0,
+            vec![egui::Event::PointerButton {
+                pos: dragged_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            r0_dragged.width() > 250.0,
+            "dragged pane 0 should exceed Fraction::max(250.0), got {}",
+            r0_dragged.width()
+        );
+        assert!(
+            approx_eq(r0_dragged.width(), r0_init.width() + 120.0),
+            "expected {}, got {}",
+            r0_init.width() + 120.0,
+            r0_dragged.width()
+        );
+        assert!(
+            approx_eq(r1_dragged.width(), r1_init.width() - 120.0),
+            "expected {}, got {}",
+            r1_init.width() - 120.0,
+            r1_dragged.width()
+        );
+        let dragged_ratio = r0_dragged.width() / (avail_800.width() - gap);
+
+        // Resize screen_rect to 1200x400: pane 0 / usable matches dragged ratio proportionally.
+        let (avail_1200, r0_1200, _) = run_frame(0.08, 1200.0, Vec::new());
+        let ratio_1200 = r0_1200.width() / (avail_1200.width() - gap);
+        assert!(
+            (ratio_1200 - dragged_ratio).abs() < 1e-3,
+            "ratio_1200={ratio_1200}, dragged_ratio={dragged_ratio}"
+        );
+
+        // Shrink screen_rect to 120x400 (cramped) and then back to 1200x400.
+        let (avail_cramped, r0_cramped, r1_cramped) = run_frame(0.10, 120.0, Vec::new());
+        for rect in [r0_cramped, r1_cramped] {
+            assert!(
+                rect.min.x >= avail_cramped.min.x && rect.max.x <= avail_cramped.max.x,
+                "cramped rect {rect:?} escaped {avail_cramped:?}"
+            );
+            assert!(
+                rect.min.x <= rect.max.x && rect.min.y <= rect.max.y,
+                "cramped rect {rect:?} inverted"
+            );
+        }
+
+        let (_, r0_restored_wide, r1_restored_wide) = run_frame(0.12, 1200.0, Vec::new());
+        assert!(
+            approx_eq(r0_restored_wide.width(), r0_1200.width()),
+            "expanded back should preserve dragged ratio: got {}, expected {}",
+            r0_restored_wide.width(),
+            r0_1200.width()
+        );
+
+        // Double-click on the divider midpoint at 1200x400: next frame restores default untouched width.
+        let div_mid_1200 = egui::pos2(
+            0.5 * (r0_restored_wide.max.x + r1_restored_wide.min.x),
+            avail_1200.center().y,
+        );
+        for (t, pressed) in [(0.14, true), (0.16, false), (0.18, true), (0.20, false)] {
+            run_frame(
+                t,
+                1200.0,
+                vec![
+                    egui::Event::PointerMoved(div_mid_1200),
+                    egui::Event::PointerButton {
+                        pos: div_mid_1200,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let (_, r0_reset, _) = run_frame(0.22, 1200.0, Vec::new());
+        let default_sizes_1200 = solve_axis(avail_1200.width(), gap, &specs);
+        assert!(
+            approx_eq(r0_reset.width(), default_sizes_1200[0]),
+            "double-click should reset to default {}, got {}",
+            default_sizes_1200[0],
+            r0_reset.width()
+        );
+    }
+
+    #[test]
+    fn resizable_split_discards_mismatched_or_non_finite_temp_ratios() {
+        let specs = [
+            SizeSpec::Fraction {
+                ratio: 0.30,
+                min: 100.0,
+                max: Some(250.0),
+            },
+            SizeSpec::Fill { min: 100.0 },
+        ];
+
+        for bad_ratios in [vec![f32::NAN, 0.5], vec![0.5]] {
+            let ctx = egui::Context::default();
+            let mut avail = egui::Rect::NOTHING;
+            let mut r0 = egui::Rect::NOTHING;
+            let mut r1 = egui::Rect::NOTHING;
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(800.0, 400.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        avail = ui.available_rect_before_wrap();
+                        let split_id = ui
+                            .scope_id()
+                            .with(("luracs_split", hash_id("bad_temp_split")));
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(split_id, bad_ratios.clone()));
+                        Split::horizontal("bad_temp_split")
+                            .resizable(true)
+                            .pane(specs[0], ScrollMode::None, |ui| {
+                                r0 = ui.max_rect();
+                            })
+                            .pane(specs[1], ScrollMode::None, |ui| {
+                                r1 = ui.max_rect();
+                            })
+                            .show(ui);
+                    });
+            });
+            output.textures_delta.clear();
+
+            let gap = (r1.min.x - r0.max.x).max(MIN_RESIZABLE_GAP);
+            let expected = solve_axis(avail.width(), gap, &specs);
+            assert!(r0.is_positive() && r1.is_positive(), "rects={r0:?}, {r1:?}");
+            assert!(
+                approx_eq(r0.width(), expected[0]),
+                "bad_ratios={bad_ratios:?}: r0={}, expected={}",
+                r0.width(),
+                expected[0]
+            );
+            assert!(
+                approx_eq(r1.width(), expected[1]),
+                "bad_ratios={bad_ratios:?}: r1={}, expected={}",
+                r1.width(),
+                expected[1]
             );
         }
     }
