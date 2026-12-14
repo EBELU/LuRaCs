@@ -220,12 +220,23 @@ impl<K: PartialEq> DockWorkspace<K> {
         fraction: f32,
         new_tabs: Vec<K>,
     ) -> Option<LeafId> {
+        self.split_leaf_with_active(leaf_id, direction, fraction, new_tabs, 0)
+    }
+
+    fn split_leaf_with_active(
+        &mut self,
+        leaf_id: LeafId,
+        direction: DropZone,
+        fraction: f32,
+        new_tabs: Vec<K>,
+        active: usize,
+    ) -> Option<LeafId> {
         if new_tabs.is_empty() {
             return None;
         }
 
         if direction == DropZone::Center {
-            if append_tabs_to_leaf(&mut self.root, leaf_id, new_tabs) {
+            if append_tabs_to_leaf_with_active(&mut self.root, leaf_id, new_tabs, active) {
                 self.focused_leaf = Some(leaf_id);
                 return Some(leaf_id);
             }
@@ -246,10 +257,11 @@ impl<K: PartialEq> DockWorkspace<K> {
             DropZone::Center => unreachable!(),
         };
 
+        let clamped_active = active.min(new_tabs.len() - 1);
         let new_leaf = DockNode::Leaf {
             id: new_id,
             tabs: new_tabs,
-            active: 0,
+            active: clamped_active,
         };
 
         if split_node(&mut self.root, leaf_id, axis, clamped, new_first, new_leaf) {
@@ -503,6 +515,196 @@ impl<K: PartialEq> DockWorkspace<K> {
         self.focused_leaf = Some(id);
         true
     }
+
+    /// Move an entire docked leaf or floating group (`source_leaf`) to a docked `target_leaf` at `zone`.
+    ///
+    /// - `Left` / `Right` / `Top` / `Bottom`: splits `target_leaf` with all tabs from `source_leaf`
+    ///   in their original order, preserving `source_leaf`'s active tab.
+    /// - `Center`: merges all tabs from `source_leaf` into `target_leaf`, activating `source_leaf`'s
+    ///   active tab.
+    /// - Returns `false` as a safe no-op if `source_leaf == target_leaf`, `source_leaf` is missing/empty,
+    ///   or `target_leaf` is not a docked leaf.
+    pub fn move_group(&mut self, source_leaf: LeafId, target_leaf: LeafId, zone: DropZone) -> bool {
+        if source_leaf == target_leaf
+            || !contains_leaf(&self.root, target_leaf)
+            || !self.group_exists_and_non_empty(source_leaf)
+        {
+            return false;
+        }
+        let Some((tabs, active)) = self.take_group(source_leaf) else {
+            return false;
+        };
+        if tabs.is_empty() {
+            self.repair_focus();
+            return false;
+        }
+        let active = active.min(tabs.len() - 1);
+        match zone {
+            DropZone::Center => {
+                if append_tabs_to_leaf_with_active(&mut self.root, target_leaf, tabs, active) {
+                    self.focused_leaf = Some(target_leaf);
+                    true
+                } else {
+                    self.repair_focus();
+                    false
+                }
+            }
+            DropZone::Left | DropZone::Right | DropZone::Top | DropZone::Bottom => self
+                .split_leaf_with_active(target_leaf, zone, 0.5, tabs, active)
+                .is_some(),
+        }
+    }
+
+    /// Move all tabs from `source_leaf` (docked or floating) into `target_leaf` (docked or floating)
+    /// at `insert_idx`, preserving tab order and activating `source_leaf`'s active tab.
+    ///
+    /// Returns `false` as a safe no-op if `source_leaf == target_leaf` or either group does not exist.
+    pub fn insert_group_at(
+        &mut self,
+        source_leaf: LeafId,
+        target_leaf: LeafId,
+        insert_idx: usize,
+    ) -> bool {
+        let target_exists = contains_leaf(&self.root, target_leaf)
+            || self.floating.iter().any(|g| g.id == target_leaf);
+        if source_leaf == target_leaf
+            || !target_exists
+            || !self.group_exists_and_non_empty(source_leaf)
+        {
+            return false;
+        }
+        let Some((src_tabs, src_active)) = self.take_group(source_leaf) else {
+            return false;
+        };
+        if src_tabs.is_empty() {
+            self.repair_focus();
+            return false;
+        }
+        let clamped_pref = src_active.min(src_tabs.len() - 1);
+        if let Some((tabs, active)) = self.find_leaf_or_floating_mut(target_leaf) {
+            let mut cursor = insert_idx.min(tabs.len());
+            let mut chosen_active = None;
+            for (i, t) in src_tabs.into_iter().enumerate() {
+                let final_idx = tabs
+                    .iter()
+                    .position(|existing| existing == &t)
+                    .unwrap_or_else(|| {
+                        tabs.insert(cursor, t);
+                        let inserted_at = cursor;
+                        cursor += 1;
+                        inserted_at
+                    });
+                if i == clamped_pref {
+                    chosen_active = Some(final_idx);
+                }
+            }
+            if let Some(idx) = chosen_active {
+                *active = idx;
+            }
+            self.focused_leaf = Some(target_leaf);
+            true
+        } else {
+            self.repair_focus();
+            false
+        }
+    }
+
+    /// Float an entire docked leaf (`source_leaf`) as a single [`FloatingGroup`], preserving all
+    /// tabs in order and its active tab.
+    ///
+    /// Returns `None` if `source_leaf` is not a non-empty docked leaf (e.g. already floating).
+    pub fn float_group(
+        &mut self,
+        source_leaf: LeafId,
+        pos: [f32; 2],
+        size: [f32; 2],
+    ) -> Option<LeafId> {
+        if !leaf_non_empty(&self.root, source_leaf) {
+            return None;
+        }
+        let (tabs, active) = take_leaf_in(&mut self.root, source_leaf)?;
+        prune_node(&mut self.root);
+        if tabs.is_empty() {
+            self.repair_focus();
+            return None;
+        }
+        let active = active.min(tabs.len() - 1);
+        let id = self.alloc_leaf_id();
+        self.floating.push(FloatingGroup {
+            id,
+            tabs,
+            active,
+            pos,
+            size,
+        });
+        self.focused_leaf = Some(id);
+        Some(id)
+    }
+
+    /// Re-dock an entire group (typically a [`FloatingGroup`]) into an empty `root`, preserving
+    /// all tabs in order and its active tab.
+    ///
+    /// Returns `false` if `root` is not [`DockNode::Empty`] or `source_leaf` is not a non-empty group.
+    pub fn dock_group_to_empty_root(&mut self, source_leaf: LeafId) -> bool {
+        if !matches!(self.root, DockNode::Empty) || !self.group_exists_and_non_empty(source_leaf) {
+            return false;
+        }
+        let Some((tabs, active)) = self.take_group(source_leaf) else {
+            return false;
+        };
+        if tabs.is_empty() {
+            self.repair_focus();
+            return false;
+        }
+        let active = active.min(tabs.len() - 1);
+        let id = self.alloc_leaf_id();
+        self.root = DockNode::Leaf { id, tabs, active };
+        self.focused_leaf = Some(id);
+        true
+    }
+
+    /// Re-dock a [`FloatingGroup`] back into the docked tree (e.g. on grip double-click).
+    ///
+    /// If `root` is empty, creates a new root leaf with all tabs; otherwise splits the focused
+    /// (or first) docked leaf on the right, preserving all tabs and active tab.
+    pub fn redock_floating_group(&mut self, floating_id: LeafId) -> bool {
+        if !self
+            .floating
+            .iter()
+            .any(|g| g.id == floating_id && !g.tabs.is_empty())
+        {
+            return false;
+        }
+        if matches!(self.root, DockNode::Empty) {
+            return self.dock_group_to_empty_root(floating_id);
+        }
+        let target = self
+            .focused_leaf
+            .filter(|id| contains_leaf(&self.root, *id))
+            .or_else(|| self.first_leaf_id());
+        match target {
+            Some(target_leaf) => self.move_group(floating_id, target_leaf, DropZone::Right),
+            None => self.dock_group_to_empty_root(floating_id),
+        }
+    }
+
+    fn group_exists_and_non_empty(&self, target: LeafId) -> bool {
+        leaf_non_empty(&self.root, target)
+            || self
+                .floating
+                .iter()
+                .any(|g| g.id == target && !g.tabs.is_empty())
+    }
+
+    fn take_group(&mut self, target: LeafId) -> Option<(Vec<K>, usize)> {
+        if let Some(taken) = take_leaf_in(&mut self.root, target) {
+            prune_node(&mut self.root);
+            return Some(taken);
+        }
+        let idx = self.floating.iter().position(|g| g.id == target)?;
+        let group = self.floating.remove(idx);
+        Some((group.tabs, group.active))
+    }
 }
 
 impl<K: Hash> DockWorkspace<K> {
@@ -658,6 +860,35 @@ fn contains_leaf<K>(node: &DockNode<K>, target: LeafId) -> bool {
     }
 }
 
+fn leaf_non_empty<K>(node: &DockNode<K>, target: LeafId) -> bool {
+    match node {
+        DockNode::Empty => false,
+        DockNode::Leaf { id, tabs, .. } => *id == target && !tabs.is_empty(),
+        DockNode::Split { first, second, .. } => {
+            leaf_non_empty(first, target) || leaf_non_empty(second, target)
+        }
+    }
+}
+
+fn take_leaf_in<K>(node: &mut DockNode<K>, target: LeafId) -> Option<(Vec<K>, usize)> {
+    match node {
+        DockNode::Empty => None,
+        DockNode::Leaf { id, tabs, active } => {
+            if *id == target {
+                let taken_tabs = std::mem::take(tabs);
+                let taken_active = *active;
+                *node = DockNode::Empty;
+                Some((taken_tabs, taken_active))
+            } else {
+                None
+            }
+        }
+        DockNode::Split { first, second, .. } => {
+            take_leaf_in(first, target).or_else(|| take_leaf_in(second, target))
+        }
+    }
+}
+
 fn contains_tab_in<K: PartialEq>(node: &DockNode<K>, tab: &K) -> bool {
     match node {
         DockNode::Empty => false,
@@ -733,27 +964,46 @@ fn append_tabs_to_leaf<K: PartialEq>(
     target: LeafId,
     new_tabs: Vec<K>,
 ) -> bool {
+    let last_idx = new_tabs.len().saturating_sub(1);
+    append_tabs_to_leaf_with_active(node, target, new_tabs, last_idx)
+}
+
+fn append_tabs_to_leaf_with_active<K: PartialEq>(
+    node: &mut DockNode<K>,
+    target: LeafId,
+    new_tabs: Vec<K>,
+    preferred_active: usize,
+) -> bool {
     match node {
         DockNode::Empty => false,
         DockNode::Leaf { id, tabs, active } => {
             if *id != target {
                 return false;
             }
-            for t in new_tabs {
-                if let Some(pos) = tabs.iter().position(|existing| existing == &t) {
-                    *active = pos;
-                } else {
-                    tabs.push(t);
-                    *active = tabs.len() - 1;
+            let clamped_pref = preferred_active.min(new_tabs.len().saturating_sub(1));
+            let mut chosen_active = None;
+            for (i, t) in new_tabs.into_iter().enumerate() {
+                let final_idx = tabs
+                    .iter()
+                    .position(|existing| existing == &t)
+                    .unwrap_or_else(|| {
+                        tabs.push(t);
+                        tabs.len() - 1
+                    });
+                if i == clamped_pref {
+                    chosen_active = Some(final_idx);
                 }
+            }
+            if let Some(idx) = chosen_active {
+                *active = idx;
             }
             true
         }
         DockNode::Split { first, second, .. } => {
             if contains_leaf(first, target) {
-                append_tabs_to_leaf(first, target, new_tabs)
+                append_tabs_to_leaf_with_active(first, target, new_tabs, preferred_active)
             } else {
-                append_tabs_to_leaf(second, target, new_tabs)
+                append_tabs_to_leaf_with_active(second, target, new_tabs, preferred_active)
             }
         }
     }

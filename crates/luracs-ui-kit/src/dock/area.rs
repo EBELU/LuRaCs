@@ -3,8 +3,8 @@
 use std::hash::Hash;
 
 use egui::{
-    Align, Area, CornerRadius, CursorIcon, Frame, Id, Layout, Margin, Order, Pos2, Rect, Sense,
-    Stroke, Ui, UiBuilder, Vec2,
+    Align, Area, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin, Order, Pos2,
+    Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
@@ -38,11 +38,23 @@ pub trait DockTabViewer {
 }
 
 #[derive(Clone)]
-struct ActiveTabDrag<K> {
-    tab: K,
+enum DragKind<K> {
+    SingleTab {
+        tab: K,
+        source_index: usize,
+        is_sole_tab: bool,
+    },
+    WholeGroup {
+        from_floating: bool,
+        grab_offset: Vec2,
+        ghost_label: String,
+    },
+}
+
+#[derive(Clone)]
+struct ActiveDrag<K> {
     source_leaf: LeafId,
-    source_index: usize,
-    is_sole_tab: bool,
+    kind: DragKind<K>,
     pointer: Pos2,
 }
 
@@ -54,6 +66,23 @@ enum DockAction<K> {
     InsertTabAt { tab: K, target_leaf: LeafId, insert_idx: usize },
     DockToEmptyRoot(K),
     TearOff { tab: K, pos: Pos2 },
+    MoveGroup {
+        source_leaf: LeafId,
+        target_leaf: LeafId,
+        zone: DropZone,
+    },
+    InsertGroupAt {
+        source_leaf: LeafId,
+        target_leaf: LeafId,
+        insert_idx: usize,
+    },
+    DockGroupToEmptyRoot(LeafId),
+    FloatGroup {
+        source_leaf: LeafId,
+        pos: [f32; 2],
+        size: [f32; 2],
+    },
+    RedockFloatingGroup(LeafId),
 }
 
 /// Native Craft docking area renderer.
@@ -107,12 +136,12 @@ impl DockArea {
         }
 
         let drag_state_id = self.id.with("active_tab_drag");
-        let mut active_drag: Option<ActiveTabDrag<K>> = if self.locked || !self.interactive {
+        let mut active_drag: Option<ActiveDrag<K>> = if self.locked || !self.interactive {
             ui.ctx()
-                .data_mut(|d| d.remove::<ActiveTabDrag<K>>(drag_state_id));
+                .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
             None
         } else {
-            ui.ctx().data(|d| d.get_temp::<ActiveTabDrag<K>>(drag_state_id))
+            ui.ctx().data(|d| d.get_temp::<ActiveDrag<K>>(drag_state_id))
         };
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
@@ -153,13 +182,31 @@ impl DockArea {
                 Order::Foreground,
                 self.id.with("drop_overlay"),
             ));
-            match find_strip_hit(ui.ctx(), &docked_strips, &floating_targets, drag.pointer) {
+            let ignore_floating = match &drag.kind {
+                DragKind::WholeGroup {
+                    from_floating: true,
+                    ..
+                } => Some(drag.source_leaf),
+                _ => None,
+            };
+            match find_strip_hit(
+                ui.ctx(),
+                &docked_strips,
+                &floating_targets,
+                drag.pointer,
+                ignore_floating,
+            ) {
                 StripLookup::Hit(target) => {
                     let (insert_idx, insert_x) =
                         compute_tab_insert_slot(target.strip_rect, &target.tab_rects, drag.pointer.x);
-                    let is_noop = target.leaf_id == drag.source_leaf
-                        && (insert_idx == drag.source_index
-                            || insert_idx == drag.source_index + 1);
+                    let is_noop = match &drag.kind {
+                        DragKind::SingleTab { source_index, .. } => {
+                            target.leaf_id == drag.source_leaf
+                                && (insert_idx == *source_index
+                                    || insert_idx == *source_index + 1)
+                        }
+                        DragKind::WholeGroup { .. } => target.leaf_id == drag.source_leaf,
+                    };
                     if !is_noop {
                         paint_tab_insert_bar(&overlay_painter, target.strip_rect, insert_x, &tokens);
                     }
@@ -181,7 +228,13 @@ impl DockArea {
                     } else {
                         for &(leaf_id, lrect) in &leaf_rects {
                             if lrect.expand(1.0).contains(drag.pointer) {
-                                if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
+                                let skip_self = match &drag.kind {
+                                    DragKind::SingleTab { is_sole_tab, .. } => {
+                                        *is_sole_tab && leaf_id == drag.source_leaf
+                                    }
+                                    DragKind::WholeGroup { .. } => leaf_id == drag.source_leaf,
+                                };
+                                if !skip_self {
                                     let clamped = drag.pointer.clamp(lrect.min, lrect.max);
                                     let zone = drop_zone_for_point(lrect, clamped);
                                     paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
@@ -192,24 +245,54 @@ impl DockArea {
                     }
                 }
             }
+
+            if let DragKind::WholeGroup { ghost_label, .. } = &drag.kind {
+                paint_group_drag_ghost(&overlay_painter, drag.pointer, ghost_label, &tokens);
+            }
         }
 
         // Commit or persist drag state.
         if let Some(drag) = active_drag {
             if !primary_down {
+                let ignore_floating = match &drag.kind {
+                    DragKind::WholeGroup {
+                        from_floating: true,
+                        ..
+                    } => Some(drag.source_leaf),
+                    _ => None,
+                };
                 // Pointer released: resolve drop target (unoccluded tab strips take priority).
-                match find_strip_hit(ui.ctx(), &docked_strips, &floating_targets, drag.pointer) {
+                match find_strip_hit(
+                    ui.ctx(),
+                    &docked_strips,
+                    &floating_targets,
+                    drag.pointer,
+                    ignore_floating,
+                ) {
                     StripLookup::Hit(target) => {
                         let (insert_idx, _) = compute_tab_insert_slot(
                             target.strip_rect,
                             &target.tab_rects,
                             drag.pointer.x,
                         );
-                        actions.push(DockAction::InsertTabAt {
-                            tab: drag.tab,
-                            target_leaf: target.leaf_id,
-                            insert_idx,
-                        });
+                        match drag.kind {
+                            DragKind::SingleTab { tab, .. } => {
+                                actions.push(DockAction::InsertTabAt {
+                                    tab,
+                                    target_leaf: target.leaf_id,
+                                    insert_idx,
+                                });
+                            }
+                            DragKind::WholeGroup { .. } => {
+                                if target.leaf_id != drag.source_leaf {
+                                    actions.push(DockAction::InsertGroupAt {
+                                        source_leaf: drag.source_leaf,
+                                        target_leaf: target.leaf_id,
+                                        insert_idx,
+                                    });
+                                }
+                            }
+                        }
                     }
                     StripLookup::OccludedByFloating => {
                         // Released over a floating window's body: safe no-op (never drops through
@@ -219,7 +302,16 @@ impl DockArea {
                         if matches!(workspace.root, DockNode::Empty)
                             && dock_rect.contains(drag.pointer)
                         {
-                            actions.push(DockAction::DockToEmptyRoot(drag.tab));
+                            match drag.kind {
+                                DragKind::SingleTab { tab, .. } => {
+                                    actions.push(DockAction::DockToEmptyRoot(tab));
+                                }
+                                DragKind::WholeGroup { .. } => {
+                                    actions.push(DockAction::DockGroupToEmptyRoot(
+                                        drag.source_leaf,
+                                    ));
+                                }
+                            }
                         } else if let Some((target_leaf, lrect)) = leaf_rects
                             .iter()
                             .copied()
@@ -227,22 +319,55 @@ impl DockArea {
                         {
                             let clamped = drag.pointer.clamp(lrect.min, lrect.max);
                             if let Some(zone) = drop_zone_for_point(lrect, clamped) {
-                                actions.push(DockAction::MoveTab {
-                                    tab: drag.tab,
-                                    target_leaf,
-                                    zone,
-                                });
+                                match drag.kind {
+                                    DragKind::SingleTab { tab, .. } => {
+                                        actions.push(DockAction::MoveTab {
+                                            tab,
+                                            target_leaf,
+                                            zone,
+                                        });
+                                    }
+                                    DragKind::WholeGroup { .. } => {
+                                        if target_leaf != drag.source_leaf {
+                                            actions.push(DockAction::MoveGroup {
+                                                source_leaf: drag.source_leaf,
+                                                target_leaf,
+                                                zone,
+                                            });
+                                        }
+                                    }
+                                }
                             }
                         } else if !dock_rect.contains(drag.pointer) {
-                            actions.push(DockAction::TearOff {
-                                tab: drag.tab,
-                                pos: drag.pointer,
-                            });
+                            match drag.kind {
+                                DragKind::SingleTab { tab, .. } => {
+                                    actions.push(DockAction::TearOff {
+                                        tab,
+                                        pos: drag.pointer,
+                                    });
+                                }
+                                DragKind::WholeGroup {
+                                    from_floating: false,
+                                    ..
+                                } => {
+                                    actions.push(DockAction::FloatGroup {
+                                        source_leaf: drag.source_leaf,
+                                        pos: [drag.pointer.x, drag.pointer.y],
+                                        size: [380.0, 280.0],
+                                    });
+                                }
+                                DragKind::WholeGroup {
+                                    from_floating: true,
+                                    ..
+                                } => {
+                                    // Already floating at its moved position; keep it there.
+                                }
+                            }
                         }
                     }
                 }
                 ui.ctx()
-                    .data_mut(|d| d.remove::<ActiveTabDrag<K>>(drag_state_id));
+                    .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
             } else {
                 ui.ctx()
                     .data_mut(|d| d.insert_temp(drag_state_id, drag));
@@ -281,6 +406,33 @@ impl DockArea {
                 DockAction::TearOff { tab, pos } => {
                     let _ = workspace.tear_off_tab(tab, [pos.x, pos.y], [380.0, 280.0]);
                 }
+                DockAction::MoveGroup {
+                    source_leaf,
+                    target_leaf,
+                    zone,
+                } => {
+                    let _ = workspace.move_group(source_leaf, target_leaf, zone);
+                }
+                DockAction::InsertGroupAt {
+                    source_leaf,
+                    target_leaf,
+                    insert_idx,
+                } => {
+                    let _ = workspace.insert_group_at(source_leaf, target_leaf, insert_idx);
+                }
+                DockAction::DockGroupToEmptyRoot(source_leaf) => {
+                    let _ = workspace.dock_group_to_empty_root(source_leaf);
+                }
+                DockAction::FloatGroup {
+                    source_leaf,
+                    pos,
+                    size,
+                } => {
+                    let _ = workspace.float_group(source_leaf, pos, size);
+                }
+                DockAction::RedockFloatingGroup(floating_id) => {
+                    let _ = workspace.redock_floating_group(floating_id);
+                }
             }
         }
     }
@@ -310,7 +462,7 @@ struct RenderCtx<'a, K> {
     focused_leaf: Option<LeafId>,
     allow_chrome: bool,
     allow_interact: bool,
-    active_drag: &'a mut Option<ActiveTabDrag<K>>,
+    active_drag: &'a mut Option<ActiveDrag<K>>,
     actions: &'a mut Vec<DockAction<K>>,
     leaf_rects: &'a mut Vec<(LeafId, Rect)>,
     docked_strips: &'a mut Vec<StripTarget>,
@@ -484,11 +636,13 @@ fn render_leaf<K, V>(
                 .drag_pos
                 .or_else(|| ui.ctx().pointer_latest_pos())
                 .unwrap_or_else(|| strip_rect.center());
-            *rcx.active_drag = Some(ActiveTabDrag {
-                tab: tab.clone(),
+            *rcx.active_drag = Some(ActiveDrag {
                 source_leaf: leaf_id,
-                source_index: idx,
-                is_sole_tab: tabs.len() == 1,
+                kind: DragKind::SingleTab {
+                    tab: tab.clone(),
+                    source_index: idx,
+                    is_sole_tab: tabs.len() == 1,
+                },
                 pointer: pos,
             });
         }
@@ -501,6 +655,58 @@ fn render_leaf<K, V>(
         if let Some((_, pos)) = strip_out.drag_stopped
             && let Some(drag) = rcx.active_drag.as_mut()
             && drag.source_leaf == leaf_id
+        {
+            drag.pointer = pos;
+        }
+
+        if strip_out.grip_double_clicked {
+            if rcx
+                .active_drag
+                .as_ref()
+                .is_some_and(|d| d.source_leaf == leaf_id)
+            {
+                *rcx.active_drag = None;
+            }
+            rcx.actions.push(DockAction::FloatGroup {
+                source_leaf: leaf_id,
+                pos: [rect.left() + 24.0, rect.top() + 24.0],
+                size: [
+                    rect.width().clamp(280.0, 520.0),
+                    rect.height().clamp(200.0, 400.0),
+                ],
+            });
+        } else if strip_out.grip_drag_started {
+            let pos = strip_out
+                .grip_drag_pos
+                .or_else(|| ui.ctx().pointer_latest_pos())
+                .unwrap_or_else(|| strip_rect.center());
+            let active_title = tab_items
+                .get(active)
+                .map_or("", |item| item.title.as_str());
+            *rcx.active_drag = Some(ActiveDrag {
+                source_leaf: leaf_id,
+                kind: DragKind::WholeGroup {
+                    from_floating: false,
+                    grab_offset: Vec2::ZERO,
+                    ghost_label: group_ghost_label(active_title, tab_items.len()),
+                },
+                pointer: pos,
+            });
+        }
+        if let Some(pos) = strip_out.grip_drag_pos
+            && let Some(drag) = rcx.active_drag.as_mut()
+            && drag.source_leaf == leaf_id
+            && matches!(drag.kind, DragKind::WholeGroup { .. })
+        {
+            drag.pointer = pos;
+        }
+        if strip_out.grip_drag_stopped
+            && let Some(pos) = strip_out
+                .grip_drag_pos
+                .or_else(|| ui.ctx().pointer_latest_pos())
+            && let Some(drag) = rcx.active_drag.as_mut()
+            && drag.source_leaf == leaf_id
+            && matches!(drag.kind, DragKind::WholeGroup { .. })
         {
             drag.pointer = pos;
         }
@@ -569,77 +775,149 @@ fn render_floating<K, V>(
             .corner_radius(cr)
             .inner_margin(Margin::ZERO);
 
+        let is_grip_dragging = if let Some(drag) = rcx.active_drag.as_mut()
+            && drag.source_leaf == group.id
+            && let DragKind::WholeGroup {
+                from_floating: true,
+                grab_offset,
+                ..
+            } = drag.kind
+        {
+            if let Some(ptr) = ui.ctx().pointer_latest_pos() {
+                drag.pointer = ptr;
+            }
+            let moved = Pos2::new(
+                (drag.pointer.x - grab_offset.x).clamp(min_x, max_x),
+                (drag.pointer.y - grab_offset.y).clamp(min_y, max_y),
+            );
+            group.pos = [moved.x, moved.y];
+            Some(moved)
+        } else {
+            None
+        };
+
         let mut captured_strip: Option<StripTarget> = None;
-        let resp = Area::new(area_id)
+        let mut area = Area::new(area_id)
             .order(Order::Middle)
-            .default_pos(clamped_pos)
             .constrain_to(viewport)
-            .movable(rcx.allow_interact)
-            .show(ui.ctx(), |ui| {
-                frame.show(ui, |ui| {
-                    let size = Vec2::new(group.size[0].max(200.0), group.size[1].max(140.0));
-                    ui.set_min_size(size);
-                    ui.set_max_size(size);
-                    let rect = ui.available_rect_before_wrap();
-                    let tab_items: Vec<TabItem> = group
-                        .tabs
-                        .iter()
-                        .map(|t| {
-                            TabItem::new(viewer.title(t))
-                                .icon(viewer.icon(t))
-                                .closable(viewer.closable(t))
-                        })
-                        .collect();
-                    let strip_out = TabStrip::new(area_id.with("tabs"), &tab_items, group.active)
-                        .interactive(rcx.allow_interact)
-                        .focused(rcx.focused_leaf == Some(group.id))
-                        .top_corner_radius(floating_r)
-                        .show(ui);
+            .movable(rcx.allow_interact && is_grip_dragging.is_none());
+        area = if let Some(moved_pos) = is_grip_dragging {
+            area.current_pos(moved_pos)
+        } else {
+            area.default_pos(clamped_pos)
+        };
+        let resp = area.show(ui.ctx(), |ui| {
+            frame.show(ui, |ui| {
+                let size = Vec2::new(group.size[0].max(200.0), group.size[1].max(140.0));
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                let rect = ui.available_rect_before_wrap();
+                let tab_items: Vec<TabItem> = group
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        TabItem::new(viewer.title(t))
+                            .icon(viewer.icon(t))
+                            .closable(viewer.closable(t))
+                    })
+                    .collect();
+                let strip_out = TabStrip::new(area_id.with("tabs"), &tab_items, group.active)
+                    .interactive(rcx.allow_interact)
+                    .focused(rcx.focused_leaf == Some(group.id))
+                    .top_corner_radius(floating_r)
+                    .show(ui);
 
-                    captured_strip = Some(StripTarget {
-                        leaf_id: group.id,
-                        strip_rect: strip_out.strip_rect,
-                        tab_rects: strip_out.tab_rects,
+                captured_strip = Some(StripTarget {
+                    leaf_id: group.id,
+                    strip_rect: strip_out.strip_rect,
+                    tab_rects: strip_out.tab_rects,
+                });
+
+                if let Some(idx) = strip_out.selected {
+                    rcx.actions.push(DockAction::SelectTab {
+                        leaf: group.id,
+                        index: idx,
                     });
-
-                    if let Some(idx) = strip_out.selected {
-                        rcx.actions.push(DockAction::SelectTab {
-                            leaf: group.id,
-                            index: idx,
-                        });
-                    }
-                    if let Some(idx) = strip_out.closed
-                        && let Some(tab) = group.tabs.get(idx)
-                    {
-                        rcx.actions.push(DockAction::CloseTab(tab.clone()));
-                    }
-                    if let Some(idx) = strip_out.drag_started
-                        && let Some(tab) = group.tabs.get(idx)
-                    {
-                        let pos = strip_out
-                            .drag_pos
-                            .or_else(|| ui.ctx().pointer_latest_pos())
-                            .unwrap_or_else(|| rect.center());
-                        *rcx.active_drag = Some(ActiveTabDrag {
+                }
+                if let Some(idx) = strip_out.closed
+                    && let Some(tab) = group.tabs.get(idx)
+                {
+                    rcx.actions.push(DockAction::CloseTab(tab.clone()));
+                }
+                if let Some(idx) = strip_out.drag_started
+                    && let Some(tab) = group.tabs.get(idx)
+                {
+                    let pos = strip_out
+                        .drag_pos
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                        .unwrap_or_else(|| rect.center());
+                    *rcx.active_drag = Some(ActiveDrag {
+                        source_leaf: group.id,
+                        kind: DragKind::SingleTab {
                             tab: tab.clone(),
-                            source_leaf: group.id,
                             source_index: idx,
                             is_sole_tab: group.tabs.len() == 1,
-                            pointer: pos,
-                        });
-                    }
-                    if let Some(pos) = strip_out.drag_pos
-                        && let Some(drag) = rcx.active_drag.as_mut()
-                        && drag.source_leaf == group.id
+                        },
+                        pointer: pos,
+                    });
+                }
+                if let Some(pos) = strip_out.drag_pos
+                    && let Some(drag) = rcx.active_drag.as_mut()
+                    && drag.source_leaf == group.id
+                {
+                    drag.pointer = pos;
+                }
+                if let Some((_, pos)) = strip_out.drag_stopped
+                    && let Some(drag) = rcx.active_drag.as_mut()
+                    && drag.source_leaf == group.id
+                {
+                    drag.pointer = pos;
+                }
+
+                if strip_out.grip_double_clicked {
+                    if rcx
+                        .active_drag
+                        .as_ref()
+                        .is_some_and(|d| d.source_leaf == group.id)
                     {
-                        drag.pointer = pos;
+                        *rcx.active_drag = None;
                     }
-                    if let Some((_, pos)) = strip_out.drag_stopped
-                        && let Some(drag) = rcx.active_drag.as_mut()
-                        && drag.source_leaf == group.id
-                    {
-                        drag.pointer = pos;
-                    }
+                    rcx.actions.push(DockAction::RedockFloatingGroup(group.id));
+                } else if strip_out.grip_drag_started {
+                    let pos = strip_out
+                        .grip_drag_pos
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                        .unwrap_or_else(|| rect.center());
+                    let active_title = tab_items
+                        .get(group.active)
+                        .map_or("", |item| item.title.as_str());
+                    *rcx.active_drag = Some(ActiveDrag {
+                        source_leaf: group.id,
+                        kind: DragKind::WholeGroup {
+                            from_floating: true,
+                            grab_offset: pos - rect.min,
+                            ghost_label: group_ghost_label(active_title, tab_items.len()),
+                        },
+                        pointer: pos,
+                    });
+                }
+                if let Some(pos) = strip_out.grip_drag_pos
+                    && let Some(drag) = rcx.active_drag.as_mut()
+                    && drag.source_leaf == group.id
+                    && matches!(drag.kind, DragKind::WholeGroup { .. })
+                {
+                    drag.pointer = pos;
+                }
+                if strip_out.grip_drag_stopped
+                    && let Some(pos) = strip_out
+                        .grip_drag_pos
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                    && let Some(drag) = rcx.active_drag.as_mut()
+                    && drag.source_leaf == group.id
+                    && matches!(drag.kind, DragKind::WholeGroup { .. })
+                {
+                    drag.pointer = pos;
+                }
 
                     let body_rect = ui.available_rect_before_wrap();
                     if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
@@ -682,6 +960,51 @@ fn render_floating<K, V>(
     }
 }
 
+fn group_ghost_label(active_title: &str, tab_count: usize) -> String {
+    if tab_count > 1 {
+        format!("{active_title} (+{})", tab_count - 1)
+    } else {
+        active_title.to_owned()
+    }
+}
+
+fn paint_group_drag_ghost(painter: &egui::Painter, pointer: Pos2, label: &str, tokens: &Tokens) {
+    let font = FontId::proportional(tokens.typography.small);
+    let galley = painter.layout_no_wrap(label.to_owned(), font, tokens.colors.text.primary);
+    let pad_x = tokens.size.pad_md;
+    let pad_y = 4.0;
+    let size = Vec2::new(
+        2.0f32.mul_add(pad_x, galley.size().x).max(48.0),
+        2.0f32.mul_add(pad_y, galley.size().y).max(22.0),
+    );
+    let pill_rect = Rect::from_min_size(pointer + Vec2::new(14.0, 12.0), size);
+    let cr = CornerRadius::same(
+        tokens
+            .shape
+            .control_radius
+            .round()
+            .clamp(0.0, 255.0) as u8,
+    );
+    let bg = Color32::from_rgba_unmultiplied(
+        tokens.colors.surface.chrome.r(),
+        tokens.colors.surface.chrome.g(),
+        tokens.colors.surface.chrome.b(),
+        235,
+    );
+    painter.rect_filled(pill_rect, cr, bg);
+    painter.rect_stroke(
+        pill_rect,
+        cr,
+        Stroke::new(tokens.shape.stroke_width, tokens.colors.accent.accent),
+        StrokeKind::Inside,
+    );
+    let text_pos = Pos2::new(
+        pill_rect.left() + pad_x,
+        galley.size().y.mul_add(-0.5, pill_rect.center().y),
+    );
+    painter.galley(text_pos, galley, tokens.colors.text.primary);
+}
+
 fn strip_hit_rect(strip_rect: Rect) -> Rect {
     // Expand downward only (+2 px) so we never cross 1 px upward across a vertical splitter
     // into the upper leaf's body.
@@ -696,11 +1019,14 @@ fn find_strip_hit<'a>(
     docked_strips: &'a [StripTarget],
     floating_targets: &'a [FloatingTarget],
     pointer: Pos2,
+    ignore_floating: Option<LeafId>,
 ) -> StripLookup<'a> {
     // 1. Check the actual front-most egui layer at `pointer` first so floating z-order and
     //    floating-body occlusion are respected strictly.
     if let Some(top_layer) = ctx.layer_id_at(pointer)
-        && let Some(fw) = floating_targets.iter().find(|fw| fw.layer_id == top_layer)
+        && let Some(fw) = floating_targets
+            .iter()
+            .find(|fw| fw.layer_id == top_layer && ignore_floating != Some(fw.strip.leaf_id))
     {
         return if strip_hit_rect(fw.strip.strip_rect).contains(pointer) {
             StripLookup::Hit(&fw.strip)
@@ -709,12 +1035,13 @@ fn find_strip_hit<'a>(
         };
     }
 
-    // 2. Fallback for freshly spawned floating windows whose Area rect may not yet be indexed
-    //    by `layer_id_at`: check floating windows in reverse paint order.
+    // 2. Fallback for freshly spawned floating windows (or when the top layer is the ignored
+    //    floating window currently being dragged): check remaining floating windows in reverse
+    //    paint order.
     if let Some(fw) = floating_targets
         .iter()
         .rev()
-        .find(|fw| fw.full_rect.contains(pointer))
+        .find(|fw| ignore_floating != Some(fw.strip.leaf_id) && fw.full_rect.contains(pointer))
     {
         return if strip_hit_rect(fw.strip.strip_rect).contains(pointer) {
             StripLookup::Hit(&fw.strip)

@@ -1,7 +1,9 @@
 //! Craft flat `TabStrip` with 0 px square docked corners, 2 px top accent bar,
 //! vector `×` close button, and exact Craft 11-tick `GripMarks`.
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2,
+};
 use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
@@ -98,8 +100,16 @@ pub struct TabStripOutput {
     pub drag_pos: Option<Pos2>,
     /// `(tab_index, release_pos)` when a tab drag ended during this frame.
     pub drag_stopped: Option<(usize, Pos2)>,
+    /// Whether a drag on the trailing grip band started during this frame.
+    pub grip_drag_started: bool,
+    /// Current or final pointer position while dragging the trailing grip band.
+    pub grip_drag_pos: Option<Pos2>,
+    /// Whether a drag on the trailing grip band ended during this frame.
+    pub grip_drag_stopped: bool,
     /// Whether the trailing grip band was double-clicked.
     pub grip_double_clicked: bool,
+    /// Bounding rectangle of the trailing grip band, if wide enough to render.
+    pub grip_rect: Option<Rect>,
     /// Bounding rectangle of the entire tab strip.
     pub strip_rect: Rect,
     /// Bounding rectangles of each rendered tab in display order.
@@ -482,20 +492,58 @@ impl<'a> TabStrip<'a> {
         }
 
         // Trailing grip band with Craft 11-tick GripMarks.
+        let mut grip_drag_started = false;
+        let mut grip_drag_pos = None;
+        let mut grip_drag_stopped = false;
         let mut grip_double_clicked = false;
+        let mut grip_rect_out = None;
         let grip_rect = Rect::from_min_max(Pos2::new(x, strip_rect.top()), strip_rect.max);
         if grip_rect.width() > 8.0 {
+            grip_rect_out = Some(grip_rect);
             let grip_sense = if self.interactive {
-                Sense::click()
+                Sense::click_and_drag()
             } else {
                 Sense::hover()
             };
             let grip_resp = ui.interact(grip_rect, base_id.with("grip_band"), grip_sense);
-            if self.interactive && grip_resp.double_clicked() {
-                grip_double_clicked = true;
+            if self.interactive {
+                if grip_resp.dragged() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                } else if grip_resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                }
+                if grip_resp.double_clicked() {
+                    grip_double_clicked = true;
+                }
+                if grip_resp.drag_started() {
+                    grip_drag_started = true;
+                    grip_drag_pos = grip_resp
+                        .interact_pointer_pos()
+                        .or_else(|| ui.ctx().pointer_latest_pos());
+                }
+                if grip_resp.dragged() {
+                    grip_drag_pos = grip_resp
+                        .interact_pointer_pos()
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                        .or(grip_drag_pos);
+                }
+                if grip_resp.drag_stopped() {
+                    grip_drag_stopped = true;
+                    grip_drag_pos = grip_resp
+                        .interact_pointer_pos()
+                        .or_else(|| ui.ctx().pointer_latest_pos())
+                        .or(grip_drag_pos);
+                }
             }
             if self.show_grip && ui.is_rect_visible(grip_rect) {
-                GripMarks::new(tokens.colors.line.grip).paint_in(ui.painter(), grip_rect);
+                let grip_color = if self.interactive && grip_resp.dragged() {
+                    tokens.colors.text.primary
+                } else if self.interactive && grip_resp.hovered() {
+                    tokens.colors.text.muted
+                } else {
+                    tokens.colors.line.grip
+                };
+                GripMarks::new(grip_color).paint_in(ui.painter(), grip_rect);
             }
             strip_resp = strip_resp.union(grip_resp);
         }
@@ -506,7 +554,11 @@ impl<'a> TabStrip<'a> {
             drag_started,
             drag_pos,
             drag_stopped,
+            grip_drag_started,
+            grip_drag_pos,
+            grip_drag_stopped,
             grip_double_clicked,
+            grip_rect: grip_rect_out,
             strip_rect,
             tab_rects,
             response: strip_resp,

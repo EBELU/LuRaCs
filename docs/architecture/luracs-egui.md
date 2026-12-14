@@ -7,7 +7,7 @@ flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
         CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · WCAG AA · egui Bridge · atomic_write)"]
         CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + GripMarks · reusable CraftDialog & AppShell)"]
-        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · Tear-Off FloatingGroup · Locked SI Mode)"]
+        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · Tear-Off FloatingGroup · Locked SI Mode)"]
         CKIT --> CTHM
         CDOCK --> CKIT
     end

@@ -1574,4 +1574,425 @@ mod tests {
         );
         assert_eq!(harness.state().ws.floating[0].active, 0);
     }
+
+    fn drag_between<S>(harness: &mut Harness<'_, S>, start: Pos2, end: Pos2) {
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        let mid = Pos2::new(
+            start.x.midpoint(end.x),
+            start.y.midpoint(end.y),
+        );
+        harness.input_mut().events.push(Event::PointerMoved(mid));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(end));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+
+    #[test]
+    fn tab_strip_grip_drag_and_double_click() {
+        struct State {
+            grip_rect: Option<Rect>,
+            saw_drag_started: bool,
+            last_drag_pos: Option<Pos2>,
+            saw_drag_stopped: bool,
+            saw_double_click: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(420.0, 60.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let tabs = [
+                        TabItem::new("Spectrum").icon(Some(IconId::Spectrum)),
+                        TabItem::new("Inspector").icon(Some(IconId::Inspector)),
+                    ];
+                    let out = TabStrip::new("grip_strip", &tabs, 0)
+                        .focused(true)
+                        .show(ui);
+                    st.grip_rect = out.grip_rect;
+                    if out.grip_drag_started {
+                        st.saw_drag_started = true;
+                    }
+                    if out.grip_drag_pos.is_some() {
+                        st.last_drag_pos = out.grip_drag_pos;
+                    }
+                    if out.grip_drag_stopped {
+                        st.saw_drag_stopped = true;
+                    }
+                    if out.grip_double_clicked {
+                        st.saw_double_click = true;
+                    }
+                },
+                State {
+                    grip_rect: None,
+                    saw_drag_started: false,
+                    last_drag_pos: None,
+                    saw_drag_stopped: false,
+                    saw_double_click: false,
+                },
+            );
+
+        harness.run();
+        let grip = harness.state().grip_rect.expect("grip_rect should be Some");
+        assert!(grip.width() > 8.0);
+
+        let start = grip.center();
+        let end = Pos2::new(start.x + 25.0, start.y + 18.0);
+        drag_between(&mut harness, start, end);
+        assert!(harness.state().saw_drag_started);
+        assert!(harness.state().saw_drag_stopped);
+        assert_eq!(harness.state().last_drag_pos, Some(end));
+
+        double_click_at(&mut harness, grip.center());
+        assert!(harness.state().saw_double_click);
+    }
+
+    #[test]
+    fn dock_workspace_group_split_merge_insert_float_and_redock() {
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+        let leaf2 = ws
+            .split_leaf(
+                leaf1,
+                DropZone::Right,
+                0.5,
+                vec![TestTab::Inspector, TestTab::Console],
+            )
+            .expect("leaf2");
+        assert!(ws.set_active_tab(leaf2, 1)); // Console is active in leaf2
+
+        // Self-drop is a safe no-op.
+        assert!(!ws.move_group(leaf2, leaf2, DropZone::Left));
+        assert!(!ws.move_group(leaf2, leaf2, DropZone::Center));
+        assert!(!ws.insert_group_at(leaf2, leaf2, 0));
+
+        // Move group leaf2 to Bottom of leaf1: splits vertically, preserving order & active=1 (Console).
+        assert!(ws.move_group(leaf2, leaf1, DropZone::Bottom));
+        let new_bottom_id = match &ws.root {
+            DockNode::Split {
+                axis: SplitAxis::Vertical,
+                first,
+                second,
+                ..
+            } => {
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { id, tabs, .. }
+                        if *id == leaf1 && tabs == &[TestTab::Spectrum, TestTab::Spectrogram]
+                ));
+                match second.as_ref() {
+                    DockNode::Leaf { id, tabs, active } => {
+                        assert_eq!(tabs, &[TestTab::Inspector, TestTab::Console]);
+                        assert_eq!(*active, 1);
+                        *id
+                    }
+                    other => panic!("expected bottom leaf, got {other:?}"),
+                }
+            }
+            other => panic!("expected vertical split, got {other:?}"),
+        };
+        assert_eq!(ws.focused_leaf, Some(new_bottom_id));
+
+        // Float the bottom group preserving both tabs and active=1 (Console).
+        let float_id = ws
+            .float_group(new_bottom_id, [100.0, 80.0], [360.0, 240.0])
+            .expect("float_group");
+        assert_eq!(ws.floating.len(), 1);
+        assert_eq!(
+            ws.floating[0].tabs,
+            vec![TestTab::Inspector, TestTab::Console]
+        );
+        assert_eq!(ws.floating[0].active, 1);
+        // Floating an already-floating group is a no-op.
+        assert!(ws.float_group(float_id, [0.0, 0.0], [200.0, 200.0]).is_none());
+
+        // Insert floating group into leaf1 at slot 1: [Spectrum, Inspector, Console, Spectrogram], active=2 (Console).
+        assert!(ws.insert_group_at(float_id, leaf1, 1));
+        assert!(ws.floating.is_empty());
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 2, .. }
+                if tabs == &[
+                    TestTab::Spectrum,
+                    TestTab::Inspector,
+                    TestTab::Console,
+                    TestTab::Spectrogram
+                ]
+        ));
+
+        // Split again, then test Center merge preserving active tab of dragged group.
+        let leaf3 = ws
+            .split_leaf(leaf1, DropZone::Right, 0.5, vec![TestTab::Log])
+            .expect("leaf3");
+        // Merge leaf1 (active=2 -> Console) into leaf3 via Center.
+        assert!(ws.move_group(leaf1, leaf3, DropZone::Center));
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { id, ref tabs, active: 3 }
+                if id == leaf3
+                    && tabs == &[
+                        TestTab::Log,
+                        TestTab::Spectrum,
+                        TestTab::Inspector,
+                        TestTab::Console,
+                        TestTab::Spectrogram
+                    ]
+        ));
+
+        // Float sole remaining leaf -> root becomes Empty; redock_floating_group restores root.
+        let sole_float = ws
+            .float_group(leaf3, [40.0, 40.0], [400.0, 300.0])
+            .expect("float sole leaf");
+        assert!(matches!(ws.root, DockNode::Empty));
+        assert_eq!(ws.floating.len(), 1);
+        assert_eq!(ws.floating[0].active, 3);
+
+        // Serde round-trip while root is empty and floating group is multi-tab.
+        let json = serde_json::to_string(&ws).expect("serialize");
+        let parsed: DockWorkspace<TestTab> = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed, ws);
+
+        // Redock into empty root.
+        assert!(ws.redock_floating_group(sole_float));
+        assert!(ws.floating.is_empty());
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 3, .. } if tabs.len() == 5
+        ));
+    }
+
+    #[test]
+    fn dock_area_grip_drag_split_merge_tab_bar_insert_and_tear_off() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+        let leaf2 = ws
+            .split_leaf(
+                leaf1,
+                DropZone::Right,
+                0.5,
+                vec![TestTab::Inspector, TestTab::Console],
+            )
+            .expect("leaf2");
+        assert!(ws.set_active_tab(leaf2, 1)); // Console active in leaf2
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(900.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(50))
+                        .show(ui, |ui| {
+                            st.dock_rect = ui.available_rect_before_wrap();
+                            DockArea::new("grip_drag_dock").show(ui, &mut st.ws, &mut st.viewer);
+                        });
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+        let leaf2_grip = Pos2::new(dock_rect.right() - 18.0, strip_y);
+
+        // 1. Drag leaf2's grip onto leaf2's own body -> safe no-op.
+        let leaf2_body = Pos2::new(dock_rect.right() - 60.0, dock_rect.center().y);
+        drag_between(&mut harness, leaf2_grip, leaf2_body);
+        assert!(matches!(
+            harness.state().ws.root,
+            DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                ..
+            }
+        ));
+
+        // 2. Drag leaf2's grip onto leaf1's Bottom edge -> vertical split preserving [Inspector, Console], active=1.
+        let leaf1_bottom = Pos2::new(dock_rect.left() + 120.0, dock_rect.bottom() - 20.0);
+        drag_between(&mut harness, leaf2_grip, leaf1_bottom);
+        match &harness.state().ws.root {
+            DockNode::Split {
+                axis: SplitAxis::Vertical,
+                first,
+                second,
+                ..
+            } => {
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { tabs, .. }
+                        if tabs == &[TestTab::Spectrum, TestTab::Spectrogram]
+                ));
+                assert!(matches!(
+                    second.as_ref(),
+                    DockNode::Leaf { tabs, active: 1, .. }
+                        if tabs == &[TestTab::Inspector, TestTab::Console]
+                ));
+            }
+            other => panic!("expected Vertical split after grip drag to Bottom, got {other:?}"),
+        }
+
+        // 3. Drag bottom leaf's grip outside dock_rect -> floats entire [Inspector, Console] group with active=1.
+        let bottom_grip = Pos2::new(dock_rect.right() - 18.0, dock_rect.center().y + 15.0);
+        let outside = Pos2::new(10.0, 10.0);
+        drag_between(&mut harness, bottom_grip, outside);
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        assert_eq!(
+            harness.state().ws.floating[0].tabs,
+            vec![TestTab::Inspector, TestTab::Console]
+        );
+        assert_eq!(harness.state().ws.floating[0].active, 1);
+
+        // 4. Drag floating group's grip onto docked leaf's tab strip at index 0 -> inserts both tabs in order, active=1 (Console).
+        let fl_pos = harness.state().ws.floating[0].pos;
+        let fl_size = harness.state().ws.floating[0].size;
+        let fl_grip = Pos2::new(fl_pos[0] + fl_size[0] - 18.0, fl_pos[1] + 14.0);
+        let docked_strip_start = Pos2::new(dock_rect.left() + 8.0, strip_y);
+        drag_between(&mut harness, fl_grip, docked_strip_start);
+
+        assert!(harness.state().ws.floating.is_empty());
+        assert!(
+            matches!(
+                harness.state().ws.root,
+                DockNode::Leaf { ref tabs, active: 1, .. }
+                    if tabs == &[
+                        TestTab::Inspector,
+                        TestTab::Console,
+                        TestTab::Spectrum,
+                        TestTab::Spectrogram
+                    ]
+            ),
+            "expected floating group inserted at slot 0 with active=1, got {:?}",
+            harness.state().ws.root
+        );
+    }
+
+    #[test]
+    fn dock_area_grip_drag_center_merge_and_double_click_float_redock() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+        let leaf2 = ws
+            .split_leaf(
+                leaf1,
+                DropZone::Right,
+                0.5,
+                vec![TestTab::Inspector, TestTab::Console],
+            )
+            .expect("leaf2");
+        assert!(ws.set_active_tab(leaf2, 1)); // Console active
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(900.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(50))
+                        .show(ui, |ui| {
+                            st.dock_rect = ui.available_rect_before_wrap();
+                            DockArea::new("grip_merge_dblclick_dock").show(
+                                ui,
+                                &mut st.ws,
+                                &mut st.viewer,
+                            );
+                        });
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+
+        // 1. Drag leaf2's grip onto leaf1's Center -> merges all tabs, activating Console (index 3).
+        let leaf2_grip = Pos2::new(dock_rect.right() - 18.0, strip_y);
+        let leaf1_center = Pos2::new(
+            dock_rect.width().mul_add(0.25, dock_rect.left()),
+            dock_rect.center().y,
+        );
+        drag_between(&mut harness, leaf2_grip, leaf1_center);
+
+        assert!(
+            matches!(
+                harness.state().ws.root,
+                DockNode::Leaf { ref tabs, active: 3, .. }
+                    if tabs == &[
+                        TestTab::Spectrum,
+                        TestTab::Spectrogram,
+                        TestTab::Inspector,
+                        TestTab::Console
+                    ]
+            ),
+            "expected Center merge with Console active, got {:?}",
+            harness.state().ws.root
+        );
+
+        // 2. Double-click sole docked leaf's grip -> floats the whole 4-tab group cleanly.
+        let sole_grip = Pos2::new(dock_rect.right() - 18.0, strip_y);
+        double_click_at(&mut harness, sole_grip);
+        assert!(matches!(harness.state().ws.root, DockNode::Empty));
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        assert_eq!(harness.state().ws.floating[0].tabs.len(), 4);
+        assert_eq!(harness.state().ws.floating[0].active, 3);
+
+        // 3. Drag the floating group's grip into free space (top margin outside dock_rect) -> moves without re-docking.
+        let before_pos = harness.state().ws.floating[0].pos;
+        let fl_size = harness.state().ws.floating[0].size;
+        let fl_grip = Pos2::new(before_pos[0] + fl_size[0] - 18.0, before_pos[1] + 14.0);
+        let free_space = Pos2::new(fl_grip.x + 40.0, 12.0);
+        drag_between(&mut harness, fl_grip, free_space);
+        assert!(matches!(harness.state().ws.root, DockNode::Empty));
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        let after_pos = harness.state().ws.floating[0].pos;
+        assert!(
+            (after_pos[0] - before_pos[0]).abs() > 10.0
+                || (after_pos[1] - before_pos[1]).abs() > 10.0,
+            "expected floating window to move via grip drag: before={before_pos:?}, after={after_pos:?}"
+        );
+
+        // 4. Double-click the floating group's grip -> re-docks back into empty root preserving tabs & active=3.
+        let fl_grip_after = Pos2::new(after_pos[0] + fl_size[0] - 18.0, after_pos[1] + 14.0);
+        double_click_at(&mut harness, fl_grip_after);
+        assert!(harness.state().ws.floating.is_empty());
+        assert!(matches!(
+            harness.state().ws.root,
+            DockNode::Leaf { ref tabs, active: 3, .. } if tabs.len() == 4
+        ));
+    }
 }
