@@ -1,15 +1,15 @@
 //! Dockable workspace presets and atomic `layouts.json` persistence.
 
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::Rect;
-use egui_dock::{DockState, Node, NodeIndex};
+use luracs_ui_kit::IconId;
+use luracs_ui_kit::dock::{DockWorkspace, DropZone};
+use luracs_ui_theme::atomic_write;
 use serde::{Deserialize, Serialize};
 
-/// Current on-disk schema version for `layouts.json`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+/// Current on-disk schema version for `layouts.json` (v2 = native Craft `DockWorkspace`).
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 const DEFAULT_PRESET_ID: &str = "analysis";
 const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
@@ -96,6 +96,32 @@ impl PanelId {
     pub const fn closable(self) -> bool {
         true
     }
+
+    /// Crisp Craft vector icon representing this panel in tab strips and menus.
+    #[must_use]
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Spectrum => IconId::Spectrum,
+            Self::Spectrogram => IconId::Spectrogram,
+            Self::Map => IconId::Map,
+            Self::Measure => IconId::Measure,
+            Self::Isotopics => IconId::Isotopics,
+            Self::SpectrumDerivatives => IconId::Derivatives,
+            Self::SpectrumRois | Self::SpectrogramRois => IconId::Roi,
+            Self::SpectrumInfo => IconId::Info,
+            Self::DataLibrary => IconId::Library,
+            Self::Calibration => IconId::Calibration,
+            Self::Resolution => IconId::Resolution,
+            Self::Efficiency => IconId::Efficiency,
+            Self::Deconvolution => IconId::Deconvolution,
+            Self::PeakFeatures => IconId::PeakFeatures,
+            Self::RealTimeValues => IconId::RealTime,
+            Self::Detectors => IconId::Detectors,
+            Self::Console => IconId::Console,
+            Self::SystemLog => IconId::Log,
+            Self::Inspector => IconId::Inspector,
+        }
+    }
 }
 
 /// A named dock layout preset persisted in `layouts.json`.
@@ -105,7 +131,7 @@ pub struct WorkspacePreset {
     pub name: String,
     pub built_in: bool,
     pub locked: bool,
-    pub dock_state: DockState<PanelId>,
+    pub dock_state: DockWorkspace<PanelId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,37 +242,15 @@ impl LayoutStore {
         Ok(store)
     }
 
-    /// Persists the store atomically by writing a sibling `.tmp` file and renaming.
+    /// Persists the store atomically via [`luracs_ui_theme::atomic_write`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let mut presets = self.presets.clone();
-        for preset in &mut presets {
-            sanitize_dock_state_for_json(&mut preset.dock_state);
-        }
         let payload = PersistedLayouts {
             schema_version: self.schema_version,
             active_preset_id: self.active_preset_id.clone(),
-            presets,
+            presets: self.presets.clone(),
         };
         let json = serde_json::to_string_pretty(&payload).map_err(std::io::Error::other)?;
-        let tmp_path = temp_path_for(path);
-
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp_path)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&tmp_path, path)?;
-            Ok(())
-        })();
-
-        if write_result.is_err() {
-            drop(std::fs::remove_file(&tmp_path));
-        }
-        write_result
+        atomic_write(path, json.as_bytes())
     }
 
     /// Returns all presets in display order.
@@ -459,13 +463,12 @@ impl LayoutStore {
 }
 
 fn build_analysis_preset() -> WorkspacePreset {
-    let mut dock_state = DockState::new(vec![PanelId::Spectrum]);
-    let [main_left, _right] =
-        dock_state
-            .main_surface_mut()
-            .split_right(NodeIndex::root(), 0.74, vec![PanelId::Inspector]);
-    let [_top, _bottom] = dock_state.main_surface_mut().split_below(
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
+    let main_left = dock_state.first_leaf_id().expect("root leaf");
+    let _right = dock_state.split_leaf(main_left, DropZone::Right, 0.74, vec![PanelId::Inspector]);
+    let _bottom = dock_state.split_leaf(
         main_left,
+        DropZone::Bottom,
         0.62,
         vec![
             PanelId::SpectrumRois,
@@ -475,6 +478,7 @@ fn build_analysis_preset() -> WorkspacePreset {
             PanelId::SystemLog,
         ],
     );
+    dock_state.focused_leaf = Some(main_left);
     WorkspacePreset {
         id: "analysis".to_owned(),
         name: "Analysis".to_owned(),
@@ -485,9 +489,11 @@ fn build_analysis_preset() -> WorkspacePreset {
 }
 
 fn build_survey_preset() -> WorkspacePreset {
-    let mut dock_state = DockState::new(vec![PanelId::Map]);
-    let [top, _bottom] = dock_state.main_surface_mut().split_below(
-        NodeIndex::root(),
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Map]);
+    let top = dock_state.first_leaf_id().expect("root leaf");
+    let _bottom = dock_state.split_leaf(
+        top,
+        DropZone::Bottom,
         0.64,
         vec![
             PanelId::SpectrogramRois,
@@ -496,10 +502,8 @@ fn build_survey_preset() -> WorkspacePreset {
             PanelId::SystemLog,
         ],
     );
-    let [_left, _right] =
-        dock_state
-            .main_surface_mut()
-            .split_right(top, 0.52, vec![PanelId::Spectrogram]);
+    let _right = dock_state.split_leaf(top, DropZone::Right, 0.52, vec![PanelId::Spectrogram]);
+    dock_state.focused_leaf = Some(top);
     WorkspacePreset {
         id: "survey".to_owned(),
         name: "Survey".to_owned(),
@@ -510,9 +514,11 @@ fn build_survey_preset() -> WorkspacePreset {
 }
 
 fn build_calibration_preset() -> WorkspacePreset {
-    let mut dock_state = DockState::new(vec![PanelId::Spectrum]);
-    let [left, _right] = dock_state.main_surface_mut().split_right(
-        NodeIndex::root(),
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
+    let left = dock_state.first_leaf_id().expect("root leaf");
+    let _right = dock_state.split_leaf(
+        left,
+        DropZone::Right,
         0.55,
         vec![
             PanelId::Calibration,
@@ -522,8 +528,9 @@ fn build_calibration_preset() -> WorkspacePreset {
             PanelId::PeakFeatures,
         ],
     );
-    let [_top_left, _bottom_left] = dock_state.main_surface_mut().split_below(
+    let _bottom_left = dock_state.split_leaf(
         left,
+        DropZone::Bottom,
         0.65,
         vec![
             PanelId::DataLibrary,
@@ -531,6 +538,7 @@ fn build_calibration_preset() -> WorkspacePreset {
             PanelId::SpectrumRois,
         ],
     );
+    dock_state.focused_leaf = Some(left);
     WorkspacePreset {
         id: "calibration".to_owned(),
         name: "Calibration & QA".to_owned(),
@@ -541,9 +549,11 @@ fn build_calibration_preset() -> WorkspacePreset {
 }
 
 fn build_measure_preset() -> WorkspacePreset {
-    let mut dock_state = DockState::new(vec![PanelId::Measure]);
-    let [_top, _bottom] = dock_state.main_surface_mut().split_below(
-        NodeIndex::root(),
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Measure]);
+    let top = dock_state.first_leaf_id().expect("root leaf");
+    let _bottom = dock_state.split_leaf(
+        top,
+        DropZone::Bottom,
         0.72,
         vec![
             PanelId::Detectors,
@@ -551,6 +561,7 @@ fn build_measure_preset() -> WorkspacePreset {
             PanelId::SpectrumInfo,
         ],
     );
+    dock_state.focused_leaf = Some(top);
     WorkspacePreset {
         id: "measure".to_owned(),
         name: "Measure".to_owned(),
@@ -566,41 +577,8 @@ fn build_si_mode_preset() -> WorkspacePreset {
         name: "SI Mode".to_owned(),
         built_in: true,
         locked: true,
-        dock_state: DockState::new(vec![PanelId::Measure]),
+        dock_state: DockWorkspace::new_leaf(vec![PanelId::Measure]),
     }
-}
-
-pub(crate) fn sanitize_dock_state_for_json(dock_state: &mut DockState<PanelId>) {
-    for (_, node) in dock_state.iter_all_nodes_mut() {
-        match node {
-            Node::Empty => {}
-            Node::Leaf(leaf) => {
-                if !leaf.rect.is_finite() {
-                    leaf.rect = Rect::ZERO;
-                }
-                if !leaf.viewport.is_finite() {
-                    leaf.viewport = Rect::ZERO;
-                }
-                if !leaf.scroll.is_finite() {
-                    leaf.scroll = 0.0;
-                }
-            }
-            Node::Vertical(split) | Node::Horizontal(split) => {
-                if !split.rect.is_finite() {
-                    split.rect = Rect::ZERO;
-                }
-                if !split.fraction.is_finite() {
-                    split.fraction = 0.5;
-                }
-            }
-        }
-    }
-}
-
-fn temp_path_for(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".tmp");
-    PathBuf::from(os)
 }
 
 fn slugify(input: &str) -> String {
@@ -654,11 +632,7 @@ mod tests {
     }
 
     fn collect_panels(preset: &WorkspacePreset) -> Vec<PanelId> {
-        preset
-            .dock_state
-            .iter_all_tabs()
-            .map(|(_, &panel)| panel)
-            .collect()
+        preset.dock_state.iter_tabs().into_iter().copied().collect()
     }
 
     #[test]
@@ -789,7 +763,7 @@ mod tests {
 
         let default_analysis_tabs = collect_panels(store.preset("analysis").expect("analysis"));
         assert!(store.select_preset("analysis"));
-        store.active_preset_mut().dock_state = DockState::new(vec![PanelId::Console]);
+        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::Console]);
         assert_eq!(
             collect_panels(store.preset("analysis").expect("analysis")),
             vec![PanelId::Console]
@@ -804,7 +778,7 @@ mod tests {
 
         let custom_id = store.save_current_as("Keep Me");
         assert!(store.select_preset("survey"));
-        store.active_preset_mut().dock_state = DockState::new(vec![PanelId::SystemLog]);
+        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::SystemLog]);
         store.reset_all_built_ins();
         assert!(store.preset(&custom_id).is_some());
         assert_ne!(
@@ -855,5 +829,17 @@ mod tests {
         // 4. Valid file loads cleanly and preserves user presets
         let loaded = LayoutStore::load_strict(&valid_path).expect("valid file must load");
         assert!(loaded.preset(&user_id).is_some());
+
+        // 5. Legacy v1 egui_dock file falls back cleanly in load_or_default without clobbering
+        let legacy_path = dir.path().join("legacy_v1.json");
+        let legacy_raw = r#"{"schema_version":1,"active_preset_id":"analysis","presets":[]}"#;
+        std::fs::write(&legacy_path, legacy_raw).expect("write legacy v1");
+        let fallback = LayoutStore::load_or_default(&legacy_path);
+        assert_eq!(fallback.active_preset().id, "analysis");
+        assert_eq!(fallback.presets().len(), 5);
+        assert_eq!(
+            std::fs::read_to_string(&legacy_path).expect("read back legacy v1"),
+            legacy_raw
+        );
     }
 }

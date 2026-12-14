@@ -121,6 +121,15 @@ impl IconButton {
             Sense::hover()
         };
         let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+        if let Some(a11y_label) = self.label.as_deref().or(self.tooltip.as_deref()) {
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled() && self.enabled,
+                    a11y_label,
+                )
+            });
+        }
 
         if ui.is_rect_visible(rect) {
             let hovered = self.enabled && response.hovered();
@@ -280,6 +289,14 @@ impl Segmented {
             let seg_id = base_id.with(idx);
             let resp = ui.interact(pill_rect, seg_id, Sense::click());
             let selected = *current == *val;
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::RadioButton,
+                    ui.is_enabled(),
+                    selected,
+                    *label,
+                )
+            });
 
             if resp.clicked() && !selected {
                 *current = *val;
@@ -395,6 +412,9 @@ impl Badge {
         let size = Vec2::new(2.0f32.mul_add(pad_x, galley.size().x), height);
 
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.text)
+        });
         if ui.is_rect_visible(rect) {
             let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
             ui.painter().rect_filled(rect, cr, bg);

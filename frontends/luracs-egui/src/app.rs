@@ -1,11 +1,11 @@
 //! Top-level egui frontend (`EguiApp` + `Gui`).
 //!
 //! [`EguiApp`] pairs [`AppCore`] with [`Gui`] and implements `eframe::App`.
-//! [`Gui`] owns only UI state for the `egui_dock` workbench shell:
-//! - the unified top instrument telemetry ribbon (`LuRaCs` menu, workspace preset
+//! [`Gui`] owns only UI state for the Craft workbench shell:
+//! - the unified top Craft options/telemetry ribbon (`LuRaCs` menu, workspace preset
 //!   pills + `+` layout menu, `Ctrl+K` Command Palette trigger, live telemetry)
-//! - the left Activity Rail (quick panel toggles, SI Mode lock, Settings)
-//! - the central `egui_dock::DockArea` workbench hosting 20 dockable panels
+//! - the left Craft Activity Rail (quick vector-icon panel toggles, SI Mode lock, Settings)
+//! - the central `luracs_ui_kit::dock::DockArea` workbench hosting 20 dockable panels
 //!   (screens, analytical/library tools, info/ROI/log docks, and contextual Inspector)
 //!   persisted as workspace presets in `layouts.json`
 //! - the slim bottom status strip (active spectrum summary, calibration, layout)
@@ -30,7 +30,6 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use egui_dock::DockArea;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
@@ -41,13 +40,14 @@ use luracs_core::{
     RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
     SpectrumManager, resolve_connection_command,
 };
+use luracs_ui_kit::dock::DockArea;
+use luracs_ui_theme::{apply_tokens_to_ctx, tokens_from_ctx};
 
 use crate::gui::workbench::{
     ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
-    ConnectionsHubState, DockLayoutFingerprint, DockModalFlags, LayoutStore, PaletteCommand,
-    PanelId, RailAction, RailViewState, RibbonAction, RibbonState, RibbonTelemetry,
-    SelectionContext, StatusStripInfo, WorkbenchState, WorkbenchTabViewer, render_activity_rail,
-    render_ribbon, render_status_strip,
+    ConnectionsHubState, DockModalFlags, LayoutStore, PaletteCommand, PanelId, RailAction,
+    RailViewState, RibbonAction, RibbonState, RibbonTelemetry, SelectionContext, StatusStripInfo,
+    WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_ribbon, render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -60,7 +60,7 @@ use crate::gui::{
     SystemLogTab, UsbWindow, build_export_library_dialog, build_import_library_dialog,
     build_pick_files_dialog, format_match_result, pick_file, render_modals_in_stack,
 };
-use crate::theme_egui::{ThemeManagerExt, dock_style_from_theme};
+use crate::theme_egui::ThemeManagerExt;
 
 // ===========================================================================
 // UI Types & Tab Enums
@@ -479,19 +479,13 @@ impl Gui {
         }
         if self.top_tab != self.synced_top_tab {
             let panel = panel_for_top_tab(self.top_tab);
-            let screen_leaf = find_first_leaf_with_any(
-                &self.workbench.store.active_preset().dock_state,
-                &SCREEN_PANELS,
-            );
+            let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
             self.workbench.focus_or_open_in_leaf(panel, screen_leaf);
             self.synced_top_tab = self.top_tab;
         }
         if self.bottom_tab != self.synced_bottom_tab {
             let panel = panel_for_bottom_tab(self.bottom_tab);
-            let dock_leaf = find_first_leaf_with_any(
-                &self.workbench.store.active_preset().dock_state,
-                &DOCK_PANELS,
-            );
+            let dock_leaf = self.workbench.find_first_leaf_with_any(&DOCK_PANELS);
             self.workbench.focus_or_open_in_leaf(panel, dock_leaf);
             self.synced_bottom_tab = self.bottom_tab;
         }
@@ -530,7 +524,7 @@ impl Gui {
             }
         }
 
-        let focused = focused_panel_in_dock(&self.workbench.store.active_preset().dock_state);
+        let focused = self.workbench.focused_tab();
         if focused != self.last_focused_panel {
             self.last_focused_panel = focused;
             match focused {
@@ -724,28 +718,33 @@ impl Gui {
         };
         let any_root_modal_open = modal_flags.any_open();
 
-        // --- Unified top instrument ribbon ---
+        let tokens = tokens_from_ctx(ui.ctx());
+
+        // --- Unified top Craft options/telemetry ribbon ---
         egui::Panel::top("instrument_ribbon")
             .resizable(false)
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 ui.add_enabled_ui(!any_root_modal_open, |ui| {
                     self.render_ribbon_panel(ui, core);
                 });
             });
 
-        // --- Slim bottom status strip (26 px) ---
+        // --- Slim bottom Craft status bar (24 px) ---
         egui::Panel::bottom("status_strip")
-            .exact_size(26.0)
+            .exact_size(tokens.size.status_height)
             .resizable(false)
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 self.render_status_strip_panel(ui, core);
             });
 
-        // --- Left Activity Rail (hidden when active preset is locked / SI mode) ---
+        // --- Left Craft Activity Rail (hidden when active preset is locked / SI mode) ---
         if !self.workbench.is_locked() {
             egui::Panel::left("activity_rail")
                 .exact_size(ACTIVITY_RAIL_WIDTH)
                 .resizable(false)
+                .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     ui.add_enabled_ui(!any_root_modal_open, |ui| {
                         self.render_activity_rail_panel(ui, core);
@@ -753,19 +752,16 @@ impl Gui {
                 });
         }
 
-        // --- Dockable workbench shell ---
+        // --- Native Craft DockWorkspace workbench shell ---
         let mut inspector_actions: Vec<GuiAction> = Vec::new();
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::ZERO))
+            .frame(egui::Frame::NONE.fill(tokens.colors.surface.chrome))
             .show(ui, |ui| {
                 self.last_central_rect = ui.available_rect_before_wrap();
                 self.last_panel_rects.clear();
 
-                let dock_style = dock_style_from_theme(ui);
                 let locked = self.workbench.is_locked();
-                let before_fp = DockLayoutFingerprint::capture(
-                    &self.workbench.store.active_preset().dock_state,
-                );
+                let before_fp = self.workbench.store.active_preset().dock_state.fingerprint();
 
                 let mut viewer = WorkbenchTabViewer {
                     core,
@@ -796,39 +792,33 @@ impl Gui {
                     modal_flags,
                     selection: &self.workbench.selection,
                     inspector_actions: Vec::new(),
-                    closed_any: false,
                     close_requested_panels: Vec::new(),
                     panel_rects: &mut self.last_panel_rects,
                 };
 
                 ui.add_enabled_ui(!modal_flags.root_modal_open, |ui| {
-                    DockArea::new(&mut self.workbench.store.active_preset_mut().dock_state)
-                        .id(egui::Id::unique("luracs_workbench_dock"))
-                        .style(dock_style)
-                        .draggable_tabs(!locked && !modal_flags.any_open())
-                        .show_close_buttons(!locked)
-                        .show_leaf_collapse_buttons(!locked)
-                        .show_leaf_close_all_buttons(false)
-                        .tab_context_menus(!locked)
-                        .show_secondary_button_hint(!locked)
-                        .show_inside(ui, &mut viewer);
+                    DockArea::new("luracs_workbench_dock")
+                        .locked(locked)
+                        .interactive(!modal_flags.any_open())
+                        .show(
+                            ui,
+                            &mut self.workbench.store.active_preset_mut().dock_state,
+                            &mut viewer,
+                        );
                 });
 
                 inspector_actions = viewer.inspector_actions;
                 let close_requested_panels = viewer.close_requested_panels;
-                let mut closed_any = viewer.closed_any;
+                let mut closed_any = false;
                 if !locked {
                     let dock_state = &mut self.workbench.store.active_preset_mut().dock_state;
                     for panel in close_requested_panels {
-                        if let Some(tab_path) = dock_state.find_tab(&panel) {
-                            dock_state.remove_tab(tab_path);
+                        if dock_state.remove_tab(&panel) {
                             closed_any = true;
                         }
                     }
                 }
-                let after_fp = DockLayoutFingerprint::capture(
-                    &self.workbench.store.active_preset().dock_state,
-                );
+                let after_fp = self.workbench.store.active_preset().dock_state.fingerprint();
                 if closed_any || before_fp != after_fp {
                     self.workbench.mark_dirty();
                 }
@@ -1533,10 +1523,7 @@ impl Gui {
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
                     self.synced_top_tab = TopTab::Spectrogram;
-                    let screen_leaf = find_first_leaf_with_any(
-                        &self.workbench.store.active_preset().dock_state,
-                        &SCREEN_PANELS,
-                    );
+                    let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
                     self.workbench
                         .focus_or_open_in_leaf(PanelId::Spectrogram, screen_leaf);
                     self.workbench.save_if_dirty();
@@ -1576,10 +1563,7 @@ impl Gui {
                         self.spectrum_screen.open_roi_edit(&spectrum, roi);
                         self.top_tab = TopTab::Spectrum;
                         self.synced_top_tab = TopTab::Spectrum;
-                        let screen_leaf = find_first_leaf_with_any(
-                            &self.workbench.store.active_preset().dock_state,
-                            &SCREEN_PANELS,
-                        );
+                        let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
                         self.workbench
                             .focus_or_open_in_leaf(PanelId::Spectrum, screen_leaf);
                         self.workbench.save_if_dirty();
@@ -1798,10 +1782,7 @@ impl Gui {
                 self.spectrogram_roi_tab.add_calc_roi();
                 self.bottom_tab = BottomTab::SpectrogramRois;
                 self.synced_bottom_tab = BottomTab::SpectrogramRois;
-                let dock_leaf = find_first_leaf_with_any(
-                    &self.workbench.store.active_preset().dock_state,
-                    &DOCK_PANELS,
-                );
+                let dock_leaf = self.workbench.find_first_leaf_with_any(&DOCK_PANELS);
                 self.workbench
                     .focus_or_open_in_leaf(PanelId::SpectrogramRois, dock_leaf);
                 self.workbench.save_if_dirty();
@@ -2125,41 +2106,10 @@ const fn panel_for_bottom_tab(tab: BottomTab) -> PanelId {
     }
 }
 
-fn find_first_leaf_with_any(
-    dock_state: &egui_dock::DockState<PanelId>,
-    candidates: &[PanelId],
-) -> Option<egui_dock::NodeIndex> {
-    candidates
-        .iter()
-        .find_map(|panel| dock_state.find_main_surface_tab(panel).map(|(node, _)| node))
-}
-
-fn focused_panel_in_dock(dock_state: &egui_dock::DockState<PanelId>) -> Option<PanelId> {
-    let path = dock_state.focused_leaf()?;
-    let leaf = dock_state[path.surface][path.node].get_leaf()?;
-    leaf.tabs.get(leaf.active.0).copied()
-}
-
 fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {
     let size = settings.read_settings().theme.font_size as f32;
-
-    ctx.all_styles_mut(move |style| {
-        style.text_styles = [
-            (
-                egui::TextStyle::Heading,
-                egui::FontId::proportional(size * 1.4),
-            ),
-            (egui::TextStyle::Body, egui::FontId::proportional(size)),
-            (egui::TextStyle::Button, egui::FontId::proportional(size)),
-            (egui::TextStyle::Monospace, egui::FontId::monospace(size)),
-            (
-                egui::TextStyle::Small,
-                egui::FontId::proportional(size * 0.85),
-            ),
-        ]
-        .into_iter()
-        .collect();
-    });
+    let tokens = tokens_from_ctx(ctx);
+    apply_tokens_to_ctx(ctx, &tokens, size);
 }
 
 #[cfg(test)]
@@ -2628,21 +2578,13 @@ pub mod tests {
         let spectrum_node = app
             .gui
             .workbench
-            .store
-            .active_preset()
-            .dock_state
-            .find_main_surface_tab(&PanelId::Spectrum)
-            .expect("Spectrum in analysis preset")
-            .0;
+            .find_first_leaf_with_any(&[PanelId::Spectrum])
+            .expect("Spectrum in analysis preset");
         let dock_node = app
             .gui
             .workbench
-            .store
-            .active_preset()
-            .dock_state
-            .find_main_surface_tab(&PanelId::SpectrumRois)
-            .expect("SpectrumRois in analysis preset dock leaf")
-            .0;
+            .find_first_leaf_with_any(&[PanelId::SpectrumRois])
+            .expect("SpectrumRois in analysis preset dock leaf");
         assert_ne!(spectrum_node, dock_node);
 
         // Trigger MenuBarCommand::AddCalcRoi while Spectrum is focused.
@@ -2650,13 +2592,10 @@ pub mod tests {
         app.gui
             .handle_menu_command(&ctx, &app.core, MenuBarCommand::AddCalcRoi);
 
-        let (sg_rois_node, _) = app
+        let sg_rois_node = app
             .gui
             .workbench
-            .store
-            .active_preset()
-            .dock_state
-            .find_main_surface_tab(&PanelId::SpectrogramRois)
+            .find_first_leaf_with_any(&[PanelId::SpectrogramRois])
             .expect("SpectrogramRois opened by AddCalcRoi");
         assert_eq!(
             sg_rois_node, dock_node,

@@ -84,7 +84,6 @@ directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false }
 egui = { version = "0.38.0", default-features = false }
 egui_commonmark = "0.27"
-egui_dock = { version = "0.23", features = ["serde"] }
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
 egui_kittest = "0.38.0"
 flate2 = "1.1.11"

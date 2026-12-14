@@ -8,7 +8,7 @@ pub mod viewer;
 
 use std::path::{Path, PathBuf};
 
-use egui_dock::{DockState, Node, NodeIndex, Surface};
+use luracs_ui_kit::dock::{DockWorkspace, LeafId};
 
 pub use command_palette::{CommandPaletteState, PaletteCommand};
 pub use connections_hub::{
@@ -22,91 +22,11 @@ pub use ribbon::{
 };
 pub use viewer::{DockModalFlags, WorkbenchTabViewer};
 
-/// Lightweight structural snapshot of a [`DockState`] used to detect user layout edits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DockLayoutFingerprint {
-    surfaces: Vec<SurfaceFingerprint>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SurfaceFingerprint {
-    window_rect_bits: Option<[u32; 4]>,
-    nodes: Vec<NodeFingerprint>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum NodeFingerprint {
-    Empty,
-    Leaf {
-        tabs: Vec<PanelId>,
-        active: usize,
-        collapsed: bool,
-    },
-    Vertical(u32),
-    Horizontal(u32),
-}
-
-impl DockLayoutFingerprint {
-    #[must_use]
-    pub fn capture(dock_state: &DockState<PanelId>) -> Self {
-        let mut surfaces = Vec::new();
-        for surface in dock_state.iter_surfaces() {
-            let window_rect_bits = match surface {
-                Surface::Window(_, state) => {
-                    let rect = state.rect();
-                    Some([
-                        rect.min.x.to_bits(),
-                        rect.min.y.to_bits(),
-                        rect.max.x.to_bits(),
-                        rect.max.y.to_bits(),
-                    ])
-                }
-                Surface::Empty | Surface::Main(_) => None,
-            };
-            let mut nodes = Vec::new();
-            if let Some(tree) = surface.node_tree() {
-                for node in tree.iter() {
-                    let fp = match node {
-                        Node::Empty => NodeFingerprint::Empty,
-                        Node::Leaf(leaf) => NodeFingerprint::Leaf {
-                            tabs: leaf.tabs.clone(),
-                            active: leaf.active.0,
-                            collapsed: leaf.collapsed,
-                        },
-                        Node::Vertical(split) => NodeFingerprint::Vertical(split.fraction.to_bits()),
-                        Node::Horizontal(split) => {
-                            NodeFingerprint::Horizontal(split.fraction.to_bits())
-                        }
-                    };
-                    nodes.push(fp);
-                }
-            }
-            surfaces.push(SurfaceFingerprint {
-                window_rect_bits,
-                nodes,
-            });
-        }
-        Self { surfaces }
-    }
-}
-
-/// Returns `true` if `panel` is currently the active tab of a non-collapsed leaf
-/// in any surface (main or floating window) of `dock_state`.
+/// Returns `true` if `panel` is currently the active tab of its leaf or floating group
+/// in `dock_state`.
 #[must_use]
-pub fn is_panel_active_in_dock(dock_state: &DockState<PanelId>, panel: PanelId) -> bool {
-    for surface in dock_state.iter_surfaces() {
-        if let Some(tree) = surface.node_tree() {
-            for node in tree.iter() {
-                if let Node::Leaf(leaf) = node
-                    && !leaf.collapsed
-                    && leaf.tabs.get(leaf.active.0) == Some(&panel)
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+pub fn is_panel_active_in_dock(dock_state: &DockWorkspace<PanelId>, panel: PanelId) -> bool {
+    dock_state.is_panel_active(&panel)
 }
 
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
@@ -167,89 +87,65 @@ impl WorkbenchState {
 
     #[must_use]
     pub fn is_panel_open(&self, panel: PanelId) -> bool {
-        self.store
-            .active_preset()
-            .dock_state
-            .find_tab(&panel)
-            .is_some()
+        self.store.active_preset().dock_state.is_panel_open(&panel)
     }
 
     #[must_use]
     pub fn is_panel_active(&self, panel: PanelId) -> bool {
-        is_panel_active_in_dock(&self.store.active_preset().dock_state, panel)
+        self.store
+            .active_preset()
+            .dock_state
+            .is_panel_active(&panel)
+    }
+
+    #[must_use]
+    pub fn focused_tab(&self) -> Option<PanelId> {
+        self.store.active_preset().dock_state.focused_tab().copied()
+    }
+
+    #[must_use]
+    pub fn find_first_leaf_with_any(&self, candidates: &[PanelId]) -> Option<LeafId> {
+        self.store
+            .active_preset()
+            .dock_state
+            .find_first_leaf_with_any(candidates)
     }
 
     /// Focuses `panel` if already open, or appends it to the focused (or first) leaf
     /// when the active preset is unlocked.
     pub fn focus_or_open(&mut self, panel: PanelId) {
         let preset = self.store.active_preset_mut();
-        if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
-            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
-                leaf.collapsed = false;
-            }
-            let _ = preset.dock_state.set_active_tab(tab_path);
-            preset
-                .dock_state
-                .set_focused_node_and_surface(tab_path.node_path());
+        if !preset.dock_state.is_panel_open(&panel) && preset.locked {
             return;
         }
-        if preset.locked {
-            return;
+        if preset.dock_state.focus_or_open(panel) {
+            self.dirty = true;
         }
-        if preset.dock_state.focused_leaf().is_some() {
-            preset.dock_state.push_to_focused_leaf(panel);
-        } else {
-            preset.dock_state.push_to_first_leaf(panel);
-        }
-        if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
-            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
-                leaf.collapsed = false;
-            }
-            let _ = preset.dock_state.set_active_tab(tab_path);
-            preset
-                .dock_state
-                .set_focused_node_and_surface(tab_path.node_path());
-        }
-        self.dirty = true;
     }
 
     /// Focuses `panel` if already open, or appends it to `preferred_leaf` (falling back
     /// to focused/first leaf) when unlocked.
-    pub(crate) fn focus_or_open_in_leaf(&mut self, panel: PanelId, preferred_leaf: Option<NodeIndex>) {
+    pub(crate) fn focus_or_open_in_leaf(&mut self, panel: PanelId, preferred_leaf: Option<LeafId>) {
         let preset = self.store.active_preset_mut();
-        if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
-            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
-                leaf.collapsed = false;
-            }
-            let _ = preset.dock_state.set_active_tab(tab_path);
-            preset
-                .dock_state
-                .set_focused_node_and_surface(tab_path.node_path());
+        if !preset.dock_state.is_panel_open(&panel) && preset.locked {
             return;
         }
-        if preset.locked {
-            return;
+        if preset.dock_state.focus_or_open_in_leaf(panel, preferred_leaf) {
+            self.dirty = true;
         }
-        if let Some(leaf_idx) = preferred_leaf
-            && let Some(leaf) = preset.dock_state.main_surface_mut()[leaf_idx].get_leaf_mut()
-        {
-            leaf.collapsed = false;
-            leaf.append_tab(panel);
-        } else if preset.dock_state.focused_leaf().is_some() {
-            preset.dock_state.push_to_focused_leaf(panel);
+    }
+
+    /// Removes `panel` from whichever leaf owns it (no-op in locked presets).
+    pub fn remove_tab(&mut self, panel: PanelId) -> bool {
+        if self.is_locked() {
+            return false;
+        }
+        if self.store.active_preset_mut().dock_state.remove_tab(&panel) {
+            self.dirty = true;
+            true
         } else {
-            preset.dock_state.push_to_first_leaf(panel);
+            false
         }
-        if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
-            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
-                leaf.collapsed = false;
-            }
-            let _ = preset.dock_state.set_active_tab(tab_path);
-            preset
-                .dock_state
-                .set_focused_node_and_surface(tab_path.node_path());
-        }
-        self.dirty = true;
     }
 
     /// Closes `panel` if open, or opens & focuses it if closed (no-op in locked presets).
@@ -257,10 +153,8 @@ impl WorkbenchState {
         if self.is_locked() {
             return;
         }
-        let existing = self.store.active_preset().dock_state.find_tab(&panel);
-        if let Some(tab_path) = existing {
-            self.store.active_preset_mut().dock_state.remove_tab(tab_path);
-            self.dirty = true;
+        if self.is_panel_open(panel) {
+            let _ = self.remove_tab(panel);
         } else {
             self.focus_or_open(panel);
         }
@@ -356,8 +250,9 @@ mod tests {
             .store
             .active_preset()
             .dock_state
-            .iter_all_tabs()
-            .filter(|&(_, &p)| p == PanelId::Spectrum)
+            .iter_tabs()
+            .into_iter()
+            .filter(|&&p| p == PanelId::Spectrum)
             .count();
         assert_eq!(before_count, 1);
 
@@ -366,8 +261,9 @@ mod tests {
             .store
             .active_preset()
             .dock_state
-            .iter_all_tabs()
-            .filter(|&(_, &p)| p == PanelId::Spectrum)
+            .iter_tabs()
+            .into_iter()
+            .filter(|&&p| p == PanelId::Spectrum)
             .count();
         assert_eq!(after_existing, 1);
 
@@ -378,8 +274,9 @@ mod tests {
             .store
             .active_preset()
             .dock_state
-            .iter_all_tabs()
-            .filter(|&(_, &p)| p == PanelId::SpectrumDerivatives)
+            .iter_tabs()
+            .into_iter()
+            .filter(|&&p| p == PanelId::SpectrumDerivatives)
             .count();
         assert_eq!(deriv_count, 1);
         assert!(wb.dirty);

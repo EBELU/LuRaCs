@@ -123,20 +123,34 @@ impl StatusReadout {
             tokens.colors.text.primary,
         );
 
-        let gap = tokens.size.gap_xs;
+        let gap = if self.label.is_empty() {
+            0.0
+        } else {
+            tokens.size.gap_xs
+        };
         let width = label_galley.size().x + gap + value_galley.size().x;
         let height = label_galley.size().y.max(value_galley.size().y).max(16.0);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        response.widget_info(|| {
+            let text = if self.label.is_empty() {
+                self.value.clone()
+            } else {
+                format!("{}: {}", self.label, self.value)
+            };
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text)
+        });
 
         if ui.is_rect_visible(rect) {
             let cy = rect.center().y;
-            ui.painter().text(
-                Pos2::new(rect.left(), cy),
-                Align2::LEFT_CENTER,
-                self.label,
-                label_font,
-                tokens.colors.text.muted,
-            );
+            if !self.label.is_empty() {
+                ui.painter().text(
+                    Pos2::new(rect.left(), cy),
+                    Align2::LEFT_CENTER,
+                    self.label,
+                    label_font,
+                    tokens.colors.text.muted,
+                );
+            }
             ui.painter().text(
                 Pos2::new(rect.left() + label_galley.size().x + gap, cy),
                 Align2::LEFT_CENTER,
@@ -210,6 +224,9 @@ impl StatusPill {
         let height = (galley.size().y + 4.0).max(18.0);
 
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.text)
+        });
         if ui.is_rect_visible(rect) {
             if bg != Color32::TRANSPARENT {
                 let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);

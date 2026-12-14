@@ -1,6 +1,11 @@
-//! Unified top instrument telemetry ribbon and bottom status strip.
+//! Unified top Craft options/telemetry ribbon and bottom Craft status bar.
 
 use eframe::egui;
+use luracs_ui_kit::{
+    Badge, BadgeTone, Bar, BarKind, Divider, IconButton, IconId, Segmented, StatusPill,
+    StatusReadout,
+};
+use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items};
@@ -63,6 +68,7 @@ pub fn render_ribbon(
     ribbon_state: &mut RibbonState,
 ) -> Vec<RibbonAction> {
     let mut actions = Vec::new();
+    let tokens = tokens_from_ctx(ui.ctx());
     let total_width = ui.available_width();
     let em = ui.text_style_height(&egui::TextStyle::Body);
     let compact = total_width < 960.0 || em >= 18.0;
@@ -74,7 +80,7 @@ pub fn render_ribbon(
         MAX_INLINE_PRESETS
     };
 
-    egui::MenuBar::new().ui(ui, |ui| {
+    Bar::new("top_options_bar", BarKind::Options).show(ui, |ui| {
         if compact {
             ui.spacing_mut().item_spacing.x = 4.0;
         }
@@ -86,28 +92,42 @@ pub fn render_ribbon(
             }
         });
 
-        ui.separator();
+        Divider::vertical().show(ui);
 
         if active_locked {
             if ribbon_state.renaming_preset_id.is_some() {
                 ribbon_state.renaming_preset_id = None;
                 ribbon_state.rename_buffer.clear();
             }
-            ui.label(
-                egui::RichText::new("SI Mode")
-                    .strong()
-                    .color(ui.visuals().warn_fg_color),
-            );
-            if ui.button("Exit SI Mode…").clicked() {
+            Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
+            if IconButton::new(IconId::SiMode)
+                .label("Exit SI Mode…")
+                .size(24.0)
+                .show(ui)
+                .clicked()
+            {
                 actions.push(RibbonAction::Menu(MenuBarCommand::ToggleSiMode(false)));
             }
         } else {
             let unlocked: Vec<&WorkspacePreset> = presets.iter().filter(|p| !p.locked).collect();
             let inline_count = unlocked.len().min(max_inline_presets);
-            for preset in &unlocked[..inline_count] {
-                let selected = preset.id == active_preset_id;
-                let resp = ui.selectable_label(selected, &preset.name);
-                if resp.clicked() && !selected {
+            let inline_presets = &unlocked[..inline_count];
+            if !inline_presets.is_empty() {
+                let mut current_idx = inline_presets
+                    .iter()
+                    .position(|p| p.id == active_preset_id);
+                let items: Vec<(Option<usize>, &str)> = inline_presets
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, p)| (Some(idx), p.name.as_str()))
+                    .collect();
+                let seg_resp = Segmented::new("workbench_preset_pills")
+                    .height(24.0)
+                    .show(ui, &mut current_idx, &items);
+                if seg_resp.changed()
+                    && let Some(idx) = current_idx
+                    && let Some(preset) = inline_presets.get(idx)
+                {
                     actions.push(RibbonAction::SelectPreset(preset.id.clone()));
                 }
             }
@@ -147,112 +167,114 @@ pub fn render_ribbon(
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
                 )
                 .ui(ui, |ui| {
-                plus_menu_rendered = true;
-                ui.set_min_width(240.0);
-                ui.strong("Save Current Layout As…");
-                ui.horizontal(|ui| {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
-                            .desired_width(150.0)
-                            .hint_text("Layout name…"),
-                    );
-                    let enter_pressed =
-                        edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let can_save = !ribbon_state.save_as_name.trim().is_empty();
-                    if ui.add_enabled(can_save, egui::Button::new("Save")).clicked()
-                        || (enter_pressed && can_save)
+                    plus_menu_rendered = true;
+                    ui.set_min_width(240.0);
+                    ui.strong("Save Current Layout As…");
+                    ui.horizontal(|ui| {
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
+                                .desired_width(150.0)
+                                .hint_text("Layout name…"),
+                        );
+                        let enter_pressed =
+                            edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let can_save = !ribbon_state.save_as_name.trim().is_empty();
+                        if ui.add_enabled(can_save, egui::Button::new("Save")).clicked()
+                            || (enter_pressed && can_save)
+                        {
+                            let name = ribbon_state.save_as_name.trim().to_owned();
+                            ribbon_state.save_as_name.clear();
+                            actions.push(RibbonAction::SavePresetAs(name));
+                            ui.close();
+                        }
+                    });
+
+                    Divider::horizontal().show(ui);
+
+                    if ui
+                        .add_enabled(active_is_builtin, egui::Button::new("Reset Active Preset"))
+                        .clicked()
                     {
-                        let name = ribbon_state.save_as_name.trim().to_owned();
-                        ribbon_state.save_as_name.clear();
-                        actions.push(RibbonAction::SavePresetAs(name));
+                        actions.push(RibbonAction::ResetActivePreset);
                         ui.close();
                     }
-                });
 
-                ui.separator();
-
-                if ui
-                    .add_enabled(active_is_builtin, egui::Button::new("Reset Active Preset"))
-                    .clicked()
-                {
-                    actions.push(RibbonAction::ResetActivePreset);
-                    ui.close();
-                }
-
-                let user_presets: Vec<&WorkspacePreset> =
-                    presets.iter().filter(|p| !p.built_in).collect();
-                if !user_presets.is_empty() {
-                    ui.separator();
-                    ui.label(egui::RichText::new("User Presets").small().weak());
-                    for preset in user_presets {
-                        let is_renaming =
-                            ribbon_state.renaming_preset_id.as_deref() == Some(preset.id.as_str());
-                        ui.horizontal(|ui| {
-                            if is_renaming {
-                                let edit = ui.add(
-                                    egui::TextEdit::singleline(&mut ribbon_state.rename_buffer)
+                    let user_presets: Vec<&WorkspacePreset> =
+                        presets.iter().filter(|p| !p.built_in).collect();
+                    if !user_presets.is_empty() {
+                        Divider::horizontal().show(ui);
+                        ui.label(egui::RichText::new("User Presets").small().weak());
+                        for preset in user_presets {
+                            let is_renaming = ribbon_state.renaming_preset_id.as_deref()
+                                == Some(preset.id.as_str());
+                            ui.horizontal(|ui| {
+                                if is_renaming {
+                                    let edit = ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut ribbon_state.rename_buffer,
+                                        )
                                         .desired_width(115.0)
                                         .hint_text("New name…"),
-                                );
-                                let enter_pressed = edit.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                let can_apply = !ribbon_state.rename_buffer.trim().is_empty();
-                                if ui
-                                    .add_enabled(can_apply, egui::Button::new("Apply").small())
-                                    .clicked()
-                                    || (enter_pressed && can_apply)
-                                {
-                                    let new_name = ribbon_state.rename_buffer.trim().to_owned();
-                                    ribbon_state.renaming_preset_id = None;
-                                    ribbon_state.rename_buffer.clear();
-                                    actions.push(RibbonAction::RenameUserPreset {
-                                        id: preset.id.clone(),
-                                        new_name,
-                                    });
-                                    ui.close();
-                                }
-                                if ui.small_button("Cancel").clicked() {
-                                    ribbon_state.renaming_preset_id = None;
-                                    ribbon_state.rename_buffer.clear();
-                                }
-                            } else {
-                                ui.label(&preset.name);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("Delete").clicked() {
-                                            if ribbon_state.renaming_preset_id.as_deref()
-                                                == Some(preset.id.as_str())
-                                            {
-                                                ribbon_state.renaming_preset_id = None;
-                                                ribbon_state.rename_buffer.clear();
+                                    );
+                                    let enter_pressed = edit.lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    let can_apply = !ribbon_state.rename_buffer.trim().is_empty();
+                                    if ui
+                                        .add_enabled(can_apply, egui::Button::new("Apply").small())
+                                        .clicked()
+                                        || (enter_pressed && can_apply)
+                                    {
+                                        let new_name = ribbon_state.rename_buffer.trim().to_owned();
+                                        ribbon_state.renaming_preset_id = None;
+                                        ribbon_state.rename_buffer.clear();
+                                        actions.push(RibbonAction::RenameUserPreset {
+                                            id: preset.id.clone(),
+                                            new_name,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui.small_button("Cancel").clicked() {
+                                        ribbon_state.renaming_preset_id = None;
+                                        ribbon_state.rename_buffer.clear();
+                                    }
+                                } else {
+                                    ui.label(&preset.name);
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Delete").clicked() {
+                                                if ribbon_state.renaming_preset_id.as_deref()
+                                                    == Some(preset.id.as_str())
+                                                {
+                                                    ribbon_state.renaming_preset_id = None;
+                                                    ribbon_state.rename_buffer.clear();
+                                                }
+                                                actions.push(RibbonAction::DeleteUserPreset(
+                                                    preset.id.clone(),
+                                                ));
+                                                ui.close();
                                             }
-                                            actions.push(RibbonAction::DeleteUserPreset(
-                                                preset.id.clone(),
-                                            ));
-                                            ui.close();
-                                        }
-                                        if ui.small_button("Rename").clicked() {
-                                            ribbon_state.renaming_preset_id =
-                                                Some(preset.id.clone());
-                                            ribbon_state.rename_buffer = preset.name.clone();
-                                        }
-                                    },
-                                );
-                            }
-                        });
+                                            if ui.small_button("Rename").clicked() {
+                                                ribbon_state.renaming_preset_id =
+                                                    Some(preset.id.clone());
+                                                ribbon_state.rename_buffer = preset.name.clone();
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                        }
                     }
-                }
-            })
-            .0
-            .on_hover_text("Manage workspace layouts");
+                })
+                .0
+                .on_hover_text("Manage workspace layouts");
             if !plus_menu_rendered && ribbon_state.renaming_preset_id.is_some() {
                 ribbon_state.renaming_preset_id = None;
                 ribbon_state.rename_buffer.clear();
             }
         }
 
-        ui.separator();
+        Divider::vertical().show(ui);
 
         // --- Center trigger: Command Palette ---
         let cmd_label = if compact {
@@ -260,9 +282,11 @@ pub fn render_ribbon(
         } else {
             "Command…  Ctrl+K"
         };
-        if ui
-            .button(cmd_label)
-            .on_hover_text("Open Command Palette (Ctrl+K)")
+        if IconButton::new(IconId::Search)
+            .label(cmd_label)
+            .size(24.0)
+            .tooltip("Open Command Palette (Ctrl+K)")
+            .show(ui)
             .clicked()
         {
             actions.push(RibbonAction::OpenCommandPalette);
@@ -277,6 +301,11 @@ pub fn render_ribbon(
             // Start / Stop acquisition toggle (rightmost; disabled with no connected devices)
             let has_devices = !telemetry.connected_devices.is_empty();
             let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
+            let acq_icon = if telemetry.acquiring {
+                IconId::Stop
+            } else {
+                IconId::Play
+            };
             let acq_tooltip = if !has_devices {
                 "Connect a detector to start acquisition"
             } else if telemetry.acquiring {
@@ -284,45 +313,58 @@ pub fn render_ribbon(
             } else {
                 "Start acquisition on all connected detectors"
             };
-            if ui
-                .add_enabled(has_devices, egui::Button::new(acq_label))
-                .on_hover_text(acq_tooltip)
-                .on_disabled_hover_text(acq_tooltip)
+            if IconButton::new(acq_icon)
+                .label(acq_label)
+                .accent(has_devices && !telemetry.acquiring)
+                .danger(telemetry.acquiring)
+                .enabled(has_devices)
+                .size(24.0)
+                .tooltip(acq_tooltip)
+                .show(ui)
                 .clicked()
             {
                 actions.push(RibbonAction::ToggleAcquisition);
             }
 
-            // GPS status indicator dot
+            // GPS status indicator pill
             let gps_color = if telemetry.gps_connected {
-                egui::Color32::from_rgb(0x3c, 0xc8, 0x6e)
+                tokens.colors.status.success
             } else {
-                ui.visuals().weak_text_color()
+                tokens.colors.text.disabled
             };
             let gps_tip = if telemetry.gps_connected {
                 "GPS connected"
             } else {
                 "GPS disconnected"
             };
-            ui.label(egui::RichText::new("GPS").small())
+            StatusPill::new("GPS")
+                .dot(gps_color)
+                .show(ui)
                 .on_hover_text(gps_tip);
-            let (dot_rect, dot_resp) =
-                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(dot_rect.center(), 3.5, gps_color);
-            dot_resp.on_hover_text(gps_tip);
 
             // Live CPS / μSv/h readout (when available)
             if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
-                ui.separator();
-                ui.label(egui::RichText::new(display_text).monospace().small())
-                    .on_hover_text(full_text);
+                Divider::vertical().show(ui);
+                ui.label(
+                    egui::RichText::new(display_text)
+                        .monospace()
+                        .small()
+                        .color(tokens.colors.text.primary),
+                )
+                .on_hover_text(full_text);
             }
 
             // Connected device badge -> ToggleConnectionsHub
-            ui.separator();
+            Divider::vertical().show(ui);
             let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
-            if ui.button(dev_label).on_hover_text(dev_tip).clicked() {
+            if IconButton::new(IconId::Detectors)
+                .label(dev_label)
+                .active(has_devices)
+                .size(24.0)
+                .tooltip(dev_tip)
+                .show(ui)
+                .clicked()
+            {
                 actions.push(RibbonAction::ToggleConnectionsHub);
             }
         });
@@ -331,20 +373,20 @@ pub fn render_ribbon(
     actions
 }
 
-/// Renders the slim bottom status strip (26 px).
+/// Renders the slim Craft bottom status bar (`24 px`).
 pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
-    ui.horizontal_centered(|ui| {
-        ui.label(egui::RichText::new(&info.spectrum_summary).small());
-        ui.separator();
-        ui.label(egui::RichText::new(&info.calibration_status).small().weak());
+    Bar::new("bottom_status_bar", BarKind::Status).show(ui, |ui| {
+        StatusReadout::new("", &info.spectrum_summary).show(ui);
+        Divider::vertical().show(ui);
+        StatusPill::new(&info.calibration_status).show(ui);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let layout_label = if info.locked {
-                format!("Layout: {} (Locked)", info.active_layout_name)
+            let layout_value = if info.locked {
+                format!("{} (Locked)", info.active_layout_name)
             } else {
-                format!("Layout: {}", info.active_layout_name)
+                info.active_layout_name.clone()
             };
-            ui.label(egui::RichText::new(layout_label).small().weak());
+            StatusReadout::new("Layout", layout_value).show(ui);
         });
     });
 }

@@ -4,6 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use eframe::egui;
+use luracs_ui_kit::{Divider, IconButton, IconId};
+use luracs_ui_theme::tokens_from_ctx;
 use tokio::runtime::Handle;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
@@ -44,6 +46,17 @@ impl ConnectionTab {
             Self::Network => "Network",
             Self::SerialGps => "Serial GPS",
             Self::Drivers => "Drivers",
+        }
+    }
+
+    #[must_use]
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Usb => IconId::Usb,
+            Self::Ble => IconId::Bluetooth,
+            Self::Network => IconId::Network,
+            Self::SerialGps => IconId::Gps,
+            Self::Drivers => IconId::Drivers,
         }
     }
 }
@@ -195,19 +208,28 @@ impl ConnectionsHubState {
         let mut gps_rescan = false;
         let mut driver_delete = false;
 
+        let tokens = tokens_from_ctx(ctx);
+        let floating_cr = egui::CornerRadius::same(
+            tokens
+                .shape
+                .floating_radius
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        );
+
         let card_resp = egui::Area::new(egui::Id::unique("connections_hub_card"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .interactable(true)
             .show(ctx, |ui| {
-                let frame = egui::Frame::window(ui.style())
-                    .inner_margin(egui::Margin::same(14))
-                    .shadow(egui::Shadow {
-                        offset: [0, 8],
-                        blur: 24,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(110),
-                    });
+                let frame = egui::Frame::NONE
+                    .fill(tokens.colors.surface.panel)
+                    .stroke(egui::Stroke::new(
+                        tokens.shape.stroke_width,
+                        tokens.colors.line.border,
+                    ))
+                    .corner_radius(floating_cr)
+                    .inner_margin(egui::Margin::same(14));
                 frame.show(ui, |ui| {
                     ui.set_width(card_width - 28.0);
                     ui.add_enabled_ui(!interaction_blocked, |ui| {
@@ -217,7 +239,12 @@ impl ConnectionsHubState {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("X").on_hover_text("Close (Esc)").clicked() {
+                                    if IconButton::new(IconId::Close)
+                                        .size(24.0)
+                                        .tooltip("Close (Esc)")
+                                        .show(ui)
+                                        .clicked()
+                                    {
                                         close_requested = true;
                                     }
                                 },
@@ -225,11 +252,14 @@ impl ConnectionsHubState {
                         });
                         ui.add_space(4.0);
 
-                        // 5-tab strip
+                        // 5-tab strip with Craft vector icons
                         ui.horizontal_wrapped(|ui| {
                             for tab in ConnectionTab::ALL {
-                                if ui
-                                    .selectable_label(self.active_tab == tab, tab.label())
+                                if IconButton::new(tab.icon())
+                                    .label(tab.label())
+                                    .active(self.active_tab == tab)
+                                    .size(26.0)
+                                    .show(ui)
                                     .clicked()
                                     && self.active_tab != tab
                                 {
@@ -237,7 +267,8 @@ impl ConnectionsHubState {
                                 }
                             }
                         });
-                        ui.separator();
+                        ui.add_space(4.0);
+                        Divider::horizontal().show(ui);
                         ui.add_space(4.0);
 
                         // Active tab body
@@ -310,7 +341,7 @@ impl ConnectionsHubState {
                         }
 
                         ui.add_space(4.0);
-                        ui.separator();
+                        Divider::horizontal().show(ui);
                         ui.add_space(4.0);
 
                         // Standardized two-sided footer bar per tab

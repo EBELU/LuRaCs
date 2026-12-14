@@ -168,6 +168,9 @@ fn paint_rail_item(
     let resp = ui
         .interact(slot, id, Sense::click())
         .on_hover_text(&item.label);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &item.label)
+    });
     let clicked = resp.clicked().then(|| item.id.clone());
 
     if ui.is_rect_visible(slot) {

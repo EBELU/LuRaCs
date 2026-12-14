@@ -84,6 +84,9 @@ impl Section {
         let header_h = 26.0;
         let (header_rect, header_response) =
             ui.allocate_exact_size(Vec2::new(width, header_h), Sense::click());
+        header_response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &self.title)
+        });
 
         if header_response.clicked() {
             open = !open;

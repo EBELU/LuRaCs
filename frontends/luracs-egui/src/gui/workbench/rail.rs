@@ -1,9 +1,10 @@
-//! Slim 42 px vertical Activity Rail along the left edge of the workbench.
+//! Slim 40 px vertical Craft Activity Rail along the left edge of the workbench.
 
 use eframe::egui;
+use luracs_ui_kit::{IconId, RailItem, ToolRail};
 
 /// Fixed width of the left Activity Rail in logical pixels.
-pub const ACTIVITY_RAIL_WIDTH: f32 = 42.0;
+pub const ACTIVITY_RAIL_WIDTH: f32 = ToolRail::DEFAULT_WIDTH;
 
 /// Actions emitted by [`render_activity_rail`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,68 +27,44 @@ pub struct RailViewState {
     pub locked: bool,
 }
 
-/// Renders the 42 px vertical Activity Rail (`Lib`, `Det`, `Doc` at top; `SI`, `Cfg` at bottom).
+/// Renders the Craft vertical [`ToolRail`] with crisp vector icons
+/// (`Library`, `Detectors`, `Docs` at top; `SiMode`, `Settings` at bottom).
 /// Returns an empty list and draws nothing when `state.locked` is `true` (SI mode).
 pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<RailAction> {
     if state.locked {
         return Vec::new();
     }
 
+    let top_items = [
+        RailItem::new("library", IconId::Library, "Data Library").active(state.data_library_open),
+        RailItem::new("detectors", IconId::Detectors, "Detectors").active(state.detectors_open),
+        RailItem::new("docs", IconId::Docs, "Documentation").active(state.documentation_open),
+    ];
+    let bottom_items = [
+        RailItem::new("si_mode", IconId::SiMode, "Toggle SI Mode").active(state.si_mode),
+        RailItem::new("settings", IconId::Settings, "Settings").active(state.settings_open),
+    ];
+
+    let out = ToolRail::new("luracs_activity_rail", &top_items, &bottom_items)
+        .width(ACTIVITY_RAIL_WIDTH)
+        .show(ui);
+
     let mut actions = Vec::new();
-    let btn_size = egui::vec2(32.0, 28.0);
-
-    ui.vertical_centered(|ui| {
-        ui.add_space(4.0);
-
-        if rail_button(ui, "Lib", "Data Library", state.data_library_open, btn_size).clicked() {
-            actions.push(RailAction::ToggleDataLibrary);
+    if let Some(id) = out.clicked.as_deref() {
+        let action = match id {
+            "library" => Some(RailAction::ToggleDataLibrary),
+            "detectors" => Some(RailAction::ToggleDetectors),
+            "docs" => Some(RailAction::ToggleDocumentation),
+            "si_mode" => Some(RailAction::ToggleSiMode),
+            "settings" => Some(RailAction::ToggleSettings),
+            _ => None,
+        };
+        if let Some(act) = action {
+            actions.push(act);
         }
-        ui.add_space(4.0);
-
-        if rail_button(ui, "Det", "Detectors", state.detectors_open, btn_size).clicked() {
-            actions.push(RailAction::ToggleDetectors);
-        }
-        ui.add_space(4.0);
-
-        if rail_button(
-            ui,
-            "Doc",
-            "Documentation",
-            state.documentation_open,
-            btn_size,
-        )
-        .clicked()
-        {
-            actions.push(RailAction::ToggleDocumentation);
-        }
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.add_space(4.0);
-            if rail_button(ui, "Cfg", "Settings", state.settings_open, btn_size).clicked() {
-                actions.push(RailAction::ToggleSettings);
-            }
-            ui.add_space(4.0);
-            if rail_button(ui, "SI", "Toggle SI Mode", state.si_mode, btn_size).clicked() {
-                actions.push(RailAction::ToggleSiMode);
-            }
-        });
-    });
+    }
 
     actions
-}
-
-fn rail_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    tooltip: &str,
-    selected: bool,
-    size: egui::Vec2,
-) -> egui::Response {
-    let mut btn = egui::Button::new(egui::RichText::new(label).small()).min_size(size);
-    if selected {
-        btn = btn.fill(ui.visuals().selection.bg_fill);
-    }
-    ui.add(btn).on_hover_text(tooltip)
 }
 
 #[cfg(test)]
@@ -113,6 +90,7 @@ mod tests {
                         egui::Panel::left("activity_rail")
                             .exact_size(ACTIVITY_RAIL_WIDTH)
                             .resizable(false)
+                            .frame(egui::Frame::NONE)
                             .show(ui, |ui| {
                                 st.actions.extend(render_activity_rail(ui, &st.view));
                             });
@@ -128,11 +106,11 @@ mod tests {
         harness.run();
 
         for (label, expected) in [
-            ("Lib", RailAction::ToggleDataLibrary),
-            ("Det", RailAction::ToggleDetectors),
-            ("Doc", RailAction::ToggleDocumentation),
-            ("SI", RailAction::ToggleSiMode),
-            ("Cfg", RailAction::ToggleSettings),
+            ("Data Library", RailAction::ToggleDataLibrary),
+            ("Detectors", RailAction::ToggleDetectors),
+            ("Documentation", RailAction::ToggleDocumentation),
+            ("Toggle SI Mode", RailAction::ToggleSiMode),
+            ("Settings", RailAction::ToggleSettings),
         ] {
             harness.get_by_label(label).click();
             harness.run();
@@ -146,8 +124,8 @@ mod tests {
         // When locked (SI mode), the activity rail is hidden.
         harness.state_mut().view.locked = true;
         harness.run();
-        assert!(harness.query_by_label("Lib").is_none());
-        assert!(harness.query_by_label("Det").is_none());
-        assert!(harness.query_by_label("Cfg").is_none());
+        assert!(harness.query_by_label("Data Library").is_none());
+        assert!(harness.query_by_label("Detectors").is_none());
+        assert!(harness.query_by_label("Settings").is_none());
     }
 }

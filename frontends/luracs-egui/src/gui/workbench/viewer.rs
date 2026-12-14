@@ -1,15 +1,15 @@
-//! [`egui_dock::TabViewer`] bridging [`PanelId`] tabs to LuRaCs screens and dock panels.
+//! [`luracs_ui_kit::dock::DockTabViewer`] bridging [`PanelId`] tabs to LuRaCs screens and dock panels.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use egui_dock::TabViewer;
-use egui_dock::tab_viewer::OnCloseResponse;
 use luracs_core::AppCore;
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
+use luracs_ui_kit::IconId;
+use luracs_ui_kit::dock::DockTabViewer;
 
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
@@ -45,7 +45,7 @@ impl DockModalFlags {
     }
 }
 
-/// [`egui_dock::TabViewer`] rendering all LuRaCs workbench panels.
+/// [`DockTabViewer`] rendering all LuRaCs workbench panels.
 pub struct WorkbenchTabViewer<'a> {
     pub core: &'a AppCore,
     pub render_state: Option<&'a RenderState>,
@@ -80,7 +80,6 @@ pub struct WorkbenchTabViewer<'a> {
     pub modal_flags: DockModalFlags,
     pub selection: &'a SelectionContext,
     pub inspector_actions: Vec<GuiAction>,
-    pub closed_any: bool,
     pub close_requested_panels: Vec<PanelId>,
     pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
 }
@@ -90,41 +89,23 @@ impl std::fmt::Debug for WorkbenchTabViewer<'_> {
         f.debug_struct("WorkbenchTabViewer")
             .field("locked", &self.locked)
             .field("modal_flags", &self.modal_flags)
-            .field("closed_any", &self.closed_any)
             .finish_non_exhaustive()
     }
 }
 
-impl TabViewer for WorkbenchTabViewer<'_> {
+impl DockTabViewer for WorkbenchTabViewer<'_> {
     type Tab = PanelId;
 
-    fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
-        egui::Id::unique(*tab)
+    fn title(&mut self, tab: &Self::Tab) -> String {
+        tab.title().to_owned()
     }
 
-    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
-        tab.title().into()
+    fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
+        Some(tab.icon())
     }
 
-    fn is_closeable(&self, tab: &Self::Tab) -> bool {
+    fn closable(&self, tab: &Self::Tab) -> bool {
         !self.locked && tab.closable()
-    }
-
-    fn on_close(&mut self, _tab: &mut Self::Tab) -> OnCloseResponse {
-        if self.locked {
-            OnCloseResponse::Ignore
-        } else {
-            self.closed_any = true;
-            OnCloseResponse::Close
-        }
-    }
-
-    fn allowed_in_windows(&self, _tab: &mut Self::Tab) -> bool {
-        !self.locked
-    }
-
-    fn scroll_bars(&self, _tab: &Self::Tab) -> [bool; 2] {
-        [false, false]
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {

@@ -4,6 +4,11 @@ use std::fmt;
 use std::path::PathBuf;
 
 use eframe::egui;
+use luracs_core::command_registry::{
+    AvailabilityContext, CommandCategory, CommandRegistry, CommandSpec,
+};
+use luracs_ui_kit::{Divider, IconId, paint_icon};
+use luracs_ui_theme::tokens_from_ctx;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
@@ -26,6 +31,7 @@ pub enum PaletteCommand {
 struct PaletteEntry {
     label: String,
     badge: &'static str,
+    shortcut: Option<&'static str>,
     priority: u8,
     command: PaletteCommand,
 }
@@ -205,23 +211,47 @@ impl CommandPaletteState {
         let top_y = viewport_rect.min.y + (viewport_rect.height() * 0.12).clamp(24.0, 96.0);
         let card_pos = egui::pos2(card_width.mul_add(-0.5, viewport_rect.center().x), top_y);
 
+        let tokens = tokens_from_ctx(ctx);
+        let floating_cr = egui::CornerRadius::same(
+            tokens
+                .shape
+                .floating_radius
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        );
+        let control_cr = egui::CornerRadius::same(
+            tokens
+                .shape
+                .control_radius
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        );
+
         let card_resp = egui::Area::new(egui::Id::unique("command_palette_card"))
             .order(egui::Order::Foreground)
             .fixed_pos(card_pos)
             .interactable(true)
             .show(ctx, |ui| {
-                let frame = egui::Frame::window(ui.style())
-                    .inner_margin(egui::Margin::same(12))
-                    .shadow(egui::Shadow {
-                        offset: [0, 8],
-                        blur: 24,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(110),
-                    });
+                let frame = egui::Frame::NONE
+                    .fill(tokens.colors.surface.panel)
+                    .stroke(egui::Stroke::new(
+                        tokens.shape.stroke_width,
+                        tokens.colors.line.border,
+                    ))
+                    .corner_radius(floating_cr)
+                    .inner_margin(egui::Margin::same(12));
                 frame.show(ui, |ui| {
                     ui.set_width(card_width - 24.0);
                     ui.add_enabled_ui(!blocked_by_modal, |ui| {
                         ui.horizontal(|ui| {
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_icon(
+                                ui.painter(),
+                                icon_rect,
+                                IconId::Search,
+                                tokens.colors.text.muted,
+                            );
                             let edit_id = egui::Id::unique("command_palette_search_input");
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
@@ -239,13 +269,13 @@ impl CommandPaletteState {
                         });
 
                         ui.add_space(6.0);
-                        ui.separator();
+                        Divider::horizontal().show(ui);
                         ui.add_space(4.0);
 
                         if matched.is_empty() {
                             ui.label(
                                 egui::RichText::new("No matching commands.")
-                                    .weak()
+                                    .color(tokens.colors.text.muted)
                                     .italics(),
                             );
                         } else {
@@ -256,8 +286,8 @@ impl CommandPaletteState {
                                 .max_height(PALETTE_MAX_RESULTS_HEIGHT)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
-                                    let row_height = ui.spacing().interact_size.y;
-                                    let pad_x = ui.spacing().button_padding.x;
+                                    let row_height = ui.spacing().interact_size.y.max(24.0);
+                                    let pad_x = tokens.size.pad_md;
                                     for (idx, entry) in matched.iter().enumerate() {
                                         let selected = idx == self.selected_index;
                                         let (row_rect, row_resp) = ui.allocate_exact_size(
@@ -265,18 +295,20 @@ impl CommandPaletteState {
                                             egui::Sense::click(),
                                         );
                                         if ui.is_rect_visible(row_rect) {
-                                            let visuals = ui
-                                                .style()
-                                                .interact_selectable(&row_resp, selected);
-                                            if selected || row_resp.hovered() {
-                                                ui.painter().rect(
+                                            if selected {
+                                                ui.painter().rect_filled(
                                                     row_rect,
-                                                    visuals.corner_radius,
-                                                    visuals.bg_fill,
-                                                    visuals.bg_stroke,
-                                                    egui::StrokeKind::Inside,
+                                                    control_cr,
+                                                    tokens.colors.accent.selected,
+                                                );
+                                            } else if row_resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    row_rect,
+                                                    control_cr,
+                                                    tokens.colors.state.hover,
                                                 );
                                             }
+                                            let text_color = tokens.colors.text.primary;
                                             let content_rect =
                                                 row_rect.shrink2(egui::vec2(pad_x, 0.0));
                                             let mut row_ui = ui.new_child(
@@ -289,7 +321,7 @@ impl CommandPaletteState {
                                             row_ui.add(
                                                 egui::Label::new(
                                                     egui::RichText::new(&entry.label)
-                                                        .color(visuals.text_color()),
+                                                        .color(text_color),
                                                 )
                                                 .selectable(false)
                                                 .truncate(),
@@ -301,10 +333,23 @@ impl CommandPaletteState {
                                                         egui::Label::new(
                                                             egui::RichText::new(entry.badge)
                                                                 .small()
-                                                                .weak(),
+                                                                .color(tokens.colors.text.muted),
                                                         )
                                                         .selectable(false),
                                                     );
+                                                    if let Some(shortcut) = entry.shortcut {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                egui::RichText::new(shortcut)
+                                                                    .small()
+                                                                    .monospace()
+                                                                    .color(
+                                                                        tokens.colors.text.muted,
+                                                                    ),
+                                                            )
+                                                            .selectable(false),
+                                                        );
+                                                    }
                                                 },
                                             );
                                         }
@@ -322,12 +367,13 @@ impl CommandPaletteState {
                         }
 
                         ui.add_space(6.0);
-                        ui.separator();
+                        Divider::horizontal().show(ui);
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("Up/Down: select   Enter: run   Esc: close")
                                     .small()
-                                    .weak(),
+                                    .color(tokens.colors.text.muted),
                             );
                         });
                     });
@@ -374,196 +420,164 @@ impl CommandPaletteState {
     }
 }
 
+fn map_command_spec(spec: &CommandSpec, si_mode: bool) -> Option<PaletteCommand> {
+    let cmd = match spec.id {
+        // File
+        "file.import" => PaletteCommand::Menu(MenuBarCommand::Import),
+        "file.data_library.open" => PaletteCommand::Menu(MenuBarCommand::OpenDataLibrary),
+        "file.data_library.export" => PaletteCommand::Menu(MenuBarCommand::ExportDataLibrary),
+        "file.data_library.import" => PaletteCommand::Menu(MenuBarCommand::ImportDataLibrary),
+        "file.location.show" => PaletteCommand::Menu(MenuBarCommand::ShowFileLocation),
+        "file.drivers.import" => PaletteCommand::Menu(MenuBarCommand::ImportDrivers),
+        "file.drivers.open" => PaletteCommand::Menu(MenuBarCommand::OpenDrivers),
+        "file.recent.clear" => PaletteCommand::Menu(MenuBarCommand::ClearRecentFiles),
+        "file.exit" => PaletteCommand::Menu(MenuBarCommand::Exit),
+        // View
+        "view.map.move_current" => PaletteCommand::Menu(MenuBarCommand::MapMoveToCurrent),
+        "view.map.move_start" => PaletteCommand::Menu(MenuBarCommand::MapMoveToStart),
+        "view.map.move_end" => PaletteCommand::Menu(MenuBarCommand::MapMoveToEnd),
+        "view.spectrum.tabbed" => PaletteCommand::Menu(MenuBarCommand::SetSpectrumTabbed(true)),
+        "view.spectrum.combined" => PaletteCommand::Menu(MenuBarCommand::SetSpectrumTabbed(false)),
+        // Detector
+        "detector.acquisition.start" => PaletteCommand::Menu(MenuBarCommand::StartAcquisition),
+        "detector.acquisition.stop" => PaletteCommand::Menu(MenuBarCommand::StopAcquisition),
+        "detector.reset_all" => PaletteCommand::Menu(MenuBarCommand::ResetAllSpectra),
+        "detector.disconnect_all" => PaletteCommand::Menu(MenuBarCommand::DisconnectAll),
+        // Devices
+        "devices.usb.open" => PaletteCommand::Menu(MenuBarCommand::OpenUsb),
+        "devices.ble.open" => PaletteCommand::Menu(MenuBarCommand::OpenBluetooth),
+        "devices.network.open" => PaletteCommand::Menu(MenuBarCommand::OpenNetwork),
+        "devices.serial_gps.open" => PaletteCommand::Menu(MenuBarCommand::OpenSerialGps),
+        // Gamma Tools
+        "gamma.calibration.open" => PaletteCommand::Menu(MenuBarCommand::OpenCalibration),
+        "gamma.resolution.open" => PaletteCommand::Menu(MenuBarCommand::OpenResolution),
+        "gamma.efficiency.open" => PaletteCommand::Menu(MenuBarCommand::OpenEfficiency),
+        "gamma.deconvolution.open" => PaletteCommand::Menu(MenuBarCommand::OpenDeconvolution),
+        "gamma.peak_features.open" => PaletteCommand::Menu(MenuBarCommand::OpenPeakFeatures),
+        // Tools
+        "tools.calc_roi.add" => PaletteCommand::Menu(MenuBarCommand::AddCalcRoi),
+        // Panels
+        "panel.spectrum.focus" => PaletteCommand::FocusPanel(PanelId::Spectrum),
+        "panel.spectrogram.focus" => PaletteCommand::FocusPanel(PanelId::Spectrogram),
+        "panel.map.focus" => PaletteCommand::FocusPanel(PanelId::Map),
+        "panel.measure.focus" => PaletteCommand::FocusPanel(PanelId::Measure),
+        "panel.isotopics.focus" => PaletteCommand::FocusPanel(PanelId::Isotopics),
+        "panel.derivatives.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumDerivatives),
+        "panel.spectrum_rois.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumRois),
+        "panel.spectrogram_rois.focus" => PaletteCommand::FocusPanel(PanelId::SpectrogramRois),
+        "panel.spectrum_info.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumInfo),
+        "panel.data_library.focus" => PaletteCommand::FocusPanel(PanelId::DataLibrary),
+        "panel.calibration.focus" => PaletteCommand::FocusPanel(PanelId::Calibration),
+        "panel.resolution.focus" => PaletteCommand::FocusPanel(PanelId::Resolution),
+        "panel.efficiency.focus" => PaletteCommand::FocusPanel(PanelId::Efficiency),
+        "panel.deconvolution.focus" => PaletteCommand::FocusPanel(PanelId::Deconvolution),
+        "panel.peak_features.focus" => PaletteCommand::FocusPanel(PanelId::PeakFeatures),
+        "panel.real_time.focus" => PaletteCommand::FocusPanel(PanelId::RealTimeValues),
+        "panel.detectors.focus" => PaletteCommand::FocusPanel(PanelId::Detectors),
+        "panel.console.focus" => PaletteCommand::FocusPanel(PanelId::Console),
+        "panel.system_log.focus" => PaletteCommand::FocusPanel(PanelId::SystemLog),
+        "panel.inspector.focus" => PaletteCommand::FocusPanel(PanelId::Inspector),
+        // Workspace presets
+        "workspace.preset.analysis" => PaletteCommand::SelectPreset("analysis".to_owned()),
+        "workspace.preset.survey" => PaletteCommand::SelectPreset("survey".to_owned()),
+        "workspace.preset.calibration" => PaletteCommand::SelectPreset("calibration".to_owned()),
+        "workspace.preset.measure" => PaletteCommand::SelectPreset("measure".to_owned()),
+        // Options
+        "options.settings.open" => PaletteCommand::Menu(MenuBarCommand::OpenSettings),
+        "options.si_mode.toggle" => PaletteCommand::Menu(MenuBarCommand::ToggleSiMode(!si_mode)),
+        // Help
+        "help.documentation.open" => PaletteCommand::Menu(MenuBarCommand::OpenDocumentation),
+        "help.bibliography.open" => PaletteCommand::Menu(MenuBarCommand::OpenBibliography),
+        "help.about.show" => PaletteCommand::Menu(MenuBarCommand::ShowAbout),
+        _ => return None,
+    };
+    Some(cmd)
+}
+
 fn build_catalog(
     presets: &[WorkspacePreset],
     recent_files: &[PathBuf],
     recent_connections: &[String],
     si_mode: bool,
 ) -> Vec<PaletteEntry> {
+    let avail_ctx = AvailabilityContext {
+        has_spectrum: true,
+        has_detector: true,
+        si_mode,
+    };
     let mut entries = Vec::with_capacity(
-        PanelId::ALL.len() + presets.len() + 35 + recent_files.len() + recent_connections.len(),
+        CommandRegistry::all().len() + presets.len() + recent_files.len() + recent_connections.len(),
     );
 
-    // 1. Dockable panels (in locked SI Mode, only Measure is available).
-    for panel in PanelId::ALL {
-        if si_mode && panel != PanelId::Measure {
+    // 1. Canonical static catalog from CommandRegistry, filtered by AvailabilityContext.
+    for spec in CommandRegistry::all() {
+        if !CommandRegistry::is_enabled(spec, &avail_ctx) {
             continue;
         }
+        let Some(command) = map_command_spec(spec, si_mode) else {
+            continue;
+        };
+        let (label, badge, priority) = match spec.category {
+            CommandCategory::Panel => (format!("Panel: {}", spec.label), "[Panel]", 0),
+            CommandCategory::Workspace => (spec.label.to_owned(), "[Preset]", 1),
+            _ => {
+                let text = if spec.id == "options.si_mode.toggle" {
+                    if si_mode {
+                        "Options: Exit SI Mode".to_owned()
+                    } else {
+                        "Options: Enter SI Mode".to_owned()
+                    }
+                } else {
+                    format!("{}: {}", spec.category.label(), spec.label)
+                };
+                (text, "[Menu]", 2)
+            }
+        };
         entries.push(PaletteEntry {
-            label: format!("Panel: {}", panel.title()),
-            badge: "[Panel]",
-            priority: 0,
-            command: PaletteCommand::FocusPanel(panel),
+            label,
+            badge,
+            shortcut: spec.shortcut,
+            priority,
+            command,
         });
     }
 
-    // 2. Unlocked workspace presets (omitted in locked SI Mode so exiting always
-    //    routes through "Options: Exit SI Mode" and its confirmation modal).
+    // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
     if !si_mode {
-        for preset in presets.iter().filter(|p| !p.locked) {
+        for preset in presets.iter().filter(|p| !p.locked && !p.built_in) {
             entries.push(PaletteEntry {
                 label: format!("Preset: {}", preset.name),
                 badge: "[Preset]",
+                shortcut: None,
                 priority: 1,
                 command: PaletteCommand::SelectPreset(preset.id.clone()),
             });
         }
     }
 
-    // 3. All MenuBarCommand actions.
-    let mut push_menu = |label: String, command: MenuBarCommand| {
-        entries.push(PaletteEntry {
-            label,
-            badge: "[Menu]",
-            priority: 2,
-            command: PaletteCommand::Menu(command),
-        });
-    };
-
-    push_menu("File: Import".to_owned(), MenuBarCommand::Import);
+    // 3. Dynamic recent files & recent BLE connections.
     for path in recent_files {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .map_or_else(|| path.display().to_string(), str::to_owned);
-        push_menu(
-            format!("File: Open Recent - {name}"),
-            MenuBarCommand::OpenRecentFile(path.clone()),
-        );
+        entries.push(PaletteEntry {
+            label: format!("File: Open Recent - {name}"),
+            badge: "[Menu]",
+            shortcut: None,
+            priority: 2,
+            command: PaletteCommand::Menu(MenuBarCommand::OpenRecentFile(path.clone())),
+        });
     }
-    push_menu(
-        "File: Clear Recent Files".to_owned(),
-        MenuBarCommand::ClearRecentFiles,
-    );
-    push_menu(
-        "File: Data Library".to_owned(),
-        MenuBarCommand::OpenDataLibrary,
-    );
-    push_menu(
-        "File: Export Data Library".to_owned(),
-        MenuBarCommand::ExportDataLibrary,
-    );
-    push_menu(
-        "File: Import Data Library".to_owned(),
-        MenuBarCommand::ImportDataLibrary,
-    );
-    push_menu(
-        "File: Show File Location".to_owned(),
-        MenuBarCommand::ShowFileLocation,
-    );
-    push_menu(
-        "File: Import Drivers".to_owned(),
-        MenuBarCommand::ImportDrivers,
-    );
-    push_menu("File: Drivers".to_owned(), MenuBarCommand::OpenDrivers);
-    push_menu("File: Exit".to_owned(), MenuBarCommand::Exit);
-
-    push_menu(
-        "View: Map - Move to Current Location".to_owned(),
-        MenuBarCommand::MapMoveToCurrent,
-    );
-    push_menu(
-        "View: Map - Move to Track Start".to_owned(),
-        MenuBarCommand::MapMoveToStart,
-    );
-    push_menu(
-        "View: Map - Move to Track End".to_owned(),
-        MenuBarCommand::MapMoveToEnd,
-    );
-
-    push_menu(
-        "Detector: Start Acquisition".to_owned(),
-        MenuBarCommand::StartAcquisition,
-    );
-    push_menu(
-        "Detector: Stop Acquisition".to_owned(),
-        MenuBarCommand::StopAcquisition,
-    );
-    push_menu(
-        "Detector: Reset All Spectra".to_owned(),
-        MenuBarCommand::ResetAllSpectra,
-    );
-    push_menu(
-        "Detector: Disconnect All".to_owned(),
-        MenuBarCommand::DisconnectAll,
-    );
-
-    push_menu(
-        "Devices: Connect Bluetooth".to_owned(),
-        MenuBarCommand::OpenBluetooth,
-    );
     for name in recent_connections {
-        push_menu(
-            format!("Devices: Retry Bluetooth - {name}"),
-            MenuBarCommand::RetryBluetooth(name.clone()),
-        );
+        entries.push(PaletteEntry {
+            label: format!("Devices: Retry Bluetooth - {name}"),
+            badge: "[Menu]",
+            shortcut: None,
+            priority: 2,
+            command: PaletteCommand::Menu(MenuBarCommand::RetryBluetooth(name.clone())),
+        });
     }
-    push_menu("Devices: Connect USB".to_owned(), MenuBarCommand::OpenUsb);
-    push_menu(
-        "Devices: Connect Network".to_owned(),
-        MenuBarCommand::OpenNetwork,
-    );
-    push_menu(
-        "Devices: Connect Serial GPS".to_owned(),
-        MenuBarCommand::OpenSerialGps,
-    );
-
-    push_menu(
-        "Gamma Tools: Calibration".to_owned(),
-        MenuBarCommand::OpenCalibration,
-    );
-    push_menu(
-        "Gamma Tools: Deconvolution".to_owned(),
-        MenuBarCommand::OpenDeconvolution,
-    );
-    push_menu(
-        "Gamma Tools: Efficiency".to_owned(),
-        MenuBarCommand::OpenEfficiency,
-    );
-    push_menu(
-        "Gamma Tools: Peak Features".to_owned(),
-        MenuBarCommand::OpenPeakFeatures,
-    );
-    push_menu(
-        "Gamma Tools: Resolution".to_owned(),
-        MenuBarCommand::OpenResolution,
-    );
-
-    push_menu(
-        "Tools: Add Calc ROI".to_owned(),
-        MenuBarCommand::AddCalcRoi,
-    );
-
-    push_menu(
-        "Options: Settings".to_owned(),
-        MenuBarCommand::OpenSettings,
-    );
-    push_menu(
-        if si_mode {
-            "Options: Exit SI Mode".to_owned()
-        } else {
-            "Options: Enter SI Mode".to_owned()
-        },
-        MenuBarCommand::ToggleSiMode(!si_mode),
-    );
-    push_menu(
-        "Options: Combined Spectrum View".to_owned(),
-        MenuBarCommand::SetSpectrumTabbed(false),
-    );
-    push_menu(
-        "Options: Tabbed Spectrum View".to_owned(),
-        MenuBarCommand::SetSpectrumTabbed(true),
-    );
-
-    push_menu(
-        "Help: Documentation".to_owned(),
-        MenuBarCommand::OpenDocumentation,
-    );
-    push_menu(
-        "Help: Bibliography".to_owned(),
-        MenuBarCommand::OpenBibliography,
-    );
-    push_menu("Help: About".to_owned(), MenuBarCommand::ShowAbout);
 
     entries
 }

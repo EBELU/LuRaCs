@@ -873,10 +873,9 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
     assert_positive_rect(bottom_rect_0, "initial bottom dock pane");
     assert_no_overlap(top_rect_0, bottom_rect_0, "top_pane", "bottom_pane");
 
-    // Drag the horizontal egui_dock separator between top (Spectrum) and bottom leaf upward by 80 px.
-    // Note: bottom leaf has a tab bar above its body, so the separator lies between top_rect.max.y
-    // and bottom_rect.min.y (above the bottom tab bar). Find the separator at top_rect.max.y + 4.
-    let divider_mid = egui::pos2(top_rect_0.center().x, top_rect_0.max.y + 4.0);
+    // Drag the horizontal DockArea splitter between top (Spectrum) and bottom leaf upward by 80 px.
+    // The hairline splitter sits immediately below top_rect.max.y (above the bottom leaf's tab strip).
+    let divider_mid = egui::pos2(top_rect_0.center().x, top_rect_0.max.y + 0.5);
     let drag_end = divider_mid + egui::vec2(0.0, -80.0);
 
     harness
