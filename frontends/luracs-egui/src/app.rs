@@ -2,8 +2,10 @@
 //!
 //! [`EguiApp`] pairs [`AppCore`] with [`Gui`] and implements `eframe::App`.
 //! [`Gui`] owns only UI state for the Craft workbench shell:
-//! - the unified top Craft options/telemetry ribbon (`LuRaCs` menu, workspace preset
-//!   pills + `+` layout menu, `Ctrl+K` Command Palette trigger, live telemetry)
+//! - Row 1 Craft desktop Menu Bar (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
+//!   `Tools`, `Options`, `Help` + right-aligned `Ctrl+K` Command Palette trigger)
+//! - Row 2 Craft Options & Instrument Telemetry Bar (workspace preset pills + `+` layout
+//!   menu on the left, live device/CPS/GPS/Start telemetry cluster on the right)
 //! - the left Craft Activity Rail (quick vector-icon panel toggles, SI Mode lock, Settings)
 //! - the central `luracs_ui_kit::dock::DockArea` workbench hosting 20 dockable panels
 //!   (screens, analytical/library tools, info/ROI/log docks, and contextual Inspector)
@@ -47,7 +49,8 @@ use crate::gui::workbench::{
     ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
     ConnectionsHubState, DockModalFlags, LayoutStore, PaletteCommand, PanelId, RailAction,
     RailViewState, RibbonAction, RibbonState, RibbonTelemetry, SelectionContext, StatusStripInfo,
-    WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_ribbon, render_status_strip,
+    WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_menu_bar, render_options_bar,
+    render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -720,15 +723,8 @@ impl Gui {
 
         let tokens = tokens_from_ctx(ui.ctx());
 
-        // --- Unified top Craft options/telemetry ribbon ---
-        egui::Panel::top("instrument_ribbon")
-            .resizable(false)
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                ui.add_enabled_ui(!any_root_modal_open, |ui| {
-                    self.render_ribbon_panel(ui, core);
-                });
-            });
+        // --- Top Craft chrome: Row 1 Menu Bar + Row 2 Options/Telemetry Bar ---
+        self.render_top_chrome(ui, core, !any_root_modal_open);
 
         // --- Slim bottom Craft status bar (24 px) ---
         egui::Panel::bottom("status_strip")
@@ -900,7 +896,7 @@ impl Gui {
             .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
-    fn render_ribbon_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+    fn render_top_chrome(&mut self, ui: &mut egui::Ui, core: &AppCore, enabled: bool) {
         self.poll_menu_file_dialog();
         let mut connected_devices = core.run_manager().list_devices();
         connected_devices.sort();
@@ -961,15 +957,32 @@ impl Gui {
 
         let active_id = self.workbench.store.active_preset_id().to_owned();
         let active_locked = self.workbench.is_locked();
-        let actions = render_ribbon(
-            ui,
-            &mut menu_state,
-            self.workbench.store.presets(),
-            &active_id,
-            active_locked,
-            &telemetry,
-            &mut self.ribbon_state,
-        );
+        let mut actions = Vec::new();
+
+        egui::Panel::top("menu_bar")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    actions.extend(render_menu_bar(ui, &mut menu_state));
+                });
+            });
+
+        egui::Panel::top("options_bar")
+            .resizable(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    actions.extend(render_options_bar(
+                        ui,
+                        self.workbench.store.presets(),
+                        &active_id,
+                        active_locked,
+                        &telemetry,
+                        &mut self.ribbon_state,
+                    ));
+                });
+            });
 
         self.map_screen.track_current_location = menu_state.track_current_location;
         self.view_realtime_avg_line = menu_state.view_realtime_avg_line;

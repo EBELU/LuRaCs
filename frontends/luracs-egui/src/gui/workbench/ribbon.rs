@@ -1,4 +1,5 @@
-//! Unified top Craft options/telemetry ribbon and bottom Craft status bar.
+//! Craft 2-row top chrome (Row 1: Menu Bar, Row 2: Options & Telemetry Bar) and bottom Craft
+//! status bar.
 
 use eframe::egui;
 use luracs_ui_kit::{
@@ -8,9 +9,9 @@ use luracs_ui_kit::{
 use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::WorkspacePreset;
-use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items};
+use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
 
-/// Actions emitted by [`render_ribbon`].
+/// Actions emitted by [`render_menu_bar`], [`render_options_bar`], and [`render_ribbon`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RibbonAction {
     Menu(MenuBarCommand),
@@ -24,7 +25,7 @@ pub enum RibbonAction {
     ToggleAcquisition,
 }
 
-/// Live instrument telemetry displayed on the right side of the ribbon.
+/// Live instrument telemetry displayed on the right side of the options bar.
 #[derive(Debug, Clone, Default)]
 pub struct RibbonTelemetry {
     pub connected_devices: Vec<String>,
@@ -34,7 +35,7 @@ pub struct RibbonTelemetry {
     pub acquiring: bool,
 }
 
-/// Persistent UI state for interactive controls inside the ribbon (Save As & inline rename).
+/// Persistent UI state for interactive controls inside the options bar (Save As & inline rename).
 #[derive(Debug, Clone, Default)]
 pub struct RibbonState {
     pub save_as_name: String,
@@ -53,14 +54,95 @@ pub struct StatusStripInfo {
 
 const MAX_INLINE_PRESETS: usize = 4;
 
-/// Renders the unified top instrument ribbon:
-/// - Left: compact `LuRaCs` menu (all 8 menus / 35 commands), workspace preset pills (with
-///   overflow dropdown when > 4 presets), `+` layout menu (save, reset, rename, delete).
-/// - Center: Command Palette trigger (`Command…  Ctrl+K`).
-/// - Right: live telemetry pills (device badge, CPS / μSv/h, GPS dot, Start/Stop toggle).
-pub fn render_ribbon(
+fn apply_flat_menu_bar_style(
+    ui: &mut egui::Ui,
+    tokens: &luracs_ui_theme::Tokens,
+    ultra_compact: bool,
+) {
+    let style = ui.style_mut();
+    style.spacing.button_padding = if ultra_compact {
+        egui::vec2(5.0, 2.0)
+    } else {
+        egui::vec2(7.0, 2.0)
+    };
+    style.spacing.item_spacing.x = if ultra_compact { 2.0 } else { 4.0 };
+    let w = &mut style.visuals.widgets;
+    w.inactive.bg_fill = egui::Color32::TRANSPARENT;
+    w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    w.inactive.bg_stroke = egui::Stroke::NONE;
+    w.hovered.bg_fill = tokens.colors.state.hover;
+    w.hovered.weak_bg_fill = tokens.colors.state.hover;
+    w.hovered.bg_stroke = egui::Stroke::NONE;
+    w.active.bg_fill = tokens.colors.state.pressed;
+    w.active.weak_bg_fill = tokens.colors.state.pressed;
+    w.active.bg_stroke = egui::Stroke::NONE;
+    w.open.bg_fill = tokens.colors.accent.selected;
+    w.open.weak_bg_fill = tokens.colors.accent.selected;
+    w.open.bg_stroke = egui::Stroke::NONE;
+}
+
+/// Renders Row 1: the Craft desktop Menu Bar (`BarKind::Menu`):
+/// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
+///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
+///   menus into `...` only on very narrow large-font viewports so `File`, `View`, `Options`,
+///   `Help`, and `Ctrl+K` never clip).
+/// - Right: compact `Command…  Ctrl+K` (or `Ctrl+K`) palette trigger.
+pub fn render_menu_bar(
     ui: &mut egui::Ui,
     menu_state: &mut MenuBarViewState,
+) -> Vec<RibbonAction> {
+    let mut actions = Vec::new();
+    let tokens = tokens_from_ctx(ui.ctx());
+    let total_width = ui.available_width();
+    let em = ui.text_style_height(&egui::TextStyle::Body);
+    let compact = total_width < 960.0 || em >= 18.0;
+    let ultra_compact = total_width < 880.0 && em >= 18.0;
+
+    let bar = Bar::new("top_menu_bar", BarKind::Menu);
+    let btn_h = (bar.height(&tokens) - 4.0).max(20.0);
+
+    bar.show(ui, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
+            apply_flat_menu_bar_style(ui, &tokens, ultra_compact);
+
+            let cmds = if ultra_compact {
+                draw_menu_items_compact(ui, menu_state)
+            } else {
+                draw_menu_items(ui, menu_state)
+            };
+            for cmd in cmds {
+                actions.push(RibbonAction::Menu(cmd));
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let cmd_label = if compact {
+                    "Ctrl+K"
+                } else {
+                    "Command…  Ctrl+K"
+                };
+                if IconButton::new(IconId::Search)
+                    .label(cmd_label)
+                    .size(btn_h)
+                    .tooltip("Open Command Palette (Ctrl+K)")
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(RibbonAction::OpenCommandPalette);
+                }
+            });
+        });
+    });
+
+    actions
+}
+
+/// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar (`BarKind::Options`):
+/// - Left: workspace preset switcher (`Segmented` pills + `More…` overflow + `+` layout
+///   manager menu), or `SI Mode` warning badge + `Exit SI Mode…` button when locked.
+/// - Right: live instrument telemetry cluster (device/connections badge, CPS / μSv/h readout,
+///   GPS status pill, and `Start`/`Stop` acquisition button).
+pub fn render_options_bar(
+    ui: &mut egui::Ui,
     presets: &[WorkspacePreset],
     active_preset_id: &str,
     active_locked: bool,
@@ -85,15 +167,7 @@ pub fn render_ribbon(
             ui.spacing_mut().item_spacing.x = 4.0;
         }
 
-        // --- Left cluster: App Menu + Workspace Preset pills + '+' menu ---
-        ui.menu_button(egui::RichText::new("LuRaCs").strong(), |ui| {
-            for cmd in draw_menu_items(ui, menu_state) {
-                actions.push(RibbonAction::Menu(cmd));
-            }
-        });
-
-        Divider::vertical().show(ui);
-
+        // --- Left cluster: Workspace Preset pills + '+' menu (or SI Mode lock controls) ---
         if active_locked {
             if ribbon_state.renaming_preset_id.is_some() {
                 ribbon_state.renaming_preset_id = None;
@@ -274,24 +348,6 @@ pub fn render_ribbon(
             }
         }
 
-        Divider::vertical().show(ui);
-
-        // --- Center trigger: Command Palette ---
-        let cmd_label = if compact {
-            "Ctrl+K"
-        } else {
-            "Command…  Ctrl+K"
-        };
-        if IconButton::new(IconId::Search)
-            .label(cmd_label)
-            .size(24.0)
-            .tooltip("Open Command Palette (Ctrl+K)")
-            .show(ui)
-            .clicked()
-        {
-            actions.push(RibbonAction::OpenCommandPalette);
-        }
-
         // --- Right cluster: Telemetry pills + Start/Stop ---
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if compact {
@@ -366,6 +422,33 @@ pub fn render_ribbon(
         });
     });
 
+    actions
+}
+
+/// Renders both top Craft chrome rows vertically (Row 1: [`render_menu_bar`], Row 2:
+/// [`render_options_bar`]) with zero gap between them.
+pub fn render_ribbon(
+    ui: &mut egui::Ui,
+    menu_state: &mut MenuBarViewState,
+    presets: &[WorkspacePreset],
+    active_preset_id: &str,
+    active_locked: bool,
+    telemetry: &RibbonTelemetry,
+    ribbon_state: &mut RibbonState,
+) -> Vec<RibbonAction> {
+    let mut actions = Vec::new();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        actions.extend(render_menu_bar(ui, menu_state));
+        actions.extend(render_options_bar(
+            ui,
+            presets,
+            active_preset_id,
+            active_locked,
+            telemetry,
+            ribbon_state,
+        ));
+    });
     actions
 }
 
@@ -573,9 +656,11 @@ mod tests {
                 "clicking Start must emit ToggleAcquisition"
             );
 
-            // App menu contains all 8 menus and routes MenuBarCommand.
-            harness.get_by_label("LuRaCs").click();
-            harness.run();
+            // All 8 top-level menus are directly visible in Row 1 (no "LuRaCs" hamburger).
+            assert!(
+                harness.query_by_label("LuRaCs").is_none(),
+                "top menu bar must not hide menus behind a 'LuRaCs' hamburger button"
+            );
             for menu_name in [
                 "File",
                 "View",
@@ -588,10 +673,10 @@ mod tests {
             ] {
                 assert!(
                     harness.query_by_label(menu_name).is_some(),
-                    "App menu must expose {menu_name} at size {size:?}"
+                    "Menu bar must directly expose {menu_name} at size {size:?}"
                 );
             }
-            harness.get_by_label("Help").hover();
+            harness.get_by_label("Help").click();
             harness.run();
             harness.get_by_label("About").click();
             harness.run();
@@ -600,7 +685,7 @@ mod tests {
                     .state()
                     .actions
                     .contains(&RibbonAction::Menu(MenuBarCommand::ShowAbout)),
-                "App menu Help -> About must emit RibbonAction::Menu(ShowAbout)"
+                "Menu bar Help -> About must emit RibbonAction::Menu(ShowAbout)"
             );
         }
     }
@@ -841,5 +926,76 @@ mod tests {
         harness.state_mut().locked = true;
         harness.run();
         assert!(harness.query_by_label("Layout: SI Mode (Locked)").is_some());
+    }
+
+    #[test]
+    fn menu_bar_800x600_font24_overflows_middle_menus_cleanly() {
+        struct State {
+            store: LayoutStore,
+            menu_state: MenuBarViewState,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let size = egui::vec2(800.0, 600.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                        });
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let locked = st.store.active_preset().locked;
+                            let active_id = st.store.active_preset_id().to_owned();
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    menu_state: MenuBarViewState::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry::default(),
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+
+        for label in ["File", "View", "...", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(
+                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
+                "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
+            );
+        }
+
+        // Overflow '...' menu exposes all 4 folded instrument menus.
+        harness.get_by_label("...").click();
+        harness.run();
+        for menu_name in ["Detector", "Devices", "Gamma Tools", "Tools"] {
+            assert!(
+                harness.query_by_label(menu_name).is_some(),
+                "overflow '...' menu must expose {menu_name}"
+            );
+        }
     }
 }

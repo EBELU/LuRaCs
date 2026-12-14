@@ -126,253 +126,307 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
 }
 
 /// Draws all 8 LuRaCs menu groups (`File`, `View`, `Detector`, `Devices`,
-/// `Gamma Tools`, `Tools`, `Options`, `Help`) into the current menu/container.
+/// `Gamma Tools`, `Tools`, `Options`, `Help`) directly into the current menu bar.
 pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
     let mut cmds = Vec::new();
-    ui.menu_button("File", |ui| {
-            if ui.button("Import").clicked() {
-                cmds.push(MenuBarCommand::Import);
-            }
-            ui.menu_button("Recent Files", |ui| {
-                if state.recent_files.is_empty() {
-                    ui.label("No recent files");
-                } else {
-                    for path in &state.recent_files {
-                        let label = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .map_or_else(|| path.display().to_string(), str::to_string);
-                        if ui
-                            .button(label)
-                            .on_hover_text(path.display().to_string())
-                            .clicked()
-                        {
-                            cmds.push(MenuBarCommand::OpenRecentFile(path.clone()));
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("Clear Recent").clicked() {
-                        cmds.push(MenuBarCommand::ClearRecentFiles);
-                    }
-                }
-            });
-            ui.separator();
-            if gated_button(
-                ui,
-                "Data Library",
-                "file.data_library.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenDataLibrary);
-            }
-            if ui.button("Export Data Library").clicked() {
-                cmds.push(MenuBarCommand::ExportDataLibrary);
-            }
-            if ui.button("Import Data Library").clicked() {
-                cmds.push(MenuBarCommand::ImportDataLibrary);
-            }
-            if ui.button("File Location").clicked() {
-                cmds.push(MenuBarCommand::ShowFileLocation);
-            }
-            ui.separator();
-            if ui.button("Import Drivers").clicked() {
-                cmds.push(MenuBarCommand::ImportDrivers);
-            }
-            if ui.button("Drivers").clicked() {
-                cmds.push(MenuBarCommand::OpenDrivers);
-            }
-            ui.separator();
-            if ui.button("Exit").clicked() {
-                cmds.push(MenuBarCommand::Exit);
-            }
-        });
-
-        ui.menu_button("View", |ui| {
-            ui.menu_button("Map", |ui| {
-                ui.checkbox(&mut state.track_current_location, "Track Current Location");
-                if ui.button("Move to Current Location").clicked() {
-                    cmds.push(MenuBarCommand::MapMoveToCurrent);
-                }
-                if ui.button("Move to Track Start").clicked() {
-                    cmds.push(MenuBarCommand::MapMoveToStart);
-                }
-                if ui.button("Move to Track End").clicked() {
-                    cmds.push(MenuBarCommand::MapMoveToEnd);
-                }
-            });
-            ui.menu_button("Real Time Data", |ui| {
-                ui.checkbox(&mut state.view_realtime_avg_line, "Mark Average");
-            });
-            ui.menu_button("Spectrogram ROIs", |ui| {
-                ui.checkbox(&mut state.view_spectrogram_rois_compact, "Compact View");
-            });
-            ui.menu_button("Spectrum", |ui| {
-                ui.checkbox(&mut state.show_cursor_emissions, "Show Cursor Emissions");
-                ui.checkbox(&mut state.show_roi_labels, "Show ROI Labels");
-            });
-        });
-
-        ui.menu_button("Detector", |ui| {
-            if gated_button(
-                ui,
-                "Start Acquisition",
-                "detector.acquisition.start",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::StartAcquisition);
-            }
-            if gated_button(
-                ui,
-                "Stop Acquisition",
-                "detector.acquisition.stop",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::StopAcquisition);
-            }
-            if gated_button(
-                ui,
-                "Reset All Spectra",
-                "detector.reset_all",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::ResetAllSpectra);
-            }
-            if gated_button(
-                ui,
-                "Disconnect All",
-                "detector.disconnect_all",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::DisconnectAll);
-            }
-        });
-
-        ui.menu_button("Devices", |ui| {
-            if ui.button("Connect Bluetooth").clicked() {
-                cmds.push(MenuBarCommand::OpenBluetooth);
-            }
-            ui.menu_button("Retry Last Connection", |ui| {
-                if state.recent_connections.is_empty() {
-                    ui.label("(no previous connections)");
-                } else {
-                    for name in &state.recent_connections {
-                        if ui.button(name).clicked() {
-                            cmds.push(MenuBarCommand::RetryBluetooth(name.clone()));
-                        }
-                    }
-                }
-            });
-            if ui.button("Connect USB").clicked() {
-                cmds.push(MenuBarCommand::OpenUsb);
-            }
-            if ui.button("Connect Network").clicked() {
-                cmds.push(MenuBarCommand::OpenNetwork);
-            }
-            if ui.button("Connect Serial GPS").clicked() {
-                cmds.push(MenuBarCommand::OpenSerialGps);
-            }
-        });
-
-        ui.menu_button("Gamma Tools", |ui| {
-            if gated_button(
-                ui,
-                "Calibration",
-                "gamma.calibration.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenCalibration);
-            }
-            if gated_button(
-                ui,
-                "Deconvolution",
-                "gamma.deconvolution.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenDeconvolution);
-            }
-            if gated_button(
-                ui,
-                "Efficiency",
-                "gamma.efficiency.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenEfficiency);
-            }
-            if gated_button(
-                ui,
-                "Peak Features",
-                "gamma.peak_features.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenPeakFeatures);
-            }
-            if gated_button(
-                ui,
-                "Resolution",
-                "gamma.resolution.open",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::OpenResolution);
-            }
-        });
-
-        ui.menu_button("Tools", |ui| {
-            if gated_button(
-                ui,
-                "Add Calc ROI",
-                "tools.calc_roi.add",
-                &state.availability,
-            ) {
-                cmds.push(MenuBarCommand::AddCalcRoi);
-            }
-        });
-
-        ui.menu_button("Options", |ui| {
-            if ui.button("Settings").clicked() {
-                cmds.push(MenuBarCommand::OpenSettings);
-            }
-            ui.separator();
-            let mut si_clicked = state.si_mode;
-            if ui.checkbox(&mut si_clicked, "Toggle Si-Mode").changed() {
-                cmds.push(MenuBarCommand::ToggleSiMode(si_clicked));
-            }
-            ui.separator();
-            let prev_tabbed = state.tabbed_spectrum_view;
-            gated_radio(
-                ui,
-                &mut state.tabbed_spectrum_view,
-                false,
-                "Combined Spectrum View",
-                "view.spectrum.combined",
-                &state.availability,
-            );
-            gated_radio(
-                ui,
-                &mut state.tabbed_spectrum_view,
-                true,
-                "Tabbed Spectrum View",
-                "view.spectrum.tabbed",
-                &state.availability,
-            );
-            if state.tabbed_spectrum_view != prev_tabbed {
-                cmds.push(MenuBarCommand::SetSpectrumTabbed(
-                    state.tabbed_spectrum_view,
-                ));
-            }
-        });
-
-        ui.menu_button("Help", |ui| {
-            if ui.button("Documentation").clicked() {
-                cmds.push(MenuBarCommand::OpenDocumentation);
-            }
-            if ui.button("Bibliography").clicked() {
-                cmds.push(MenuBarCommand::OpenBibliography);
-            }
-            if ui.button("About").clicked() {
-                cmds.push(MenuBarCommand::ShowAbout);
-            }
-        });
+    draw_file_menu(ui, state, &mut cmds);
+    draw_view_menu(ui, state, &mut cmds);
+    draw_detector_menu(ui, state, &mut cmds);
+    draw_devices_menu(ui, state, &mut cmds);
+    draw_gamma_tools_menu(ui, state, &mut cmds);
+    draw_tools_menu(ui, state, &mut cmds);
+    draw_options_menu(ui, state, &mut cmds);
+    draw_help_menu(ui, &mut cmds);
     cmds
+}
+
+/// Draws a compact menu bar for very narrow large-font viewports: keeps `File`,
+/// `View`, `Options`, and `Help` directly visible while folding `Detector`,
+/// `Devices`, `Gamma Tools`, and `Tools` into an overflow `...` menu.
+pub fn draw_menu_items_compact(
+    ui: &mut egui::Ui,
+    state: &mut MenuBarViewState,
+) -> Vec<MenuBarCommand> {
+    let mut cmds = Vec::new();
+    draw_file_menu(ui, state, &mut cmds);
+    draw_view_menu(ui, state, &mut cmds);
+    ui.menu_button("...", |ui| {
+        draw_detector_menu(ui, state, &mut cmds);
+        draw_devices_menu(ui, state, &mut cmds);
+        draw_gamma_tools_menu(ui, state, &mut cmds);
+        draw_tools_menu(ui, state, &mut cmds);
+    });
+    draw_options_menu(ui, state, &mut cmds);
+    draw_help_menu(ui, &mut cmds);
+    cmds
+}
+
+fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("File", |ui| {
+        if ui.button("Import").clicked() {
+            cmds.push(MenuBarCommand::Import);
+        }
+        ui.menu_button("Recent Files", |ui| {
+            if state.recent_files.is_empty() {
+                ui.label("No recent files");
+            } else {
+                for path in &state.recent_files {
+                    let label = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map_or_else(|| path.display().to_string(), str::to_string);
+                    if ui
+                        .button(label)
+                        .on_hover_text(path.display().to_string())
+                        .clicked()
+                    {
+                        cmds.push(MenuBarCommand::OpenRecentFile(path.clone()));
+                    }
+                }
+                ui.separator();
+                if ui.button("Clear Recent").clicked() {
+                    cmds.push(MenuBarCommand::ClearRecentFiles);
+                }
+            }
+        });
+        ui.separator();
+        if gated_button(
+            ui,
+            "Data Library",
+            "file.data_library.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenDataLibrary);
+        }
+        if ui.button("Export Data Library").clicked() {
+            cmds.push(MenuBarCommand::ExportDataLibrary);
+        }
+        if ui.button("Import Data Library").clicked() {
+            cmds.push(MenuBarCommand::ImportDataLibrary);
+        }
+        if ui.button("File Location").clicked() {
+            cmds.push(MenuBarCommand::ShowFileLocation);
+        }
+        ui.separator();
+        if ui.button("Import Drivers").clicked() {
+            cmds.push(MenuBarCommand::ImportDrivers);
+        }
+        if ui.button("Drivers").clicked() {
+            cmds.push(MenuBarCommand::OpenDrivers);
+        }
+        ui.separator();
+        if ui.button("Exit").clicked() {
+            cmds.push(MenuBarCommand::Exit);
+        }
+    });
+}
+
+fn draw_view_menu(ui: &mut egui::Ui, state: &mut MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("View", |ui| {
+        ui.menu_button("Map", |ui| {
+            ui.checkbox(&mut state.track_current_location, "Track Current Location");
+            if ui.button("Move to Current Location").clicked() {
+                cmds.push(MenuBarCommand::MapMoveToCurrent);
+            }
+            if ui.button("Move to Track Start").clicked() {
+                cmds.push(MenuBarCommand::MapMoveToStart);
+            }
+            if ui.button("Move to Track End").clicked() {
+                cmds.push(MenuBarCommand::MapMoveToEnd);
+            }
+        });
+        ui.menu_button("Real Time Data", |ui| {
+            ui.checkbox(&mut state.view_realtime_avg_line, "Mark Average");
+        });
+        ui.menu_button("Spectrogram ROIs", |ui| {
+            ui.checkbox(&mut state.view_spectrogram_rois_compact, "Compact View");
+        });
+        ui.menu_button("Spectrum", |ui| {
+            ui.checkbox(&mut state.show_cursor_emissions, "Show Cursor Emissions");
+            ui.checkbox(&mut state.show_roi_labels, "Show ROI Labels");
+        });
+    });
+}
+
+fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("Detector", |ui| {
+        if gated_button(
+            ui,
+            "Start Acquisition",
+            "detector.acquisition.start",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::StartAcquisition);
+        }
+        if gated_button(
+            ui,
+            "Stop Acquisition",
+            "detector.acquisition.stop",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::StopAcquisition);
+        }
+        if gated_button(
+            ui,
+            "Reset All Spectra",
+            "detector.reset_all",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::ResetAllSpectra);
+        }
+        if gated_button(
+            ui,
+            "Disconnect All",
+            "detector.disconnect_all",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::DisconnectAll);
+        }
+    });
+}
+
+fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("Devices", |ui| {
+        if ui.button("Connect Bluetooth").clicked() {
+            cmds.push(MenuBarCommand::OpenBluetooth);
+        }
+        ui.menu_button("Retry Last Connection", |ui| {
+            if state.recent_connections.is_empty() {
+                ui.label("(no previous connections)");
+            } else {
+                for name in &state.recent_connections {
+                    if ui.button(name).clicked() {
+                        cmds.push(MenuBarCommand::RetryBluetooth(name.clone()));
+                    }
+                }
+            }
+        });
+        if ui.button("Connect USB").clicked() {
+            cmds.push(MenuBarCommand::OpenUsb);
+        }
+        if ui.button("Connect Network").clicked() {
+            cmds.push(MenuBarCommand::OpenNetwork);
+        }
+        if ui.button("Connect Serial GPS").clicked() {
+            cmds.push(MenuBarCommand::OpenSerialGps);
+        }
+    });
+}
+
+fn draw_gamma_tools_menu(
+    ui: &mut egui::Ui,
+    state: &MenuBarViewState,
+    cmds: &mut Vec<MenuBarCommand>,
+) {
+    ui.menu_button("Gamma Tools", |ui| {
+        if gated_button(
+            ui,
+            "Calibration",
+            "gamma.calibration.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenCalibration);
+        }
+        if gated_button(
+            ui,
+            "Deconvolution",
+            "gamma.deconvolution.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenDeconvolution);
+        }
+        if gated_button(
+            ui,
+            "Efficiency",
+            "gamma.efficiency.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenEfficiency);
+        }
+        if gated_button(
+            ui,
+            "Peak Features",
+            "gamma.peak_features.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenPeakFeatures);
+        }
+        if gated_button(
+            ui,
+            "Resolution",
+            "gamma.resolution.open",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::OpenResolution);
+        }
+    });
+}
+
+fn draw_tools_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("Tools", |ui| {
+        if gated_button(
+            ui,
+            "Add Calc ROI",
+            "tools.calc_roi.add",
+            &state.availability,
+        ) {
+            cmds.push(MenuBarCommand::AddCalcRoi);
+        }
+    });
+}
+
+fn draw_options_menu(
+    ui: &mut egui::Ui,
+    state: &mut MenuBarViewState,
+    cmds: &mut Vec<MenuBarCommand>,
+) {
+    ui.menu_button("Options", |ui| {
+        if ui.button("Settings").clicked() {
+            cmds.push(MenuBarCommand::OpenSettings);
+        }
+        ui.separator();
+        let mut si_clicked = state.si_mode;
+        if ui.checkbox(&mut si_clicked, "Toggle Si-Mode").changed() {
+            cmds.push(MenuBarCommand::ToggleSiMode(si_clicked));
+        }
+        ui.separator();
+        let prev_tabbed = state.tabbed_spectrum_view;
+        gated_radio(
+            ui,
+            &mut state.tabbed_spectrum_view,
+            false,
+            "Combined Spectrum View",
+            "view.spectrum.combined",
+            &state.availability,
+        );
+        gated_radio(
+            ui,
+            &mut state.tabbed_spectrum_view,
+            true,
+            "Tabbed Spectrum View",
+            "view.spectrum.tabbed",
+            &state.availability,
+        );
+        if state.tabbed_spectrum_view != prev_tabbed {
+            cmds.push(MenuBarCommand::SetSpectrumTabbed(
+                state.tabbed_spectrum_view,
+            ));
+        }
+    });
+}
+
+fn draw_help_menu(ui: &mut egui::Ui, cmds: &mut Vec<MenuBarCommand>) {
+    ui.menu_button("Help", |ui| {
+        if ui.button("Documentation").clicked() {
+            cmds.push(MenuBarCommand::OpenDocumentation);
+        }
+        if ui.button("Bibliography").clicked() {
+            cmds.push(MenuBarCommand::OpenBibliography);
+        }
+        if ui.button("About").clicked() {
+            cmds.push(MenuBarCommand::ShowAbout);
+        }
+    });
 }
 
 pub enum MenuFileResult {

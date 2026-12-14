@@ -1084,7 +1084,7 @@ fn workbench_large_font_24_presets_and_ribbon() {
                 &harness.state().gui.last_panel_rects,
                 &ctx_label,
             );
-            for label in ["LuRaCs", "Ctrl+K", "0 dev", "Start"] {
+            for label in ["File", "View", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
                 assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
             }
         }
@@ -1102,7 +1102,7 @@ fn workbench_large_font_24_presets_and_ribbon() {
             .copied()
             .expect("Measure must render in SI mode at 24 pt");
         assert_positive_rect(measure_rect, &format!("font24/{vp_label}/si_mode Measure"));
-        for label in ["LuRaCs", "Ctrl+K", "0 dev", "Start"] {
+        for label in ["File", "View", "Options", "Help", "Ctrl+K", "0 dev", "Start"] {
             assert_button_visible_in_viewport(
                 &harness,
                 label,

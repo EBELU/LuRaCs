@@ -1,4 +1,5 @@
-//! Craft chrome bars (`Options` top bar and `Status` bottom bar) plus status readouts and pills.
+//! Craft chrome bars (`Menu` top menu bar, `Options` top bar, and `Status` bottom bar) plus
+//! status readouts and pills.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, InnerResponse, Layout, Pos2, Rect, Response,
@@ -11,13 +12,15 @@ use crate::widgets::BadgeTone;
 /// Semantic kind of a Craft [`Bar`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BarKind {
-    /// Top options / command bar (`36 px` tall, 1 px bottom hairline divider).
+    /// Top menu bar (`max(26.0, body + 10.0)` tall, `surface.chrome`, 1 px bottom hairline divider).
+    Menu,
+    /// Top options / command bar (`36 px` tall, `surface.panel`, 1 px bottom hairline divider).
     Options,
-    /// Bottom status bar (`24 px` tall, 1 px top hairline divider).
+    /// Bottom status bar (`24 px` tall, `surface.chrome`, 1 px top hairline divider).
     Status,
 }
 
-/// Crisp Craft chrome bar (`tokens.colors.surface.chrome`) with hairline edge divider.
+/// Crisp Craft chrome bar with hairline edge divider.
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
     id: Id,
@@ -38,7 +41,18 @@ impl Bar {
     #[must_use]
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
         match self.kind {
-            BarKind::Options => tokens.size.bar_height,
+            BarKind::Menu => {
+                let scaled = tokens.typography.body + 10.0;
+                if scaled > 26.0 { scaled } else { 26.0 }
+            }
+            BarKind::Options => {
+                let scaled = tokens.typography.body + 12.0;
+                if tokens.size.bar_height > scaled {
+                    tokens.size.bar_height
+                } else {
+                    scaled
+                }
+            }
             BarKind::Status => {
                 let scaled = tokens.typography.small + 10.0;
                 if tokens.size.status_height > scaled {
@@ -62,11 +76,14 @@ impl Bar {
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
 
         if ui.is_rect_visible(rect) {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, tokens.colors.surface.chrome);
+            let bg = match self.kind {
+                BarKind::Menu | BarKind::Status => tokens.colors.surface.chrome,
+                BarKind::Options => tokens.colors.surface.panel,
+            };
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, bg);
 
             let line_rect = match self.kind {
-                BarKind::Options => {
+                BarKind::Menu | BarKind::Options => {
                     Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 1.0), rect.max)
                 }
                 BarKind::Status => {
@@ -255,5 +272,23 @@ impl StatusPill {
         }
 
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use luracs_ui_theme::{Brightness, Scheme, TypeTokens, resolve_tokens};
+
+    use super::*;
+
+    #[test]
+    fn bar_kind_menu_and_options_heights_scale_with_typography() {
+        let mut tokens = resolve_tokens(Scheme::Flat, Brightness::MediumDark);
+        assert_eq!(Bar::new("m", BarKind::Menu).height(&tokens), 26.0);
+        assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 36.0);
+
+        tokens.typography = TypeTokens::from_base(24.0);
+        assert_eq!(Bar::new("m", BarKind::Menu).height(&tokens), 34.0);
+        assert_eq!(Bar::new("o", BarKind::Options).height(&tokens), 36.0);
     }
 }
