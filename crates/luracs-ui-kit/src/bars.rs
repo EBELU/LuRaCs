@@ -39,7 +39,14 @@ impl Bar {
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
         match self.kind {
             BarKind::Options => tokens.size.bar_height,
-            BarKind::Status => tokens.size.status_height,
+            BarKind::Status => {
+                let scaled = tokens.typography.small + 10.0;
+                if tokens.size.status_height > scaled {
+                    tokens.size.status_height
+                } else {
+                    scaled
+                }
+            }
         }
     }
 

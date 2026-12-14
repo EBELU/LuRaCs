@@ -3,7 +3,7 @@
 
 use egui::{
     Align, Align2, Area, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Layout, Margin,
-    Order, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, Vec2,
+    Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 use luracs_ui_theme::tokens_from_ctx;
 
@@ -116,7 +116,7 @@ impl CraftDialog {
         let mut closed = false;
         let mut confirmed = false;
 
-        if self.close_on_escape && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.close_on_escape && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             closed = true;
         }
         if self.confirm_on_enter
@@ -127,14 +127,9 @@ impl CraftDialog {
         }
 
         // Dimmed backdrop absorbing clicks behind the dialog.
-        let backdrop_color = Color32::from_rgba_unmultiplied(
-            tokens.colors.surface.shade.r(),
-            tokens.colors.surface.shade.g(),
-            tokens.colors.surface.shade.b(),
-            148,
-        );
-        Area::new(self.id.with("backdrop"))
-            .order(Order::Middle)
+        let backdrop_color = Color32::from_black_alpha(128);
+        let backdrop_resp = Area::new(self.id.with("backdrop"))
+            .order(Order::Foreground)
             .fixed_pos(screen.min)
             .interactable(true)
             .show(ctx, |ui| {
@@ -167,7 +162,7 @@ impl CraftDialog {
 
         let mut inner_result = None;
 
-        Area::new(self.id)
+        let dialog_resp = Area::new(self.id)
             .order(Order::Foreground)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -247,6 +242,10 @@ impl CraftDialog {
                     );
                 });
             });
+
+        if ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
+            ctx.move_to_top(dialog_resp.response.layer_id);
+        }
 
         if closed {
             *open = false;

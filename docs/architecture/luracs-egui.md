@@ -6,7 +6,7 @@ Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`,
 flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
         CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · WCAG AA · egui Bridge · atomic_write)"]
-        CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar · ToolRail · TabStrip + GripMarks · CraftDialog · AppShell)"]
+        CKIT["luracs-ui-kit (38 Vector IconId · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar · ToolRail · TabStrip + GripMarks · reusable CraftDialog & AppShell)"]
         CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · Tear-Off FloatingGroup · Locked SI Mode)"]
         CKIT --> CTHM
         CDOCK --> CKIT
@@ -14,8 +14,8 @@ flowchart TD
 
     subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
         RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
-        APP["app.rs (EguiApp / Gui · Frontend impl · Craft AppShell + DockArea · AppCommand queue)"]
-        THM["theme_egui.rs (Scheme/Brightness bridge · apply_craft_appearance · font_size 2..=48 scaling)"]
+        APP["app.rs (EguiApp / Gui · Frontend impl · Bar(Options) + ToolRail + DockArea + Bar(Status) · AppCommand queue)"]
+        THM["theme_egui.rs (Scheme/Brightness bridge · apply_craft_appearance · font_size 8..=48 scaling)"]
     end
 
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
@@ -28,7 +28,7 @@ flowchart TD
 
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
-        CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · ModalShell via CraftDialog · FooterBar · StatusStrip)"]
+        CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · ModalShell styled via luracs-ui-theme Tokens · FooterBar · StatusStrip)"]
         WID["gui/widgets/ (menu_bar · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines)"]
     end
 

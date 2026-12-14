@@ -902,6 +902,11 @@ impl Gui {
 
     fn render_ribbon_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         self.poll_menu_file_dialog();
+        let mut connected_devices = core.run_manager().list_devices();
+        connected_devices.sort();
+        let has_detector = !connected_devices.is_empty();
+        let has_spectrum = !core.spectrum_manager().spectrum_registry.is_empty();
+
         let mut menu_state = {
             let s = core.settings.read_settings();
             MenuBarViewState {
@@ -914,11 +919,13 @@ impl Gui {
                 si_mode: self.si_mode,
                 tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
                 recent_files: s.session.recent_files.clone(),
+                availability: luracs_core::command_registry::AvailabilityContext {
+                    has_spectrum,
+                    has_detector,
+                    si_mode: self.si_mode,
+                },
             }
         };
-
-        let mut connected_devices = core.run_manager().list_devices();
-        connected_devices.sort();
         self.acquiring_devices.retain(|name| {
             connected_devices.iter().any(|dev| dev == name)
                 && !matches!(
@@ -1250,13 +1257,17 @@ impl Gui {
             si_mode: self.si_mode,
         };
         let presets = self.workbench.store.presets().to_vec();
+        let active_is_builtin = self.workbench.store.active_preset().built_in;
         let cmd = self.command_palette.show(
             ctx,
-            &presets,
-            &recent_files,
-            &recent_connections,
-            availability,
-            blocked_by_modal,
+            crate::gui::workbench::command_palette::PaletteContext {
+                presets: &presets,
+                recent_files: &recent_files,
+                recent_connections: &recent_connections,
+                availability,
+                active_is_builtin,
+                blocked_by_modal,
+            },
         );
         if let Some(cmd) = cmd {
             match cmd {
@@ -1515,6 +1526,9 @@ impl Gui {
                     self.focus_or_open_panel(PanelId::DataLibrary);
                 }
                 GuiAction::OpenDataLibrary(Some(tab)) => {
+                    if self.workbench.is_locked() {
+                        continue;
+                    }
                     let idx = match tab {
                         DataLibraryTab::Spectrum => 0,
                         DataLibraryTab::Spectrogram => 1,
@@ -1534,6 +1548,9 @@ impl Gui {
                         .open_for_device(&core.settings.read_settings(), name);
                 }
                 GuiAction::SelectSpectrogram(name) => {
+                    if self.workbench.is_locked() {
+                        continue;
+                    }
                     self.workbench.selection = SelectionContext::Spectrogram(name.clone());
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
@@ -1794,6 +1811,9 @@ impl Gui {
                 self.focus_or_open_panel(PanelId::Resolution);
             }
             MenuBarCommand::AddCalcRoi => {
+                if self.workbench.is_locked() {
+                    return;
+                }
                 self.spectrogram_roi_tab.add_calc_roi();
                 self.bottom_tab = BottomTab::SpectrogramRois;
                 self.synced_bottom_tab = BottomTab::SpectrogramRois;

@@ -15,18 +15,15 @@ fn tokens_storage_id() -> Id {
     Id::unique("luracs_ui_theme::active_tokens")
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 const fn corner_radius(radius: f32) -> CornerRadius {
     CornerRadius::same(radius.clamp(0.0, 255.0).round() as u8)
 }
 
-#[allow(clippy::cast_possible_truncation)]
 const fn margin_i8(value: f32) -> i8 {
     value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
 }
 
 /// Linearly blend two sRGB colors by `t` in `[0.0, 1.0]`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let [ar, ag, ab, _] = a.to_srgba_unmultiplied();

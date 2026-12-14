@@ -770,7 +770,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Font size");
-            ui.add(egui::Slider::new(&mut self.draft.font_size, 2..=48));
+            ui.add(egui::Slider::new(&mut self.draft.font_size, 8..=48));
             ui.end_row();
         });
     }
@@ -1062,6 +1062,12 @@ impl SettingsDialog {
         modal_stack: &mut Vec<Modal>,
     ) -> SettingsSideEffects {
         let mut effects = SettingsSideEffects::default();
+        let current_theme_name = settings.read_settings().theme.name.clone();
+        let theme_name_changed = current_theme_name != self.draft.theme_name;
+        if theme_name_changed && self.draft.craft_brightness == self.committed_craft_brightness {
+            self.draft.craft_brightness = None;
+        }
+
         // ---- 0. Craft Surface Style & Tone ----
         if self.draft.craft_scheme != self.committed_craft_scheme
             || self.draft.craft_brightness != self.committed_craft_brightness
@@ -1081,8 +1087,7 @@ impl SettingsDialog {
         }
 
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
-        let current_theme_name = settings.read_settings().theme.name.clone();
-        if current_theme_name != self.draft.theme_name {
+        if theme_name_changed {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetTheme {
                     name: self.draft.theme_name.clone(),
@@ -1329,7 +1334,11 @@ impl SettingsDialog {
 
         // ---- 3. Side effects ----
         if font_size_changed {
-            apply_font_size_to_ctx(ui.ctx(), self.draft.font_size);
+            luracs_ui_theme::apply_tokens_to_ctx(
+                ui.ctx(),
+                &luracs_ui_theme::tokens_from_ctx(ui.ctx()),
+                self.draft.font_size as f32,
+            );
         }
         if color_scheme_changed {
             effects.color_scheme = Some(self.draft.color_rotator_scheme);
@@ -1403,30 +1412,6 @@ fn color_scheme_label(scheme: ColorScheme) -> &'static str {
         .find(|(s, _)| *s == scheme)
         .map(|(_, l)| l)
         .unwrap_or("(unknown)")
-}
-
-/// Rebuild the text-style table at `size`, matching the private
-/// `apply_font_size` in `application.rs`. Exposed here so the dialog can
-/// react to a font-size change without touching `Gui`.
-fn apply_font_size_to_ctx(ctx: &egui::Context, size: u32) {
-    let px = size as f32;
-    ctx.all_styles_mut(move |style| {
-        style.text_styles = [
-            (
-                egui::TextStyle::Heading,
-                egui::FontId::proportional(px * 1.4),
-            ),
-            (egui::TextStyle::Body, egui::FontId::proportional(px)),
-            (egui::TextStyle::Button, egui::FontId::proportional(px)),
-            (egui::TextStyle::Monospace, egui::FontId::monospace(px)),
-            (
-                egui::TextStyle::Small,
-                egui::FontId::proportional(px * 0.85),
-            ),
-        ]
-        .into_iter()
-        .collect();
-    });
 }
 
 #[cfg(test)]
@@ -1507,7 +1492,11 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Brush);
 
-        apply_font_size_to_ctx(&harness.ctx, 16);
+        luracs_ui_theme::apply_tokens_to_ctx(
+            &harness.ctx,
+            &luracs_ui_theme::tokens_from_ctx(&harness.ctx),
+            16.0,
+        );
         drop(std::fs::remove_dir_all(&dir));
     }
 

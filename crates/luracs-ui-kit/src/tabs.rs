@@ -113,6 +113,7 @@ pub struct TabStrip<'a> {
     show_grip: bool,
     interactive: bool,
     focused: bool,
+    top_corner_radius: u8,
 }
 
 impl<'a> TabStrip<'a> {
@@ -130,7 +131,26 @@ impl<'a> TabStrip<'a> {
             show_grip: true,
             interactive: true,
             focused: false,
+            top_corner_radius: 0,
         }
+    }
+
+    /// Resolve the effective strip height for the active typography scale.
+    #[must_use]
+    pub const fn height_for_tokens(tokens: &luracs_ui_theme::Tokens) -> f32 {
+        let scaled = tokens.typography.body + 12.0;
+        if tokens.size.tab_height > scaled {
+            tokens.size.tab_height
+        } else {
+            scaled
+        }
+    }
+
+    /// Set the top-left and top-right corner radius (default `0` for square docked strips).
+    #[must_use]
+    pub const fn top_corner_radius(mut self, radius: u8) -> Self {
+        self.top_corner_radius = radius;
+        self
     }
 
     /// Show or hide the trailing 11-tick [`GripMarks`] (default `true`).
@@ -157,15 +177,22 @@ impl<'a> TabStrip<'a> {
     /// Render the tab strip into `ui`.
     pub fn show(self, ui: &mut Ui) -> TabStripOutput {
         let tokens = tokens_from_ctx(ui.ctx());
-        let height = tokens.size.tab_height;
+        let height = Self::height_for_tokens(&tokens);
         let width = ui.available_width().max(1.0);
         let (strip_rect, mut strip_resp) =
             ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
 
+        let strip_cr = CornerRadius {
+            nw: self.top_corner_radius,
+            ne: self.top_corner_radius,
+            sw: 0,
+            se: 0,
+        };
+
         if ui.is_rect_visible(strip_rect) {
-            // Flat chrome strip background with 0 px square corners.
+            // Flat chrome strip background (0 px square docked, rounded top corners when floating).
             ui.painter()
-                .rect_filled(strip_rect, CornerRadius::ZERO, tokens.colors.surface.chrome);
+                .rect_filled(strip_rect, strip_cr, tokens.colors.surface.chrome);
             // Bottom hairline separating strip from body (overdrawn by active tab).
             let bottom_line = Rect::from_min_max(
                 Pos2::new(strip_rect.left(), strip_rect.bottom() - 1.0),
@@ -282,11 +309,21 @@ impl<'a> TabStrip<'a> {
             let hovered = tab_resp.hovered() || close_resp.as_ref().is_some_and(Response::hovered);
 
             if ui.is_rect_visible(tab_rect) {
+                let tab_cr = if idx == 0 && self.top_corner_radius > 0 {
+                    CornerRadius {
+                        nw: self.top_corner_radius,
+                        ne: 0,
+                        sw: 0,
+                        se: 0,
+                    }
+                } else {
+                    CornerRadius::ZERO
+                };
                 if is_active {
-                    // Active tab seamlessly merges into panel body (0 px square corners).
+                    // Active tab seamlessly merges into panel body.
                     ui.painter().rect_filled(
                         tab_rect,
-                        CornerRadius::ZERO,
+                        tab_cr,
                         tokens.colors.surface.panel,
                     );
                     // Crisp 2 px top accent bar.
@@ -300,7 +337,7 @@ impl<'a> TabStrip<'a> {
                         tokens.colors.accent.accent.gamma_multiply(0.85)
                     };
                     ui.painter()
-                        .rect_filled(accent_bar, CornerRadius::ZERO, accent_color);
+                        .rect_filled(accent_bar, tab_cr, accent_color);
                 } else if hovered && self.interactive {
                     let hover_rect = Rect::from_min_max(
                         tab_rect.min,
@@ -308,7 +345,7 @@ impl<'a> TabStrip<'a> {
                     );
                     ui.painter().rect_filled(
                         hover_rect,
-                        CornerRadius::ZERO,
+                        tab_cr,
                         tokens.colors.state.hover,
                     );
                 }

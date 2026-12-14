@@ -296,7 +296,7 @@ impl ConnectionsHubState {
 
                                     if !ctx_data.recent_ble.is_empty() {
                                         ui.add_space(8.0);
-                                        ui.separator();
+                                        Divider::horizontal().show(ui);
                                         ui.label(
                                             egui::RichText::new("Recent BLE Connections")
                                                 .small()

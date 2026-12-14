@@ -81,7 +81,7 @@ impl Section {
             }
         }
 
-        let header_h = 26.0;
+        let header_h = 26.0f32.max(tokens.typography.small + 10.0);
         let (header_rect, header_response) =
             ui.allocate_exact_size(Vec2::new(width, header_h), Sense::click());
         header_response.widget_info(|| {

@@ -955,4 +955,183 @@ mod tests {
             DockNode::Leaf { ref tabs, .. } if tabs == &[TestTab::Spectrum]
         ));
     }
+
+    #[test]
+    fn dock_workspace_sanitize_repairs_tampered_state() {
+        let mut ws: DockWorkspace<TestTab> = DockWorkspace {
+            root: DockNode::Split {
+                axis: SplitAxis::Horizontal,
+                fraction: f32::NAN,
+                first: Box::new(DockNode::Leaf {
+                    id: LeafId(10),
+                    tabs: vec![],
+                    active: 3,
+                }),
+                second: Box::new(DockNode::Split {
+                    axis: SplitAxis::Vertical,
+                    fraction: 0.99,
+                    first: Box::new(DockNode::Leaf {
+                        id: LeafId(42),
+                        tabs: vec![TestTab::Spectrum],
+                        active: 5,
+                    }),
+                    second: Box::new(DockNode::Leaf {
+                        id: LeafId(12),
+                        tabs: vec![TestTab::Inspector],
+                        active: 0,
+                    }),
+                }),
+            },
+            focused_leaf: Some(LeafId(999)),
+            next_leaf_id: 0,
+            floating: vec![
+                FloatingGroup {
+                    id: LeafId(7),
+                    tabs: vec![],
+                    active: 0,
+                    pos: [10.0, 20.0],
+                    size: [200.0, 200.0],
+                },
+                FloatingGroup {
+                    id: LeafId(55),
+                    tabs: vec![TestTab::Console],
+                    active: 4,
+                    pos: [f32::NAN, f32::INFINITY],
+                    size: [40.0, f32::NEG_INFINITY],
+                },
+            ],
+        };
+
+        ws.sanitize();
+
+        // Empty leaf pruned; outer split collapsed to inner vertical split with clamped fraction.
+        match &ws.root {
+            DockNode::Split {
+                axis: SplitAxis::Vertical,
+                fraction,
+                first,
+                ..
+            } => {
+                assert!((*fraction - MAX_SPLIT_FRACTION).abs() < 1e-6);
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { active: 0, .. }
+                ));
+            }
+            other => panic!("expected sanitized Vertical split, got {other:?}"),
+        }
+
+        // Empty floating group pruned; remaining floating group clamped.
+        assert_eq!(ws.floating.len(), 1);
+        assert_eq!(ws.floating[0].id, LeafId(55));
+        assert_eq!(ws.floating[0].active, 0);
+        assert_eq!(ws.floating[0].pos, [0.0, 0.0]);
+        assert!(ws.floating[0].size[0] >= 120.0);
+        assert!(ws.floating[0].size[1] >= 120.0);
+
+        // next_leaf_id strictly exceeds max existing LeafId (55).
+        assert!(ws.next_leaf_id > 55);
+        // focus repaired to an existing leaf.
+        assert_eq!(ws.focused_leaf, Some(LeafId(42)));
+    }
+
+    #[test]
+    fn dock_area_tear_off_sole_tab_and_redock_into_empty_root() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 500.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(60))
+                        .show(ui, |ui| {
+                            st.dock_rect = ui.available_rect_before_wrap();
+                            DockArea::new("empty_root_redock_dock").show(
+                                ui,
+                                &mut st.ws,
+                                &mut st.viewer,
+                            );
+                        });
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+
+        // 1. Tear off the sole docked tab outside `dock_rect` -> root becomes Empty, 1 floating group.
+        let tab_start = Pos2::new(dock_rect.left() + 40.0, dock_rect.top() + 14.0);
+        let outside_pos = Pos2::new(10.0, 10.0);
+
+        harness.input_mut().events.push(Event::PointerMoved(tab_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: tab_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(outside_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: outside_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert!(matches!(harness.state().ws.root, DockNode::Empty));
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        assert_eq!(harness.state().ws.floating[0].tabs, vec![TestTab::Spectrum]);
+
+        // 2. Drag the floating tab back over the empty root (`dock_rect.center()`) -> re-docks!
+        let float_pos = harness.state().ws.floating[0].pos;
+        let float_tab_start = Pos2::new(float_pos[0] + 40.0, float_pos[1] + 14.0);
+        let redock_pos = dock_rect.center();
+
+        harness
+            .input_mut()
+            .events
+            .push(Event::PointerMoved(float_tab_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: float_tab_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(redock_pos));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: redock_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert!(
+            harness.state().ws.floating.is_empty(),
+            "floating group should be empty after re-docking into empty root"
+        );
+        assert!(matches!(
+            harness.state().ws.root,
+            DockNode::Leaf { ref tabs, .. } if tabs == &[TestTab::Spectrum]
+        ));
+    }
 }

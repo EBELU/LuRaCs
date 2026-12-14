@@ -445,6 +445,7 @@ impl LayoutStore {
             if !BUILT_IN_IDS.contains(&preset.id.as_str()) {
                 preset.built_in = false;
             }
+            preset.dock_state.sanitize();
         }
 
         if !self
@@ -687,8 +688,19 @@ mod tests {
 
         store.save(&layouts_path).expect("save layouts.json");
         assert!(layouts_path.exists());
-        let tmp_path = dir.path().join("layouts.json.tmp");
-        assert!(!tmp_path.exists(), "temp file must be renamed away");
+        let leftover_tmps: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                let name = entry.file_name();
+                let s = name.to_string_lossy();
+                s.starts_with(".layouts.json") && s.ends_with(".tmp")
+            })
+            .collect();
+        assert!(
+            leftover_tmps.is_empty(),
+            "temp files must be renamed away, found: {leftover_tmps:?}"
+        );
 
         let mut reloaded = LayoutStore::load_or_default(&layouts_path);
         assert_eq!(reloaded.active_preset().id, custom_id);

@@ -47,8 +47,10 @@ struct ActiveTabDrag<K> {
 
 enum DockAction<K> {
     SelectTab { leaf: LeafId, index: usize },
+    FocusLeaf(LeafId),
     CloseTab(K),
     MoveTab { tab: K, target_leaf: LeafId, zone: DropZone },
+    DockToEmptyRoot(K),
     TearOff { tab: K, pos: Pos2 },
 }
 
@@ -140,13 +142,20 @@ impl DockArea {
                 Order::Foreground,
                 self.id.with("drop_overlay"),
             ));
-            for &(leaf_id, lrect) in &leaf_rects {
-                if lrect.contains(drag.pointer) {
-                    if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
-                        let zone = drop_zone_for_point(lrect, drag.pointer);
-                        paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
+            if matches!(workspace.root, DockNode::Empty) {
+                if dock_rect.contains(drag.pointer) {
+                    paint_drop_overlay(&overlay_painter, dock_rect, Some(DropZone::Center), &tokens);
+                }
+            } else {
+                for &(leaf_id, lrect) in &leaf_rects {
+                    if lrect.expand(1.0).contains(drag.pointer) {
+                        if !(drag.is_sole_tab && leaf_id == drag.source_leaf) {
+                            let clamped = drag.pointer.clamp(lrect.min, lrect.max);
+                            let zone = drop_zone_for_point(lrect, clamped);
+                            paint_drop_overlay(&overlay_painter, lrect, zone, &tokens);
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -155,12 +164,15 @@ impl DockArea {
         if let Some(drag) = active_drag {
             if !ui.ctx().input(|i| i.pointer.primary_down()) {
                 // Pointer released: resolve drop target.
-                if let Some((target_leaf, lrect)) = leaf_rects
+                if matches!(workspace.root, DockNode::Empty) && dock_rect.contains(drag.pointer) {
+                    actions.push(DockAction::DockToEmptyRoot(drag.tab));
+                } else if let Some((target_leaf, lrect)) = leaf_rects
                     .iter()
                     .copied()
-                    .find(|(_, r)| r.contains(drag.pointer))
+                    .find(|(_, r)| r.expand(1.0).contains(drag.pointer))
                 {
-                    if let Some(zone) = drop_zone_for_point(lrect, drag.pointer) {
+                    let clamped = drag.pointer.clamp(lrect.min, lrect.max);
+                    if let Some(zone) = drop_zone_for_point(lrect, clamped) {
                         actions.push(DockAction::MoveTab {
                             tab: drag.tab,
                             target_leaf,
@@ -187,6 +199,9 @@ impl DockArea {
                 DockAction::SelectTab { leaf, index } => {
                     let _ = workspace.set_active_tab(leaf, index);
                 }
+                DockAction::FocusLeaf(leaf) => {
+                    workspace.focused_leaf = Some(leaf);
+                }
                 DockAction::CloseTab(tab) => {
                     let _ = workspace.remove_tab(&tab);
                 }
@@ -196,6 +211,9 @@ impl DockArea {
                     zone,
                 } => {
                     let _ = workspace.move_tab(tab, target_leaf, zone);
+                }
+                DockAction::DockToEmptyRoot(tab) => {
+                    let _ = workspace.dock_to_empty_root(tab);
                 }
                 DockAction::TearOff { tab, pos } => {
                     let _ = workspace.tear_off_tab(tab, [pos.x, pos.y], [380.0, 280.0]);
@@ -336,7 +354,7 @@ fn render_leaf<K, V>(
         .rect_filled(rect, CornerRadius::ZERO, rcx.tokens.colors.surface.panel);
 
     let body_rect = if rcx.allow_chrome {
-        let strip_h = rcx.tokens.size.tab_height.min(rect.height());
+        let strip_h = TabStrip::height_for_tokens(rcx.tokens).min(rect.height());
         let strip_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), strip_h));
 
         let tab_items: Vec<TabItem> = tabs
@@ -403,17 +421,18 @@ fn render_leaf<K, V>(
         rect
     };
 
-    if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
+    if body_rect.width() > 1.0
+        && body_rect.height() > 1.0
+        && let Some(tab) = tabs.get_mut(active)
+    {
         let mut body_ui = ui.new_child(
             UiBuilder::new()
-                .id_salt(rcx.dock_id.with(("body", leaf_id, active)))
+                .id_salt(rcx.dock_id.with(("body", leaf_id, hash_tab(tab))))
                 .max_rect(body_rect)
                 .layout(Layout::top_down(Align::Min)),
         );
         body_ui.set_clip_rect(body_rect);
-        if let Some(tab) = tabs.get_mut(active) {
-            viewer.ui(&mut body_ui, tab);
-        }
+        viewer.ui(&mut body_ui, tab);
     }
 }
 
@@ -426,13 +445,18 @@ fn render_floating<K, V>(
     K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
     V: DockTabViewer<Tab = K>,
 {
-    let cr = CornerRadius::same(
-        rcx.tokens
-            .shape
-            .floating_radius
-            .round()
-            .clamp(0.0, 255.0) as u8,
-    );
+    let floating_r = rcx
+        .tokens
+        .shape
+        .floating_radius
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let cr = CornerRadius::same(floating_r);
+    let viewport = ui.ctx().content_rect();
+    let min_x = viewport.left();
+    let max_x = (viewport.right() - 80.0).max(min_x);
+    let min_y = viewport.top();
+    let max_y = (viewport.bottom() - 40.0).max(min_y);
 
     for group in floating.iter_mut() {
         if group.tabs.is_empty() {
@@ -441,6 +465,10 @@ fn render_floating<K, V>(
         if group.active >= group.tabs.len() {
             group.active = group.tabs.len() - 1;
         }
+        let clamped_pos = Pos2::new(
+            group.pos[0].clamp(min_x, max_x),
+            group.pos[1].clamp(min_y, max_y),
+        );
         let area_id = rcx.dock_id.with(("floating", group.id));
         let frame = Frame::NONE
             .fill(rcx.tokens.colors.surface.panel)
@@ -453,7 +481,8 @@ fn render_floating<K, V>(
 
         let resp = Area::new(area_id)
             .order(Order::Middle)
-            .default_pos(Pos2::new(group.pos[0], group.pos[1]))
+            .default_pos(clamped_pos)
+            .constrain_to(viewport)
             .movable(rcx.allow_interact)
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
@@ -473,6 +502,7 @@ fn render_floating<K, V>(
                     let strip_out = TabStrip::new(area_id.with("tabs"), &tab_items, group.active)
                         .interactive(rcx.allow_interact)
                         .focused(rcx.focused_leaf == Some(group.id))
+                        .top_corner_radius(floating_r)
                         .show(ui);
 
                     if let Some(idx) = strip_out.selected {
@@ -515,22 +545,42 @@ fn render_floating<K, V>(
 
                     let body_rect = ui.available_rect_before_wrap();
                     if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
-                        let mut body_ui = ui.new_child(
-                            UiBuilder::new()
-                                .id_salt(area_id.with(("body", group.active)))
-                                .max_rect(body_rect)
-                                .layout(Layout::top_down(Align::Min)),
-                        );
-                        body_ui.set_clip_rect(body_rect);
+                        if rcx.allow_interact
+                            && ui.ctx().input(|i| {
+                                i.pointer.primary_pressed()
+                                    && i.pointer
+                                        .interact_pos()
+                                        .is_some_and(|p| body_rect.contains(p))
+                            })
+                        {
+                            rcx.actions.push(DockAction::FocusLeaf(group.id));
+                        }
                         if let Some(tab) = group.tabs.get_mut(group.active) {
+                            let mut body_ui = ui.new_child(
+                                UiBuilder::new()
+                                    .id_salt(("body", area_id, hash_tab(tab)))
+                                    .max_rect(body_rect)
+                                    .layout(Layout::top_down(Align::Min)),
+                            );
+                            body_ui.set_clip_rect(body_rect);
                             viewer.ui(&mut body_ui, tab);
                         }
                     }
                 });
             });
 
-        group.pos = [resp.response.rect.left(), resp.response.rect.top()];
+        group.pos = [
+            resp.response.rect.left().clamp(min_x, max_x),
+            resp.response.rect.top().clamp(min_y, max_y),
+        ];
     }
+}
+
+fn hash_tab<K: Hash>(tab: &K) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    tab.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Compute `(first_rect, second_rect, hairline_rect, hit_rect)` for a binary split.

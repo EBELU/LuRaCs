@@ -128,7 +128,7 @@ impl Default for SizeTokens {
         Self {
             bar_height: 36.0,
             status_height: 24.0,
-            rail_width: 44.0,
+            rail_width: 40.0,
             tab_height: 28.0,
             splitter_width: 4.0,
             gap_xs: 4.0,

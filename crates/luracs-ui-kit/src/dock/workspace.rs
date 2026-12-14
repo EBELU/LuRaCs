@@ -151,6 +151,60 @@ impl<K> DockWorkspace<K> {
         }
         false
     }
+
+    /// Sanitize deserialized or externally-mutated workspace state:
+    /// - Clamps non-finite or out-of-range split fractions to `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]`.
+    /// - Prunes empty leaves and collapses single-child splits.
+    /// - Prunes empty floating groups and clamps non-finite/too-small floating `pos`/`size` (`>= 120.0`).
+    /// - Advances `next_leaf_id` strictly above the maximum existing `LeafId` across `root` and `floating`.
+    /// - Repairs `focused_leaf` so it always points to an existing leaf or floating group.
+    pub fn sanitize(&mut self) {
+        sanitize_node(&mut self.root);
+        prune_node(&mut self.root);
+
+        self.floating.retain(|g| !g.tabs.is_empty());
+        for group in &mut self.floating {
+            if group.active >= group.tabs.len() {
+                group.active = group.tabs.len() - 1;
+            }
+            for coord in &mut group.pos {
+                if !coord.is_finite() {
+                    *coord = 0.0;
+                }
+            }
+            group.size[0] = if group.size[0].is_finite() {
+                group.size[0].max(120.0)
+            } else {
+                380.0
+            };
+            group.size[1] = if group.size[1].is_finite() {
+                group.size[1].max(120.0)
+            } else {
+                280.0
+            };
+        }
+
+        let max_root = max_leaf_id_in(&self.root);
+        let max_floating = self.floating.iter().map(|g| g.id.0).max().unwrap_or(0);
+        let max_existing = max_root.max(max_floating);
+        self.next_leaf_id = self
+            .next_leaf_id
+            .max(max_existing.saturating_add(1))
+            .max(1);
+
+        self.repair_focus();
+    }
+
+    fn repair_focus(&mut self) {
+        if let Some(id) = self.focused_leaf
+            && (contains_leaf(&self.root, id) || self.floating.iter().any(|g| g.id == id))
+        {
+            return;
+        }
+        self.focused_leaf = self
+            .first_leaf_id()
+            .or_else(|| self.floating.first().map(|g| g.id));
+    }
 }
 
 impl<K: PartialEq> DockWorkspace<K> {
@@ -373,15 +427,23 @@ impl<K: PartialEq> DockWorkspace<K> {
         Some(id)
     }
 
-    fn repair_focus(&mut self) {
-        if let Some(id) = self.focused_leaf
-            && (contains_leaf(&self.root, id) || self.floating.iter().any(|g| g.id == id))
-        {
-            return;
+    /// Re-dock an open tab (typically from a floating group) into an empty `root`,
+    /// creating a new root leaf.
+    ///
+    /// Returns `false` if `root` is not [`DockNode::Empty`] or `tab` is not open.
+    pub fn dock_to_empty_root(&mut self, tab: K) -> bool {
+        if !matches!(self.root, DockNode::Empty) || !self.is_panel_open(&tab) {
+            return false;
         }
-        self.focused_leaf = self
-            .first_leaf_id()
-            .or_else(|| self.floating.first().map(|g| g.id));
+        let _ = self.remove_tab(&tab);
+        let id = self.alloc_leaf_id();
+        self.root = DockNode::Leaf {
+            id,
+            tabs: vec![tab],
+            active: 0,
+        };
+        self.focused_leaf = Some(id);
+        true
     }
 }
 
@@ -718,5 +780,34 @@ fn prune_node<K>(node: &mut DockNode<K>) {
                 *node = replacement;
             }
         }
+    }
+}
+
+fn sanitize_node<K>(node: &mut DockNode<K>) {
+    match node {
+        DockNode::Empty => {}
+        DockNode::Leaf { tabs, active, .. } => {
+            if !tabs.is_empty() && *active >= tabs.len() {
+                *active = tabs.len() - 1;
+            }
+        }
+        DockNode::Split {
+            fraction,
+            first,
+            second,
+            ..
+        } => {
+            *fraction = clamp_fraction(*fraction);
+            sanitize_node(first);
+            sanitize_node(second);
+        }
+    }
+}
+
+fn max_leaf_id_in<K>(node: &DockNode<K>) -> u64 {
+    match node {
+        DockNode::Empty => 0,
+        DockNode::Leaf { id, .. } => id.0,
+        DockNode::Split { first, second, .. } => max_leaf_id_in(first).max(max_leaf_id_in(second)),
     }
 }

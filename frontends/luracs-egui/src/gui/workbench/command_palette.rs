@@ -37,6 +37,17 @@ struct PaletteEntry {
     command: PaletteCommand,
 }
 
+/// Contextual inputs required to render [`CommandPaletteState`].
+#[derive(Debug, Clone, Copy)]
+pub struct PaletteContext<'a> {
+    pub presets: &'a [WorkspacePreset],
+    pub recent_files: &'a [PathBuf],
+    pub recent_connections: &'a [String],
+    pub availability: AvailabilityContext,
+    pub active_is_builtin: bool,
+    pub blocked_by_modal: bool,
+}
+
 /// Runtime state for the centered `Ctrl+K` / `Cmd+K` Command Palette overlay.
 pub struct CommandPaletteState {
     open: bool,
@@ -113,8 +124,15 @@ impl CommandPaletteState {
         recent_files: &[PathBuf],
         recent_connections: &[String],
         availability: AvailabilityContext,
+        active_is_builtin: bool,
     ) -> Vec<String> {
-        let entries = build_catalog(presets, recent_files, recent_connections, availability);
+        let entries = build_catalog(
+            presets,
+            recent_files,
+            recent_connections,
+            availability,
+            active_is_builtin,
+        );
         self.rank_entries(entries)
             .into_iter()
             .map(|e| e.label)
@@ -126,17 +144,20 @@ impl CommandPaletteState {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        presets: &[WorkspacePreset],
-        recent_files: &[PathBuf],
-        recent_connections: &[String],
-        availability: AvailabilityContext,
-        blocked_by_modal: bool,
+        input: PaletteContext<'_>,
     ) -> Option<PaletteCommand> {
         if !self.open {
             return None;
         }
 
-        let entries = build_catalog(presets, recent_files, recent_connections, availability);
+        let blocked_by_modal = input.blocked_by_modal;
+        let entries = build_catalog(
+            input.presets,
+            input.recent_files,
+            input.recent_connections,
+            input.availability,
+            input.active_is_builtin,
+        );
         let matched = self.rank_entries(entries);
         if matched.is_empty() {
             self.selected_index = 0;
@@ -509,6 +530,7 @@ fn build_catalog(
     recent_files: &[PathBuf],
     recent_connections: &[String],
     availability: AvailabilityContext,
+    active_is_builtin: bool,
 ) -> Vec<PaletteEntry> {
     let si_mode = availability.si_mode;
     let mut entries = Vec::with_capacity(
@@ -517,6 +539,9 @@ fn build_catalog(
 
     // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
     for spec in CommandRegistry::all() {
+        if spec.id == "workspace.preset.reset" && !active_is_builtin {
+            continue;
+        }
         if !CommandRegistry::is_enabled(spec, &availability) {
             continue;
         }
@@ -623,15 +648,18 @@ mod tests {
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     if let Some(cmd) = st.palette.show(
                         ui.ctx(),
-                        &st.presets,
-                        &st.recent_files,
-                        &st.recent_connections,
-                        AvailabilityContext {
-                            has_spectrum: true,
-                            has_detector: true,
-                            si_mode: false,
+                        PaletteContext {
+                            presets: &st.presets,
+                            recent_files: &st.recent_files,
+                            recent_connections: &st.recent_connections,
+                            availability: AvailabilityContext {
+                                has_spectrum: true,
+                                has_detector: true,
+                                si_mode: false,
+                            },
+                            active_is_builtin: true,
+                            blocked_by_modal: false,
                         },
-                        false,
                     ) {
                         st.executed.push(cmd);
                     }
@@ -664,6 +692,7 @@ mod tests {
                     has_detector: true,
                     si_mode: false,
                 },
+                true,
             )
             .into_iter()
             .take(2)
@@ -725,6 +754,7 @@ mod tests {
                 has_detector: false,
                 si_mode: false,
             },
+            true,
         );
         assert!(
             !no_dev_labels
@@ -734,7 +764,24 @@ mod tests {
         );
         assert!(
             no_dev_labels.iter().any(|l| l == "Reset Active Layout"),
-            "workspace.preset.reset must appear in the palette when unlocked"
+            "workspace.preset.reset must appear in the palette when unlocked and active preset is built-in"
+        );
+
+        // When active preset is a user preset, workspace.preset.reset is omitted.
+        let user_preset_labels = palette.matched_labels(
+            &presets,
+            &[],
+            &[],
+            AvailabilityContext {
+                has_spectrum: false,
+                has_detector: false,
+                si_mode: false,
+            },
+            false,
+        );
+        assert!(
+            !user_preset_labels.iter().any(|l| l == "Reset Active Layout"),
+            "workspace.preset.reset must be omitted when active preset is a user preset"
         );
 
         // With a connected detector, detector commands appear.
@@ -747,6 +794,7 @@ mod tests {
                 has_detector: true,
                 si_mode: false,
             },
+            true,
         );
         assert!(
             with_dev_labels

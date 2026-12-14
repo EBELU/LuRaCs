@@ -126,23 +126,8 @@ fn make_headless_app(dir: &Path, font_size: Option<u32>) -> EguiApp {
 }
 
 fn apply_font_size(ctx: &egui::Context, size: f32) {
-    ctx.all_styles_mut(move |style| {
-        style.text_styles = [
-            (
-                egui::TextStyle::Heading,
-                egui::FontId::proportional(size * 1.4),
-            ),
-            (egui::TextStyle::Body, egui::FontId::proportional(size)),
-            (egui::TextStyle::Button, egui::FontId::proportional(size)),
-            (egui::TextStyle::Monospace, egui::FontId::monospace(size)),
-            (
-                egui::TextStyle::Small,
-                egui::FontId::proportional(size * 0.85),
-            ),
-        ]
-        .into_iter()
-        .collect();
-    });
+    let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+    luracs_ui_theme::apply_tokens_to_ctx(ctx, &tokens, size);
 }
 
 fn assert_positive_rect(rect: egui::Rect, label: &str) {

@@ -44,7 +44,12 @@ impl SystemLogTab {
                             .desired_width(metrics.clamp_em(14.0, 140.0, 240.0))
                             .hint_text("Search logs…"),
                     );
-                    if !self.filter.is_empty() && ui.button("×").clicked() {
+                    if !self.filter.is_empty()
+                        && luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Close)
+                            .tooltip("Clear filter")
+                            .show(ui)
+                            .clicked()
+                    {
                         self.filter.clear();
                     }
                     ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
@@ -118,8 +123,8 @@ mod tests {
                 .is_some()
         );
 
-        // Clear filter via "×" button
-        harness.get_by_label("×").click();
+        // Clear filter via Craft Close IconButton ("Clear filter")
+        harness.get_by_label("Clear filter").click();
         harness.run();
         assert!(harness.state().0.filter.is_empty());
         assert!(harness.query_by_label("[INFO ] app: started").is_some());

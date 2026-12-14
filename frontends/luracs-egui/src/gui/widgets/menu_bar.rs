@@ -23,6 +23,7 @@
 //! - `sigToggleSiMode` → push `ConfirmAction::EnterSiMode` / `ExitSiMode`.
 
 use eframe::egui;
+use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
 
 // ===========================================================================
 // Entry
@@ -77,6 +78,43 @@ pub struct MenuBarViewState {
     pub si_mode: bool,
     pub tabbed_spectrum_view: bool,
     pub recent_files: Vec<std::path::PathBuf>,
+    pub availability: AvailabilityContext,
+}
+
+fn gated_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    command_id: &str,
+    availability: &AvailabilityContext,
+) -> bool {
+    let spec = CommandRegistry::find(command_id);
+    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, availability));
+    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, availability));
+    let mut resp = ui.add_enabled(enabled, egui::Button::new(label));
+    if let Some(text) = reason {
+        resp = resp.on_disabled_hover_text(text);
+    }
+    resp.clicked()
+}
+
+fn gated_radio(
+    ui: &mut egui::Ui,
+    current: &mut bool,
+    target: bool,
+    label: &str,
+    command_id: &str,
+    availability: &AvailabilityContext,
+) {
+    let spec = CommandRegistry::find(command_id);
+    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, availability));
+    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, availability));
+    let mut resp = ui.add_enabled(enabled, egui::RadioButton::new(*current == target, label));
+    if let Some(text) = reason {
+        resp = resp.on_disabled_hover_text(text);
+    }
+    if resp.clicked() {
+        *current = target;
+    }
 }
 
 pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
@@ -119,7 +157,12 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<M
                 }
             });
             ui.separator();
-            if ui.button("Data Library").clicked() {
+            if gated_button(
+                ui,
+                "Data Library",
+                "file.data_library.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenDataLibrary);
             }
             if ui.button("Export Data Library").clicked() {
@@ -170,16 +213,36 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<M
         });
 
         ui.menu_button("Detector", |ui| {
-            if ui.button("Start Acquisition").clicked() {
+            if gated_button(
+                ui,
+                "Start Acquisition",
+                "detector.acquisition.start",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::StartAcquisition);
             }
-            if ui.button("Stop Acquisition").clicked() {
+            if gated_button(
+                ui,
+                "Stop Acquisition",
+                "detector.acquisition.stop",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::StopAcquisition);
             }
-            if ui.button("Reset All Spectra").clicked() {
+            if gated_button(
+                ui,
+                "Reset All Spectra",
+                "detector.reset_all",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::ResetAllSpectra);
             }
-            if ui.button("Disconnect All").clicked() {
+            if gated_button(
+                ui,
+                "Disconnect All",
+                "detector.disconnect_all",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::DisconnectAll);
             }
         });
@@ -211,25 +274,55 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<M
         });
 
         ui.menu_button("Gamma Tools", |ui| {
-            if ui.button("Calibration").clicked() {
+            if gated_button(
+                ui,
+                "Calibration",
+                "gamma.calibration.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenCalibration);
             }
-            if ui.button("Deconvolution").clicked() {
+            if gated_button(
+                ui,
+                "Deconvolution",
+                "gamma.deconvolution.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenDeconvolution);
             }
-            if ui.button("Efficiency").clicked() {
+            if gated_button(
+                ui,
+                "Efficiency",
+                "gamma.efficiency.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenEfficiency);
             }
-            if ui.button("Peak Features").clicked() {
+            if gated_button(
+                ui,
+                "Peak Features",
+                "gamma.peak_features.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenPeakFeatures);
             }
-            if ui.button("Resolution").clicked() {
+            if gated_button(
+                ui,
+                "Resolution",
+                "gamma.resolution.open",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::OpenResolution);
             }
         });
 
         ui.menu_button("Tools", |ui| {
-            if ui.button("Add Calc ROI").clicked() {
+            if gated_button(
+                ui,
+                "Add Calc ROI",
+                "tools.calc_roi.add",
+                &state.availability,
+            ) {
                 cmds.push(MenuBarCommand::AddCalcRoi);
             }
         });
@@ -245,15 +338,21 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<M
             }
             ui.separator();
             let prev_tabbed = state.tabbed_spectrum_view;
-            ui.radio_value(
+            gated_radio(
+                ui,
                 &mut state.tabbed_spectrum_view,
                 false,
                 "Combined Spectrum View",
+                "view.spectrum.combined",
+                &state.availability,
             );
-            ui.radio_value(
+            gated_radio(
+                ui,
                 &mut state.tabbed_spectrum_view,
                 true,
                 "Tabbed Spectrum View",
+                "view.spectrum.tabbed",
+                &state.availability,
             );
             if state.tabbed_spectrum_view != prev_tabbed {
                 cmds.push(MenuBarCommand::SetSpectrumTabbed(
@@ -319,6 +418,11 @@ mod tests {
                 State {
                     ui_state: MenuBarViewState {
                         recent_connections: vec!["RadiaCode-102".into()],
+                        availability: AvailabilityContext {
+                            has_spectrum: true,
+                            has_detector: true,
+                            si_mode: false,
+                        },
                         ..Default::default()
                     },
                     cmds: Vec::new(),

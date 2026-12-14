@@ -214,8 +214,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
         IconId::Settings => {
             c.circle(painter, 0.50, 0.50, 0.18);
             c.circle(painter, 0.50, 0.50, 0.34);
-            for i in 0..8 {
-                let angle = f32::from(i as u8) * std::f32::consts::FRAC_PI_4;
+            for i in 0..8u8 {
+                let angle = f32::from(i) * std::f32::consts::FRAC_PI_4;
                 let (sin, cos) = angle.sin_cos();
                 c.line(
                     painter,
