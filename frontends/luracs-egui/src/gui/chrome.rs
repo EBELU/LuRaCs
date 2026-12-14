@@ -122,10 +122,11 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
     if status.text.is_empty() {
         return;
     }
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
     let color = match status.level {
-        StatusLevel::Info => ui.visuals().text_color(),
-        StatusLevel::Warning => ui.visuals().warn_fg_color,
-        StatusLevel::Error => ui.visuals().error_fg_color,
+        StatusLevel::Info => tokens.colors.status.info,
+        StatusLevel::Warning => tokens.colors.status.warning,
+        StatusLevel::Error => tokens.colors.status.error,
     };
     let response = ui.add(
         egui::Label::new(egui::RichText::new(status.text).color(color))
@@ -265,7 +266,7 @@ pub fn render_footer_bar(
     let has_right = right_rect.width() > 0.5 && right_rect.height() > 0.5;
     let right_wrapped = has_right && right_rect.height() > metrics.row_h * 1.6;
 
-    if has_right {
+    if has_right && !ui.is_sizing_pass() {
         if right_wrapped && aligned_min_x > right_min_x {
             // Right wrapped inside a narrowed rect based on a stale cached width;
             // clear the cache so the next frame measures its unwrapped width across
@@ -572,11 +573,25 @@ impl<'a> ModalShell<'a> {
         let body_max_h = (max_h - chrome_reserve).max(60.0);
 
         let mut outcome = ModalOutcome::None;
+        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+        let floating_cr = egui::CornerRadius::same(
+            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
+        );
+        let modal_frame = egui::Frame::NONE
+            .fill(tokens.colors.surface.panel)
+            .corner_radius(floating_cr)
+            .stroke(egui::Stroke::new(
+                tokens.shape.stroke_width,
+                tokens.colors.line.border,
+            ))
+            .shadow(egui::epaint::Shadow::NONE)
+            .inner_margin(egui::Margin::same(14));
 
         let window_resp = egui::Window::new(self.title)
             .id(egui::Id::unique((self.id, "modal_window")))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(modal_frame)
             .movable(false)
             .resizable(false)
             .collapsible(false)
@@ -589,22 +604,32 @@ impl<'a> ModalShell<'a> {
                     .show(ui, body);
 
                 ui.add_space(metrics.gap.y);
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
+                ui.add_space(metrics.gap.y * 0.5);
 
                 render_footer_bar(ui, footer_left, |ui| {
-                    if let Some(cancel) = self.cancel_label
-                        && ui.button(cancel).clicked()
-                    {
-                        outcome = ModalOutcome::Cancelled;
+                    if let Some(cancel) = self.cancel_label {
+                        let cancel_button = egui::Button::new(
+                            egui::RichText::new(cancel).color(tokens.colors.text.primary),
+                        )
+                        .fill(tokens.colors.surface.button);
+                        if ui.add(cancel_button).clicked() {
+                            outcome = ModalOutcome::Cancelled;
+                        }
                     }
 
                     let primary_button = if self.destructive {
                         egui::Button::new(
                             egui::RichText::new(self.primary_label)
-                                .color(ui.visuals().error_fg_color),
+                                .color(tokens.colors.text.on_accent),
                         )
+                        .fill(tokens.colors.status.error)
                     } else {
-                        egui::Button::new(self.primary_label)
+                        egui::Button::new(
+                            egui::RichText::new(self.primary_label)
+                                .color(tokens.colors.text.on_accent),
+                        )
+                        .fill(tokens.colors.accent.accent)
                     };
                     if ui.add(primary_button).clicked() {
                         outcome = ModalOutcome::Confirmed;

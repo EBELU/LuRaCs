@@ -814,13 +814,24 @@ impl IsotopicsTab {
         let frame_inset = f32::from(frame_margin) * 2.0;
         let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
 
+        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+        let floating_cr = egui::CornerRadius::same(
+            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
+        );
         let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor)
             .interactable(parent_enabled)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(parent_enabled, |ui| {
-                    egui::Frame::popup(ui.style())
+                    egui::Frame::NONE
+                        .fill(tokens.colors.surface.panel)
+                        .stroke(egui::Stroke::new(
+                            tokens.shape.stroke_width,
+                            tokens.colors.line.border,
+                        ))
+                        .corner_radius(floating_cr)
+                        .shadow(egui::epaint::Shadow::NONE)
                         .inner_margin(egui::Margin::same(frame_margin))
                         .show(ui, |ui| {
                             ui.set_width((width - frame_inset).max(180.0));
@@ -832,9 +843,10 @@ impl IsotopicsTab {
                                     egui::RichText::new("NUCLIDE FILTERS")
                                         .small()
                                         .strong()
-                                        .weak(),
+                                        .color(tokens.colors.text.muted),
                                 );
-                                ui.separator();
+                                ui.add_space(2.0);
+                                luracs_ui_kit::Divider::horizontal().show(ui);
                                 ui.add_space(4.0);
 
                                 // Dataset filter
@@ -924,7 +936,8 @@ impl IsotopicsTab {
                                 }
 
                                 ui.add_space(6.0);
-                                ui.separator();
+                                luracs_ui_kit::Divider::horizontal().show(ui);
+                                ui.add_space(4.0);
 
                                 ui.label(egui::RichText::new("Matching:").small().weak());
                                 ui.label(
@@ -1069,8 +1082,7 @@ impl IsotopicsTab {
         );
 
         ui.add_space(4.0);
-        egui::CollapsingHeader::new("Advanced")
-            .id_salt("isotopics_peak_search_advanced")
+        luracs_ui_kit::Section::new("isotopics_peak_search_advanced", "Advanced")
             .default_open(false)
             .show(ui, |ui| {
                 ui.checkbox(&mut self.split_blends, "Split blended peaks")

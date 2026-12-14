@@ -53,14 +53,15 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
 
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
     let metrics = UiMetrics::from_ui(ui);
     let card_w = metrics
-        .clamp_em(32.0, 260.0, 480.0)
+        .clamp_em(36.0, 300.0, 520.0)
         .min((rect.width() - 16.0).max(0.0));
     let height_id = ui.scope_id().with("spectrum_empty_card_h");
     let prev_h: f32 = ui
         .data(|d| d.get_temp(height_id))
-        .unwrap_or_else(|| metrics.em(10.0));
+        .unwrap_or_else(|| metrics.em(12.0));
     let top_y = prev_h
         .mul_add(-0.5, rect.center().y)
         .max(rect.min.y + 8.0)
@@ -70,25 +71,63 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
         egui::pos2(left_x, top_y),
         egui::pos2((left_x + card_w).min(rect.max.x), rect.max.y),
     );
+    let floating_cr = egui::CornerRadius::same(
+        tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
+    );
 
     let card_rect = ui
         .scope_builder(egui::UiBuilder::new().max_rect(avail_card_rect), |ui| {
-            egui::Frame::group(ui.style())
+            egui::Frame::NONE
+                .fill(tokens.colors.surface.panel)
+                .stroke(egui::Stroke::new(
+                    tokens.shape.stroke_width,
+                    tokens.colors.line.border,
+                ))
+                .corner_radius(floating_cr)
                 .inner_margin(egui::Margin::same(20))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
+                        let (icon_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(32.0, 32.0),
+                            egui::Sense::hover(),
+                        );
+                        luracs_ui_kit::paint_icon(
+                            ui.painter(),
+                            icon_rect,
+                            luracs_ui_kit::IconId::Spectrum,
+                            tokens.colors.accent.accent,
+                        );
+                        ui.add_space(6.0);
                         ui.heading("No spectra loaded");
                         ui.add_space(4.0);
-                        ui.weak("Drop .n42 / .spe / .tka / .csv files onto the window, or:");
-                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Drop .n42 / .spe / .tka / .csv files onto the window, or:",
+                            )
+                            .color(tokens.colors.text.muted),
+                        );
+                        ui.add_space(12.0);
                         toolbar(ui, |ui| {
-                            if ui.button("Import Spectrum…").clicked() {
+                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Plus)
+                                .label("Import Spectrum…")
+                                .accent(true)
+                                .show(ui)
+                                .clicked()
+                            {
                                 gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
                             }
-                            if ui.button("Open Data Library").clicked() {
+                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Library)
+                                .label("Open Data Library")
+                                .show(ui)
+                                .clicked()
+                            {
                                 gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
                             }
-                            if ui.button("Connect Detector…").clicked() {
+                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Detectors)
+                                .label("Connect Detector…")
+                                .show(ui)
+                                .clicked()
+                            {
                                 gui_actions.push(crate::gui::GuiAction::OpenUsbConnect);
                             }
                         });
@@ -525,7 +564,7 @@ impl SpectrumScreen {
                 ui.add_enabled_ui(!modal_open, |ui| {
                     render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
                 });
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
 
                 match self.current_tab.clone() {
                     Some(current) => {

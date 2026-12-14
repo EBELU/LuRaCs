@@ -106,8 +106,11 @@ impl DetectorsTab {
         let mut names = run_manager.list_devices();
 
         if names.is_empty() {
+            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
-                ui.label("No detectors connected.");
+                ui.label(
+                    egui::RichText::new("No detectors connected.").color(tokens.colors.text.muted),
+                );
             });
             return;
         }
@@ -201,7 +204,7 @@ impl DetectorsTab {
                         disconnect_target = Some(name.clone());
                         ui.close();
                     }
-                    ui.separator();
+                    luracs_ui_kit::Divider::horizontal().show(ui);
                     if ui.button("Reset Spectrum").clicked() {
                         pending_cmds.push(AppCommand::SendDeviceCommand {
                             name: name.clone(),

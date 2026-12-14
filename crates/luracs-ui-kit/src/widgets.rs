@@ -469,16 +469,32 @@ impl Divider {
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let thickness = self.thickness.max(1.0);
-        let size = match self.axis {
-            DividerAxis::Horizontal => Vec2::new(ui.available_width().max(1.0), thickness),
-            DividerAxis::Vertical => Vec2::new(thickness, ui.available_height().max(1.0)),
-        };
-
-        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-        if ui.is_rect_visible(rect) {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, tokens.colors.line.divider);
+        match self.axis {
+            DividerAxis::Horizontal => {
+                // Allocate zero horizontal width (matching `egui::Separator`) so horizontal
+                // hairlines never inflate auto-sizing windows or oscillate modal layout widths.
+                let avail_w = ui.available_width().max(1.0);
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(0.0, thickness), Sense::hover());
+                let paint_rect = Rect::from_min_size(rect.min, Vec2::new(avail_w, thickness));
+                if ui.is_rect_visible(paint_rect) {
+                    ui.painter().rect_filled(
+                        paint_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.line.divider,
+                    );
+                }
+                response
+            }
+            DividerAxis::Vertical => {
+                let size = Vec2::new(thickness, ui.available_height().max(1.0));
+                let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, tokens.colors.line.divider);
+                }
+                response
+            }
         }
-        response
     }
 }

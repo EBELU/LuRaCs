@@ -471,12 +471,19 @@ impl SpectrogramScreen {
             Split::horizontal("spectrogram_main_split")
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let (screen, cmds) = &mut *state_cell.borrow_mut();
-                    screen.render_controls(spectrogram_manager, cmds, devices, ui);
-                    ui.separator();
-                    screen.render_info_pane(spectrogram_data, ui);
-                    // Save/restore per-spectrogram LUT state after any selection change in controls.
-                    screen.sync_active_lut_state(spectrogram_manager);
+                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                        .show(ui, |ui| {
+                            let (screen, cmds) = &mut *state_cell.borrow_mut();
+                            screen.render_controls(spectrogram_manager, cmds, devices, ui);
+                            ui.add_space(tokens.size.gap_xs);
+                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            ui.add_space(tokens.size.gap_xs);
+                            screen.render_info_pane(spectrogram_data, ui);
+                            // Save/restore per-spectrogram LUT state after any selection change in controls.
+                            screen.sync_active_lut_state(spectrogram_manager);
+                        });
                 })
                 .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
                     let time_selector_enabled = {
@@ -626,7 +633,7 @@ impl SpectrogramScreen {
             }
         });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         // Spectrogram selector
         let available: Vec<String> = spectrogram_manager
@@ -650,7 +657,7 @@ impl SpectrogramScreen {
                 }
             });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         // Stop / Resume / menu
         ui.horizontal(|ui| {

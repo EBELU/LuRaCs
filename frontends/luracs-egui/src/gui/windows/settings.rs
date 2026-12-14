@@ -467,6 +467,7 @@ impl SettingsDialog {
         }
 
         let metrics = UiMetrics::from_ui(ui);
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
         let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;
@@ -477,43 +478,68 @@ impl SettingsDialog {
             Split::horizontal("settings_two_pane")
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                    let pane_rect = ui.max_rect();
                     #[cfg(test)]
                     {
-                        sidebar_rect = ui.max_rect();
+                        sidebar_rect = pane_rect;
                     }
-                    ui.strong("Application");
-                    ui.add_space(2.0);
-                    for sec in AppSettingsSection::ALL {
-                        let is_sel = active_nav == SettingsNavSelection::App(sec);
-                        if ui.selectable_label(is_sel, sec.label()).clicked() {
-                            next_nav = Some(SettingsNavSelection::App(sec));
-                        }
-                    }
-
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-                    ui.strong("Connected Detectors");
-                    ui.add_space(2.0);
-                    if connected.is_empty() {
-                        ui.weak("None connected");
-                    } else {
-                        for name in &connected {
-                            let is_sel = matches!(
-                                &active_nav,
-                                SettingsNavSelection::Detector(sel) if sel == name
+                    ui.painter()
+                        .rect_filled(pane_rect, egui::CornerRadius::ZERO, tokens.colors.surface.chrome);
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(pane_rect.right(), pane_rect.top()),
+                            egui::pos2(pane_rect.right(), pane_rect.bottom()),
+                        ],
+                        egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider),
+                    );
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("Application")
+                                    .small()
+                                    .strong()
+                                    .color(tokens.colors.text.muted),
                             );
-                            let model_suffix = run_manager
-                                .get_device(name)
-                                .map_or_else(String::new, |d| format!(" ({})", d.model));
-                            if ui
-                                .selectable_label(is_sel, format!("{name}{model_suffix}"))
-                                .clicked()
-                            {
-                                next_nav = Some(SettingsNavSelection::Detector(name.clone()));
+                            ui.add_space(2.0);
+                            for sec in AppSettingsSection::ALL {
+                                let is_sel = active_nav == SettingsNavSelection::App(sec);
+                                if ui.selectable_label(is_sel, sec.label()).clicked() {
+                                    next_nav = Some(SettingsNavSelection::App(sec));
+                                }
                             }
-                        }
-                    }
+
+                            ui.add_space(8.0);
+                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new("Connected Detectors")
+                                    .small()
+                                    .strong()
+                                    .color(tokens.colors.text.muted),
+                            );
+                            ui.add_space(2.0);
+                            if connected.is_empty() {
+                                ui.weak("None connected");
+                            } else {
+                                for name in &connected {
+                                    let is_sel = matches!(
+                                        &active_nav,
+                                        SettingsNavSelection::Detector(sel) if sel == name
+                                    );
+                                    let model_suffix = run_manager
+                                        .get_device(name)
+                                        .map_or_else(String::new, |d| format!(" ({})", d.model));
+                                    if ui
+                                        .selectable_label(is_sel, format!("{name}{model_suffix}"))
+                                        .clicked()
+                                    {
+                                        next_nav =
+                                            Some(SettingsNavSelection::Detector(name.clone()));
+                                    }
+                                }
+                            }
+                        });
                 })
                 .pane(
                     SizeSpec::Fill { min: 240.0 },
@@ -657,6 +683,32 @@ impl SettingsDialog {
                         );
                     }
                 });
+            ui.end_row();
+
+            ui.label("Surface Style");
+            let mut craft_scheme = crate::theme_egui::active_craft_scheme(ui.ctx());
+            let scheme_resp = luracs_ui_kit::Segmented::new("settings_craft_scheme").show(
+                ui,
+                &mut craft_scheme,
+                &[
+                    (luracs_ui_theme::Scheme::Flat, "Flat"),
+                    (luracs_ui_theme::Scheme::Quiet, "Quiet"),
+                ],
+            );
+            if scheme_resp.changed() {
+                if let Some(theme_def) = registry
+                    .get(&self.draft.theme_name)
+                    .or_else(|| registry.iter().next())
+                {
+                    crate::theme_egui::set_craft_scheme(theme_def, ui.ctx(), craft_scheme);
+                } else {
+                    let mut tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    let font_size = tokens.typography.body;
+                    tokens.scheme = craft_scheme;
+                    tokens.shape = luracs_ui_theme::ShapeTokens::for_scheme(craft_scheme);
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, font_size);
+                }
+            }
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
@@ -1263,10 +1315,18 @@ impl Default for SettingsDialog {
 // Helpers
 // ===========================================================================
 
-/// Render one settings section with a heading and separator.
+/// Render one settings section with a Craft heading and hairline divider.
 fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    ui.heading(title);
-    ui.separator();
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    ui.label(
+        egui::RichText::new(title)
+            .size(tokens.typography.heading)
+            .strong()
+            .color(tokens.colors.text.primary),
+    );
+    ui.add_space(tokens.size.gap_xs);
+    luracs_ui_kit::Divider::horizontal().show(ui);
+    ui.add_space(tokens.size.gap_md);
     body(ui);
 }
 

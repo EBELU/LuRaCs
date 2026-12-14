@@ -367,7 +367,7 @@ impl MapScreen {
             }
         });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         // --- 2. Walkers Map + Right LUT Bar + Bottom GPS / Attribution Status Strip ---
         let gps_text = self

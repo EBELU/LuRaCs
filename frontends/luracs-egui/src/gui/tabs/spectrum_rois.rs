@@ -74,7 +74,7 @@ impl SpectrumRoisTab {
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
         ui.add_enabled_ui(!self.info_open, |ui| {
             self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-            ui.separator();
+            luracs_ui_kit::Divider::horizontal().show(ui);
             self.render_roi_table(ui, spectrum_manager, roi_manager);
         });
 
@@ -122,37 +122,45 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
-        toolbar(ui, |ui| {
-            if ui.button("Clear ROIs").clicked() {
-                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                    "Clear ROIs",
-                    "Clear all ROIs?",
-                    ConfirmAction::ClearAllRois,
-                ))));
-            }
-            if ui.button("ROI Info").clicked() {
-                self.info_open = true;
-                if self.info_selected_tag.is_empty()
-                    && let Some(first) = roi_manager.registry().keys().min()
-                {
-                    self.info_selected_tag = first.clone();
-                }
-            }
-            if ui.checkbox(&mut self.cps, "CPS").changed() {
-                self.gui_actions
-                    .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
-            }
-            let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
-            if ui
-                .add_enabled(has_rows, egui::Button::new("Export to CSV"))
-                .clicked()
-            {
-                let dlg = rfd::FileDialog::new()
-                    .add_filter("CSV", &["csv"])
-                    .set_file_name("spectrum_rois.csv");
-                self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
-            }
-        });
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(
+                tokens.size.pad_sm as i8,
+                tokens.size.gap_xs as i8,
+            ))
+            .show(ui, |ui| {
+                toolbar(ui, |ui| {
+                    if ui.button("Clear ROIs").clicked() {
+                        modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                            "Clear ROIs",
+                            "Clear all ROIs?",
+                            ConfirmAction::ClearAllRois,
+                        ))));
+                    }
+                    if ui.button("ROI Info").clicked() {
+                        self.info_open = true;
+                        if self.info_selected_tag.is_empty()
+                            && let Some(first) = roi_manager.registry().keys().min()
+                        {
+                            self.info_selected_tag = first.clone();
+                        }
+                    }
+                    if ui.checkbox(&mut self.cps, "CPS").changed() {
+                        self.gui_actions
+                            .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
+                    }
+                    let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
+                    if ui
+                        .add_enabled(has_rows, egui::Button::new("Export to CSV"))
+                        .clicked()
+                    {
+                        let dlg = rfd::FileDialog::new()
+                            .add_filter("CSV", &["csv"])
+                            .set_file_name("spectrum_rois.csv");
+                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+                    }
+                });
+            });
     }
 
     fn render_roi_table(
@@ -163,8 +171,9 @@ impl SpectrumRoisTab {
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
         if rows.is_empty() {
+            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
-                ui.label("No ROIs.");
+                ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
             });
             return;
         }
@@ -258,7 +267,7 @@ impl SpectrumRoisTab {
                     ui.ctx().copy_text(text.clone());
                 }
 
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
 
                 egui::ScrollArea::both()
                     .id_salt("roi_info_text_scroll")

@@ -79,13 +79,32 @@ pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D)
     plot.set_background_colors(colors.background.to_egui(), colors.background.to_egui());
 }
 
-/// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`].
+fn craft_scheme_storage_id() -> egui::Id {
+    egui::Id::unique("luracs_egui::craft_scheme")
+}
+
+/// Return the currently selected Craft surface [`Scheme`] for `ctx` (defaults to [`Scheme::Flat`]).
 #[must_use]
-pub fn tokens_from_theme(theme: &ThemeDefinition) -> Tokens {
+pub fn active_craft_scheme(ctx: &egui::Context) -> Scheme {
+    ctx.data(|d| d.get_temp::<Scheme>(craft_scheme_storage_id()))
+        .unwrap_or(Scheme::Flat)
+}
+
+/// Store `scheme` in `ctx` and immediately re-apply `theme` using the new Craft [`Scheme`].
+pub fn set_craft_scheme(theme: &ThemeDefinition, ctx: &egui::Context, scheme: Scheme) {
+    ctx.data_mut(|d| {
+        d.insert_temp(craft_scheme_storage_id(), scheme);
+    });
+    apply_theme_to_ctx(theme, ctx);
+}
+
+/// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] using an explicit [`Scheme`].
+#[must_use]
+pub fn tokens_from_theme_with_scheme(theme: &ThemeDefinition, scheme: Scheme) -> Tokens {
     let c = &theme.colors;
     let dark_mode = matches!(theme.meta.variant, Variant::Dark);
     tokens_from_custom_colors(
-        Scheme::Flat,
+        scheme,
         dark_mode,
         CustomColors {
             background: c.background.to_egui(),
@@ -101,6 +120,12 @@ pub fn tokens_from_theme(theme: &ThemeDefinition) -> Tokens {
             success: c.success.to_egui(),
         },
     )
+}
+
+/// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] (defaults to [`Scheme::Flat`]).
+#[must_use]
+pub fn tokens_from_theme(theme: &ThemeDefinition) -> Tokens {
+    tokens_from_theme_with_scheme(theme, Scheme::Flat)
 }
 
 /// Convert a [`ThemeDefinition`] into crisp Craft `egui::Visuals`.
@@ -120,13 +145,15 @@ pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
     apply_theme_to_ctx_with_font_size(theme, ctx, font_size);
 }
 
-/// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` at an explicit `font_size`.
+/// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` at an explicit `font_size`,
+/// respecting the active Craft [`Scheme`] stored in `ctx`.
 pub fn apply_theme_to_ctx_with_font_size(
     theme: &ThemeDefinition,
     ctx: &egui::Context,
     font_size: f32,
 ) {
-    let tokens = tokens_from_theme(theme);
+    let scheme = active_craft_scheme(ctx);
+    let tokens = tokens_from_theme_with_scheme(theme, scheme);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
@@ -219,5 +246,29 @@ mod tests {
         assert_eq!(style.visuals.window_shadow, egui::epaint::Shadow::NONE);
         assert_eq!(style.visuals.popup_shadow, egui::epaint::Shadow::NONE);
         assert_eq!(style.spacing.scroll.bar_width, 6.0);
+    }
+
+    #[test]
+    fn craft_scheme_toggles_between_flat_and_quiet_live() {
+        let dark = catppuccin_mocha();
+        let ctx = egui::Context::default();
+        assert_eq!(active_craft_scheme(&ctx), Scheme::Flat);
+
+        apply_theme_to_ctx_with_font_size(&dark, &ctx, 14.0);
+        assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Flat);
+        assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 4.0);
+        assert_eq!(tokens_from_ctx(&ctx).shape.floating_radius, 8.0);
+
+        set_craft_scheme(&dark, &ctx, Scheme::Quiet);
+        assert_eq!(active_craft_scheme(&ctx), Scheme::Quiet);
+        assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
+        assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 8.0);
+        assert_eq!(tokens_from_ctx(&ctx).shape.floating_radius, 14.0);
+
+        // Switching theme preserves the selected Quiet scheme.
+        let light = catppuccin_latte();
+        apply_theme_to_ctx(&light, &ctx);
+        assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
+        assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 8.0);
     }
 }

@@ -261,7 +261,8 @@ impl ReportFormDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
+        ui.add_space(6.0);
 
         ui.horizontal(|ui| {
             if ui.button("Cancel").clicked() {
@@ -670,7 +671,7 @@ impl MeasureScreen {
         let pending_detector_change = self.render_detector_status_row(ui);
         self.render_timer_row(ui);
         let (request_start, request_clear, request_report) = self.render_controls_row(ui);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
         self.render_central_grid(ui, spectrum_update_delay);
 
         (
@@ -952,18 +953,30 @@ impl MeasureScreen {
                     q0 = ui.max_rect();
                 }
                 let avail = ui.available_size();
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    let inner_w = (avail.x - 16.0).max(40.0);
-                    let inner_h = (avail.y - 16.0).max(40.0);
-                    ui.set_min_size(egui::vec2(inner_w, inner_h));
-                    egui::ScrollArea::vertical()
-                        .id_salt("measure_summary_scroll")
-                        .max_height(inner_h)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.monospace(format_summary(fg, bg, spectrum_update_delay));
-                        });
-                });
+                let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                let control_cr = egui::CornerRadius::same(
+                    tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+                );
+                egui::Frame::NONE
+                    .fill(tokens.colors.surface.field)
+                    .stroke(egui::Stroke::new(
+                        tokens.shape.stroke_width,
+                        tokens.colors.line.border,
+                    ))
+                    .corner_radius(control_cr)
+                    .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                    .show(ui, |ui| {
+                        let inner_w = (avail.x - 16.0).max(40.0);
+                        let inner_h = (avail.y - 16.0).max(40.0);
+                        ui.set_min_size(egui::vec2(inner_w, inner_h));
+                        egui::ScrollArea::vertical()
+                            .id_salt("measure_summary_scroll")
+                            .max_height(inner_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.monospace(format_summary(fg, bg, spectrum_update_delay));
+                            });
+                    });
             },
             |ui| {
                 #[cfg(test)]

@@ -30,38 +30,51 @@ impl SystemLogTab {
 
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
-        toolbar(ui, |ui| {
-            ui.label("Filter:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(metrics.clamp_em(14.0, 140.0, 240.0))
-                    .hint_text("Search logs…"),
-            );
-            if !self.filter.is_empty() && ui.button("×").clicked() {
-                self.filter.clear();
-            }
-            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
-            if ui.button("Clear").clicked() {
-                log_buffer.clear();
-            }
-        });
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(
+                tokens.size.pad_sm as i8,
+                tokens.size.gap_xs as i8,
+            ))
+            .show(ui, |ui| {
+                toolbar(ui, |ui| {
+                    ui.label("Filter:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .desired_width(metrics.clamp_em(14.0, 140.0, 240.0))
+                            .hint_text("Search logs…"),
+                    );
+                    if !self.filter.is_empty() && ui.button("×").clicked() {
+                        self.filter.clear();
+                    }
+                    ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+                    if ui.button("Clear").clicked() {
+                        log_buffer.clear();
+                    }
+                });
+            });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         let lines = log_buffer.snapshot();
         let needle = self.filter.trim().to_ascii_lowercase();
 
-        egui::ScrollArea::both()
-            .id_salt("system_log_scroll")
-            .auto_shrink([false, false])
-            .stick_to_bottom(self.auto_scroll)
+        egui::Frame::NONE
+            .fill(tokens.colors.surface.field)
+            .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
             .show(ui, |ui| {
-                for line in &lines {
-                    if !needle.is_empty() && !line.to_ascii_lowercase().contains(&needle) {
-                        continue;
-                    }
-                    ui.monospace(line);
-                }
+                egui::ScrollArea::both()
+                    .id_salt("system_log_scroll")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(self.auto_scroll)
+                    .show(ui, |ui| {
+                        for line in &lines {
+                            if !needle.is_empty() && !line.to_ascii_lowercase().contains(&needle) {
+                                continue;
+                            }
+                            ui.monospace(line);
+                        }
+                    });
             });
     }
 }

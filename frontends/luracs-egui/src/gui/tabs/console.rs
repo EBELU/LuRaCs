@@ -46,6 +46,7 @@ impl ConsoleTab {
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
         let metrics = UiMetrics::from_ui(ui);
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
         let input_h = metrics.row_h + metrics.gap.y;
         let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
         let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));
@@ -53,17 +54,24 @@ impl ConsoleTab {
         Split::vertical("console_tab_split")
             .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
                 let (tab, _) = &*state_cell.borrow();
-                egui::ScrollArea::vertical()
-                    .id_salt("console_output_scroll")
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
+                egui::Frame::NONE
+                    .fill(tokens.colors.surface.field)
+                    .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                     .show(ui, |ui| {
-                        for line in &tab.output {
-                            ui.monospace(line);
-                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt("console_output_scroll")
+                            .auto_shrink([false, false])
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                for line in &tab.output {
+                                    ui.monospace(line);
+                                }
+                            });
                     });
             })
-            .pane(SizeSpec::Fixed(input_h), ScrollMode::None, |ui| {
+            .pane(SizeSpec::Fixed(input_h + 4.0), ScrollMode::None, |ui| {
+                luracs_ui_kit::Divider::horizontal().show(ui);
+                ui.add_space(2.0);
                 let mut enter_clicked = false;
                 let mut enter_pressed = false;
                 let mut input_id: Option<egui::Id> = None;
