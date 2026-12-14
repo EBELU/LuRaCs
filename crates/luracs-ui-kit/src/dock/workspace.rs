@@ -116,7 +116,8 @@ impl<K> DockWorkspace<K> {
         out
     }
 
-    /// Return the active tab of the currently focused leaf (falling back to the first leaf).
+    /// Return the active tab of the currently focused leaf (falling back to the first docked leaf,
+    /// or the first floating group when `root` is empty).
     #[must_use]
     pub fn focused_tab(&self) -> Option<&K> {
         if let Some(leaf_id) = self.focused_leaf
@@ -125,8 +126,18 @@ impl<K> DockWorkspace<K> {
         {
             return Some(tab);
         }
-        let first = self.first_leaf_id()?;
-        active_tab_of_leaf(&self.root, first)
+        if let Some(first) = self.first_leaf_id() {
+            return active_tab_of_leaf(&self.root, first);
+        }
+        self.floating
+            .first()
+            .and_then(|g| g.tabs.get(g.active).or_else(|| g.tabs.first()))
+    }
+
+    /// Return `true` if `id` exists as a docked leaf or floating group in this workspace.
+    #[must_use]
+    pub fn contains_group(&self, id: LeafId) -> bool {
+        contains_leaf(&self.root, id) || self.floating.iter().any(|g| g.id == id)
     }
 
     fn floating_active_tab(&self, leaf_id: LeafId) -> Option<&K> {
@@ -167,21 +178,9 @@ impl<K> DockWorkspace<K> {
             if group.active >= group.tabs.len() {
                 group.active = group.tabs.len() - 1;
             }
-            for coord in &mut group.pos {
-                if !coord.is_finite() {
-                    *coord = 0.0;
-                }
-            }
-            group.size[0] = if group.size[0].is_finite() {
-                group.size[0].max(120.0)
-            } else {
-                380.0
-            };
-            group.size[1] = if group.size[1].is_finite() {
-                group.size[1].max(120.0)
-            } else {
-                280.0
-            };
+            let (pos, size) = sanitize_floating_geometry(group.pos, group.size);
+            group.pos = pos;
+            group.size = size;
         }
 
         let max_root = max_leaf_id_in(&self.root);
@@ -583,7 +582,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         let clamped_pref = src_active.min(src_tabs.len() - 1);
         if let Some((tabs, active)) = self.find_leaf_or_floating_mut(target_leaf) {
             let mut cursor = insert_idx.min(tabs.len());
-            let mut chosen_active = None;
+            let mut chosen_active: Option<usize> = None;
             for (i, t) in src_tabs.into_iter().enumerate() {
                 let final_idx = tabs
                     .iter()
@@ -592,6 +591,11 @@ impl<K: PartialEq> DockWorkspace<K> {
                         tabs.insert(cursor, t);
                         let inserted_at = cursor;
                         cursor += 1;
+                        if let Some(ref mut idx) = chosen_active
+                            && inserted_at <= *idx
+                        {
+                            *idx += 1;
+                        }
                         inserted_at
                     });
                 if i == clamped_pref {
@@ -629,6 +633,7 @@ impl<K: PartialEq> DockWorkspace<K> {
             return None;
         }
         let active = active.min(tabs.len() - 1);
+        let (pos, size) = sanitize_floating_geometry(pos, size);
         let id = self.alloc_leaf_id();
         self.floating.push(FloatingGroup {
             id,
@@ -741,6 +746,26 @@ pub const fn clamp_fraction(fraction: f32) -> f32 {
     } else {
         0.5
     }
+}
+
+const fn sanitize_floating_geometry(pos: [f32; 2], size: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let clean_pos = [
+        if pos[0].is_finite() { pos[0] } else { 0.0 },
+        if pos[1].is_finite() { pos[1] } else { 0.0 },
+    ];
+    let clean_size = [
+        if size[0].is_finite() {
+            size[0].max(120.0)
+        } else {
+            380.0
+        },
+        if size[1].is_finite() {
+            size[1].max(120.0)
+        } else {
+            280.0
+        },
+    ];
+    (clean_pos, clean_size)
 }
 
 // ---------------------------------------------------------------------------

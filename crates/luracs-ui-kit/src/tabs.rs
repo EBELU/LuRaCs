@@ -282,8 +282,15 @@ impl<'a> TabStrip<'a> {
         let mut drag_stopped = None;
 
         // Compute ideal tab widths and clamp if overflowing.
-        let grip_reserve = if self.show_grip { 36.0 } else { 0.0 };
+        // Reserve space for the trailing grip band whenever `show_grip` is enabled and the strip
+        // is wide enough so narrow multi-tab windows never starve the grip handle below 8 px.
+        let grip_reserve = if self.show_grip && strip_rect.width() > 48.0 {
+            36.0
+        } else {
+            0.0
+        };
         let avail_for_tabs = (strip_rect.width() - grip_reserve).max(40.0);
+        let tabs_right_limit = (strip_rect.right() - grip_reserve).max(strip_rect.left());
         let ideal_widths: Vec<f32> = self
             .tabs
             .iter()
@@ -317,9 +324,15 @@ impl<'a> TabStrip<'a> {
 
         let base_id = ui.make_persistent_id(self.id);
         let mut tab_rects = Vec::with_capacity(self.tabs.len());
+        let tab_count_f = (self.tabs.len().max(1)) as f32;
+        let min_tab_w = (avail_for_tabs / tab_count_f).clamp(20.0, 40.0);
         let mut x = strip_rect.left();
         for (idx, (tab, &ideal_w)) in self.tabs.iter().zip(ideal_widths.iter()).enumerate() {
-            let tab_w = (ideal_w * scale).max(40.0).min(strip_rect.right() - x);
+            let remaining = tabs_right_limit - x;
+            if remaining <= 2.0 {
+                break;
+            }
+            let tab_w = (ideal_w * scale).max(min_tab_w.min(remaining)).min(remaining);
             if tab_w <= 2.0 {
                 break;
             }
@@ -491,14 +504,14 @@ impl<'a> TabStrip<'a> {
             }
         }
 
-        // Trailing grip band with Craft 11-tick GripMarks.
+        // Trailing grip band with Craft 11-tick GripMarks (gated on `self.show_grip`).
         let mut grip_drag_started = false;
         let mut grip_drag_pos = None;
         let mut grip_drag_stopped = false;
         let mut grip_double_clicked = false;
         let mut grip_rect_out = None;
         let grip_rect = Rect::from_min_max(Pos2::new(x, strip_rect.top()), strip_rect.max);
-        if grip_rect.width() > 8.0 {
+        if self.show_grip && grip_rect.width() > 8.0 {
             grip_rect_out = Some(grip_rect);
             let grip_sense = if self.interactive {
                 Sense::click_and_drag()
@@ -535,7 +548,7 @@ impl<'a> TabStrip<'a> {
                         .or(grip_drag_pos);
                 }
             }
-            if self.show_grip && ui.is_rect_visible(grip_rect) {
+            if ui.is_rect_visible(grip_rect) {
                 let grip_color = if self.interactive && grip_resp.dragged() {
                     tokens.colors.text.primary
                 } else if self.interactive && grip_resp.hovered() {
