@@ -3,13 +3,14 @@
 use std::hash::Hash;
 
 use egui::{
-    Align, Area, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin, Order, Pos2,
-    Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    Align, Area, CentralPanel, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout,
+    Margin, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder,
+    ViewportClass, ViewportId,
 };
 use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point, paint_drop_overlay};
-use crate::dock::workspace::{DockNode, DockWorkspace, LeafId, clamp_fraction};
+use crate::dock::workspace::{DockNode, DockWorkspace, FloatingGroup, LeafId, clamp_fraction};
 use crate::icons::IconId;
 use crate::tabs::{
     TabContextAction, TabItem, TabStrip, compute_tab_insert_slot, paint_tab_insert_bar,
@@ -144,6 +145,7 @@ enum DockAction<K> {
         size: [f32; 2],
     },
     RedockFloatingGroup(LeafId),
+    SetFloatingNative { id: LeafId, native: bool },
 }
 
 /// Native Craft docking area renderer.
@@ -231,7 +233,7 @@ impl DockArea {
             !workspace
                 .floating
                 .iter()
-                .any(|g| g.id == r.group_id && !g.tabs.is_empty())
+                .any(|g| g.id == r.group_id && !g.tabs.is_empty() && !g.native)
         }) {
             active_resize = None;
             ui.ctx()
@@ -638,6 +640,9 @@ impl DockArea {
                 DockAction::RedockFloatingGroup(floating_id) => {
                     let _ = workspace.redock_floating_group(floating_id);
                 }
+                DockAction::SetFloatingNative { id, native } => {
+                    let _ = workspace.set_floating_native(id, native);
+                }
             }
         }
     }
@@ -890,7 +895,9 @@ fn render_leaf<K, V>(
                         ],
                     });
                 }
-                TabContextAction::RedockGroup => {}
+                TabContextAction::RedockGroup
+                | TabContextAction::PopOutNative
+                | TabContextAction::ReturnInApp => {}
             }
         }
         if let Some(idx) = strip_out.drag_started
@@ -1001,7 +1008,7 @@ fn render_leaf<K, V>(
 
 fn render_floating<K, V>(
     ui: &Ui,
-    floating: &mut [crate::dock::workspace::FloatingGroup<K>],
+    floating: &mut [FloatingGroup<K>],
     viewer: &mut V,
     rcx: &mut RenderCtx<'_, K>,
 ) where
@@ -1027,6 +1034,10 @@ fn render_floating<K, V>(
         }
         if group.active >= group.tabs.len() {
             group.active = group.tabs.len() - 1;
+        }
+        if group.native {
+            render_native_floating_group(ui, group, viewer, rcx);
+            continue;
         }
         let clamped_pos = Pos2::new(
             group.pos[0].clamp(min_x, max_x),
@@ -1118,6 +1129,7 @@ fn render_floating<K, V>(
                     .interactive(rcx.allow_interact)
                     .focused(rcx.focused_leaf == Some(group.id))
                     .floating(true)
+                    .native_window(false)
                     .context_menu(rcx.allow_interact)
                     .top_corner_radius(floating_r)
                     .show(ui);
@@ -1175,6 +1187,18 @@ fn render_floating<K, V>(
                         }
                         TabContextAction::RedockGroup => {
                             rcx.actions.push(DockAction::RedockFloatingGroup(group.id));
+                        }
+                        TabContextAction::PopOutNative => {
+                            rcx.actions.push(DockAction::SetFloatingNative {
+                                id: group.id,
+                                native: true,
+                            });
+                        }
+                        TabContextAction::ReturnInApp => {
+                            rcx.actions.push(DockAction::SetFloatingNative {
+                                id: group.id,
+                                native: false,
+                            });
                         }
                         TabContextAction::FloatTab(_) | TabContextAction::FloatGroup => {}
                     }
@@ -1320,6 +1344,202 @@ fn render_floating<K, V>(
             resp.response.rect.top().clamp(min_y, max_y),
         ];
     }
+}
+
+fn render_native_floating_group<K, V>(
+    ui: &Ui,
+    group: &mut FloatingGroup<K>,
+    viewer: &mut V,
+    rcx: &mut RenderCtx<'_, K>,
+) where
+    K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
+    V: DockTabViewer<Tab = K>,
+{
+    let viewport_id = ViewportId::from_hash_of((rcx.dock_id, "native_float", group.id));
+    let tab_items: Vec<TabItem> = group
+        .tabs
+        .iter()
+        .map(|t| {
+            TabItem::new(viewer.title(t))
+                .icon(viewer.icon(t))
+                .closable(viewer.closable(t))
+        })
+        .collect();
+    let active_title = tab_items
+        .get(group.active)
+        .map_or_else(|| "Floating Panel".to_owned(), |t| t.title.clone());
+    let init_size = Vec2::new(
+        group.size[0].max(FLOATING_MIN_WIDTH),
+        group.size[1].max(FLOATING_MIN_HEIGHT),
+    );
+    let mut builder = ViewportBuilder::default()
+        .with_title(active_title)
+        .with_inner_size(init_size)
+        .with_min_inner_size(Vec2::new(FLOATING_MIN_WIDTH, FLOATING_MIN_HEIGHT));
+    if group.pos[0].is_finite() && group.pos[1].is_finite() {
+        builder = builder.with_position(Pos2::new(group.pos[0], group.pos[1]));
+    }
+
+    let dock_id = rcx.dock_id;
+    let tokens = rcx.tokens;
+    let focused_leaf = rcx.focused_leaf;
+    let allow_interact = rcx.allow_interact;
+    let actions = &mut *rcx.actions;
+
+    ui.ctx()
+        .show_viewport_immediate(viewport_id, builder, |vui, class| {
+            if vui.input(|i| i.viewport().close_requested()) {
+                actions.push(DockAction::RedockFloatingGroup(group.id));
+            }
+
+            let mut render_contents = |inner_ui: &mut Ui, top_corner_radius: u8| {
+                inner_ui.spacing_mut().item_spacing.y = 0.0;
+
+                let strip_out = TabStrip::new(
+                    dock_id.with(("native_tabs", group.id)),
+                    &tab_items,
+                    group.active,
+                )
+                .interactive(allow_interact)
+                .focused(focused_leaf == Some(group.id))
+                .floating(true)
+                .native_window(true)
+                .show_grip(true)
+                .context_menu(allow_interact)
+                .top_corner_radius(top_corner_radius)
+                .show(inner_ui);
+
+                if let Some(idx) = strip_out.selected {
+                    actions.push(DockAction::SelectTab {
+                        leaf: group.id,
+                        index: idx,
+                    });
+                }
+                if let Some(idx) = strip_out.closed
+                    && let Some(tab) = group.tabs.get(idx)
+                    && viewer.closable(tab)
+                {
+                    actions.push(DockAction::CloseTab(tab.clone()));
+                }
+                if let Some(ctx_act) = strip_out.context_action {
+                    match ctx_act {
+                        TabContextAction::CloseTab(idx) => {
+                            if let Some(tab) = group.tabs.get(idx)
+                                && viewer.closable(tab)
+                            {
+                                actions.push(DockAction::CloseTab(tab.clone()));
+                            }
+                        }
+                        TabContextAction::CloseOtherTabs(keep_idx) => {
+                            let to_close: Vec<K> = group
+                                .tabs
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, t)| *i != keep_idx && viewer.closable(t))
+                                .map(|(_, t)| t.clone())
+                                .collect();
+                            if !to_close.is_empty() {
+                                actions.push(DockAction::CloseTabs(to_close));
+                            }
+                        }
+                        TabContextAction::CloseAllTabs => {
+                            let to_close: Vec<K> = group
+                                .tabs
+                                .iter()
+                                .filter(|t| viewer.closable(t))
+                                .cloned()
+                                .collect();
+                            if !to_close.is_empty() {
+                                actions.push(DockAction::CloseTabs(to_close));
+                            }
+                        }
+                        TabContextAction::RedockGroup => {
+                            actions.push(DockAction::RedockFloatingGroup(group.id));
+                        }
+                        TabContextAction::PopOutNative => {
+                            actions.push(DockAction::SetFloatingNative {
+                                id: group.id,
+                                native: true,
+                            });
+                        }
+                        TabContextAction::ReturnInApp => {
+                            actions.push(DockAction::SetFloatingNative {
+                                id: group.id,
+                                native: false,
+                            });
+                        }
+                        TabContextAction::FloatTab(_) | TabContextAction::FloatGroup => {}
+                    }
+                }
+                if strip_out.grip_double_clicked {
+                    actions.push(DockAction::RedockFloatingGroup(group.id));
+                }
+
+                crate::widgets::Divider::horizontal().show(inner_ui);
+
+                let body_rect = inner_ui.available_rect_before_wrap();
+                if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
+                    if allow_interact
+                        && inner_ui.ctx().input(|i| {
+                            i.pointer.primary_pressed()
+                                && i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|p| body_rect.contains(p))
+                        })
+                    {
+                        actions.push(DockAction::FocusLeaf(group.id));
+                    }
+                    if let Some(tab) = group.tabs.get_mut(group.active) {
+                        let mut body_ui = inner_ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(("native_body", viewport_id, hash_tab(tab)))
+                                .max_rect(body_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+                        body_ui.set_clip_rect(body_rect);
+                        viewer.ui(&mut body_ui, tab);
+                    }
+                }
+            };
+
+            if class == ViewportClass::EmbeddedWindow {
+                // In egui 0.38, `EmbeddedWindow` means egui already wrapped `vui` inside an
+                // embedded `egui::Window` on the parent viewport; render directly into `vui`.
+                Frame::NONE
+                    .fill(tokens.colors.surface.panel)
+                    .inner_margin(Margin::ZERO)
+                    .show(vui, |inner_ui| {
+                        render_contents(inner_ui, 0);
+                    });
+            } else {
+                let (inner_rect, outer_rect) =
+                    vui.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
+                if let Some(ir) = inner_rect
+                    && ir.width().is_finite()
+                    && ir.height().is_finite()
+                    && ir.width() >= FLOATING_MIN_WIDTH
+                    && ir.height() >= FLOATING_MIN_HEIGHT
+                {
+                    group.size = [ir.width(), ir.height()];
+                }
+                if let Some(or) = outer_rect
+                    && or.left().is_finite()
+                    && or.top().is_finite()
+                {
+                    group.pos = [or.left(), or.top()];
+                }
+
+                CentralPanel::default()
+                    .frame(
+                        Frame::NONE
+                            .fill(tokens.colors.surface.panel)
+                            .inner_margin(Margin::ZERO),
+                    )
+                    .show(vui, |panel_ui| {
+                        render_contents(panel_ui, 0);
+                    });
+            }
+        });
 }
 
 fn resize_edge_rect(win: Rect, edge: ResizeEdge) -> Rect {

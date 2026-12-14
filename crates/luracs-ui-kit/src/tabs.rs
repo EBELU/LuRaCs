@@ -20,6 +20,8 @@ pub const GRIP_TICK_GAP: f32 = 1.0;
 const OVERFLOW_MIN_TAB_W: f32 = 56.0;
 /// Width of the trailing overflow menu button in logical points.
 const OVERFLOW_BTN_W: f32 = 22.0;
+/// Width of the floating native-window toggle button in logical points.
+const NATIVE_TOGGLE_BTN_W: f32 = 22.0;
 
 /// Craft 11-tick upright grip marks painted in `tokens.colors.line.grip`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +108,10 @@ pub enum TabContextAction {
     FloatGroup,
     /// Re-dock the entire floating tab group back into the docked tree.
     RedockGroup,
+    /// Pop out the floating group into a native OS window.
+    PopOutNative,
+    /// Return a native OS floating window back to an in-app floating area.
+    ReturnInApp,
 }
 
 /// Interaction output produced by [`TabStrip::show`].
@@ -133,6 +139,8 @@ pub struct TabStripOutput {
     pub grip_double_clicked: bool,
     /// Bounding rectangle of the trailing overflow button, if shown.
     pub overflow_rect: Option<Rect>,
+    /// Bounding rectangle of the floating native-window toggle button, if shown.
+    pub native_toggle_rect: Option<Rect>,
     /// Bounding rectangle of the trailing grip band, if wide enough to render.
     pub grip_rect: Option<Rect>,
     /// Bounding rectangle of the entire tab strip.
@@ -208,6 +216,7 @@ pub struct TabStrip<'a> {
     interactive: bool,
     focused: bool,
     is_floating: bool,
+    is_native_window: bool,
     enable_context_menu: bool,
     top_corner_radius: u8,
 }
@@ -228,6 +237,7 @@ impl<'a> TabStrip<'a> {
             interactive: true,
             focused: false,
             is_floating: false,
+            is_native_window: false,
             enable_context_menu: false,
             top_corner_radius: 0,
         }
@@ -293,6 +303,13 @@ impl<'a> TabStrip<'a> {
         self
     }
 
+    /// Mark whether this floating strip is hosted in a native OS window.
+    #[must_use]
+    pub const fn native_window(mut self, is_native: bool) -> Self {
+        self.is_native_window = is_native;
+        self
+    }
+
     /// Enable or disable right-click context menus on tabs and the trailing grip band.
     #[must_use]
     pub const fn context_menu(mut self, enable: bool) -> Self {
@@ -349,14 +366,28 @@ impl<'a> TabStrip<'a> {
         } else {
             0.0
         };
-        let raw_avail_for_tabs = (strip_rect.width() - grip_reserve).max(40.0);
+        let show_native_toggle = self.is_floating
+            && self.interactive
+            && (strip_rect.width() - grip_reserve) > NATIVE_TOGGLE_BTN_W + 24.0;
+        let native_toggle_reserve = if show_native_toggle {
+            NATIVE_TOGGLE_BTN_W
+        } else {
+            0.0
+        };
+        let raw_avail_for_tabs =
+            (strip_rect.width() - grip_reserve - native_toggle_reserve).max(40.0);
         let has_overflow = self.tabs.len() > 1
             && (self.tabs.len() as f32) * OVERFLOW_MIN_TAB_W > raw_avail_for_tabs
-            && (strip_rect.width() - grip_reserve) > OVERFLOW_BTN_W + 24.0;
+            && (strip_rect.width() - grip_reserve - native_toggle_reserve) > OVERFLOW_BTN_W + 24.0;
         let overflow_reserve = if has_overflow { OVERFLOW_BTN_W } else { 0.0 };
-        let avail_for_tabs = (strip_rect.width() - grip_reserve - overflow_reserve).max(24.0);
-        let tabs_right_limit =
-            (strip_rect.right() - grip_reserve - overflow_reserve).max(strip_rect.left());
+        let avail_for_tabs =
+            (strip_rect.width() - grip_reserve - native_toggle_reserve - overflow_reserve)
+                .max(24.0);
+        let tabs_right_limit = (strip_rect.right()
+            - grip_reserve
+            - native_toggle_reserve
+            - overflow_reserve)
+            .max(strip_rect.left());
         let ideal_widths: Vec<f32> = self
             .tabs
             .iter()
@@ -564,17 +595,38 @@ impl<'a> TabStrip<'a> {
                                 context_action = Some(TabContextAction::FloatGroup);
                                 ui.close();
                             }
-                            if show_redock_group
-                                && draw_menu_item(
+                            if show_redock_group {
+                                if draw_menu_item(
                                     ui,
                                     "Re-dock Group",
                                     Some(IconId::Layers),
                                     &tokens,
                                 )
                                 .clicked()
-                            {
-                                context_action = Some(TabContextAction::RedockGroup);
-                                ui.close();
+                                {
+                                    context_action = Some(TabContextAction::RedockGroup);
+                                    ui.close();
+                                }
+                                let (native_label, native_icon, native_act) =
+                                    if self.is_native_window {
+                                        (
+                                            "Return to in-app window",
+                                            IconId::ArrowDownLeft,
+                                            TabContextAction::ReturnInApp,
+                                        )
+                                    } else {
+                                        (
+                                            "Pop out to OS window",
+                                            IconId::ExternalLink,
+                                            TabContextAction::PopOutNative,
+                                        )
+                                    };
+                                if draw_menu_item(ui, native_label, Some(native_icon), &tokens)
+                                    .clicked()
+                                {
+                                    context_action = Some(native_act);
+                                    ui.close();
+                                }
                             }
                         });
                 }
@@ -775,6 +827,70 @@ impl<'a> TabStrip<'a> {
             strip_resp = strip_resp.union(overflow_resp);
         }
 
+        // Compact native-window toggle button for interactive floating strips (right before GripMarks).
+        let mut native_toggle_rect_out = None;
+        if show_native_toggle {
+            let btn_rect = Rect::from_min_size(
+                Pos2::new(x, strip_rect.top()),
+                Vec2::new(NATIVE_TOGGLE_BTN_W, height),
+            );
+            native_toggle_rect_out = Some(btn_rect);
+            x += NATIVE_TOGGLE_BTN_W;
+
+            let (tooltip, icon, action) = if self.is_native_window {
+                (
+                    "Return to in-app window",
+                    IconId::ArrowDownLeft,
+                    TabContextAction::ReturnInApp,
+                )
+            } else {
+                (
+                    "Pop out to OS window",
+                    IconId::ExternalLink,
+                    TabContextAction::PopOutNative,
+                )
+            };
+
+            let toggle_resp = ui
+                .interact(btn_rect, base_id.with("native_toggle_btn"), Sense::click())
+                .on_hover_text(tooltip);
+            toggle_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip)
+            });
+
+            if toggle_resp.clicked() {
+                context_action = Some(action);
+            }
+
+            if ui.is_rect_visible(btn_rect) {
+                if toggle_resp.hovered() {
+                    let hover_rect = Rect::from_min_max(
+                        btn_rect.min,
+                        Pos2::new(btn_rect.right(), btn_rect.bottom() - 1.0),
+                    );
+                    ui.painter().rect_filled(
+                        hover_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.state.hover,
+                    );
+                }
+                let sep = Rect::from_min_max(
+                    Pos2::new(btn_rect.right() - 1.0, btn_rect.top() + 4.0),
+                    Pos2::new(btn_rect.right(), btn_rect.bottom() - 4.0),
+                );
+                ui.painter()
+                    .rect_filled(sep, CornerRadius::ZERO, tokens.colors.line.divider);
+                let icon_color = if toggle_resp.hovered() {
+                    tokens.colors.text.primary
+                } else {
+                    tokens.colors.text.muted
+                };
+                paint_icon(ui.painter(), icon_rect_in(btn_rect, 12.0), icon, icon_color);
+            }
+
+            strip_resp = strip_resp.union(toggle_resp);
+        }
+
         // Trailing grip band with Craft 11-tick GripMarks (gated on `self.show_grip`).
         let mut grip_drag_started = false;
         let mut grip_drag_pos = None;
@@ -835,16 +951,38 @@ impl<'a> TabStrip<'a> {
                                     context_action = Some(TabContextAction::FloatGroup);
                                     ui.close();
                                 }
-                            } else if draw_menu_item(
-                                ui,
-                                "Re-dock Group",
-                                Some(IconId::Layers),
-                                &tokens,
-                            )
-                            .clicked()
-                            {
-                                context_action = Some(TabContextAction::RedockGroup);
-                                ui.close();
+                            } else {
+                                if draw_menu_item(
+                                    ui,
+                                    "Re-dock Group",
+                                    Some(IconId::Layers),
+                                    &tokens,
+                                )
+                                .clicked()
+                                {
+                                    context_action = Some(TabContextAction::RedockGroup);
+                                    ui.close();
+                                }
+                                let (native_label, native_icon, native_act) =
+                                    if self.is_native_window {
+                                        (
+                                            "Return to in-app window",
+                                            IconId::ArrowDownLeft,
+                                            TabContextAction::ReturnInApp,
+                                        )
+                                    } else {
+                                        (
+                                            "Pop out to OS window",
+                                            IconId::ExternalLink,
+                                            TabContextAction::PopOutNative,
+                                        )
+                                    };
+                                if draw_menu_item(ui, native_label, Some(native_icon), &tokens)
+                                    .clicked()
+                                {
+                                    context_action = Some(native_act);
+                                    ui.close();
+                                }
                             }
 
                             if any_closable {
@@ -889,6 +1027,7 @@ impl<'a> TabStrip<'a> {
             grip_drag_stopped,
             grip_double_clicked,
             overflow_rect: overflow_rect_out,
+            native_toggle_rect: native_toggle_rect_out,
             grip_rect: grip_rect_out,
             strip_rect,
             visible_start,

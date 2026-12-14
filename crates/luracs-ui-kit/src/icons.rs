@@ -45,6 +45,8 @@ pub enum IconId {
     Drivers,
     Reset,
     Float,
+    ExternalLink,
+    ArrowDownLeft,
     Layers,
     Check,
     AlertTriangle,
@@ -53,7 +55,7 @@ pub enum IconId {
 
 impl IconId {
     /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::Menu,
         Self::Library,
         Self::Detectors,
@@ -91,6 +93,8 @@ impl IconId {
         Self::Drivers,
         Self::Reset,
         Self::Float,
+        Self::ExternalLink,
+        Self::ArrowDownLeft,
         Self::Layers,
         Self::Check,
         Self::AlertTriangle,
@@ -526,6 +530,38 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             // Overlapping detached window.
             c.rect(painter, 0.14, 0.34, 0.66, 0.86, 0.06);
             c.rect(painter, 0.34, 0.14, 0.86, 0.66, 0.06);
+        }
+        IconId::ExternalLink => {
+            // Open frame with arrow pointing out to top-right (pop out to native OS window).
+            c.poly(
+                painter,
+                &[
+                    (0.48, 0.22),
+                    (0.16, 0.22),
+                    (0.16, 0.84),
+                    (0.78, 0.84),
+                    (0.78, 0.52),
+                ],
+                false,
+            );
+            c.poly(painter, &[(0.58, 0.16), (0.84, 0.16), (0.84, 0.42)], false);
+            c.line(painter, 0.44, 0.56, 0.84, 0.16);
+        }
+        IconId::ArrowDownLeft => {
+            // Open frame with arrow pointing inward to bottom-left (return to in-app window).
+            c.poly(
+                painter,
+                &[
+                    (0.48, 0.22),
+                    (0.16, 0.22),
+                    (0.16, 0.84),
+                    (0.78, 0.84),
+                    (0.78, 0.52),
+                ],
+                false,
+            );
+            c.line(painter, 0.84, 0.16, 0.44, 0.56);
+            c.poly(painter, &[(0.44, 0.34), (0.44, 0.56), (0.66, 0.56)], false);
         }
         IconId::Layers => {
             // Stacked isometric layers.

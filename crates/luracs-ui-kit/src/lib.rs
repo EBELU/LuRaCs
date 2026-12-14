@@ -165,7 +165,7 @@ mod tests {
                 });
             });
         harness.run();
-        assert_eq!(IconId::ALL.len(), 41);
+        assert_eq!(IconId::ALL.len(), 43);
     }
 
     // -----------------------------------------------------------------------
@@ -996,6 +996,7 @@ mod tests {
                     active: 0,
                     pos: [10.0, 20.0],
                     size: [200.0, 200.0],
+                    native: false,
                 },
                 FloatingGroup {
                     id: LeafId(55),
@@ -1003,6 +1004,7 @@ mod tests {
                     active: 4,
                     pos: [f32::NAN, f32::INFINITY],
                     size: [40.0, f32::NEG_INFINITY],
+                    native: false,
                 },
             ],
         };
@@ -2120,6 +2122,7 @@ mod tests {
             active: 0,
             pos: [20.0, 20.0],
             size: [300.0, 200.0],
+            native: false,
         });
         ws.next_leaf_id = ws.next_leaf_id.max(501);
         assert!(ws.insert_group_at(dup_float_id, leaf1, 0));
@@ -2182,6 +2185,7 @@ mod tests {
             active: 1,
             pos: [10.0, 10.0],
             size: [300.0, 200.0],
+            native: false,
         });
         float_only.focused_leaf = None;
         assert_eq!(float_only.focused_tab(), Some(&TestTab::Log));
@@ -2212,6 +2216,7 @@ mod tests {
                     active: 0,
                     pos: [80.0, 70.0],
                     size: [260.0, 180.0],
+                    native: false,
                 });
                 ws.next_leaf_id = 100;
                 Some(LeafId(99))
@@ -2331,6 +2336,7 @@ mod tests {
             active: 1,
             pos: [60.0, 60.0],
             size: [260.0, 160.0],
+            native: false,
         });
         ws.focused_leaf = Some(LeafId(1));
         ws.next_leaf_id = 2;
@@ -2394,6 +2400,7 @@ mod tests {
             active: 0,
             pos: [60.0, 260.0],
             size: [260.0, 160.0],
+            native: false,
         });
         harness.state_mut().ws.floating.push(FloatingGroup {
             id: LeafId(11),
@@ -2401,6 +2408,7 @@ mod tests {
             active: 1,
             pos: [480.0, 260.0],
             size: [260.0, 160.0],
+            native: false,
         });
         harness.state_mut().ws.next_leaf_id = 12;
         harness.run();
@@ -2814,10 +2822,10 @@ mod tests {
         let fl_pos = harness.state().ws.floating[0].pos;
         right_click_at(&mut harness, Pos2::new(fl_pos[0] + 40.0, fl_pos[1] + 14.0));
         let menu_rect = find_fg_popup(&harness.ctx).expect("floating tab context menu should open");
-        // Rows: Close, Divider, Re-dock Group (bottom row).
+        // Rows: Close, Divider, Re-dock Group, Pop out to OS window (bottom row).
         click_at(
             &mut harness,
-            Pos2::new(menu_rect.center().x, menu_rect.bottom() - 16.0),
+            Pos2::new(menu_rect.center().x, menu_rect.bottom() - 42.0),
         );
         assert!(
             harness.state().ws.floating.is_empty(),
@@ -3479,5 +3487,321 @@ mod tests {
         harness.run();
         assert!(harness.state().open);
         assert!(!harness.state().closed);
+    }
+
+    // -----------------------------------------------------------------------
+    // Native OS floating windows (Stage 1 #2)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn floating_group_native_default_serde_backcompat_and_fingerprint() {
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Inspector]);
+        let float_id = ws
+            .tear_off_tab(TestTab::Inspector, [100.0, 80.0], [360.0, 240.0])
+            .expect("tear off");
+        assert!(!ws.floating[0].native, "torn-off group must default to in-app (native=false)");
+
+        // Also check float_group initializes native=false.
+        let leaf = ws.first_leaf_id().expect("leaf");
+        let float_id2 = ws
+            .float_group(leaf, [40.0, 40.0], [320.0, 220.0])
+            .expect("float_group");
+        assert!(
+            !ws.floating
+                .iter()
+                .find(|g| g.id == float_id2)
+                .expect("float2")
+                .native
+        );
+
+        let fp_in_app = ws.fingerprint();
+
+        // Missing or unchanged id returns false.
+        assert!(!ws.set_floating_native(LeafId(9999), true));
+        assert!(!ws.set_floating_native(float_id, false));
+
+        // Toggling native to true returns true and changes fingerprint.
+        assert!(ws.set_floating_native(float_id, true));
+        assert!(ws.floating[0].native);
+        let fp_native = ws.fingerprint();
+        assert_ne!(
+            fp_in_app, fp_native,
+            "fingerprint must change when FloatingGroup.native toggles"
+        );
+
+        // Toggling back returns true and restores original fingerprint.
+        assert!(ws.set_floating_native(float_id, false));
+        assert_eq!(ws.fingerprint(), fp_in_app);
+
+        // Serde backwards-compatibility: legacy JSON without `"native"` field deserializes as `false`.
+        let legacy_json = r#"{
+            "root": "Empty",
+            "focused_leaf": 1,
+            "next_leaf_id": 2,
+            "floating": [{
+                "id": 1,
+                "tabs": ["Spectrum"],
+                "active": 0,
+                "pos": [50.0, 60.0],
+                "size": [320.0, 200.0]
+            }]
+        }"#;
+        let parsed: DockWorkspace<TestTab> =
+            serde_json::from_str(legacy_json).expect("legacy JSON without native field must parse");
+        assert_eq!(parsed.floating.len(), 1);
+        assert!(
+            !parsed.floating[0].native,
+            "omitted native field must default to false"
+        );
+    }
+
+    #[test]
+    fn tab_strip_native_toggle_button_layout_and_actions() {
+        struct State {
+            is_floating: bool,
+            is_native: bool,
+            interactive: bool,
+            last_action: Option<TabContextAction>,
+            tab_rects: Vec<Rect>,
+            overflow_rect: Option<Rect>,
+            native_toggle_rect: Option<Rect>,
+            grip_rect: Option<Rect>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(260.0, 60.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let tabs = [
+                        TabItem::new("Spectrum"),
+                        TabItem::new("Spectrogram"),
+                        TabItem::new("Inspector"),
+                        TabItem::new("Console"),
+                    ];
+                    let out = TabStrip::new("native_toggle_strip", &tabs, 0)
+                        .floating(st.is_floating)
+                        .native_window(st.is_native)
+                        .interactive(st.interactive)
+                        .context_menu(true)
+                        .show(ui);
+                    st.tab_rects = out.tab_rects;
+                    st.overflow_rect = out.overflow_rect;
+                    st.native_toggle_rect = out.native_toggle_rect;
+                    st.grip_rect = out.grip_rect;
+                    if out.context_action.is_some() {
+                        st.last_action = out.context_action;
+                    }
+                },
+                State {
+                    is_floating: false,
+                    is_native: false,
+                    interactive: true,
+                    last_action: None,
+                    tab_rects: Vec::new(),
+                    overflow_rect: None,
+                    native_toggle_rect: None,
+                    grip_rect: None,
+                },
+            );
+
+        // 1. Docked strip: native toggle button must NOT appear.
+        harness.run();
+        assert!(harness.state().native_toggle_rect.is_none());
+
+        // 2. Floating in-app strip with overflow: tab_rects, overflow_rect, native_toggle_rect,
+        //    and grip_rect must all be present and strictly non-overlapping.
+        harness.state_mut().is_floating = true;
+        harness.run();
+        let tab_rects = harness.state().tab_rects.clone();
+        let ov_rect = harness
+            .state()
+            .overflow_rect
+            .expect("narrow 4-tab strip should show overflow");
+        let nt_rect = harness
+            .state()
+            .native_toggle_rect
+            .expect("floating interactive strip should show native toggle");
+        let gr_rect = harness
+            .state()
+            .grip_rect
+            .expect("floating strip should preserve grip band");
+
+        let last_tab_right = tab_rects.last().expect("at least 1 tab").right();
+        assert!(
+            last_tab_right <= ov_rect.left() + 0.01,
+            "tabs ({last_tab_right}) must not overlap overflow ({:?})",
+            ov_rect
+        );
+        assert!(
+            ov_rect.right() <= nt_rect.left() + 0.01,
+            "overflow ({:?}) must not overlap native toggle ({:?})",
+            ov_rect,
+            nt_rect
+        );
+        assert!(
+            nt_rect.right() <= gr_rect.left() + 0.01,
+            "native toggle ({:?}) must not overlap grip ({:?})",
+            nt_rect,
+            gr_rect
+        );
+
+        // Clicking native toggle when in-app emits PopOutNative.
+        click_at(&mut harness, nt_rect.center());
+        assert_eq!(
+            harness.state().last_action,
+            Some(TabContextAction::PopOutNative)
+        );
+
+        // 3. When native_window(true), clicking native toggle emits ReturnInApp.
+        harness.state_mut().is_native = true;
+        harness.state_mut().last_action = None;
+        harness.run();
+        let nt_rect = harness.state().native_toggle_rect.unwrap();
+        click_at(&mut harness, nt_rect.center());
+        assert_eq!(
+            harness.state().last_action,
+            Some(TabContextAction::ReturnInApp)
+        );
+
+        // 4. When interactive(false), native toggle button is hidden.
+        harness.state_mut().interactive = false;
+        harness.run();
+        assert!(harness.state().native_toggle_rect.is_none());
+    }
+
+    #[test]
+    fn dock_area_native_floating_toggle_context_menu_embedded_and_close_redocks() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        ws.floating.push(FloatingGroup {
+            id: LeafId(10),
+            tabs: vec![TestTab::Inspector, TestTab::Console],
+            active: 0,
+            pos: [120.0, 80.0],
+            size: [340.0, 220.0],
+            native: false,
+        });
+        ws.next_leaf_id = 11;
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(720.0, 440.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("native_float_dock").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                },
+            );
+
+        harness.run();
+        assert!(!harness.state().ws.floating[0].native);
+
+        // 1. Click "Pop out to OS window" button in floating TabStrip -> sets native = true
+        //    and renders cleanly in egui_kittest embedded viewport mode.
+        harness.get_by_label("Pop out to OS window").click();
+        harness.run();
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        assert!(
+            harness.state().ws.floating[0].native,
+            "clicking Pop out to OS window button must set native = true"
+        );
+        assert!(
+            harness
+                .state()
+                .viewer
+                .rendered_bodies
+                .iter()
+                .any(|(t, _)| *t == TestTab::Inspector),
+            "native floating group body must still render in embedded viewport mode"
+        );
+
+        // 2. Click "Return to in-app window" button -> sets native = false.
+        harness.get_by_label("Return to in-app window").click();
+        harness.run();
+        assert!(
+            !harness.state().ws.floating[0].native,
+            "clicking Return to in-app window button must set native = false"
+        );
+
+        // 3. Right-click floating grip band -> click 2nd row ("Pop out to OS window") -> native = true.
+        let find_fg_popup = |ctx: &egui::Context| -> Option<Rect> {
+            ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .filter(|l| l.order == egui::Order::Foreground)
+                    .filter_map(|l| m.area_rect(l.id))
+                    .next()
+            })
+        };
+        let fl_pos = harness.state().ws.floating[0].pos;
+        let fl_size = harness.state().ws.floating[0].size;
+        right_click_at(
+            &mut harness,
+            Pos2::new(fl_pos[0] + fl_size[0] - 18.0, fl_pos[1] + 14.0),
+        );
+        let menu_rect = find_fg_popup(&harness.ctx).expect("floating grip menu should open");
+        // Row 0 is "Re-dock Group" (24 px + 2 px spacing), Row 1 is "Pop out to OS window".
+        click_at(
+            &mut harness,
+            Pos2::new(menu_rect.center().x, menu_rect.top() + 38.0),
+        );
+        assert!(
+            harness.state().ws.floating[0].native,
+            "Pop out to OS window from grip context menu must set native = true"
+        );
+
+        // 4. Right-click native floating grip band (immediately right of the Return button)
+        //    -> click 2nd row ("Return to in-app window") -> native = false.
+        let return_btn_rect = harness.get_by_label("Return to in-app window").rect();
+        right_click_at(
+            &mut harness,
+            Pos2::new(return_btn_rect.right() + 18.0, return_btn_rect.center().y),
+        );
+        let menu_rect = find_fg_popup(&harness.ctx).expect("native grip menu should open");
+        click_at(
+            &mut harness,
+            Pos2::new(menu_rect.center().x, menu_rect.top() + 38.0),
+        );
+        assert!(
+            !harness.state().ws.floating[0].native,
+            "Return to in-app window from grip context menu must set native = false"
+        );
+
+        // 5. Pop out to native again, then simulate OS window close request -> must re-dock group
+        //    back into the main workspace so panels are never lost!
+        harness.state_mut().ws.set_floating_native(LeafId(10), true);
+        harness.run();
+        assert!(harness.state().ws.floating[0].native);
+
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+        harness.run();
+
+        assert!(
+            harness.state().ws.floating.is_empty(),
+            "closing native OS window must re-dock the floating group"
+        );
+        assert!(harness.state().ws.is_panel_open(&TestTab::Inspector));
+        assert!(harness.state().ws.is_panel_open(&TestTab::Console));
     }
 }

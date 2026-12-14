@@ -23,6 +23,10 @@ pub struct FloatingGroup<K> {
     pub active: usize,
     pub pos: [f32; 2],
     pub size: [f32; 2],
+    /// Whether this floating group is rendered in a native OS window (`true`)
+    /// rather than an in-app floating area (`false`).
+    #[serde(default)]
+    pub native: bool,
 }
 
 /// Binary split tree node representing a docked layout.
@@ -162,6 +166,20 @@ impl<K> DockWorkspace<K> {
         {
             group.active = index;
             self.focused_leaf = Some(leaf_id);
+            return true;
+        }
+        false
+    }
+
+    /// Set whether floating group `id` is hosted in a native OS window (`true`) or an in-app
+    /// floating area (`false`).
+    ///
+    /// Returns `true` if the floating group exists and its `native` flag changed.
+    pub fn set_floating_native(&mut self, id: LeafId, native: bool) -> bool {
+        if let Some(group) = self.floating.iter_mut().find(|g| g.id == id)
+            && group.native != native
+        {
+            group.native = native;
             return true;
         }
         false
@@ -507,6 +525,7 @@ impl<K: PartialEq> DockWorkspace<K> {
             active: 0,
             pos,
             size,
+            native: false,
         });
         self.focused_leaf = Some(id);
         Some(id)
@@ -657,6 +676,7 @@ impl<K: PartialEq> DockWorkspace<K> {
             active,
             pos,
             size,
+            native: false,
         });
         self.focused_leaf = Some(id);
         Some(id)
@@ -740,6 +760,7 @@ impl<K: Hash> DockWorkspace<K> {
         for g in &self.floating {
             g.id.hash(&mut h);
             g.active.hash(&mut h);
+            g.native.hash(&mut h);
             g.tabs.len().hash(&mut h);
             for t in &g.tabs {
                 t.hash(&mut h);
