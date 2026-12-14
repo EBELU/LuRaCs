@@ -270,6 +270,8 @@ pub struct SettingsDialog {
 }
 
 impl SettingsDialog {
+    pub const VIEWPORT_ID: &'static str = VIEWPORT_ID;
+
     pub fn new() -> Self {
         // Populate with defaults so `render` is well-defined before the
         // first `open_with` call. The draft is re-synced on every open.
@@ -922,7 +924,7 @@ impl SettingsDialog {
         });
     }
 
-    fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
+    pub fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
         let settings_guard = settings.read_settings();
         let dirty = self.draft.has_changes(&settings_guard);
         drop(settings_guard);
@@ -932,14 +934,16 @@ impl SettingsDialog {
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        modal_stack.push(Modal::new(
-            viewport_id,
-            ModalKind::Confirm(ConfirmModal::new(
-                "Discard changes?",
-                "You have unapplied changes. Discard them and close the settings window?",
-                ConfirmAction::DiscardSettingsChanges,
-            )),
-        ));
+        if !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id) {
+            modal_stack.push(Modal::new(
+                viewport_id,
+                ModalKind::Confirm(ConfirmModal::new(
+                    "Discard changes?",
+                    "You have unapplied changes. Discard them and close the settings window?",
+                    ConfirmAction::DiscardSettingsChanges,
+                )),
+            ));
+        }
         false // keep dialog open until the modal decides
     }
 

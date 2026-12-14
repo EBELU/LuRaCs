@@ -17,13 +17,14 @@
 //! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
 //!    executes them immediately.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use egui_dock::DockArea;
+use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectrogram::WrappedSpectrogramData;
@@ -265,7 +266,7 @@ pub struct Gui {
     // --- Layout & Workbench state ---
     pub workbench: WorkbenchState,
     pub ribbon_state: RibbonState,
-    pub acquiring: bool,
+    pub acquiring_devices: HashSet<String>,
     pub top_tab: TopTab,
     pub bottom_tab: BottomTab,
     synced_top_tab: TopTab,
@@ -387,7 +388,7 @@ impl Gui {
 
             workbench,
             ribbon_state: RibbonState::default(),
-            acquiring: false,
+            acquiring_devices: HashSet::new(),
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
             synced_top_tab: TopTab::Spectrum,
@@ -719,9 +720,19 @@ impl Gui {
 
         let mut connected_devices = core.run_manager().list_devices();
         connected_devices.sort();
-        if connected_devices.is_empty() {
-            self.acquiring = false;
-        }
+        self.acquiring_devices.retain(|name| {
+            connected_devices.iter().any(|dev| dev == name)
+                && !matches!(
+                    core.run_manager().device_state(name),
+                    Some(
+                        DeviceState::Stopping
+                            | DeviceState::Stopped
+                            | DeviceState::ConnectionLost
+                            | DeviceState::ConnectionFailed
+                            | DeviceState::Error
+                    )
+                )
+        });
         let cps = connected_devices.first().and_then(|name| {
             self.real_time_values_tab
                 .cps_buffers
@@ -735,7 +746,7 @@ impl Gui {
                 .and_then(|buf| buf.iter().rev().copied().find(|v| v.is_finite()))
         });
         let telemetry = RibbonTelemetry {
-            acquiring: self.acquiring && !connected_devices.is_empty(),
+            acquiring: !self.acquiring_devices.is_empty(),
             gps_connected: core.run_manager().has_gps(),
             connected_devices,
             cps,
@@ -782,6 +793,13 @@ impl Gui {
                 self.workbench.save_if_dirty();
                 self.toast(format!("Saved layout \"{name}\""));
             }
+            RibbonAction::RenameUserPreset { id, new_name } => {
+                if self.workbench.store.rename_user_preset(&id, &new_name) {
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                    self.toast(format!("Renamed layout to \"{new_name}\""));
+                }
+            }
             RibbonAction::ResetActivePreset => {
                 let id = self.workbench.store.active_preset_id().to_owned();
                 if self.workbench.store.reset_built_in(&id) {
@@ -804,11 +822,14 @@ impl Gui {
                 self.workbench.save_if_dirty();
             }
             RibbonAction::ToggleAcquisition => {
-                if self.acquiring {
-                    self.acquiring = false;
+                let connected = core.run_manager().list_devices();
+                if connected.is_empty() {
+                    self.acquiring_devices.clear();
+                } else if !self.acquiring_devices.is_empty() {
+                    self.acquiring_devices.clear();
                     self.pending_commands.push(AppCommand::StopAcquisitionAll);
                 } else {
-                    self.acquiring = true;
+                    self.acquiring_devices.extend(connected);
                     self.pending_commands.push(AppCommand::StartAcquisitionAll);
                 }
             }
@@ -826,28 +847,48 @@ impl Gui {
         };
         let actions = render_activity_rail(ui, &view);
         for action in actions {
-            match action {
-                RailAction::ToggleDataLibrary => {
-                    if !self.workbench.is_panel_open(PanelId::DataLibrary) {
-                        self.data_library.open();
+            self.handle_rail_action(ui.ctx(), core, action);
+        }
+    }
+
+    pub(crate) fn handle_rail_action(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        action: RailAction,
+    ) {
+        match action {
+            RailAction::ToggleDataLibrary => {
+                if !self.workbench.is_panel_open(PanelId::DataLibrary) {
+                    self.data_library.open();
+                }
+                self.workbench.toggle_panel(PanelId::DataLibrary);
+                self.workbench.save_if_dirty();
+            }
+            RailAction::ToggleDetectors => {
+                self.workbench.toggle_panel(PanelId::Detectors);
+                self.workbench.save_if_dirty();
+            }
+            RailAction::ToggleDocumentation => {
+                if self.documentation_dialog.open {
+                    self.documentation_dialog.open = false;
+                } else {
+                    self.documentation_dialog.open();
+                }
+            }
+            RailAction::ToggleSiMode => {
+                self.handle_menu_command(ctx, core, MenuBarCommand::ToggleSiMode(!self.si_mode));
+            }
+            RailAction::ToggleSettings => {
+                if self.settings_dialog.open {
+                    if self
+                        .settings_dialog
+                        .request_cancel(&core.settings, &mut self.modal_stack)
+                    {
+                        self.settings_dialog.open = false;
                     }
-                    self.workbench.toggle_panel(PanelId::DataLibrary);
-                    self.workbench.save_if_dirty();
-                }
-                RailAction::ToggleDetectors => {
-                    self.workbench.toggle_panel(PanelId::Detectors);
-                    self.workbench.save_if_dirty();
-                }
-                RailAction::OpenDocumentation => self.documentation_dialog.open(),
-                RailAction::ToggleSiMode => {
-                    self.handle_menu_command(
-                        ui.ctx(),
-                        core,
-                        MenuBarCommand::ToggleSiMode(!self.si_mode),
-                    );
-                }
-                RailAction::OpenSettings => {
-                    self.handle_menu_command(ui.ctx(), core, MenuBarCommand::OpenSettings);
+                } else {
+                    self.handle_menu_command(ctx, core, MenuBarCommand::OpenSettings);
                 }
             }
         }
@@ -1038,6 +1079,16 @@ impl Gui {
                 }
                 AppEvent::Run(RunManagerEvent::DeviceStateUpdated { name, state }) => {
                     self.devices_tab.on_state_updated(name, *state);
+                    if matches!(
+                        state,
+                        DeviceState::Stopping
+                            | DeviceState::Stopped
+                            | DeviceState::ConnectionLost
+                            | DeviceState::ConnectionFailed
+                            | DeviceState::Error
+                    ) {
+                        self.acquiring_devices.remove(name);
+                    }
                 }
                 AppEvent::Run(RunManagerEvent::DeviceConnected { name }) => {
                     self.real_time_values_tab.device_connected(name);
@@ -1045,6 +1096,7 @@ impl Gui {
                     self.devices_tab.on_device_connected(name);
                 }
                 AppEvent::Run(RunManagerEvent::DeviceRemoved { name }) => {
+                    self.acquiring_devices.remove(name);
                     self.real_time_values_tab.device_removed(name);
                     self.measure_screen.on_device_removed(name);
                     self.devices_tab.on_device_removed(name);
@@ -1179,10 +1231,18 @@ impl Gui {
                         self.toast(format!("Exported layouts to {}", path.display()));
                     }
                     Err(err) => {
-                        self.push_info_modal(
-                            "Export Layouts Failed",
-                            format!("Could not save {}: {err}", path.display()),
-                        );
+                        let target = if self.settings_dialog.open {
+                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
+                        } else {
+                            egui::ViewportId::ROOT
+                        };
+                        self.modal_stack.push(Modal::new(
+                            target,
+                            ModalKind::Info(InfoModal::new(
+                                "Export Layouts Failed",
+                                format!("Could not save {}: {err}", path.display()),
+                            )),
+                        ));
                     }
                 },
                 GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
@@ -1194,7 +1254,15 @@ impl Gui {
                         self.toast(format!("Imported layouts from {}", path.display()));
                     }
                     Err(err) => {
-                        self.push_info_modal("Import Layouts Failed", err);
+                        let target = if self.settings_dialog.open {
+                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
+                        } else {
+                            egui::ViewportId::ROOT
+                        };
+                        self.modal_stack.push(Modal::new(
+                            target,
+                            ModalKind::Info(InfoModal::new("Import Layouts Failed", err)),
+                        ));
                     }
                 },
                 GuiAction::AutoSetIsotopicEmissions => {
@@ -1211,6 +1279,28 @@ impl Gui {
                         ))));
                 }
                 GuiAction::Command(cmd) => {
+                    match cmd.as_ref() {
+                        AppCommand::StartAcquisitionAll => {
+                            self.acquiring_devices
+                                .extend(core.run_manager().list_devices());
+                        }
+                        AppCommand::StopAcquisitionAll | AppCommand::DisconnectAllDevices => {
+                            self.acquiring_devices.clear();
+                        }
+                        AppCommand::DisconnectDevice { name, .. } => {
+                            self.acquiring_devices.remove(name);
+                        }
+                        AppCommand::SendDeviceCommand { name, command } => match command {
+                            DeviceCommand::StartAcquisition => {
+                                self.acquiring_devices.insert(name.clone());
+                            }
+                            DeviceCommand::StopAcquisition => {
+                                self.acquiring_devices.remove(name);
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
                     app_commands.push(*cmd);
                 }
             }
@@ -1270,11 +1360,12 @@ impl Gui {
             MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
             MenuBarCommand::MapMoveToEnd => self.map_screen.move_to_end(),
             MenuBarCommand::StartAcquisition => {
-                self.acquiring = true;
+                self.acquiring_devices
+                    .extend(core.run_manager().list_devices());
                 self.pending_commands.push(AppCommand::StartAcquisitionAll);
             }
             MenuBarCommand::StopAcquisition => {
-                self.acquiring = false;
+                self.acquiring_devices.clear();
                 self.pending_commands.push(AppCommand::StopAcquisitionAll);
             }
             MenuBarCommand::ResetAllSpectra => {
@@ -1501,6 +1592,7 @@ impl Gui {
                 self.pending_commands.push(AppCommand::ResetAllSpectra);
             }
             ConfirmAction::DisconnectAll => {
+                self.acquiring_devices.clear();
                 self.pending_commands.push(AppCommand::DisconnectAllDevices);
             }
             ConfirmAction::ClearAllRois => {
@@ -2159,6 +2251,125 @@ pub mod tests {
             sg_rois_node, dock_node,
             "AddCalcRoi must open SpectrogramRois in the bottom dock leaf, not the focused Spectrum leaf"
         );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn ribbon_rename_rail_toggles_acquiring_sync_and_settings_viewport_error_modal() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_app_task4_review_fixes_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+        let ctx = egui::Context::default();
+
+        // 1. Save + Rename user preset via RibbonAction.
+        app.gui.handle_ribbon_action(
+            &ctx,
+            &app.core,
+            RibbonAction::SavePresetAs("Draft Layout".into()),
+        );
+        let user_id = app.gui.workbench.store.active_preset_id().to_owned();
+        app.gui.handle_ribbon_action(
+            &ctx,
+            &app.core,
+            RibbonAction::RenameUserPreset {
+                id: user_id.clone(),
+                new_name: "Renamed Layout".into(),
+            },
+        );
+        assert_eq!(
+            app.gui
+                .workbench
+                .store
+                .preset(&user_id)
+                .expect("user preset")
+                .name,
+            "Renamed Layout"
+        );
+
+        // 2. ImportLayouts error modal targets Settings viewport when Settings is open.
+        app.gui
+            .settings_dialog
+            .open_with(&app.core.settings.read_settings());
+        app.gui.handle_gui_actions(
+            &ctx,
+            &app.core,
+            vec![GuiAction::ImportLayouts(dir.join("missing.json"))],
+        );
+        let settings_vp = egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
+        assert_eq!(app.gui.modal_stack.len(), 1);
+        assert_eq!(
+            app.gui.modal_stack[0].target, settings_vp,
+            "layout import error modal must target Settings viewport when Settings is open"
+        );
+        app.gui.modal_stack.clear();
+
+        // 3. Per-device Start/Stop and DisconnectAll keep acquiring_devices in sync.
+        app.gui.handle_gui_actions(
+            &ctx,
+            &app.core,
+            vec![GuiAction::Command(Box::new(
+                AppCommand::SendDeviceCommand {
+                    name: "DetA".into(),
+                    command: DeviceCommand::StartAcquisition,
+                },
+            ))],
+        );
+        assert!(app.gui.acquiring_devices.contains("DetA"));
+
+        app.gui.handle_gui_actions(
+            &ctx,
+            &app.core,
+            vec![GuiAction::Command(Box::new(
+                AppCommand::SendDeviceCommand {
+                    name: "DetA".into(),
+                    command: DeviceCommand::StopAcquisition,
+                },
+            ))],
+        );
+        assert!(app.gui.acquiring_devices.is_empty());
+
+        app.gui.acquiring_devices.insert("DetB".into());
+        app.gui.handle_confirm_action(ConfirmAction::DisconnectAll);
+        assert!(app.gui.acquiring_devices.is_empty());
+
+        // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
+        app.gui.settings_dialog.open = false;
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleDocumentation);
+        assert!(app.gui.documentation_dialog.open);
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleDocumentation);
+        assert!(!app.gui.documentation_dialog.open);
+
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+        assert!(app.gui.settings_dialog.open);
+        // Clean settings closes immediately on second toggle.
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+        assert!(!app.gui.settings_dialog.open);
+
+        // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+        assert!(app.gui.settings_dialog.open);
+        app.core
+            .settings
+            .write_settings()
+            .plotting
+            .tabbed_spectrum_view ^= true;
+        app.gui
+            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+        assert!(
+            app.gui.settings_dialog.open,
+            "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
+        );
+        assert_eq!(app.gui.modal_stack.len(), 1);
+        assert_eq!(app.gui.modal_stack[0].target, settings_vp);
 
         drop(std::fs::remove_dir_all(&dir));
     }

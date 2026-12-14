@@ -812,4 +812,48 @@ mod tests {
             vec![PanelId::SystemLog]
         );
     }
+
+    #[test]
+    fn load_strict_reports_missing_malformed_and_schema_mismatch_errors() {
+        let dir = TempDirGuard::new("load_strict");
+
+        // 1. Missing file
+        let missing = dir.path().join("does_not_exist.json");
+        let err = LayoutStore::load_strict(&missing).expect_err("missing file must error");
+        assert!(err.contains("Failed to read"), "unexpected error: {err}");
+
+        // 2. Malformed JSON
+        let malformed = dir.path().join("malformed.json");
+        std::fs::write(&malformed, "{ not valid json").expect("write malformed");
+        let err = LayoutStore::load_strict(&malformed).expect_err("malformed json must error");
+        assert!(
+            err.contains("Invalid layouts JSON"),
+            "unexpected error: {err}"
+        );
+
+        // 3. Unsupported schema_version
+        let valid_path = dir.path().join("valid.json");
+        let mut store = LayoutStore::default();
+        let user_id = store.save_current_as("Strict Test");
+        store.save(&valid_path).expect("save valid store");
+        let json = std::fs::read_to_string(&valid_path).expect("read valid json");
+
+        let future_path = dir.path().join("future.json");
+        let future_version = CURRENT_SCHEMA_VERSION + 7;
+        let patched = json.replacen(
+            &format!("\"schema_version\": {CURRENT_SCHEMA_VERSION}"),
+            &format!("\"schema_version\": {future_version}"),
+            1,
+        );
+        std::fs::write(&future_path, patched).expect("write future schema");
+        let err = LayoutStore::load_strict(&future_path).expect_err("schema mismatch must error");
+        assert!(
+            err.contains("Unsupported layouts schema_version"),
+            "unexpected error: {err}"
+        );
+
+        // 4. Valid file loads cleanly and preserves user presets
+        let loaded = LayoutStore::load_strict(&valid_path).expect("valid file must load");
+        assert!(loaded.preset(&user_id).is_some());
+    }
 }

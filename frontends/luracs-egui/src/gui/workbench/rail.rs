@@ -10,9 +10,9 @@ pub const ACTIVITY_RAIL_WIDTH: f32 = 42.0;
 pub enum RailAction {
     ToggleDataLibrary,
     ToggleDetectors,
-    OpenDocumentation,
+    ToggleDocumentation,
     ToggleSiMode,
-    OpenSettings,
+    ToggleSettings,
 }
 
 /// Active/open indicators consumed by [`render_activity_rail`].
@@ -58,13 +58,13 @@ pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<Rai
         )
         .clicked()
         {
-            actions.push(RailAction::OpenDocumentation);
+            actions.push(RailAction::ToggleDocumentation);
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.add_space(4.0);
             if rail_button(ui, "Cfg", "Settings", state.settings_open, btn_size).clicked() {
-                actions.push(RailAction::OpenSettings);
+                actions.push(RailAction::ToggleSettings);
             }
             ui.add_space(4.0);
             if rail_button(ui, "SI", "Toggle SI Mode", state.si_mode, btn_size).clicked() {
@@ -130,9 +130,9 @@ mod tests {
         for (label, expected) in [
             ("Lib", RailAction::ToggleDataLibrary),
             ("Det", RailAction::ToggleDetectors),
-            ("Doc", RailAction::OpenDocumentation),
+            ("Doc", RailAction::ToggleDocumentation),
             ("SI", RailAction::ToggleSiMode),
-            ("Cfg", RailAction::OpenSettings),
+            ("Cfg", RailAction::ToggleSettings),
         ] {
             harness.get_by_label(label).click();
             harness.run();
