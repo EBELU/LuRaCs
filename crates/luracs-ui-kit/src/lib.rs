@@ -24,7 +24,9 @@ pub use icons::{IconId, icon_rect_in, paint_icon};
 pub use rail::{RailItem, RailOutput, ToolRail};
 pub use sections::{Section, SectionResponse, SectionStack};
 pub use shell::{AppShell, AppShellOutput};
-pub use tabs::{GripMarks, TabItem, TabStrip, TabStripOutput};
+pub use tabs::{
+    GripMarks, TabItem, TabStrip, TabStripOutput, compute_tab_insert_slot, paint_tab_insert_bar,
+};
 pub use widgets::{Badge, BadgeTone, Divider, DividerAxis, IconButton, Segmented};
 
 #[cfg(test)]
@@ -1133,5 +1135,311 @@ mod tests {
             harness.state().ws.root,
             DockNode::Leaf { ref tabs, .. } if tabs == &[TestTab::Spectrum]
         ));
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab-bar drag reordering & cross-leaf insertion tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn compute_tab_insert_slot_resolves_gaps_and_empty_strip() {
+        let strip = Rect::from_min_size(Pos2::new(10.0, 0.0), Vec2::new(300.0, 28.0));
+        assert_eq!(compute_tab_insert_slot(strip, &[], 50.0), (0, 14.0));
+
+        let tabs = [
+            Rect::from_min_size(Pos2::new(10.0, 0.0), Vec2::new(80.0, 28.0)), // center 50
+            Rect::from_min_size(Pos2::new(90.0, 0.0), Vec2::new(80.0, 28.0)), // center 130
+            Rect::from_min_size(Pos2::new(170.0, 0.0), Vec2::new(80.0, 28.0)), // center 210
+        ];
+        assert_eq!(compute_tab_insert_slot(strip, &tabs, 25.0), (0, 10.0));
+        assert_eq!(compute_tab_insert_slot(strip, &tabs, 60.0), (1, 90.0));
+        assert_eq!(compute_tab_insert_slot(strip, &tabs, 150.0), (2, 170.0));
+        assert_eq!(compute_tab_insert_slot(strip, &tabs, 240.0), (3, 250.0));
+    }
+
+    #[test]
+    fn dock_workspace_insert_tab_at_same_leaf_cross_leaf_and_floating() {
+        let mut ws = DockWorkspace::new_leaf(vec![
+            TestTab::Spectrum,
+            TestTab::Spectrogram,
+            TestTab::Inspector,
+        ]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+
+        // Same-slot no-ops for index 1 (Spectrogram): slots 1 and 2 keep it in place.
+        assert!(!ws.insert_tab_at(TestTab::Spectrogram, leaf1, 1));
+        assert!(!ws.insert_tab_at(TestTab::Spectrogram, leaf1, 2));
+
+        // Same-leaf reorder left -> right: [Spectrum, Spectrogram, Inspector] -> [Spectrogram, Inspector, Spectrum].
+        assert!(ws.insert_tab_at(TestTab::Spectrum, leaf1, 3));
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 2, .. }
+                if tabs == &[TestTab::Spectrogram, TestTab::Inspector, TestTab::Spectrum]
+        ));
+        assert_eq!(ws.focused_leaf, Some(leaf1));
+
+        // Same-leaf reorder right -> left (to index 0): back to [Spectrum, Spectrogram, Inspector].
+        assert!(ws.insert_tab_at(TestTab::Spectrum, leaf1, 0));
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 0, .. }
+                if tabs == &[TestTab::Spectrum, TestTab::Spectrogram, TestTab::Inspector]
+        ));
+
+        // Same-leaf reorder right -> middle: Inspector (idx 2) to idx 1 -> [Spectrum, Inspector, Spectrogram].
+        assert!(ws.insert_tab_at(TestTab::Inspector, leaf1, 1));
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 1, .. }
+                if tabs == &[TestTab::Spectrum, TestTab::Inspector, TestTab::Spectrogram]
+        ));
+
+        // Split right to create leaf2 with [Console, Log].
+        let leaf2 = ws
+            .split_leaf(
+                leaf1,
+                DropZone::Right,
+                0.5,
+                vec![TestTab::Console, TestTab::Log],
+            )
+            .expect("split right");
+        assert_eq!(ws.focused_leaf, Some(leaf2));
+
+        // Cross-leaf insert at index 0 of leaf1: Console -> [Console, Spectrum, Inspector, Spectrogram].
+        assert!(ws.insert_tab_at(TestTab::Console, leaf1, 0));
+        match &ws.root {
+            DockNode::Split { first, second, .. } => {
+                assert!(matches!(
+                    first.as_ref(),
+                    DockNode::Leaf { tabs, active: 0, .. }
+                        if tabs == &[
+                            TestTab::Console,
+                            TestTab::Spectrum,
+                            TestTab::Inspector,
+                            TestTab::Spectrogram
+                        ]
+                ));
+                assert!(matches!(
+                    second.as_ref(),
+                    DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Log]
+                ));
+            }
+            other => panic!("expected Split, got {other:?}"),
+        }
+
+        // Cross-leaf insert at middle (idx 2) of leaf1: Log moves and leaf2 prunes, collapsing split!
+        assert!(ws.insert_tab_at(TestTab::Log, leaf1, 2));
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { id, ref tabs, active: 2 }
+                if id == leaf1
+                    && tabs == &[
+                        TestTab::Console,
+                        TestTab::Spectrum,
+                        TestTab::Log,
+                        TestTab::Inspector,
+                        TestTab::Spectrogram
+                    ]
+        ));
+
+        // Non-existent target leaf is a safe no-op.
+        assert!(!ws.insert_tab_at(TestTab::Console, LeafId(999), 0));
+
+        // Tear off Console into a floating group.
+        let float_id = ws
+            .tear_off_tab(TestTab::Console, [40.0, 40.0], [320.0, 240.0])
+            .expect("tear off Console");
+        assert_eq!(ws.floating.len(), 1);
+
+        // Docked -> floating insertion at index 0: Log joins floating [Log, Console].
+        assert!(ws.insert_tab_at(TestTab::Log, float_id, 0));
+        assert_eq!(ws.floating[0].tabs, vec![TestTab::Log, TestTab::Console]);
+        assert_eq!(ws.floating[0].active, 0);
+        assert_eq!(ws.focused_leaf, Some(float_id));
+
+        // Same-floating-group reorder: [Log, Console] -> [Console, Log].
+        assert!(ws.insert_tab_at(TestTab::Log, float_id, 2));
+        assert_eq!(ws.floating[0].tabs, vec![TestTab::Console, TestTab::Log]);
+        assert_eq!(ws.floating[0].active, 1);
+
+        // Floating -> docked insertion at end (idx 99 clamped to len): Console re-docks at end of leaf1.
+        assert!(ws.insert_tab_at(TestTab::Console, leaf1, 99));
+        assert_eq!(ws.floating[0].tabs, vec![TestTab::Log]);
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 3, .. }
+                if tabs == &[
+                    TestTab::Spectrum,
+                    TestTab::Inspector,
+                    TestTab::Spectrogram,
+                    TestTab::Console
+                ]
+        ));
+
+        // Floating -> docked insertion of last floating tab prunes the floating group.
+        assert!(ws.insert_tab_at(TestTab::Log, leaf1, 1));
+        assert!(ws.floating.is_empty());
+        assert!(matches!(
+            ws.root,
+            DockNode::Leaf { ref tabs, active: 1, .. }
+                if tabs == &[
+                    TestTab::Spectrum,
+                    TestTab::Log,
+                    TestTab::Inspector,
+                    TestTab::Spectrogram,
+                    TestTab::Console
+                ]
+        ));
+    }
+
+    #[test]
+    fn dock_area_tab_bar_drag_reorders_within_same_strip() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let ws = DockWorkspace::new_leaf(vec![
+            TestTab::Spectrum,
+            TestTab::Spectrogram,
+            TestTab::Inspector,
+        ]);
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    DockArea::new("reorder_dock").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+
+        // Drag tab 0 ("Spectrum") horizontally past tab 2 ("Inspector") in the same tab strip.
+        let start = Pos2::new(dock_rect.left() + 40.0, strip_y);
+        let end = Pos2::new(dock_rect.left() + 480.0, strip_y);
+
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(end));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert!(
+            matches!(
+                harness.state().ws.root,
+                DockNode::Leaf { ref tabs, active: 2, .. }
+                    if tabs == &[TestTab::Spectrogram, TestTab::Inspector, TestTab::Spectrum]
+            ),
+            "expected [Spectrogram, Inspector, Spectrum] with active=2, got {:?}",
+            harness.state().ws.root
+        );
+    }
+
+    #[test]
+    fn dock_area_tab_bar_drag_inserts_cross_leaf_at_index_zero() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Spectrogram]);
+        let leaf1 = ws.first_leaf_id().expect("leaf1");
+        let _ = ws.split_leaf(
+            leaf1,
+            DropZone::Right,
+            0.5,
+            vec![TestTab::Inspector, TestTab::Console],
+        );
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    DockArea::new("cross_leaf_strip_dock").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+
+        // Drag leaf 2's first tab ("Inspector") directly onto leaf 1's tab strip before tab 0.
+        let start = Pos2::new(dock_rect.center().x + 40.0, strip_y);
+        let end = Pos2::new(dock_rect.left() + 8.0, strip_y);
+
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(end));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        match &harness.state().ws.root {
+            DockNode::Split { first, second, .. } => {
+                assert!(
+                    matches!(
+                        first.as_ref(),
+                        DockNode::Leaf { tabs, active: 0, .. }
+                            if tabs == &[TestTab::Inspector, TestTab::Spectrum, TestTab::Spectrogram]
+                    ),
+                    "expected Inspector inserted at index 0 of leaf 1, got {first:?}"
+                );
+                assert!(
+                    matches!(
+                        second.as_ref(),
+                        DockNode::Leaf { tabs, .. } if tabs == &[TestTab::Console]
+                    ),
+                    "expected Console remaining in leaf 2, got {second:?}"
+                );
+            }
+            other => panic!("expected Split after cross-leaf tab-bar insert, got {other:?}"),
+        }
     }
 }

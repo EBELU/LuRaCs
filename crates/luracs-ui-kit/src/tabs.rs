@@ -2,7 +2,7 @@
 //! vector `×` close button, and exact Craft 11-tick `GripMarks`.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
@@ -100,8 +100,57 @@ pub struct TabStripOutput {
     pub drag_stopped: Option<(usize, Pos2)>,
     /// Whether the trailing grip band was double-clicked.
     pub grip_double_clicked: bool,
+    /// Bounding rectangle of the entire tab strip.
+    pub strip_rect: Rect,
+    /// Bounding rectangles of each rendered tab in display order.
+    pub tab_rects: Vec<Rect>,
     /// Overall strip response.
     pub response: Response,
+}
+
+/// Compute the `(insert_index, insert_x)` drop slot for a tab dragged over a [`TabStrip`].
+///
+/// Iterates `tab_rects` and returns the first tab whose horizontal midpoint is to the right of
+/// `pointer_x`, placing the insertion bar at that tab's left edge. Otherwise appends after the
+/// last rendered tab.
+#[must_use]
+pub fn compute_tab_insert_slot(strip_rect: Rect, tab_rects: &[Rect], pointer_x: f32) -> (usize, f32) {
+    for (idx, rect) in tab_rects.iter().enumerate() {
+        if pointer_x < rect.center().x {
+            return (idx, rect.min.x);
+        }
+    }
+    let x = tab_rects
+        .last()
+        .map_or(strip_rect.min.x + 4.0, |r| r.max.x);
+    (tab_rects.len(), x)
+}
+
+/// Paint a crisp `2.0 px` vertical accent insertion bar with `6.0 × 2.0 px` horizontal end-caps
+/// at `insert_x` inside `strip_rect`.
+pub fn paint_tab_insert_bar(
+    painter: &egui::Painter,
+    strip_rect: Rect,
+    insert_x: f32,
+    tokens: &Tokens,
+) {
+    let color = tokens.colors.accent.accent;
+    let top_y = strip_rect.min.y + 3.0;
+    let bottom_y = (strip_rect.max.y - 3.0).max(top_y + 2.0);
+
+    // 2 px vertical stem.
+    let stem = Rect::from_min_max(
+        Pos2::new(insert_x - 1.0, top_y),
+        Pos2::new(insert_x + 1.0, bottom_y),
+    );
+    painter.rect_filled(stem, CornerRadius::ZERO, color);
+
+    // Subtle 6 × 2 px horizontal end-caps at top and bottom.
+    let top_cap = Rect::from_min_size(Pos2::new(insert_x - 3.0, top_y), Vec2::new(6.0, 2.0));
+    let bottom_cap =
+        Rect::from_min_size(Pos2::new(insert_x - 3.0, bottom_y - 2.0), Vec2::new(6.0, 2.0));
+    painter.rect_filled(top_cap, CornerRadius::ZERO, color);
+    painter.rect_filled(bottom_cap, CornerRadius::ZERO, color);
 }
 
 /// Custom-painted Craft flat tab strip (`28 px` height, 0 px square docked corners).
@@ -249,6 +298,7 @@ impl<'a> TabStrip<'a> {
         };
 
         let base_id = ui.make_persistent_id(self.id);
+        let mut tab_rects = Vec::with_capacity(self.tabs.len());
         let mut x = strip_rect.left();
         for (idx, (tab, &ideal_w)) in self.tabs.iter().zip(ideal_widths.iter()).enumerate() {
             let tab_w = (ideal_w * scale).max(40.0).min(strip_rect.right() - x);
@@ -256,6 +306,7 @@ impl<'a> TabStrip<'a> {
                 break;
             }
             let tab_rect = Rect::from_min_size(Pos2::new(x, strip_rect.top()), Vec2::new(tab_w, height));
+            tab_rects.push(tab_rect);
             x += tab_w;
 
             let is_active = idx == self.active;
@@ -448,6 +499,8 @@ impl<'a> TabStrip<'a> {
             drag_pos,
             drag_stopped,
             grip_double_clicked,
+            strip_rect,
+            tab_rects,
             response: strip_resp,
         }
     }

@@ -399,6 +399,64 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
     }
 
+    /// Reorder `tab` within `target_leaf` or move `tab` from another docked leaf or floating group
+    /// into `target_leaf` at `insert_idx`.
+    ///
+    /// - **Same-leaf reordering:** adjusts `insert_idx` when `old_idx < insert_idx`, clamps to
+    ///   `tabs.len() - 1`, and returns `false` if `tab` would remain in the same slot.
+    /// - **Cross-leaf / floating↔docked insertion:** removes `tab` from its source (pruning empty
+    ///   leaves/groups), inserts at `insert_idx.min(tabs.len())`, activates the inserted tab, and
+    ///   focuses `target_leaf`.
+    pub fn insert_tab_at(&mut self, tab: K, target_leaf: LeafId, insert_idx: usize) -> bool {
+        let target_exists = contains_leaf(&self.root, target_leaf)
+            || self.floating.iter().any(|g| g.id == target_leaf);
+        if !target_exists || !self.is_panel_open(&tab) {
+            return false;
+        }
+
+        // Same-leaf reorder (docked or floating).
+        if let Some((tabs, active)) = self.find_leaf_or_floating_mut(target_leaf)
+            && let Some(old_idx) = tabs.iter().position(|t| t == &tab)
+        {
+            let adjusted = if old_idx < insert_idx {
+                insert_idx.saturating_sub(1)
+            } else {
+                insert_idx
+            };
+            let target_idx = adjusted.min(tabs.len().saturating_sub(1));
+            if target_idx == old_idx {
+                return false;
+            }
+            let moved = tabs.remove(old_idx);
+            tabs.insert(target_idx, moved);
+            *active = target_idx;
+            self.focused_leaf = Some(target_leaf);
+            return true;
+        }
+
+        // Cross-leaf or floating↔docked insertion.
+        let _ = self.remove_tab(&tab);
+        if let Some((tabs, active)) = self.find_leaf_or_floating_mut(target_leaf) {
+            let idx = insert_idx.min(tabs.len());
+            tabs.insert(idx, tab);
+            *active = idx;
+            self.focused_leaf = Some(target_leaf);
+        } else {
+            let _ = self.focus_or_open(tab);
+        }
+        true
+    }
+
+    fn find_leaf_or_floating_mut(&mut self, target: LeafId) -> Option<(&mut Vec<K>, &mut usize)> {
+        if let Some(leaf) = find_leaf_mut(&mut self.root, target) {
+            return Some(leaf);
+        }
+        self.floating
+            .iter_mut()
+            .find(|g| g.id == target)
+            .map(|g| (&mut g.tabs, &mut g.active))
+    }
+
     /// Tear `tab` out of its current leaf into a new floating window group.
     ///
     /// Returns `None` if `tab` is not open or is already the sole tab in a floating group.
@@ -809,5 +867,15 @@ fn max_leaf_id_in<K>(node: &DockNode<K>) -> u64 {
         DockNode::Empty => 0,
         DockNode::Leaf { id, .. } => id.0,
         DockNode::Split { first, second, .. } => max_leaf_id_in(first).max(max_leaf_id_in(second)),
+    }
+}
+
+fn find_leaf_mut<K>(node: &mut DockNode<K>, target: LeafId) -> Option<(&mut Vec<K>, &mut usize)> {
+    match node {
+        DockNode::Empty => None,
+        DockNode::Leaf { id, tabs, active } => (*id == target).then_some((tabs, active)),
+        DockNode::Split { first, second, .. } => {
+            find_leaf_mut(first, target).or_else(|| find_leaf_mut(second, target))
+        }
     }
 }

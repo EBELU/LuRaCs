@@ -11,7 +11,7 @@ use luracs_ui_theme::{Tokens, tokens_from_ctx};
 use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point, paint_drop_overlay};
 use crate::dock::workspace::{DockNode, DockWorkspace, LeafId, clamp_fraction};
 use crate::icons::IconId;
-use crate::tabs::{TabItem, TabStrip};
+use crate::tabs::{TabItem, TabStrip, compute_tab_insert_slot, paint_tab_insert_bar};
 
 /// Trait implemented by applications to supply tab titles, icons, closability, and body UI.
 pub trait DockTabViewer {
@@ -41,6 +41,7 @@ pub trait DockTabViewer {
 struct ActiveTabDrag<K> {
     tab: K,
     source_leaf: LeafId,
+    source_index: usize,
     is_sole_tab: bool,
     pointer: Pos2,
 }
@@ -50,6 +51,7 @@ enum DockAction<K> {
     FocusLeaf(LeafId),
     CloseTab(K),
     MoveTab { tab: K, target_leaf: LeafId, zone: DropZone },
+    InsertTabAt { tab: K, target_leaf: LeafId, insert_idx: usize },
     DockToEmptyRoot(K),
     TearOff { tab: K, pos: Pos2 },
 }
@@ -115,6 +117,7 @@ impl DockArea {
 
         let mut actions: Vec<DockAction<K>> = Vec::new();
         let mut leaf_rects: Vec<(LeafId, Rect)> = Vec::new();
+        let mut strip_targets: Vec<(LeafId, Rect, Vec<Rect>)> = Vec::new();
         let allow_chrome = !self.locked;
         let allow_interact = !self.locked && self.interactive;
 
@@ -127,6 +130,7 @@ impl DockArea {
             active_drag: &mut active_drag,
             actions: &mut actions,
             leaf_rects: &mut leaf_rects,
+            strip_targets: &mut strip_targets,
         };
 
         render_node(ui, &mut workspace.root, dock_rect, 0, viewer, &mut render_ctx);
@@ -136,13 +140,23 @@ impl DockArea {
             render_floating(ui, &mut workspace.floating, viewer, &mut render_ctx);
         }
 
-        // Paint translucent 5-zone drop overlay while a tab drag is active.
+        // Paint tab-strip insertion bar OR translucent 5-zone drop overlay while a tab drag is active.
         if let Some(drag) = &active_drag {
             let overlay_painter = ui.ctx().layer_painter(egui::LayerId::new(
                 Order::Foreground,
                 self.id.with("drop_overlay"),
             ));
-            if matches!(workspace.root, DockNode::Empty) {
+            if let Some((target_leaf, strip_rect, tab_rects)) =
+                find_strip_hit(&strip_targets, drag.pointer)
+            {
+                let (insert_idx, insert_x) =
+                    compute_tab_insert_slot(*strip_rect, tab_rects, drag.pointer.x);
+                let is_noop = *target_leaf == drag.source_leaf
+                    && (insert_idx == drag.source_index || insert_idx == drag.source_index + 1);
+                if !is_noop {
+                    paint_tab_insert_bar(&overlay_painter, *strip_rect, insert_x, &tokens);
+                }
+            } else if matches!(workspace.root, DockNode::Empty) {
                 if dock_rect.contains(drag.pointer) {
                     paint_drop_overlay(&overlay_painter, dock_rect, Some(DropZone::Center), &tokens);
                 }
@@ -163,8 +177,20 @@ impl DockArea {
         // Commit or persist drag state.
         if let Some(drag) = active_drag {
             if !ui.ctx().input(|i| i.pointer.primary_down()) {
-                // Pointer released: resolve drop target.
-                if matches!(workspace.root, DockNode::Empty) && dock_rect.contains(drag.pointer) {
+                // Pointer released: resolve drop target (tab strips take priority over 5-zone body).
+                if let Some((target_leaf, strip_rect, tab_rects)) =
+                    find_strip_hit(&strip_targets, drag.pointer)
+                {
+                    let (insert_idx, _) =
+                        compute_tab_insert_slot(*strip_rect, tab_rects, drag.pointer.x);
+                    actions.push(DockAction::InsertTabAt {
+                        tab: drag.tab,
+                        target_leaf: *target_leaf,
+                        insert_idx,
+                    });
+                } else if matches!(workspace.root, DockNode::Empty)
+                    && dock_rect.contains(drag.pointer)
+                {
                     actions.push(DockAction::DockToEmptyRoot(drag.tab));
                 } else if let Some((target_leaf, lrect)) = leaf_rects
                     .iter()
@@ -212,6 +238,13 @@ impl DockArea {
                 } => {
                     let _ = workspace.move_tab(tab, target_leaf, zone);
                 }
+                DockAction::InsertTabAt {
+                    tab,
+                    target_leaf,
+                    insert_idx,
+                } => {
+                    let _ = workspace.insert_tab_at(tab, target_leaf, insert_idx);
+                }
                 DockAction::DockToEmptyRoot(tab) => {
                     let _ = workspace.dock_to_empty_root(tab);
                 }
@@ -232,6 +265,7 @@ struct RenderCtx<'a, K> {
     active_drag: &'a mut Option<ActiveTabDrag<K>>,
     actions: &'a mut Vec<DockAction<K>>,
     leaf_rects: &'a mut Vec<(LeafId, Rect)>,
+    strip_targets: &'a mut Vec<(LeafId, Rect, Vec<Rect>)>,
 }
 
 fn render_node<K, V>(
@@ -377,6 +411,9 @@ fn render_leaf<K, V>(
             .focused(rcx.focused_leaf == Some(leaf_id))
             .show(&mut strip_ui);
 
+        rcx.strip_targets
+            .push((leaf_id, strip_out.strip_rect, strip_out.tab_rects));
+
         if let Some(idx) = strip_out.selected {
             rcx.actions.push(DockAction::SelectTab {
                 leaf: leaf_id,
@@ -398,6 +435,7 @@ fn render_leaf<K, V>(
             *rcx.active_drag = Some(ActiveTabDrag {
                 tab: tab.clone(),
                 source_leaf: leaf_id,
+                source_index: idx,
                 is_sole_tab: tabs.len() == 1,
                 pointer: pos,
             });
@@ -505,6 +543,9 @@ fn render_floating<K, V>(
                         .top_corner_radius(floating_r)
                         .show(ui);
 
+                    rcx.strip_targets
+                        .push((group.id, strip_out.strip_rect, strip_out.tab_rects));
+
                     if let Some(idx) = strip_out.selected {
                         rcx.actions.push(DockAction::SelectTab {
                             leaf: group.id,
@@ -526,6 +567,7 @@ fn render_floating<K, V>(
                         *rcx.active_drag = Some(ActiveTabDrag {
                             tab: tab.clone(),
                             source_leaf: group.id,
+                            source_index: idx,
                             is_sole_tab: group.tabs.len() == 1,
                             pointer: pos,
                         });
@@ -574,6 +616,16 @@ fn render_floating<K, V>(
             resp.response.rect.top().clamp(min_y, max_y),
         ];
     }
+}
+
+fn find_strip_hit(
+    strip_targets: &[(LeafId, Rect, Vec<Rect>)],
+    pointer: Pos2,
+) -> Option<&(LeafId, Rect, Vec<Rect>)> {
+    strip_targets
+        .iter()
+        .rev()
+        .find(|(_, strip_rect, _)| strip_rect.expand2(Vec2::new(0.0, 2.0)).contains(pointer))
 }
 
 fn hash_tab<K: Hash>(tab: &K) -> u64 {
