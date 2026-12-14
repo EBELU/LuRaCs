@@ -269,8 +269,8 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui)"]
-        EAPP["EguiApp / Gui (app.rs · Split::vertical main shell + dock toggle)"]
-        ECHROME["Shared Abstraction: gui::layout (Split · UiMetrics · toolbar) + gui::chrome (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
+        EAPP["EguiApp / Gui (app.rs · Split::vertical main shell resizable when expanded + dock toggle)"]
+        ECHROME["Shared Abstraction: gui::layout (Split opt-in resizable · grid_2x2 · UiMetrics · toolbar) + gui::chrome (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
         ESCR["4 Screens: Spectrum · Spectrogram · Map · Measure"]
         ETAB["8 Bottom Tabs: Spectrum Info · Spectrum ROIs · Spectrogram ROIs · Real Time Values · Detectors · Isotopics · Console · System Log"]
         EWIN["15 Secondary Viewports: 7 Resizable (Calibration · Resolution · Efficiency · Data Library · Settings · Docs · Bibliography) + 8 Fixed Utility Dialogs"]
