@@ -5,6 +5,7 @@
 //! for LuRaCs.
 
 pub mod bars;
+pub mod controls;
 pub mod dialog;
 pub mod dock;
 pub mod icons;
@@ -15,6 +16,7 @@ pub mod tabs;
 pub mod widgets;
 
 pub use bars::{Bar, BarKind, StatusPill, StatusReadout};
+pub use controls::{CraftSelect, CraftSlider, NumberField};
 pub use dialog::{CraftDialog, CraftDialogOutput};
 pub use dock::{
     COLLAPSED_STRIP_WIDTH, DEFAULT_FLYOUT_WIDTH, DockArea, DockNode, DockTabViewer, DockWorkspace,
@@ -4704,5 +4706,312 @@ mod tests {
                 && insp_rect.right() <= dock_rect.right() + 0.5,
             "narrow flyout {insp_rect:?} must stay strictly inside dock_rect {dock_rect:?}"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Craft form controls (NumberField, CraftSlider, CraftSelect)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn number_field_scrub_type_commit_cancel_clamp_and_disabled() {
+        struct State {
+            value: f64,
+            enabled: bool,
+            changed_count: usize,
+            rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    ui.add_enabled_ui(st.enabled, |ui| {
+                        let resp = NumberField::new(&mut st.value)
+                            .id_salt("nf_energy")
+                            .prefix("E₀")
+                            .suffix(" keV")
+                            .range(0.0..=1000.0)
+                            .speed(2.0)
+                            .decimals(2)
+                            .width(140.0)
+                            .show(ui);
+                        st.rect = resp.rect;
+                        if resp.changed() {
+                            st.changed_count += 1;
+                        }
+                    });
+                },
+                State {
+                    value: 100.0,
+                    enabled: true,
+                    changed_count: 0,
+                    rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let center = harness.state().rect.center();
+
+        // 1. Drag-to-scrub right by +25 px at speed 2.0 -> +50.0 -> 150.0.
+        let end = Pos2::new(center.x + 25.0, center.y);
+        harness.input_mut().events.push(Event::PointerMoved(center));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(end));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        assert!(
+            (harness.state().value - 150.0).abs() < 1e-6,
+            "expected 150.0 after scrub, got {}",
+            harness.state().value
+        );
+        assert!(harness.state().changed_count >= 1);
+
+        // 2. Click-to-type -> type "2000" -> Enter commits and clamps to 1000.0.
+        let prev_changes = harness.state().changed_count;
+        click_at(&mut harness, center);
+        harness
+            .input_mut()
+            .events
+            .push(Event::Text("2000".to_owned()));
+        harness.step();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(
+            (harness.state().value - 1000.0).abs() < 1e-6,
+            "expected clamped 1000.0 after typing 2000, got {}",
+            harness.state().value
+        );
+        assert!(harness.state().changed_count > prev_changes);
+
+        // 3. Click-to-type -> type "42" -> Escape cancels without changing value.
+        let changes_before_cancel = harness.state().changed_count;
+        click_at(&mut harness, center);
+        harness.input_mut().events.push(Event::Text("42".to_owned()));
+        harness.step();
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(
+            (harness.state().value - 1000.0).abs() < 1e-6,
+            "Escape must cancel edit, got {}",
+            harness.state().value
+        );
+        assert_eq!(harness.state().changed_count, changes_before_cancel);
+
+        // 4. Disabled state ignores clicks and drags.
+        harness.state_mut().enabled = false;
+        harness.run();
+        click_at(&mut harness, center);
+        harness.input_mut().events.push(Event::Text("5".to_owned()));
+        harness.step();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(
+            (harness.state().value - 1000.0).abs() < 1e-6,
+            "disabled NumberField must ignore edits, got {}",
+            harness.state().value
+        );
+    }
+
+    #[test]
+    fn craft_slider_click_drag_keyboard_step_and_disabled() {
+        struct State {
+            value: f64,
+            enabled: bool,
+            changed_count: usize,
+            rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    ui.add_enabled_ui(st.enabled, |ui| {
+                        let resp = CraftSlider::new(&mut st.value, 0.0..=100.0)
+                            .id_salt("slider_font")
+                            .step(5.0)
+                            .width(160.0)
+                            .suffix(" pt")
+                            .a11y_label("Font size")
+                            .show(ui);
+                        st.rect = resp.rect;
+                        if resp.changed() {
+                            st.changed_count += 1;
+                        }
+                    });
+                },
+                State {
+                    value: 20.0,
+                    enabled: true,
+                    changed_count: 0,
+                    rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let rect = harness.state().rect;
+
+        // 1. Click center of track -> ~50.0 (snapped to step 5.0).
+        click_at(&mut harness, rect.center());
+        assert!(
+            (harness.state().value - 50.0).abs() < 1e-6,
+            "expected 50.0 after center click, got {}",
+            harness.state().value
+        );
+        assert!(harness.state().changed_count >= 1);
+
+        // 2. Keyboard ArrowRight / ArrowLeft steps by 5.0 while focused.
+        harness.key_press(Key::ArrowRight);
+        harness.run();
+        assert!(
+            (harness.state().value - 55.0).abs() < 1e-6,
+            "expected 55.0 after ArrowRight, got {}",
+            harness.state().value
+        );
+        harness.key_press(Key::ArrowLeft);
+        harness.run();
+        assert!(
+            (harness.state().value - 50.0).abs() < 1e-6,
+            "expected 50.0 after ArrowLeft, got {}",
+            harness.state().value
+        );
+
+        // 3. Drag to past right edge -> clamps cleanly to 100.0.
+        let start = rect.center();
+        let far_right = Pos2::new(rect.right() + 40.0, start.y);
+        harness.input_mut().events.push(Event::PointerMoved(start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness
+            .input_mut()
+            .events
+            .push(Event::PointerMoved(far_right));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: far_right,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        assert!(
+            (harness.state().value - 100.0).abs() < 1e-6,
+            "expected clamped 100.0 after drag, got {}",
+            harness.state().value
+        );
+
+        // 4. Disabled state ignores clicks and keyboard input.
+        harness.state_mut().enabled = false;
+        harness.run();
+        click_at(&mut harness, Pos2::new(rect.left() + 8.0, rect.center().y));
+        harness.key_press(Key::ArrowLeft);
+        harness.run();
+        assert!(
+            (harness.state().value - 100.0).abs() < 1e-6,
+            "disabled CraftSlider must ignore input, got {}",
+            harness.state().value
+        );
+    }
+
+    #[test]
+    fn craft_select_opens_popup_selects_option_and_respects_disabled() {
+        use egui_kittest::kittest::Queryable;
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Model {
+            Linear,
+            Quadratic,
+            Stepped,
+        }
+
+        struct State {
+            selected: Model,
+            enabled: bool,
+            changed_count: usize,
+            trigger_rect: Rect,
+        }
+
+        let options = [Model::Linear, Model::Quadratic, Model::Stepped];
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 220.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    ui.add_enabled_ui(st.enabled, |ui| {
+                        let resp = CraftSelect::from_slice(
+                            ui,
+                            "select_bkg_model",
+                            &mut st.selected,
+                            &options,
+                            |m| format!("{m:?}"),
+                        );
+                        st.trigger_rect = resp.rect;
+                        if resp.changed() {
+                            st.changed_count += 1;
+                        }
+                    });
+                },
+                State {
+                    selected: Model::Linear,
+                    enabled: true,
+                    changed_count: 0,
+                    trigger_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        assert_eq!(harness.state().selected, Model::Linear);
+        assert_eq!(harness.state().changed_count, 0);
+
+        // 1. Open popup via ComboBox role and select "Quadratic".
+        harness.get_by_role(egui::Role::ComboBox).click();
+        harness.run();
+        assert!(
+            egui::Popup::is_any_open(&harness.ctx),
+            "CraftSelect popup should open on trigger click"
+        );
+
+        harness.get_by_label("Quadratic").click();
+        harness.run();
+        assert_eq!(harness.state().selected, Model::Quadratic);
+        assert_eq!(harness.state().changed_count, 1);
+        assert!(
+            !egui::Popup::is_any_open(&harness.ctx),
+            "CraftSelect popup should close after selecting an option"
+        );
+
+        // 2. Disabled state does not open popup.
+        harness.state_mut().enabled = false;
+        harness.run();
+        let trigger_center = harness.state().trigger_rect.center();
+        click_at(&mut harness, trigger_center);
+        assert!(
+            !egui::Popup::is_any_open(&harness.ctx),
+            "disabled CraftSelect must not open popup"
+        );
+        assert_eq!(harness.state().selected, Model::Quadratic);
     }
 }

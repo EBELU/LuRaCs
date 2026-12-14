@@ -811,11 +811,13 @@ impl SettingsDialog {
 
         form_grid(ui, "settings_theme_grid", 2, |ui| {
             ui.label("Theme");
-            egui::ComboBox::from_id_salt("settings_theme_combo")
-                .selected_text(label)
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("settings_theme_combo", &label)
+                .width(180.0)
+                .a11y_label("Theme")
+                .show(ui, |ui| {
                     for theme in registry.iter() {
-                        ui.selectable_value(
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
                             &mut self.draft.theme_name,
                             theme.meta.name.clone(),
                             theme.meta.label(),
@@ -840,12 +842,19 @@ impl SettingsDialog {
                 .draft
                 .craft_brightness
                 .map_or("Theme Default", luracs_ui_theme::Brightness::label);
-            egui::ComboBox::from_id_salt("settings_craft_brightness")
-                .selected_text(tone_label)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.draft.craft_brightness, None, "Theme Default");
+            luracs_ui_kit::CraftSelect::new("settings_craft_brightness", tone_label)
+                .width(180.0)
+                .a11y_label("Craft Tone")
+                .show(ui, |ui| {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.draft.craft_brightness,
+                        None,
+                        "Theme Default",
+                    );
                     for tone in luracs_ui_theme::Brightness::ALL {
-                        ui.selectable_value(
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
                             &mut self.draft.craft_brightness,
                             Some(tone),
                             tone.label(),
@@ -874,17 +883,30 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
-            egui::ComboBox::from_id_salt("settings_color_scheme_combo")
-                .selected_text(color_scheme_label(self.draft.color_rotator_scheme))
-                .show_ui(ui, |ui| {
-                    for (scheme, label) in color_scheme_choices() {
-                        ui.selectable_value(&mut self.draft.color_rotator_scheme, scheme, label);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new(
+                "settings_color_scheme_combo",
+                color_scheme_label(self.draft.color_rotator_scheme),
+            )
+            .width(180.0)
+            .a11y_label("Plot Colour Scheme")
+            .show(ui, |ui| {
+                for (scheme, label) in color_scheme_choices() {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.draft.color_rotator_scheme,
+                        scheme,
+                        label,
+                    );
+                }
+            });
             ui.end_row();
 
             ui.label("Font size");
-            ui.add(egui::Slider::new(&mut self.draft.font_size, 8..=48));
+            luracs_ui_kit::CraftSlider::new(&mut self.draft.font_size, 8..=48)
+                .id_salt("settings_font_size_slider")
+                .suffix(" pt")
+                .a11y_label("Font size")
+                .show(ui);
             ui.end_row();
         });
     }
@@ -1180,12 +1202,12 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Energy x max");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.energy_max)
-                    .range(100.0..=10_000.0)
-                    .suffix(" keV")
-                    .speed(10.0),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
+                .range(100.0..=10_000.0)
+                .suffix(" keV")
+                .speed(10.0)
+                .width(120.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Spectrum layout");
@@ -1216,37 +1238,37 @@ impl SettingsDialog {
     fn render_scanning(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_scanning_grid", 2, |ui| {
             ui.label("Update loop delay");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.update_loop_delay_s)
-                    .range(0.5..=1024.0)
-                    .speed(0.5)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
+                .range(0.5..=1024.0)
+                .speed(0.5)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Spectrum update delay");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.spectrum_update_delay_s)
-                    .range(0.5..=1024.0)
-                    .speed(0.5)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrum_update_delay_s)
+                .range(0.5..=1024.0)
+                .speed(0.5)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("GUI scan length");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.ui_scan_length)
-                    .range(1..=100)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.ui_scan_length)
+                .range(1..=100)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Headless scan length");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.headless_scan_length)
-                    .range(1..=100)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.headless_scan_length)
+                .range(1..=100)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
         });
     }
@@ -1254,25 +1276,28 @@ impl SettingsDialog {
     fn render_gps(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_gps_grid", 2, |ui| {
             ui.label("Sample frequency");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.gps_sample_frequency)
-                    .range(0.1..=100.0)
-                    .speed(0.1)
-                    .suffix(" Hz"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
+                .range(0.1..=100.0)
+                .speed(0.1)
+                .suffix(" Hz")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Point alpha");
-            ui.add(egui::Slider::new(&mut self.draft.gps_point_alpha, 0..=255));
+            luracs_ui_kit::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
+                .id_salt("settings_gps_point_alpha")
+                .a11y_label("Point alpha")
+                .show(ui);
             ui.end_row();
 
             ui.label("Move-to-max rate");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.gps_move_to_current_max_rate_s)
-                    .range(0.1..=60.0)
-                    .speed(0.1)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.gps_move_to_current_max_rate_s)
+                .range(0.1..=60.0)
+                .speed(0.1)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Extra GPS data");
@@ -1294,15 +1319,18 @@ impl SettingsDialog {
     fn render_optimizer(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_optimizer_grid", 2, |ui| {
             ui.label("Max iterations");
-            ui.add(egui::DragValue::new(&mut self.draft.optimizer_max_iter).range(1..=10_000));
+            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
+                .range(1..=10_000)
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Tolerance");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.optimizer_tolerance)
-                    .range(1e-9..=1.0)
-                    .speed(1e-6),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_tolerance)
+                .range(1e-9..=1.0)
+                .speed(1e-6)
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("Weighting");
@@ -1314,10 +1342,10 @@ impl SettingsDialog {
     fn render_real_time(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_real_time_grid", 2, |ui| {
             ui.label("Values buffer length");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.real_time_values_buffer_length)
-                    .range(1..=10_000),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
+                .range(1..=10_000)
+                .width(110.0)
+                .show(ui);
             ui.end_row();
         });
     }
@@ -1325,19 +1353,19 @@ impl SettingsDialog {
     fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
             ui.label("History length");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.spectrogram_history_length)
-                    .range(32..=100_000),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
+                .range(32..=100_000)
+                .width(110.0)
+                .show(ui);
             ui.end_row();
 
             ui.label("ROI display duration");
-            ui.add(
-                egui::DragValue::new(&mut self.draft.spectrogram_roi_display_duration_s)
-                    .range(1.0..=3600.0)
-                    .speed(1.0)
-                    .suffix(" s"),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_roi_display_duration_s)
+                .range(1.0..=3600.0)
+                .speed(1.0)
+                .suffix(" s")
+                .width(110.0)
+                .show(ui);
             ui.end_row();
         });
     }
@@ -1367,7 +1395,10 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Log buffer length");
-            ui.add(egui::DragValue::new(&mut self.draft.logging_buffer_length).range(10..=100_000));
+            luracs_ui_kit::NumberField::new(&mut self.draft.logging_buffer_length)
+                .range(10..=100_000)
+                .width(110.0)
+                .show(ui);
             ui.end_row();
         });
         ui.label(

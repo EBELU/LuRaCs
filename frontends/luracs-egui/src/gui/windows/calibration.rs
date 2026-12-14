@@ -585,11 +585,16 @@ impl CalibrationWindow {
         toolbar(ui, |ui| {
             ui.label("Spectrum:");
             let prev = self.selected_spectrum.clone();
-            egui::ComboBox::from_id_salt("cal_spec_combo")
-                .selected_text(&self.selected_spectrum)
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
+                .width(180.0)
+                .show(ui, |ui| {
                     for s in spectra {
-                        ui.selectable_value(&mut self.selected_spectrum, s.clone(), s);
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_spectrum,
+                            s.clone(),
+                            s,
+                        );
                     }
                 });
             if self.selected_spectrum != prev {
@@ -631,16 +636,16 @@ impl CalibrationWindow {
                 ui.checkbox(&mut row.checked, "");
                 ui.label(&row.roi_name);
                 ui.label(&row.nuclide);
-                ui.add(
-                    egui::DragValue::new(&mut row.measured)
-                        .speed(0.5)
-                        .max_decimals(2),
-                );
-                ui.add(
-                    egui::DragValue::new(&mut row.reference)
-                        .speed(0.5)
-                        .max_decimals(2),
-                );
+                luracs_ui_kit::NumberField::new(&mut row.measured)
+                    .speed(0.5)
+                    .decimals(2)
+                    .width(84.0)
+                    .show(ui);
+                luracs_ui_kit::NumberField::new(&mut row.reference)
+                    .speed(0.5)
+                    .decimals(2)
+                    .width(84.0)
+                    .show(ui);
                 ui.label(format!("{:.2}", row.reference - row.measured));
                 if row.tag.is_none() {
                     if ui
@@ -684,15 +689,18 @@ impl CalibrationWindow {
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
-            ui.add(egui::DragValue::new(&mut self.poly_degree).range(0..=3));
+            luracs_ui_kit::NumberField::new(&mut self.poly_degree)
+                .range(0..=3)
+                .width(56.0)
+                .show(ui);
             for i in 0..4 {
                 ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                    ui.label(format!("a{i} ="));
-                    ui.add(
-                        egui::DragValue::new(&mut self.poly_coeffs_asc[i])
-                            .speed(0.01)
-                            .max_decimals(6),
-                    );
+                    luracs_ui_kit::NumberField::new(&mut self.poly_coeffs_asc[i])
+                        .prefix(format!("a{i}"))
+                        .speed(0.01)
+                        .decimals(6)
+                        .width(104.0)
+                        .show(ui);
                 });
             }
         });

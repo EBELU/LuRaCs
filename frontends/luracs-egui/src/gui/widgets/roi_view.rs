@@ -217,52 +217,91 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Lower bound:");
-                    ui.add(
-                        egui::DragValue::new(&mut draft.roi_bound.0)
-                            .speed(0.5)
-                            .range(0.0..=(draft.roi_bound.1 - MIN_ROI_WIDTH).max(0.0)),
-                    );
+                    luracs_ui_kit::NumberField::new(&mut draft.roi_bound.0)
+                        .speed(0.5)
+                        .suffix(" keV")
+                        .width(120.0)
+                        .range(0.0..=(draft.roi_bound.1 - MIN_ROI_WIDTH).max(0.0))
+                        .show(ui);
                     ui.end_row();
 
                     ui.label("Upper bound:");
-                    ui.add(
-                        egui::DragValue::new(&mut draft.roi_bound.1)
-                            .speed(0.5)
-                            .range((draft.roi_bound.0 + MIN_ROI_WIDTH)..=f64::MAX),
-                    );
+                    luracs_ui_kit::NumberField::new(&mut draft.roi_bound.1)
+                        .speed(0.5)
+                        .suffix(" keV")
+                        .width(120.0)
+                        .range((draft.roi_bound.0 + MIN_ROI_WIDTH)..=f64::MAX)
+                        .show(ui);
                     ui.end_row();
 
                     ui.label("Fit model:");
-                    egui::ComboBox::from_id_salt("roi_edit_fit_type")
-                        .selected_text(format!("{:?}", draft.fit_type))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut draft.fit_type, FitType::Gaussian, "Gaussian");
-                            ui.selectable_value(
-                                &mut draft.fit_type,
-                                FitType::SkewedGaussian,
-                                "Skewed Gaussian",
-                            );
-                            ui.selectable_value(&mut draft.fit_type, FitType::None, "None");
-                        });
+                    luracs_ui_kit::CraftSelect::new(
+                        "roi_edit_fit_type",
+                        format!("{:?}", draft.fit_type),
+                    )
+                    .width(160.0)
+                    .show(ui, |ui| {
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.fit_type,
+                            FitType::Gaussian,
+                            "Gaussian",
+                        );
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.fit_type,
+                            FitType::SkewedGaussian,
+                            "Skewed Gaussian",
+                        );
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.fit_type,
+                            FitType::None,
+                            "None",
+                        );
+                    });
                     ui.end_row();
 
                     ui.label("Background:");
-                    egui::ComboBox::from_id_salt("roi_edit_bkg_type")
-                        .selected_text(format!("{:?}", draft.bkg_type))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut draft.bkg_type, BkgType::Linear, "Linear");
-                            ui.selectable_value(
-                                &mut draft.bkg_type,
-                                BkgType::Quadratic,
-                                "Quadratic",
-                            );
-                            ui.selectable_value(&mut draft.bkg_type, BkgType::Stepped, "Stepped");
-                            ui.selectable_value(&mut draft.bkg_type, BkgType::None, "None");
-                        });
+                    luracs_ui_kit::CraftSelect::new(
+                        "roi_edit_bkg_type",
+                        format!("{:?}", draft.bkg_type),
+                    )
+                    .width(160.0)
+                    .show(ui, |ui| {
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.bkg_type,
+                            BkgType::Linear,
+                            "Linear",
+                        );
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.bkg_type,
+                            BkgType::Quadratic,
+                            "Quadratic",
+                        );
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.bkg_type,
+                            BkgType::Stepped,
+                            "Stepped",
+                        );
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut draft.bkg_type,
+                            BkgType::None,
+                            "None",
+                        );
+                    });
                     ui.end_row();
 
                     ui.label("Bkg channels:");
-                    ui.add(egui::DragValue::new(&mut draft.bkg_est_channels).range(1..=64));
+                    luracs_ui_kit::NumberField::new(&mut draft.bkg_est_channels)
+                        .range(1..=64)
+                        .suffix(" ch")
+                        .width(100.0)
+                        .show(ui);
                     ui.end_row();
 
                     ui.label("Nuclide:");
@@ -280,27 +319,32 @@ fn render_roi_edit_modal(
                         },
                         NuclideId::to_name,
                     );
-                    egui::ComboBox::from_id_salt("roi_edit_nuclide")
-                        .selected_text(nuclide_label)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show_ui(ui, |ui| {
+                    luracs_ui_kit::CraftSelect::new("roi_edit_nuclide", nuclide_label)
+                        .width(180.0)
+                        .popup_width(200.0)
+                        .show(ui, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut draft.nuclide_filter)
                                     .hint_text("Filter nuclides...")
-                                    .desired_width(160.0),
+                                    .desired_width(180.0),
                             );
-                            ui.separator();
+                            luracs_ui_kit::Divider::horizontal().show(ui);
 
                             let none_selected =
                                 draft.selected_nuclide.is_none() && !is_annihilation;
-                            if ui.selectable_label(none_selected, "None").clicked() {
+                            if luracs_ui_kit::CraftSelect::option(ui, none_selected, "None")
+                                .clicked()
+                            {
                                 draft.selected_nuclide = None;
                                 draft.emission = None;
                                 ui.close();
                             }
-                            if ui
-                                .selectable_label(is_annihilation, "Annihilation (511 keV)")
-                                .clicked()
+                            if luracs_ui_kit::CraftSelect::option(
+                                ui,
+                                is_annihilation,
+                                "Annihilation (511 keV)",
+                            )
+                            .clicked()
                             {
                                 draft.selected_nuclide = None;
                                 draft.emission = Some(Emission::annihilation());
@@ -318,10 +362,16 @@ fn render_roi_edit_modal(
                                 .collect();
                             prioritized.sort_by_key(|id| (id.a(), id.z()));
                             if !prioritized.is_empty() {
-                                ui.separator();
+                                luracs_ui_kit::Divider::horizontal().show(ui);
                                 for id in &prioritized {
                                     let selected = draft.selected_nuclide == Some(*id);
-                                    if ui.selectable_label(selected, id.to_name()).clicked() {
+                                    if luracs_ui_kit::CraftSelect::option(
+                                        ui,
+                                        selected,
+                                        &id.to_name(),
+                                    )
+                                    .clicked()
+                                    {
                                         draft.selected_nuclide = Some(*id);
                                         draft.emission = nuclide_library
                                             .get_nuclide(*id)
@@ -346,11 +396,13 @@ fn render_roi_edit_modal(
                                     break;
                                 }
                                 if !added_sep {
-                                    ui.separator();
+                                    luracs_ui_kit::Divider::horizontal().show(ui);
                                     added_sep = true;
                                 }
                                 let selected = draft.selected_nuclide == Some(id);
-                                if ui.selectable_label(selected, id.to_name()).clicked() {
+                                if luracs_ui_kit::CraftSelect::option(ui, selected, &id.to_name())
+                                    .clicked()
+                                {
                                     draft.selected_nuclide = Some(id);
                                     draft.emission = nuclide_library
                                         .get_nuclide(id)
@@ -360,7 +412,7 @@ fn render_roi_edit_modal(
                                 shown += 1;
                             }
                             if truncated {
-                                ui.separator();
+                                luracs_ui_kit::Divider::horizontal().show(ui);
                                 ui.weak("Type above to narrow results...");
                             }
                         });
@@ -381,23 +433,31 @@ fn render_roi_edit_modal(
                         format_emission_label,
                     );
                     ui.add_enabled_ui(selected_nuclide_rec.is_some(), |ui| {
-                        egui::ComboBox::from_id_salt("roi_edit_emission")
-                            .selected_text(emission_label)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(draft.emission.is_none(), "None")
-                                    .clicked()
+                        luracs_ui_kit::CraftSelect::new("roi_edit_emission", emission_label)
+                            .width(180.0)
+                            .show(ui, |ui| {
+                                if luracs_ui_kit::CraftSelect::option(
+                                    ui,
+                                    draft.emission.is_none(),
+                                    "None",
+                                )
+                                .clicked()
                                 {
                                     draft.emission = None;
+                                    ui.close();
                                 }
                                 if let Some(nuc) = selected_nuclide_rec {
                                     for em in sorted_emissions_for_nuclide(nuc) {
                                         let is_sel = draft.emission.as_ref() == Some(&em);
-                                        if ui
-                                            .selectable_label(is_sel, format_emission_label(&em))
-                                            .clicked()
+                                        if luracs_ui_kit::CraftSelect::option(
+                                            ui,
+                                            is_sel,
+                                            &format_emission_label(&em),
+                                        )
+                                        .clicked()
                                         {
                                             draft.emission = Some(em);
+                                            ui.close();
                                         }
                                     }
                                 }
@@ -411,20 +471,23 @@ fn render_roi_edit_modal(
                         luracs_core::RoiWeighting::PoissonSigma => "Poisson (σ)",
                         luracs_core::RoiWeighting::PoissonCash => "Poisson (Cash)",
                     };
-                    egui::ComboBox::from_id_salt("roi_edit_weighting")
-                        .selected_text(weight_label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
+                    luracs_ui_kit::CraftSelect::new("roi_edit_weighting", weight_label)
+                        .width(160.0)
+                        .show(ui, |ui| {
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::Unweighted,
                                 "Unweighted",
                             );
-                            ui.selectable_value(
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::PoissonSigma,
                                 "Poisson (σ)",
                             );
-                            ui.selectable_value(
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::PoissonCash,
                                 "Poisson (Cash)",
