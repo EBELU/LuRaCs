@@ -171,6 +171,17 @@ impl DeconvolutionWindow {
         self.pending_confirmation.is_some() || self.error_message.is_some()
     }
 
+    /// Takes and clears any pending worker/validation error message so the caller
+    /// can promote it into a root modal when the Deconvolution panel cannot be shown.
+    pub const fn take_error_message(&mut self) -> Option<String> {
+        self.error_message.take()
+    }
+
+    #[doc(hidden)]
+    pub fn set_error_for_test(&mut self, message: impl Into<String>) {
+        self.error_message = Some(message.into());
+    }
+
     /// Drains background RL/ML-EM worker events even when the panel tab is inactive.
     pub fn poll_worker(&mut self, ctx: &egui::Context, spectrum_manager: &SpectrumManager) {
         self.poll_events(spectrum_manager);

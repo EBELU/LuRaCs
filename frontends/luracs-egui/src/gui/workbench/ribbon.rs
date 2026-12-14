@@ -64,7 +64,15 @@ pub fn render_ribbon(
 ) -> Vec<RibbonAction> {
     let mut actions = Vec::new();
     let total_width = ui.available_width();
-    let compact = total_width < 960.0;
+    let em = ui.text_style_height(&egui::TextStyle::Body);
+    let compact = total_width < 960.0 || em >= 18.0;
+    let max_inline_presets = if total_width < 960.0 && em >= 18.0 {
+        1
+    } else if compact {
+        2
+    } else {
+        MAX_INLINE_PRESETS
+    };
 
     egui::MenuBar::new().ui(ui, |ui| {
         if compact {
@@ -81,6 +89,10 @@ pub fn render_ribbon(
         ui.separator();
 
         if active_locked {
+            if ribbon_state.renaming_preset_id.is_some() {
+                ribbon_state.renaming_preset_id = None;
+                ribbon_state.rename_buffer.clear();
+            }
             ui.label(
                 egui::RichText::new("SI Mode")
                     .strong()
@@ -91,7 +103,7 @@ pub fn render_ribbon(
             }
         } else {
             let unlocked: Vec<&WorkspacePreset> = presets.iter().filter(|p| !p.locked).collect();
-            let inline_count = unlocked.len().min(MAX_INLINE_PRESETS);
+            let inline_count = unlocked.len().min(max_inline_presets);
             for preset in &unlocked[..inline_count] {
                 let selected = preset.id == active_preset_id;
                 let resp = ui.selectable_label(selected, &preset.name);
@@ -100,7 +112,7 @@ pub fn render_ribbon(
                 }
             }
 
-            if unlocked.len() > MAX_INLINE_PRESETS {
+            if unlocked.len() > inline_count {
                 let overflow = &unlocked[inline_count..];
                 let overflow_active = overflow.iter().any(|p| p.id == active_preset_id);
                 let more_label = if overflow_active {
@@ -128,12 +140,14 @@ pub fn render_ribbon(
                 .find(|p| p.id == active_preset_id)
                 .is_some_and(|p| p.built_in);
 
+            let mut plus_menu_rendered = false;
             egui::containers::menu::MenuButton::new("+")
                 .config(
                     egui::containers::menu::MenuConfig::new()
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
                 )
                 .ui(ui, |ui| {
+                plus_menu_rendered = true;
                 ui.set_min_width(240.0);
                 ui.strong("Save Current Layout As…");
                 ui.horizontal(|ui| {
@@ -232,6 +246,10 @@ pub fn render_ribbon(
             })
             .0
             .on_hover_text("Manage workspace layouts");
+            if !plus_menu_rendered && ribbon_state.renaming_preset_id.is_some() {
+                ribbon_state.renaming_preset_id = None;
+                ribbon_state.rename_buffer.clear();
+            }
         }
 
         ui.separator();

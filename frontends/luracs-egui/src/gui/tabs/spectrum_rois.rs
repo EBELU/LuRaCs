@@ -72,9 +72,11 @@ impl SpectrumRoisTab {
     ) {
         let _ = use_chi2_weight;
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
-        self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-        ui.separator();
-        self.render_roi_table(ui, spectrum_manager, roi_manager);
+        ui.add_enabled_ui(!self.info_open, |ui| {
+            self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
+            ui.separator();
+            self.render_roi_table(ui, spectrum_manager, roi_manager);
+        });
 
         if self.info_open {
             self.render_info_dialog(ui, spectrum_manager, roi_manager);

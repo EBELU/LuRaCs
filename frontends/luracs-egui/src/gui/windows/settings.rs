@@ -428,7 +428,7 @@ impl SettingsDialog {
         }
     }
 
-    fn poll_layout_file_dialog(&mut self) {
+    pub fn poll_layout_file_dialog(&mut self) {
         let Some(result) = self.layout_file_slot.take_ready() else {
             return;
         };

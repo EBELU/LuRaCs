@@ -184,11 +184,14 @@ pub struct SpectrumScreen {
 impl SpectrumScreen {
     #[must_use]
     pub fn has_open_modal(&self) -> bool {
-        self.combined.roi_view.edit_draft.is_some()
-            || self
-                .tabs
-                .values()
-                .any(|tab| tab.roi_view.edit_draft.is_some())
+        match self.mode {
+            PlotMode::Combined => self.combined.roi_view.edit_draft.is_some(),
+            PlotMode::Tabbed => self
+                .current_tab
+                .as_deref()
+                .and_then(|name| self.tabs.get(name))
+                .is_some_and(|tab| tab.roi_view.edit_draft.is_some()),
+        }
     }
 
     /// Opens the ROI edit modal on the active plot matching `spectrum`.
@@ -206,8 +209,6 @@ impl SpectrumScreen {
                     && let Some(tab) = self.tabs.get_mut(active)
                 {
                     tab.roi_view.edit_draft = Some(draft);
-                } else {
-                    self.combined.roi_view.edit_draft = Some(draft);
                 }
             }
         }
@@ -240,6 +241,12 @@ impl SpectrumScreen {
             return;
         }
         self.mode = mode;
+
+        // Clear any open Edit ROI modal so mode transitions cannot strand a hidden draft.
+        self.combined.roi_view.edit_draft = None;
+        for state in self.tabs.values_mut() {
+            state.roi_view.edit_draft = None;
+        }
 
         self.gui_actions
             .push_cmd(luracs_core::AppCommand::ClearAllRois);
@@ -514,7 +521,10 @@ impl SpectrumScreen {
                 );
             }
             PlotMode::Tabbed => {
-                render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
+                let modal_open = self.has_open_modal();
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
+                });
                 ui.separator();
 
                 match self.current_tab.clone() {

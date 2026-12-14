@@ -29,8 +29,8 @@ use luracs_egui::gui::chrome::{BASE_FONT_SIZE, WindowPolicy};
 use luracs_egui::gui::layout::{ScrollMode, SizeSpec, Split};
 use luracs_egui::gui::workbench::{ConnectionTab, LayoutStore, PanelId, WorkbenchState};
 use luracs_egui::gui::{
-    CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, InfoModal, Modal, ModalKind,
-    ResolutionWindow, SettingsDialog, UsbWindow,
+    CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, GuiAction, InfoModal, Modal,
+    ModalKind, PlotMode, ResolutionWindow, SettingsDialog, UsbWindow,
 };
 use ndarray::Array1;
 
@@ -1069,49 +1069,62 @@ fn workbench_all_presets_and_si_mode_across_viewports() {
 
 #[test]
 fn workbench_large_font_24_presets_and_ribbon() {
-    let tmp = TempDirGuard::new("wb_font24_presets");
-    let app = make_headless_app(tmp.path(), Some(24));
-    let size = egui::vec2(1280.0, 800.0);
+    for (vp_label, size) in [
+        ("1280x800", egui::vec2(1280.0, 800.0)),
+        ("800x600", egui::vec2(800.0, 600.0)),
+    ] {
+        let tmp = TempDirGuard::new(&format!("wb_font24_presets_{vp_label}"));
+        let app = make_headless_app(tmp.path(), Some(24));
 
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                apply_font_size(ui.ctx(), 24.0);
-                app.render_ui(ui);
-            },
-            app,
-        );
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    apply_font_size(ui.ctx(), 24.0);
+                    app.render_ui(ui);
+                },
+                app,
+            );
 
-    for preset_id in UNLOCKED_PRESETS {
-        assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
+        for preset_id in UNLOCKED_PRESETS {
+            assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
+            harness.run();
+
+            let ctx_label = format!("font24/{vp_label}/{preset_id}");
+            assert_all_visible_panels_positive_and_non_overlapping(
+                &harness.state().gui.last_panel_rects,
+                &ctx_label,
+            );
+            for label in ["LuRaCs", "Ctrl+K", "0 dev", "Start"] {
+                assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
+            }
+        }
+
+        // Also verify locked SI mode at 24 pt font scale.
+        harness.state_mut().gui.set_si_mode(true);
         harness.run();
-
-        let ctx_label = format!("font24/{preset_id}");
-        assert_all_visible_panels_positive_and_non_overlapping(
-            &harness.state().gui.last_panel_rects,
-            &ctx_label,
-        );
-        assert_button_visible_in_viewport(&harness, "LuRaCs", size, &ctx_label);
+        assert!(harness.state().gui.workbench.is_locked());
+        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
+        let measure_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Measure)
+            .copied()
+            .expect("Measure must render in SI mode at 24 pt");
+        assert_positive_rect(measure_rect, &format!("font24/{vp_label}/si_mode Measure"));
+        for label in ["LuRaCs", "Ctrl+K", "0 dev", "Start"] {
+            assert_button_visible_in_viewport(
+                &harness,
+                label,
+                size,
+                &format!("font24/{vp_label}/si_mode"),
+            );
+        }
     }
-
-    // Also verify locked SI mode at 24 pt font scale.
-    harness.state_mut().gui.set_si_mode(true);
-    harness.run();
-    assert!(harness.state().gui.workbench.is_locked());
-    assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
-    let measure_rect = harness
-        .state()
-        .gui
-        .last_panel_rects
-        .get(&PanelId::Measure)
-        .copied()
-        .expect("Measure must render in SI mode at 24 pt");
-    assert_positive_rect(measure_rect, "font24/si_mode Measure");
-    assert_button_visible_in_viewport(&harness, "LuRaCs", size, "font24/si_mode");
 }
 
 #[test]
@@ -1154,7 +1167,8 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         );
     }
 
-    // 3. Factory reset restores modified built-in presets while preserving user presets.
+    // 3. Factory reset restores modified built-in presets while preserving user presets,
+    //    and persists the reset cleanly to disk.
     {
         let mut wb = WorkbenchState::load(layouts_path.clone());
         assert!(wb.select_preset("analysis"));
@@ -1162,10 +1176,22 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         assert!(wb.is_panel_open(PanelId::Deconvolution));
 
         wb.store.reset_all_built_ins();
+        wb.mark_dirty();
+        wb.save_if_dirty();
         assert!(!wb.is_panel_open(PanelId::Deconvolution));
         assert!(
             wb.store.preset("field-run").is_some(),
             "reset_all_built_ins must preserve user presets"
+        );
+
+        let reloaded = WorkbenchState::load(layouts_path.clone());
+        assert!(
+            !reloaded.is_panel_open(PanelId::Deconvolution),
+            "factory reset must persist to disk across reload"
+        );
+        assert!(
+            reloaded.store.preset("field-run").is_some(),
+            "user preset must still be preserved after reload"
         );
     }
 
@@ -1233,12 +1259,27 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
     harness.step();
     assert!(!harness.state().gui.command_palette.is_open());
 
-    // 2. Connections Hub renders all 5 tabs cleanly without panic.
+    // 2. Connections Hub renders all 5 tabs cleanly via both open_tab and clicking tab buttons.
     for tab in ConnectionTab::ALL {
         harness.state_mut().gui.connections_hub.open_tab(tab);
         harness.run();
         assert!(harness.state().gui.connections_hub.is_open());
         assert_eq!(harness.state().gui.connections_hub.active_tab(), tab);
+    }
+    for (label, expected_tab) in [
+        ("USB", ConnectionTab::Usb),
+        ("BLE", ConnectionTab::Ble),
+        ("Network", ConnectionTab::Network),
+        ("Serial GPS", ConnectionTab::SerialGps),
+        ("Drivers", ConnectionTab::Drivers),
+    ] {
+        harness.get_by_label(label).click();
+        harness.run();
+        assert_eq!(
+            harness.state().gui.connections_hub.active_tab(),
+            expected_tab,
+            "clicking Connections Hub '{label}' tab button must switch active_tab"
+        );
     }
 
     // Opening Command Palette via Ctrl+K closes Connections Hub.
@@ -1246,6 +1287,54 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
     harness.step();
     assert!(harness.state().gui.command_palette.is_open());
     assert!(!harness.state().gui.connections_hub.is_open());
+
+    // 2b. Command Palette fuzzy filtering + keyboard execution switches to Preset: Survey.
+    harness.run();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("Preset: Survey".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    harness.run();
+    assert!(!harness.state().gui.command_palette.is_open());
+    assert_eq!(
+        harness.state().gui.workbench.store.active_preset_id(),
+        "survey",
+        "Command Palette fuzzy search + Enter must switch to Survey preset"
+    );
+
+    // 2c. In locked SI Mode, Ctrl+K must omit Preset switching entries (cannot bypass ExitSiMode confirmation).
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    harness.run();
+    assert!(harness.state().gui.command_palette.is_open());
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("Preset: Survey".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    harness.run();
+    assert_eq!(
+        harness.state().gui.workbench.store.active_preset_id(),
+        "si_mode",
+        "SI Mode must not allow switching presets via Command Palette"
+    );
+    assert!(harness.state().gui.workbench.is_locked());
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.state_mut().gui.set_si_mode(false);
+    harness.run();
+
+    // Re-open Command Palette for modal isolation checks below.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(harness.state().gui.command_palette.is_open());
 
     // 3. Modal input-blocking isolation above Command Palette:
     //    First Escape dismisses only the root modal; Command Palette stays open.
@@ -1306,4 +1395,266 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
     harness.key_press(egui::Key::Escape);
     harness.step();
     assert!(!harness.state().gui.connections_hub.is_open());
+}
+
+#[test]
+fn workbench_inactive_deconvolution_error_auto_focuses_or_promotes_in_si_mode() {
+    let tmp = TempDirGuard::new("wb_deconv_error");
+    let app = make_headless_app(tmp.path(), None);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. Unlocked preset: Deconvolution is not open; worker error must auto-open/focus it
+    //    so the user can see and dismiss the modal without deadlock.
+    assert!(!harness.state().gui.workbench.is_panel_active(PanelId::Deconvolution));
+    harness
+        .state_mut()
+        .gui
+        .deconvolution_window
+        .set_error_for_test("Response matrix mismatch");
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_active(PanelId::Deconvolution),
+        "worker error on inactive Deconvolution panel must auto-focus/open it when unlocked"
+    );
+    // Dismiss the Deconvolution error modal with Escape.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.run();
+    assert!(!harness.state().gui.deconvolution_window.has_open_modal());
+
+    // 2. Locked SI Mode: Deconvolution cannot be opened; worker error must be promoted to
+    //    the ROOT modal stack and cleared on deconvolution_window.
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+    assert!(harness.state().gui.workbench.is_locked());
+    harness
+        .state_mut()
+        .gui
+        .deconvolution_window
+        .set_error_for_test("Background worker failed in SI mode");
+    harness.run();
+    assert!(
+        !harness.state().gui.deconvolution_window.has_open_modal(),
+        "local Deconvolution error must be cleared after promotion in SI mode"
+    );
+    assert!(
+        !harness.state().gui.modal_stack.is_empty(),
+        "Deconvolution error must be promoted to ROOT modal_stack in SI mode"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().gui.modal_stack.is_empty());
+}
+
+#[test]
+fn workbench_edit_roi_in_si_mode_and_tabbed_mode_no_deadlock() {
+    let tmp = TempDirGuard::new("wb_edit_roi_modes");
+    let mut app = make_headless_app(tmp.path(), None);
+    let mut new_roi = luracs_core::NewRoi::new(500.0, 700.0);
+    new_roi.alias = Some("Cs137".to_owned());
+    new_roi.owner_spectrum = Some("RegSpec".to_owned());
+    drop(
+        app.core
+            .step_with_commands([luracs_core::AppCommand::AddRoi(Box::new(new_roi))]),
+    );
+    let roi_tag = app
+        .core
+        .roi_manager()
+        .registry()
+        .keys()
+        .next()
+        .cloned()
+        .expect("ROI must exist after AddRoi");
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. In locked SI Mode (where Spectrum is not open), EditRoi must be skipped cleanly.
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+    harness
+        .state_mut()
+        .gui
+        .spectrum_screen
+        .gui_actions
+        .push(GuiAction::EditRoi {
+            spectrum: "RegSpec".to_owned(),
+            roi_tag,
+        });
+    harness.run();
+    assert!(
+        !harness.state().gui.spectrum_screen.has_open_modal(),
+        "EditRoi in SI Mode must not open a hidden Edit ROI modal"
+    );
+
+    // 2. Exit SI Mode, switch to Tabbed mode (which clears ROIs), create a fresh ROI,
+    //    and trigger EditRoi: must open on the matching tab and NOT fall back to combined.
+    harness.state_mut().gui.set_si_mode(false);
+    harness
+        .state_mut()
+        .gui
+        .spectrum_screen
+        .set_mode(PlotMode::Tabbed);
+    harness.run();
+    let mut tabbed_roi = luracs_core::NewRoi::new(500.0, 700.0);
+    tabbed_roi.alias = Some("Cs137_tab".to_owned());
+    tabbed_roi.owner_spectrum = Some("RegSpec".to_owned());
+    drop(
+        harness
+            .state_mut()
+            .core
+            .step_with_commands([luracs_core::AppCommand::AddRoi(Box::new(tabbed_roi))]),
+    );
+    let tabbed_tag = harness
+        .state()
+        .core
+        .roi_manager()
+        .registry()
+        .keys()
+        .next()
+        .cloned()
+        .expect("tabbed ROI must exist");
+    harness
+        .state_mut()
+        .gui
+        .spectrum_screen
+        .gui_actions
+        .push(GuiAction::EditRoi {
+            spectrum: "RegSpec".to_owned(),
+            roi_tag: tabbed_tag,
+        });
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .gui
+            .spectrum_screen
+            .combined
+            .roi_view
+            .edit_draft
+            .is_none(),
+        "Tabbed-mode EditRoi must not populate combined.roi_view.edit_draft"
+    );
+    assert!(
+        harness
+            .state()
+            .gui
+            .spectrum_screen
+            .tabs
+            .get("RegSpec")
+            .is_some_and(|t| t.roi_view.edit_draft.is_some()),
+        "Tabbed-mode EditRoi must open edit_draft on the matching spectrum tab"
+    );
+
+    // 3. Switching mode back to Combined must clear all edit_drafts so no hidden modal remains.
+    harness
+        .state_mut()
+        .gui
+        .spectrum_screen
+        .set_mode(PlotMode::Combined);
+    assert!(!harness.state().gui.spectrum_screen.has_open_modal());
+    assert!(
+        harness
+            .state()
+            .gui
+            .spectrum_screen
+            .tabs
+            .values()
+            .all(|t| t.roi_view.edit_draft.is_none())
+    );
+}
+
+#[test]
+fn workbench_isotopics_filter_overlay_escape_and_modal_isolation() {
+    let tmp = TempDirGuard::new("wb_isotopics_overlay");
+    let app = make_headless_app(tmp.path(), None);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // Activate Isotopics tab and open its filter overlay.
+    harness
+        .state_mut()
+        .gui
+        .workbench
+        .focus_or_open(PanelId::Isotopics);
+    harness.state_mut().gui.isotopics_tab.filter_menu_open = true;
+    harness.run();
+    assert!(harness.state().gui.isotopics_tab.is_filter_overlay_open());
+
+    // While the filter overlay is open, Spectrum log shortcut ('L') must be blocked.
+    let log_before = harness.state().gui.spectrum_screen.combined.log;
+    harness.key_press(egui::Key::L);
+    harness.step();
+    harness.run();
+    assert_eq!(
+        harness.state().gui.spectrum_screen.combined.log,
+        log_before,
+        "Spectrum 'L' shortcut must be blocked while Isotopics filter overlay is open"
+    );
+
+    // Push a foreground ROOT modal above the filter overlay:
+    // First Escape must dismiss only the ROOT modal; filter overlay must remain open.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Alert",
+            "Root modal above isotopics filter",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.run();
+    assert!(harness.state().gui.modal_stack.is_empty());
+    assert!(
+        harness.state().gui.isotopics_tab.is_filter_overlay_open(),
+        "Isotopics filter overlay must not consume Escape while a ROOT modal is open above it"
+    );
+
+    // Second Escape closes the now-unblocked Isotopics filter overlay.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.run();
+    assert!(
+        !harness.state().gui.isotopics_tab.is_filter_overlay_open(),
+        "second Escape must close the Isotopics filter overlay"
+    );
 }

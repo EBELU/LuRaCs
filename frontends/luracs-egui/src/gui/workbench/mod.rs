@@ -90,6 +90,25 @@ impl DockLayoutFingerprint {
     }
 }
 
+/// Returns `true` if `panel` is currently the active tab of a non-collapsed leaf
+/// in any surface (main or floating window) of `dock_state`.
+#[must_use]
+pub fn is_panel_active_in_dock(dock_state: &DockState<PanelId>, panel: PanelId) -> bool {
+    for surface in dock_state.iter_surfaces() {
+        if let Some(tree) = surface.node_tree() {
+            for node in tree.iter() {
+                if let Node::Leaf(leaf) = node
+                    && !leaf.collapsed
+                    && leaf.tabs.get(leaf.active.0) == Some(&panel)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
 #[derive(Debug, Clone)]
 pub struct WorkbenchState {
@@ -155,11 +174,19 @@ impl WorkbenchState {
             .is_some()
     }
 
+    #[must_use]
+    pub fn is_panel_active(&self, panel: PanelId) -> bool {
+        is_panel_active_in_dock(&self.store.active_preset().dock_state, panel)
+    }
+
     /// Focuses `panel` if already open, or appends it to the focused (or first) leaf
     /// when the active preset is unlocked.
     pub fn focus_or_open(&mut self, panel: PanelId) {
         let preset = self.store.active_preset_mut();
         if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
+            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
+                leaf.collapsed = false;
+            }
             let _ = preset.dock_state.set_active_tab(tab_path);
             preset
                 .dock_state
@@ -175,6 +202,9 @@ impl WorkbenchState {
             preset.dock_state.push_to_first_leaf(panel);
         }
         if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
+            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
+                leaf.collapsed = false;
+            }
             let _ = preset.dock_state.set_active_tab(tab_path);
             preset
                 .dock_state
@@ -188,6 +218,9 @@ impl WorkbenchState {
     pub(crate) fn focus_or_open_in_leaf(&mut self, panel: PanelId, preferred_leaf: Option<NodeIndex>) {
         let preset = self.store.active_preset_mut();
         if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
+            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
+                leaf.collapsed = false;
+            }
             let _ = preset.dock_state.set_active_tab(tab_path);
             preset
                 .dock_state
@@ -200,6 +233,7 @@ impl WorkbenchState {
         if let Some(leaf_idx) = preferred_leaf
             && let Some(leaf) = preset.dock_state.main_surface_mut()[leaf_idx].get_leaf_mut()
         {
+            leaf.collapsed = false;
             leaf.append_tab(panel);
         } else if preset.dock_state.focused_leaf().is_some() {
             preset.dock_state.push_to_focused_leaf(panel);
@@ -207,6 +241,9 @@ impl WorkbenchState {
             preset.dock_state.push_to_first_leaf(panel);
         }
         if let Some(tab_path) = preset.dock_state.find_tab(&panel) {
+            if let Some(leaf) = preset.dock_state[tab_path.surface][tab_path.node].get_leaf_mut() {
+                leaf.collapsed = false;
+            }
             let _ = preset.dock_state.set_active_tab(tab_path);
             preset
                 .dock_state

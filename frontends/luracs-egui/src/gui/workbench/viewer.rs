@@ -29,6 +29,7 @@ pub struct DockModalFlags {
     pub spectrum_roi_modal_open: bool,
     pub data_library_modal_open: bool,
     pub deconvolution_modal_open: bool,
+    pub isotopics_filter_open: bool,
 }
 
 impl DockModalFlags {
@@ -40,6 +41,7 @@ impl DockModalFlags {
             || self.spectrum_roi_modal_open
             || self.data_library_modal_open
             || self.deconvolution_modal_open
+            || self.isotopics_filter_open
     }
 }
 
@@ -135,7 +137,8 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     || m.spectrum_roi_modal_open
                     || m.spectrogram_modal_open
                     || m.data_library_modal_open
-                    || m.deconvolution_modal_open);
+                    || m.deconvolution_modal_open
+                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let theme_def = self
                         .core
@@ -159,7 +162,8 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     || m.spectrum_roi_modal_open
                     || m.spectrum_modal_open
                     || m.data_library_modal_open
-                    || m.deconvolution_modal_open);
+                    || m.deconvolution_modal_open
+                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let devices = self.core.run_manager().list_devices();
                     let theme = self
@@ -192,7 +196,13 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::Isotopics => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                let enabled = !(m.root_modal_open
+                    || m.spectrum_modal_open
+                    || m.spectrogram_modal_open
+                    || m.spectrum_roi_modal_open
+                    || m.data_library_modal_open
+                    || m.deconvolution_modal_open);
+                ui.add_enabled_ui(enabled, |ui| {
                     let settings_guard = self.core.settings.read_settings();
                     let active_tab = self.spectrum_screen.current_owner();
                     self.isotopics_tab.render(
@@ -214,7 +224,8 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     || m.spectrum_modal_open
                     || m.spectrogram_modal_open
                     || m.data_library_modal_open
-                    || m.deconvolution_modal_open);
+                    || m.deconvolution_modal_open
+                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
                     self.spectrum_roi_tab.render(
@@ -277,7 +288,8 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     || m.spectrum_modal_open
                     || m.spectrogram_modal_open
                     || m.spectrum_roi_modal_open
-                    || m.deconvolution_modal_open);
+                    || m.deconvolution_modal_open
+                    || m.isotopics_filter_open);
                 let mut close_req = false;
                 ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.data_library.render_contents(
@@ -340,7 +352,8 @@ impl TabViewer for WorkbenchTabViewer<'_> {
                     || m.spectrum_modal_open
                     || m.spectrogram_modal_open
                     || m.spectrum_roi_modal_open
-                    || m.data_library_modal_open);
+                    || m.data_library_modal_open
+                    || m.isotopics_filter_open);
                 let mut close_req = false;
                 ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.deconvolution_window.render_contents(

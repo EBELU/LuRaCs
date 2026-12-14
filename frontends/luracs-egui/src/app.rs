@@ -1,19 +1,26 @@
 //! Top-level egui frontend (`EguiApp` + `Gui`).
 //!
 //! [`EguiApp`] pairs [`AppCore`] with [`Gui`] and implements `eframe::App`.
-//! [`Gui`] owns only UI state:
-//! - the top-area screen tab (`Spectrum` / `Spectrogram` / `Map` / `Measure`)
-//! - the bottom-area tab (8 info/console/log panels)
-//! - floating windows (dialogs, gamma tools, libraries)
-//! - the modal stack and transient status toasts
+//! [`Gui`] owns only UI state for the `egui_dock` workbench shell:
+//! - the unified top instrument telemetry ribbon (`LuRaCs` menu, workspace preset
+//!   pills + `+` layout menu, `Ctrl+K` Command Palette trigger, live telemetry)
+//! - the left Activity Rail (quick panel toggles, SI Mode lock, Settings)
+//! - the central `egui_dock::DockArea` workbench hosting 20 dockable panels
+//!   (screens, analytical/library tools, info/ROI/log docks, and contextual Inspector)
+//!   persisted as workspace presets in `layouts.json`
+//! - the slim bottom status strip (active spectrum summary, calibration, layout)
+//! - foreground overlays (Command Palette `Ctrl+K`, unified 5-tab Connections Hub)
+//! - standalone floating dialogs (`Settings`, `Documentation`, `Bibliography`)
+//! - the per-viewport modal stack and transient status toasts
 //!
 //! ## Frame contract (`EguiApp::render_ui`)
 //!
 //! 1. `core.tick(&mut gui)` — step background managers and deliver `AppEvent`s
 //!    to `Gui::apply_core_events`.
-//! 2. `Gui::render` — re-theme on version bump, handle dropped files, draw menu
-//!    bar, top/bottom panels, floating windows, collect & dispatch `GuiAction`s,
-//!    render modals, and render toasts.
+//! 2. `Gui::render` — re-theme on version bump, handle dropped files, sync
+//!    selection context, draw ribbon / status strip / activity rail / `DockArea`
+//!    workbench, floating dialogs, overlays, background workers, collect &
+//!    dispatch `GuiAction`s, render modals, and render toasts.
 //! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
 //!    executes them immediately.
 
@@ -548,7 +555,9 @@ impl Gui {
 
         if self.spectrum_screen.current_tab != self.last_spectrum_tab {
             self.last_spectrum_tab = self.spectrum_screen.current_tab.clone();
-            if matches!(self.workbench.selection, SelectionContext::Spectrum(_))
+            if (matches!(self.workbench.selection, SelectionContext::Spectrum(_))
+                || (focused == Some(PanelId::Spectrum)
+                    && !matches!(self.workbench.selection, SelectionContext::Roi { .. })))
                 && let Some(name) = &self.spectrum_screen.current_tab
             {
                 self.workbench.selection = SelectionContext::Spectrum(name.clone());
@@ -662,18 +671,35 @@ impl Gui {
 
         self.sync_legacy_tab_selection();
         self.sync_selection_context(core);
+        self.reconcile_inactive_deconvolution_modal();
 
         let raw_root_modal_open = crate::gui::modals::has_modal_in_stack(
             &self.modal_stack,
             egui::ViewportId::ROOT,
         );
+        let spectrum_modal_open = self.spectrum_screen.has_open_modal()
+            && self.workbench.is_panel_active(PanelId::Spectrum);
+        let spectrogram_modal_open = self.spectrogram_screen.has_open_modal()
+            && self.workbench.is_panel_active(PanelId::Spectrogram);
+        let spectrum_roi_modal_open = self.spectrum_roi_tab.is_modal_open()
+            && self.workbench.is_panel_active(PanelId::SpectrumRois);
+        let data_library_modal_open = self.data_library.has_open_modal()
+            && self.workbench.is_panel_active(PanelId::DataLibrary);
+        let deconvolution_modal_open = self.deconvolution_window.has_open_modal()
+            && self.workbench.is_panel_active(PanelId::Deconvolution);
+        let isotopics_filter_open = self.isotopics_tab.is_filter_overlay_open()
+            && self.workbench.is_panel_active(PanelId::Isotopics);
+        let driver_modal_open = self.connections_hub.is_open()
+            && self.connections_hub.active_tab() == ConnectionTab::Drivers
+            && self.driver_dialog.has_open_modal();
+
         let any_modal_shell_open = raw_root_modal_open
-            || self.spectrum_screen.has_open_modal()
-            || self.spectrogram_screen.has_open_modal()
-            || self.spectrum_roi_tab.is_modal_open()
-            || self.data_library.has_open_modal()
-            || self.deconvolution_window.has_open_modal()
-            || self.driver_dialog.has_open_modal();
+            || spectrum_modal_open
+            || spectrogram_modal_open
+            || spectrum_roi_modal_open
+            || data_library_modal_open
+            || deconvolution_modal_open
+            || driver_modal_open;
 
         if !any_modal_shell_open
             && ui
@@ -689,11 +715,12 @@ impl Gui {
         let overlay_open = self.command_palette.is_open() || self.connections_hub.is_open();
         let modal_flags = DockModalFlags {
             root_modal_open: raw_root_modal_open || overlay_open,
-            spectrum_modal_open: self.spectrum_screen.has_open_modal(),
-            spectrogram_modal_open: self.spectrogram_screen.has_open_modal(),
-            spectrum_roi_modal_open: self.spectrum_roi_tab.is_modal_open(),
-            data_library_modal_open: self.data_library.has_open_modal(),
-            deconvolution_modal_open: self.deconvolution_window.has_open_modal(),
+            spectrum_modal_open,
+            spectrogram_modal_open,
+            spectrum_roi_modal_open,
+            data_library_modal_open,
+            deconvolution_modal_open,
+            isotopics_filter_open,
         };
         let any_root_modal_open = modal_flags.any_open();
 
@@ -778,7 +805,7 @@ impl Gui {
                     DockArea::new(&mut self.workbench.store.active_preset_mut().dock_state)
                         .id(egui::Id::unique("luracs_workbench_dock"))
                         .style(dock_style)
-                        .draggable_tabs(!locked)
+                        .draggable_tabs(!locked && !modal_flags.any_open())
                         .show_close_buttons(!locked)
                         .show_leaf_collapse_buttons(!locked)
                         .show_leaf_close_all_buttons(false)
@@ -858,6 +885,7 @@ impl Gui {
         // --- Background polling for promoted panels (even when inactive) ---
         self.deconvolution_window
             .poll_worker(ui.ctx(), core.spectrum_manager());
+        self.reconcile_inactive_deconvolution_modal();
         self.data_library.poll_export();
         self.efficiency_window
             .poll_json_dialogs(core.spectrum_manager());
@@ -1072,6 +1100,9 @@ impl Gui {
                         .request_cancel(&core.settings, &mut self.modal_stack)
                     {
                         self.settings_dialog.open = false;
+                        let settings_vp =
+                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
+                        self.modal_stack.retain(|m| m.target != settings_vp);
                     }
                 } else {
                     self.handle_menu_command(ctx, core, MenuBarCommand::OpenSettings);
@@ -1235,11 +1266,10 @@ impl Gui {
         if let Some(cmd) = cmd {
             match cmd {
                 PaletteCommand::FocusPanel(panel) => {
-                    self.workbench.focus_or_open(panel);
-                    self.workbench.save_if_dirty();
+                    self.focus_or_open_panel(panel);
                 }
                 PaletteCommand::SelectPreset(id) => {
-                    if self.workbench.select_preset(&id) {
+                    if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
                         self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
                     }
                 }
@@ -1254,6 +1284,8 @@ impl Gui {
         // Keep polling any active connection scans cleanly even when the hub is closed.
         self.usb_window.poll_scan();
         self.bluetooth_window.poll_scan();
+        // Poll pending layout export/import file dialogs even if Settings was closed.
+        self.settings_dialog.poll_layout_file_dialog();
 
         // Each remaining floating dialog no-ops when `.open == false`.
         if self.settings_dialog.open {
@@ -1299,7 +1331,7 @@ impl Gui {
             .request_repaint_after(std::time::Duration::from_millis(100));
 
         egui::Area::new(ui.make_persistent_id("status_toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -34.0))
             .interactable(false)
             .show(ui.ctx(), |ui| {
                 ui.vertical(|ui| {
@@ -1475,9 +1507,7 @@ impl Gui {
             match action {
                 GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
                 GuiAction::OpenDataLibrary(None) => {
-                    self.data_library.open();
-                    self.workbench.focus_or_open(PanelId::DataLibrary);
-                    self.workbench.save_if_dirty();
+                    self.focus_or_open_panel(PanelId::DataLibrary);
                 }
                 GuiAction::OpenDataLibrary(Some(tab)) => {
                     let idx = match tab {
@@ -1512,11 +1542,7 @@ impl Gui {
                     self.workbench.save_if_dirty();
                 }
                 GuiAction::FocusOrOpenPanel(panel) => {
-                    if panel == PanelId::Calibration {
-                        self.calibration_window.open();
-                    }
-                    self.workbench.focus_or_open(panel);
-                    self.workbench.save_if_dirty();
+                    self.focus_or_open_panel(panel);
                 }
                 GuiAction::SetSelection(selection) => {
                     if let SelectionContext::Roi { ref roi_tag, .. } = selection {
@@ -1530,6 +1556,11 @@ impl Gui {
                     self.workbench.selection = selection;
                 }
                 GuiAction::EditRoi { spectrum, roi_tag } => {
+                    if self.workbench.is_locked()
+                        && !self.workbench.is_panel_open(PanelId::Spectrum)
+                    {
+                        continue;
+                    }
                     let roi = core
                         .spectrum_manager()
                         .spectrum_registry
@@ -1537,7 +1568,14 @@ impl Gui {
                         .and_then(|s| s.rois.get(&roi_tag))
                         .or_else(|| core.roi_manager().get_roi(&roi_tag));
                     if let Some(roi) = roi {
+                        self.spectrum_screen.sync_spectra(
+                            core.spectrum_manager(),
+                            core.roi_manager(),
+                            self.render_state.as_ref(),
+                        );
                         self.spectrum_screen.open_roi_edit(&spectrum, roi);
+                        self.top_tab = TopTab::Spectrum;
+                        self.synced_top_tab = TopTab::Spectrum;
                         let screen_leaf = find_first_leaf_with_any(
                             &self.workbench.store.active_preset().dock_state,
                             &SCREEN_PANELS,
@@ -1665,9 +1703,7 @@ impl Gui {
                 core.settings.write_settings().session.recent_files.clear();
             }
             MenuBarCommand::OpenDataLibrary => {
-                self.data_library.open();
-                self.workbench.focus_or_open(PanelId::DataLibrary);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::DataLibrary);
             }
             MenuBarCommand::ExportDataLibrary => {
                 let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
@@ -1744,31 +1780,19 @@ impl Gui {
                 self.open_connections_hub(ctx, core, ConnectionTab::SerialGps);
             }
             MenuBarCommand::OpenCalibration => {
-                self.calibration_window.open();
-                self.workbench.focus_or_open(PanelId::Calibration);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::Calibration);
             }
             MenuBarCommand::OpenDeconvolution => {
-                self.deconvolution_window.open = true;
-                self.workbench.focus_or_open(PanelId::Deconvolution);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::Deconvolution);
             }
             MenuBarCommand::OpenEfficiency => {
-                if !self.workbench.is_panel_open(PanelId::Efficiency) {
-                    self.efficiency_window.open();
-                }
-                self.workbench.focus_or_open(PanelId::Efficiency);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::Efficiency);
             }
             MenuBarCommand::OpenPeakFeatures => {
-                self.peak_features_window.open();
-                self.workbench.focus_or_open(PanelId::PeakFeatures);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::PeakFeatures);
             }
             MenuBarCommand::OpenResolution => {
-                self.resolution_window.open();
-                self.workbench.focus_or_open(PanelId::Resolution);
-                self.workbench.save_if_dirty();
+                self.focus_or_open_panel(PanelId::Resolution);
             }
             MenuBarCommand::AddCalcRoi => {
                 self.spectrogram_roi_tab.add_calc_roi();
@@ -1965,6 +1989,46 @@ impl Gui {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    /// Initializes any promoted panel's `.open()` state (preserving `Efficiency`
+    /// state when already open), focuses or opens it in the workbench dock, and
+    /// persists layout changes.
+    pub(crate) fn focus_or_open_panel(&mut self, panel: PanelId) {
+        if self.workbench.is_locked() && !self.workbench.is_panel_open(panel) {
+            return;
+        }
+        match panel {
+            PanelId::DataLibrary => self.data_library.open(),
+            PanelId::Calibration => self.calibration_window.open(),
+            PanelId::Resolution => self.resolution_window.open(),
+            PanelId::Efficiency => {
+                if !self.workbench.is_panel_open(PanelId::Efficiency) {
+                    self.efficiency_window.open();
+                }
+            }
+            PanelId::Deconvolution => self.deconvolution_window.open = true,
+            PanelId::PeakFeatures => self.peak_features_window.open(),
+            _ => {}
+        }
+        self.workbench.focus_or_open(panel);
+        self.workbench.save_if_dirty();
+    }
+
+    /// Ensures a background deconvolution modal never strands the UI when
+    /// `PanelId::Deconvolution` is inactive: auto-focuses/opens the panel when
+    /// unlocked, or promotes its error into a `ROOT` modal in locked SI Mode.
+    fn reconcile_inactive_deconvolution_modal(&mut self) {
+        if !self.deconvolution_window.has_open_modal()
+            || self.workbench.is_panel_active(PanelId::Deconvolution)
+        {
+            return;
+        }
+        if !self.workbench.is_locked() {
+            self.focus_or_open_panel(PanelId::Deconvolution);
+        } else if let Some(err) = self.deconvolution_window.take_error_message() {
+            self.push_info_modal("Deconvolution Error", err);
+        }
+    }
 
     fn push_info_modal(&mut self, title: impl Into<String>, message: impl Into<String>) {
         self.modal_stack

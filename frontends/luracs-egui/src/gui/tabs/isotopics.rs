@@ -767,6 +767,7 @@ impl IsotopicsTab {
                 anchor,
                 popup_w,
                 &spectrum_manager.nuclide_library,
+                ui.is_enabled(),
             );
         }
 
@@ -782,14 +783,23 @@ impl IsotopicsTab {
             });
     }
 
+    /// Returns `true` while the floating nuclide filter overlay is open.
+    #[must_use]
+    pub const fn is_filter_overlay_open(&self) -> bool {
+        self.filter_menu_open
+    }
+
     fn render_filter_overlay(
         &mut self,
         ctx: &egui::Context,
         anchor: egui::Pos2,
         width: f32,
         nuclide_library: &NuclideLibrary,
+        parent_enabled: bool,
     ) {
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if parent_enabled
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.filter_menu_open = false;
             return;
         }
@@ -807,15 +817,17 @@ impl IsotopicsTab {
         let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor)
+            .interactable(parent_enabled)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .inner_margin(egui::Margin::same(frame_margin))
-                    .show(ui, |ui| {
-                        ui.set_width((width - frame_inset).max(180.0));
-                        egui::ScrollArea::vertical()
-                            .id_salt("isotopics_filter_overlay_scroll")
-                            .max_height(scroll_max_height)
-                            .show(ui, |ui| {
+                ui.add_enabled_ui(parent_enabled, |ui| {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(egui::Margin::same(frame_margin))
+                        .show(ui, |ui| {
+                            ui.set_width((width - frame_inset).max(180.0));
+                            egui::ScrollArea::vertical()
+                                .id_salt("isotopics_filter_overlay_scroll")
+                                .max_height(scroll_max_height)
+                                .show(ui, |ui| {
                                 ui.label(
                                     egui::RichText::new("NUCLIDE FILTERS")
                                         .small()
@@ -940,9 +952,10 @@ impl IsotopicsTab {
                                             }
                                         },
                                     );
-                                });
+                                    });
                             });
-                    });
+                        });
+                });
             });
 
         #[cfg(test)]

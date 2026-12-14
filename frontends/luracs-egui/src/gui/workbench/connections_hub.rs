@@ -452,8 +452,9 @@ impl ConnectionsHubState {
             ctx.move_to_top(card_resp.response.layer_id);
         }
 
-        // 3. Render DriverLibraryDialog's destructive confirmation ModalShell above the hub.
-        if self.active_tab == ConnectionTab::Drivers {
+        // 3. Render DriverLibraryDialog's destructive confirmation ModalShell above the hub
+        //    (skipped while a foreground ROOT modal is open so ROOT retains Escape priority).
+        if self.active_tab == ConnectionTab::Drivers && !ctx_data.blocked_by_modal {
             ctx_data.drivers.render_confirm_modal(ui, ctx_data.drivers_dir);
         }
 

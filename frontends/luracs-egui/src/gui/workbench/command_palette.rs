@@ -384,8 +384,11 @@ fn build_catalog(
         PanelId::ALL.len() + presets.len() + 35 + recent_files.len() + recent_connections.len(),
     );
 
-    // 1. All 20 dockable panels.
+    // 1. Dockable panels (in locked SI Mode, only Measure is available).
     for panel in PanelId::ALL {
+        if si_mode && panel != PanelId::Measure {
+            continue;
+        }
         entries.push(PaletteEntry {
             label: format!("Panel: {}", panel.title()),
             badge: "[Panel]",
@@ -394,14 +397,17 @@ fn build_catalog(
         });
     }
 
-    // 2. All unlocked workspace presets.
-    for preset in presets.iter().filter(|p| !p.locked) {
-        entries.push(PaletteEntry {
-            label: format!("Preset: {}", preset.name),
-            badge: "[Preset]",
-            priority: 1,
-            command: PaletteCommand::SelectPreset(preset.id.clone()),
-        });
+    // 2. Unlocked workspace presets (omitted in locked SI Mode so exiting always
+    //    routes through "Options: Exit SI Mode" and its confirmation modal).
+    if !si_mode {
+        for preset in presets.iter().filter(|p| !p.locked) {
+            entries.push(PaletteEntry {
+                label: format!("Preset: {}", preset.name),
+                badge: "[Preset]",
+                priority: 1,
+                command: PaletteCommand::SelectPreset(preset.id.clone()),
+            });
+        }
     }
 
     // 3. All MenuBarCommand actions.

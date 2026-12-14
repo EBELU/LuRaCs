@@ -216,7 +216,9 @@ pub fn render(
 ) {
     state.sync_settings(settings);
 
-    render_toolbar(state, spectrum_manager, ui, commands);
+    ui.add_enabled_ui(state.roi_view.edit_draft.is_none(), |ui| {
+        render_toolbar(state, spectrum_manager, ui, commands);
+    });
 
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
