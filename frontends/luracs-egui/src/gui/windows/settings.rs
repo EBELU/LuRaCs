@@ -284,19 +284,22 @@ pub struct SettingsDialog {
     /// flips it back to `true` after refreshing the draft.
     pub open: bool,
     draft: SettingsDraft,
+    committed_theme_name: String,
     committed_craft_scheme: luracs_ui_theme::Scheme,
     committed_craft_brightness: Option<luracs_ui_theme::Brightness>,
     committed_craft_density: luracs_ui_theme::Density,
+    live_preview_dirty: bool,
     sync_craft_from_ctx_pending: bool,
     shortcut_filter: String,
     capturing_command: Option<&'static str>,
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
-    close_after_modal: bool,
     layout_file_slot: PendingFileSlot<LayoutFileResult>,
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_sidebar_rect: egui::Rect,
+    #[cfg(test)]
+    last_content_rect: egui::Rect,
 }
 
 impl SettingsDialog {
@@ -308,19 +311,22 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::default(),
+            committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
             committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
             committed_craft_brightness: None,
             committed_craft_density: luracs_ui_theme::Density::Comfortable,
+            live_preview_dirty: false,
             sync_craft_from_ctx_pending: false,
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
-            close_after_modal: false,
             layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_content_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -330,6 +336,7 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::from_settings(settings),
+            committed_theme_name: settings.theme.name.clone(),
             committed_craft_scheme: crate::theme_egui::parse_craft_scheme(
                 settings.theme.craft_scheme.as_deref(),
             ),
@@ -339,16 +346,18 @@ impl SettingsDialog {
             committed_craft_density: crate::theme_egui::parse_craft_density(
                 settings.theme.craft_density.as_deref(),
             ),
+            live_preview_dirty: false,
             sync_craft_from_ctx_pending: false,
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
-            close_after_modal: false,
             layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_content_rect: egui::Rect::NOTHING,
         }
     }
 
@@ -356,28 +365,30 @@ impl SettingsDialog {
     /// Call this from a menu-item handler.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
+        self.committed_theme_name = settings.theme.name.clone();
         self.committed_craft_scheme = self.draft.craft_scheme;
         self.committed_craft_brightness = self.draft.craft_brightness;
         self.committed_craft_density = self.draft.craft_density;
+        self.live_preview_dirty = false;
         self.sync_craft_from_ctx_pending = true;
         self.capturing_command = None;
         self.open = true;
-        self.close_after_modal = false;
     }
 
     /// Open the dialog directly to a connected detector's subcategory.
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
+            self.committed_theme_name = settings.theme.name.clone();
             self.committed_craft_scheme = self.draft.craft_scheme;
             self.committed_craft_brightness = self.draft.craft_brightness;
             self.committed_craft_density = self.draft.craft_density;
+            self.live_preview_dirty = false;
             self.sync_craft_from_ctx_pending = true;
             self.capturing_command = None;
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
         self.open = true;
-        self.close_after_modal = false;
     }
 
     /// Returns `true` while the Shortcuts pane is actively capturing a keypress.
@@ -433,14 +444,6 @@ impl SettingsDialog {
         };
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-
-        if self.close_after_modal
-            && !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id)
-        {
-            self.open = false;
-            self.close_after_modal = false;
-            return;
-        }
 
         let dirty = self.is_dirty(&settings.read_settings());
         let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
@@ -503,12 +506,12 @@ impl SettingsDialog {
             && (cancel_clicked || outcome.close_requested)
             && self.request_cancel(settings, modal_stack)
         {
-            self.revert_live_preview(ui.ctx(), theme_manager.registry());
+            self.revert_live_preview(ui.ctx(), settings, theme_manager.registry());
             self.capturing_command = None;
             self.open = false;
         }
         if close_from_modal {
-            self.revert_live_preview(ui.ctx(), theme_manager.registry());
+            self.revert_live_preview(ui.ctx(), settings, theme_manager.registry());
             self.capturing_command = None;
             self.open = false;
         }
@@ -522,15 +525,27 @@ impl SettingsDialog {
     }
 
     fn revert_live_preview(
-        &self,
+        &mut self,
         ctx: &egui::Context,
+        settings: &SharedSettings,
         registry: &luracs_core::theme::ThemeRegistry,
     ) {
-        if crate::theme_egui::active_craft_density(ctx) != self.committed_craft_density {
+        if self.live_preview_dirty
+            || crate::theme_egui::active_craft_density(ctx) != self.committed_craft_density
+        {
             let theme_def = registry
-                .get(&self.draft.theme_name)
+                .get(&self.committed_theme_name)
                 .or_else(|| registry.iter().next());
-            crate::theme_egui::set_craft_density(theme_def, ctx, self.committed_craft_density);
+            let font_size = settings.read_settings().theme.font_size as f32;
+            crate::theme_egui::apply_craft_appearance(
+                theme_def,
+                ctx,
+                self.committed_craft_scheme,
+                self.committed_craft_brightness,
+                self.committed_craft_density,
+                font_size,
+            );
+            self.live_preview_dirty = false;
         }
     }
 
@@ -579,6 +594,8 @@ impl SettingsDialog {
         let mut next_nav: Option<SettingsNavSelection> = None;
         #[cfg(test)]
         let mut sidebar_rect = egui::Rect::NOTHING;
+        #[cfg(test)]
+        let mut content_rect = egui::Rect::NOTHING;
 
         ui.add_enabled_ui(!modal_open, |ui| {
             Split::horizontal("settings_two_pane")
@@ -651,33 +668,40 @@ impl SettingsDialog {
                 .pane(
                     SizeSpec::Fill { min: 240.0 },
                     ScrollMode::Vertical,
-                    |ui| match &active_nav {
-                        SettingsNavSelection::App(sec) => {
-                            self.render_single_app_section(*sec, registry, layouts_path, ui);
+                    |ui| {
+                        #[cfg(test)]
+                        {
+                            content_rect = ui.max_rect();
                         }
-                        SettingsNavSelection::Detector(name) => {
-                            if let Some(dev) = run_manager.get_device(name) {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Detector settings commit live to the device.",
-                                    )
-                                    .small()
-                                    .color(tokens.colors.text.muted),
-                                );
-                                ui.add_space(metrics.gap.y);
-                                let draft = self.device_drafts.entry(name.clone()).or_default();
-                                render_detector_settings_pane(
-                                    ui,
-                                    &dev,
-                                    draft,
-                                    run_manager,
-                                    &mut self.gui_actions,
-                                );
-                            } else {
-                                ui.label(
-                                    egui::RichText::new("Detector disconnected.")
+                        match &active_nav {
+                            SettingsNavSelection::App(sec) => {
+                                self.render_single_app_section(*sec, registry, layouts_path, ui);
+                            }
+                            SettingsNavSelection::Detector(name) => {
+                                if let Some(dev) = run_manager.get_device(name) {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Detector settings commit live to the device.",
+                                        )
+                                        .small()
                                         .color(tokens.colors.text.muted),
-                                );
+                                    );
+                                    ui.add_space(metrics.gap.y);
+                                    let draft =
+                                        self.device_drafts.entry(name.clone()).or_default();
+                                    render_detector_settings_pane(
+                                        ui,
+                                        &dev,
+                                        draft,
+                                        run_manager,
+                                        &mut self.gui_actions,
+                                    );
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new("Detector disconnected.")
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                }
                             }
                         }
                     },
@@ -688,6 +712,7 @@ impl SettingsDialog {
         #[cfg(test)]
         {
             self.last_sidebar_rect = sidebar_rect;
+            self.last_content_rect = content_rect;
         }
 
         if let Some(nav) = next_nav {
@@ -841,9 +866,10 @@ impl SettingsDialog {
             );
             if self.draft.craft_density != prev_density {
                 let theme_def = registry
-                    .get(&self.draft.theme_name)
+                    .get(&self.committed_theme_name)
                     .or_else(|| registry.iter().next());
                 crate::theme_egui::set_craft_density(theme_def, ui.ctx(), self.draft.craft_density);
+                self.live_preview_dirty = true;
             }
             ui.end_row();
 
@@ -871,8 +897,10 @@ impl SettingsDialog {
         let macos = cfg!(target_os = "macos");
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
 
-        // Capture a pressed key chord when in "Press keys…" mode.
-        if let Some(cmd_id) = self.capturing_command {
+        // Capture a pressed key chord when in "Press keys…" mode (gated on `!modal_open`).
+        if ui.is_enabled()
+            && let Some(cmd_id) = self.capturing_command
+        {
             let captured = ui.ctx().input_mut(|i| {
                 let mut found: Option<(egui::Key, egui::Modifiers)> = None;
                 for ev in &i.events {
@@ -894,9 +922,16 @@ impl SettingsDialog {
             });
 
             if let Some((key, modifiers)) = captured {
-                if key == egui::Key::Escape {
+                if key == egui::Key::Escape && modifiers.is_none() {
                     self.capturing_command = None;
-                } else if let Some(key_name) = crate::app::egui_key_to_chord_name(key)
+                } else if (key == egui::Key::Backspace || key == egui::Key::Delete)
+                    && modifiers.is_none()
+                {
+                    keymap.set_override(cmd_id, None);
+                    self.draft.keybindings = keymap.overrides().clone();
+                    self.capturing_command = None;
+                } else if (modifiers.command || modifiers.alt || is_function_key(key))
+                    && let Some(key_name) = crate::app::egui_key_to_chord_name(key)
                     && let Some(chord) = luracs_core::KeyChord::new(
                         modifiers.command,
                         modifiers.alt,
@@ -911,24 +946,46 @@ impl SettingsDialog {
             }
         }
 
-        // Top toolbar: search filter + Reset All Shortcuts.
+        // Top toolbar: lay out Reset All Shortcuts right-to-left first so it never clips,
+        // then give the filter TextEdit the remaining width.
+        let mut toolbar_interacted = false;
         ui.horizontal(|ui| {
-            let filter_w = (ui.available_width() - 150.0).max(140.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.shortcut_filter)
-                    .desired_width(filter_w)
-                    .hint_text("Filter commands or shortcuts…"),
-            );
-            let has_overrides = !keymap.overrides().is_empty();
-            if ui
-                .add_enabled(has_overrides, egui::Button::new("Reset All Shortcuts"))
-                .clicked()
-            {
-                keymap.reset_all();
-                self.draft.keybindings = keymap.overrides().clone();
-                self.capturing_command = None;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let has_overrides = !keymap.overrides().is_empty();
+                let reset_resp = ui.add_enabled(
+                    has_overrides,
+                    egui::Button::new("Reset All Shortcuts"),
+                );
+                if reset_resp.clicked() {
+                    keymap.reset_all();
+                    self.draft.keybindings = keymap.overrides().clone();
+                    self.capturing_command = None;
+                    toolbar_interacted = true;
+                }
+                let filter_w = ui.available_width().max(80.0);
+                let filter_resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.shortcut_filter)
+                        .desired_width(filter_w)
+                        .hint_text("Filter commands or shortcuts…"),
+                );
+                if filter_resp.gained_focus() || filter_resp.has_focus() {
+                    self.capturing_command = None;
+                    toolbar_interacted = true;
+                }
+            });
         });
+
+        if self.capturing_command.is_some() {
+            ui.add_space(tokens.size.gap_xs);
+            ui.label(
+                egui::RichText::new(
+                    "Press Ctrl/Alt + key or F1–F12 (Esc to cancel, Backspace to unbind)",
+                )
+                .small()
+                .color(tokens.colors.accent.accent),
+            );
+        }
+
         ui.add_space(tokens.size.gap_sm);
 
         let query = self.shortcut_filter.trim().to_ascii_lowercase();
@@ -957,125 +1014,155 @@ impl SettingsDialog {
             return;
         }
 
+        let narrow = ui.available_width() < 520.0;
         let mut changed = false;
-        egui::Grid::new("settings_shortcuts_grid")
-            .num_columns(4)
-            .striped(true)
-            .spacing([tokens.size.gap_md, tokens.size.gap_xs])
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("Command")
-                        .small()
-                        .strong()
-                        .color(tokens.colors.text.muted),
-                );
-                ui.label(
-                    egui::RichText::new("Category")
-                        .small()
-                        .strong()
-                        .color(tokens.colors.text.muted),
-                );
-                ui.label(
-                    egui::RichText::new("Shortcut")
-                        .small()
-                        .strong()
-                        .color(tokens.colors.text.muted),
-                );
-                ui.label(
-                    egui::RichText::new("Actions")
-                        .small()
-                        .strong()
-                        .color(tokens.colors.text.muted),
-                );
-                ui.end_row();
+        let mut pill_clicked_this_frame = false;
+        let control_cr = egui::CornerRadius::same(
+            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+        );
 
-                for spec in filtered {
-                    let effective = keymap.effective_chord(spec.id);
-                    let is_capturing = self.capturing_command == Some(spec.id);
-                    let is_overridden = keymap.is_overridden(spec.id);
-                    let conflicts = effective
-                        .as_ref()
-                        .map(|c| keymap.conflicts_for(spec.id, c))
-                        .unwrap_or_default();
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = tokens.size.gap_xs;
+            for (row_idx, spec) in filtered.into_iter().enumerate() {
+                let effective = keymap.effective_chord(spec.id);
+                let is_capturing = self.capturing_command == Some(spec.id);
+                let is_overridden = keymap.is_overridden(spec.id);
+                let conflicts = effective
+                    .as_ref()
+                    .map(|c| keymap.conflicts_for(spec.id, c))
+                    .unwrap_or_default();
 
-                    ui.label(spec.label).on_hover_text(spec.id);
+                let row_bg = if row_idx % 2 == 1 {
+                    tokens.colors.surface.darker
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
 
-                    let tone = match spec.category {
-                        CommandCategory::Panel => BadgeTone::Accent,
-                        CommandCategory::Workspace => BadgeTone::Success,
-                        _ => BadgeTone::Neutral,
-                    };
-                    Badge::new(spec.category.label()).tone(tone).show(ui);
-
-                    ui.horizontal(|ui| {
-                        let pill_text = if is_capturing {
-                            "Press keys…".to_owned()
-                        } else if let Some(ref chord) = effective {
-                            chord.format_display(macos)
-                        } else {
-                            "Unbound".to_owned()
+                egui::Frame::NONE
+                    .fill(row_bg)
+                    .corner_radius(control_cr)
+                    .inner_margin(egui::Margin::symmetric(
+                        tokens.size.pad_sm as i8,
+                        tokens.size.gap_xs as i8,
+                    ))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let tone = match spec.category {
+                            CommandCategory::Panel => BadgeTone::Accent,
+                            CommandCategory::Workspace => BadgeTone::Success,
+                            _ => BadgeTone::Neutral,
                         };
-                        let mut btn = egui::Button::new(
-                            egui::RichText::new(&pill_text)
-                                .monospace()
-                                .color(if is_capturing {
-                                    tokens.colors.text.on_accent
-                                } else if effective.is_some() {
-                                    tokens.colors.text.primary
-                                } else {
-                                    tokens.colors.text.muted
-                                }),
-                        );
-                        if is_capturing {
-                            btn = btn.fill(tokens.colors.accent.accent);
-                        }
-                        let resp = ui.push_id(spec.id, |ui| ui.add(btn)).inner;
-                        if resp.clicked() {
-                            self.capturing_command = if is_capturing { None } else { Some(spec.id) };
-                        }
 
-                        if !conflicts.is_empty() {
-                            let names: Vec<&str> = conflicts
-                                .iter()
-                                .map(|id| {
-                                    CommandRegistry::find(id).map_or(*id, |s| s.label)
-                                })
-                                .collect();
-                            let tooltip = format!("Conflicts with: {}", names.join(", "));
-                            Badge::new("Conflict")
-                                .tone(BadgeTone::Warning)
-                                .show(ui)
-                                .on_hover_text(tooltip);
+                        ui.horizontal(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    // 1. Right-side controls first so they never clip off the right edge.
+                                    if is_overridden
+                                        && ui
+                                            .push_id((spec.id, "reset"), |ui| {
+                                                ui.small_button("Reset")
+                                            })
+                                            .inner
+                                            .clicked()
+                                    {
+                                        keymap.reset_command(spec.id);
+                                        self.capturing_command = None;
+                                        changed = true;
+                                    }
+                                    if effective.is_some()
+                                        && ui
+                                            .push_id((spec.id, "unbind"), |ui| {
+                                                ui.small_button("×")
+                                                    .on_hover_text("Unbind shortcut")
+                                            })
+                                            .inner
+                                            .clicked()
+                                    {
+                                        keymap.set_override(spec.id, None);
+                                        self.capturing_command = None;
+                                        changed = true;
+                                    }
+                                    if !conflicts.is_empty() {
+                                        let names: Vec<&str> = conflicts
+                                            .iter()
+                                            .map(|id| {
+                                                CommandRegistry::find(id)
+                                                    .map_or(*id, |s| s.label)
+                                            })
+                                            .collect();
+                                        let tooltip =
+                                            format!("Conflicts with: {}", names.join(", "));
+                                        Badge::new("Conflict")
+                                            .tone(BadgeTone::Warning)
+                                            .show(ui)
+                                            .on_hover_text(tooltip);
+                                    }
+
+                                    let pill_text = if is_capturing {
+                                        "Press keys…".to_owned()
+                                    } else if let Some(ref chord) = effective {
+                                        chord.format_display(macos)
+                                    } else {
+                                        "Unbound".to_owned()
+                                    };
+                                    let mut btn = egui::Button::new(
+                                        egui::RichText::new(&pill_text)
+                                            .monospace()
+                                            .color(if is_capturing {
+                                                tokens.colors.text.on_accent
+                                            } else if effective.is_some() {
+                                                tokens.colors.text.primary
+                                            } else {
+                                                tokens.colors.text.muted
+                                            }),
+                                    );
+                                    if is_capturing {
+                                        btn = btn.fill(tokens.colors.accent.accent);
+                                    }
+                                    let resp = ui.push_id(spec.id, |ui| ui.add(btn)).inner;
+                                    if resp.clicked() {
+                                        pill_clicked_this_frame = true;
+                                        self.capturing_command =
+                                            if is_capturing { None } else { Some(spec.id) };
+                                    }
+
+                                    // 2. Left-side remaining space: truncated command label (+ category badge if wide).
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            if !narrow {
+                                                Badge::new(spec.category.label())
+                                                    .tone(tone)
+                                                    .show(ui);
+                                            }
+                                            ui.add(
+                                                egui::Label::new(spec.label).truncate(),
+                                            )
+                                            .on_hover_text(spec.id);
+                                        },
+                                    );
+                                },
+                            );
+                        });
+
+                        if narrow {
+                            ui.horizontal(|ui| {
+                                Badge::new(spec.category.label()).tone(tone).show(ui);
+                            });
                         }
                     });
+            }
+        });
 
-                    ui.horizontal(|ui| {
-                        if effective.is_some()
-                            && ui
-                                .push_id((spec.id, "unbind"), |ui| {
-                                    ui.small_button("×").on_hover_text("Unbind shortcut")
-                                })
-                                .inner
-                                .clicked()
-                        {
-                            keymap.set_override(spec.id, None);
-                            self.capturing_command = None;
-                            changed = true;
-                        }
-                        if is_overridden
-                            && ui
-                                .push_id((spec.id, "reset"), |ui| ui.small_button("Reset"))
-                                .inner
-                                .clicked()
-                        {
-                            keymap.reset_command(spec.id);
-                            self.capturing_command = None;
-                            changed = true;
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
+        // Cancel capture if the user clicked elsewhere in the UI.
+        if self.capturing_command.is_some()
+            && !pill_clicked_this_frame
+            && !toolbar_interacted
+            && ui.input(|i| i.pointer.any_click())
+        {
+            self.capturing_command = None;
+        }
 
         if changed {
             self.draft.keybindings = keymap.overrides().clone();
@@ -1331,7 +1418,12 @@ impl SettingsDialog {
         });
     }
 
-    pub fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
+    pub fn request_cancel(
+        &mut self,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) -> bool {
+        self.capturing_command = None;
         let settings_guard = settings.read_settings();
         let dirty = self.is_dirty(&settings_guard);
         drop(settings_guard);
@@ -1368,6 +1460,7 @@ impl SettingsDialog {
         registry: &luracs_core::theme::ThemeRegistry,
         modal_stack: &mut Vec<Modal>,
     ) -> SettingsSideEffects {
+        self.capturing_command = None;
         let mut effects = SettingsSideEffects::default();
         let current_theme_name = settings.read_settings().theme.name.clone();
         let theme_name_changed = current_theme_name != self.draft.theme_name;
@@ -1394,10 +1487,12 @@ impl SettingsDialog {
             self.committed_craft_scheme = self.draft.craft_scheme;
             self.committed_craft_brightness = self.draft.craft_brightness;
             self.committed_craft_density = self.draft.craft_density;
+            self.live_preview_dirty = false;
         }
 
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         if theme_name_changed {
+            self.committed_theme_name = self.draft.theme_name.clone();
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetTheme {
                     name: self.draft.theme_name.clone(),
@@ -1833,6 +1928,24 @@ fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(tokens.size.gap_md);
 }
 
+const fn is_function_key(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::F1
+            | egui::Key::F2
+            | egui::Key::F3
+            | egui::Key::F4
+            | egui::Key::F5
+            | egui::Key::F6
+            | egui::Key::F7
+            | egui::Key::F8
+            | egui::Key::F9
+            | egui::Key::F10
+            | egui::Key::F11
+            | egui::Key::F12
+    )
+}
+
 fn color_scheme_label(scheme: ColorScheme) -> &'static str {
     color_scheme_choices()
         .into_iter()
@@ -1880,18 +1993,20 @@ mod tests {
         let dlg = SettingsDialog {
             open: false,
             draft,
+            committed_theme_name: settings.theme.name,
             committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
             committed_craft_brightness: None,
             committed_craft_density: luracs_ui_theme::Density::Comfortable,
+            live_preview_dirty: false,
             sync_craft_from_ctx_pending: false,
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
-            close_after_modal: false,
             layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             last_sidebar_rect: egui::Rect::NOTHING,
+            last_content_rect: egui::Rect::NOTHING,
         };
 
         let registry = ThemeRegistry::with_builtins();
@@ -2615,6 +2730,14 @@ mod tests {
         assert!(harness.state().dlg.is_capturing_shortcut());
         assert!(harness.query_by_label("Press keys…").is_some());
 
+        // Press bare 'A' (no modifier, not a function key) -> must be rejected, stay capturing.
+        harness.key_press(egui::Key::A);
+        harness.run();
+        assert!(
+            harness.state().dlg.is_capturing_shortcut(),
+            "bare printable key without modifier must not bind during capture"
+        );
+
         // Press Ctrl+Shift+I -> captures override and marks dialog dirty.
         harness.key_press_modifiers(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -2639,7 +2762,34 @@ mod tests {
                 .is_dirty(&harness.state().app.core.settings.read_settings())
         );
 
-        // Stage a conflicting binding on file.exit -> Conflict badge appears.
+        // Re-enter capture and press bare Backspace -> unbinds command cleanly.
+        let new_label = luracs_core::KeyChord::parse("Ctrl+Shift+I")
+            .unwrap()
+            .format_display(cfg!(target_os = "macos"));
+        harness.get_by_label(&new_label).click();
+        harness.run();
+        assert!(harness.state().dlg.is_capturing_shortcut());
+        harness.key_press(egui::Key::Backspace);
+        harness.run();
+        assert!(!harness.state().dlg.is_capturing_shortcut());
+        assert_eq!(
+            harness
+                .state()
+                .dlg
+                .draft
+                .keybindings
+                .get("file.import")
+                .map(String::as_str),
+            Some("")
+        );
+
+        // Re-bind file.import -> Ctrl+Shift+I and stage a conflicting binding on file.exit.
+        harness
+            .state_mut()
+            .dlg
+            .draft
+            .keybindings
+            .insert("file.import".to_owned(), "Ctrl+Shift+I".to_owned());
         harness
             .state_mut()
             .dlg
@@ -2653,9 +2803,14 @@ mod tests {
             "conflicting shortcut must display inline Conflict badge"
         );
 
-        // Cancel + OK discard -> settings.keybindings remains empty.
+        // Cancel + OK discard -> clears capturing_command & settings.keybindings remains empty.
+        harness.state_mut().dlg.capturing_command = Some("file.exit");
         harness.get_by_label("Cancel").click();
         harness.run();
+        assert!(
+            !harness.state().dlg.is_capturing_shortcut(),
+            "request_cancel must clear capturing_command before opening discard modal"
+        );
         harness.get_by_label("OK").click();
         harness.run();
         assert!(!harness.state().dlg.open);
@@ -2709,6 +2864,96 @@ mod tests {
                 Some("Ctrl+Shift+I")
             );
         }
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_shortcuts_24pt_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+        dlg.selected_nav = SettingsNavSelection::App(AppSettingsSection::Shortcuts);
+        dlg.shortcut_filter = "file.import".to_owned();
+        dlg.draft
+            .keybindings
+            .insert("file.import".to_owned(), "Ctrl+Shift+I".to_owned());
+
+        struct State {
+            app: crate::app::EguiApp,
+            dlg: SettingsDialog,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    luracs_ui_theme::apply_tokens_to_ctx(
+                        ui.ctx(),
+                        &luracs_ui_theme::tokens_from_ctx(ui.ctx()),
+                        24.0,
+                    );
+                    let tm = st.app.core.theme_manager().unwrap();
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        tm,
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                State {
+                    app,
+                    dlg,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+        let content_rect = harness.state().dlg.last_content_rect;
+        assert!(content_rect.width() > 100.0);
+
+        let reset_all_rect = harness.get_by_label("Reset All Shortcuts").rect();
+        assert!(
+            reset_all_rect.right() <= content_rect.right() + 1.0,
+            "Reset All Shortcuts button must stay inside content pane at 800x600@24pt ({} > {})",
+            reset_all_rect.right(),
+            content_rect.right()
+        );
+
+        let chord_label = luracs_core::KeyChord::parse("Ctrl+Shift+I")
+            .unwrap()
+            .format_display(cfg!(target_os = "macos"));
+        let pill_rect = harness.get_by_label(&chord_label).rect();
+        assert!(
+            pill_rect.right() <= content_rect.right() + 1.0,
+            "Shortcut pill must stay inside content pane at 800x600@24pt ({} > {})",
+            pill_rect.right(),
+            content_rect.right()
+        );
+
+        let reset_row_rect = harness.get_by_label("Reset").rect();
+        assert!(
+            reset_row_rect.right() <= content_rect.right() + 1.0,
+            "Row Reset button must stay inside content pane at 800x600@24pt ({} > {})",
+            reset_row_rect.right(),
+            content_rect.right()
+        );
+
+        let unbind_rect = harness.get_by_label("×").rect();
+        assert!(
+            unbind_rect.right() <= content_rect.right() + 1.0,
+            "Row Unbind button must stay inside content pane at 800x600@24pt ({} > {})",
+            unbind_rect.right(),
+            content_rect.right()
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

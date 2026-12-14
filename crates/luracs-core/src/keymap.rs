@@ -47,73 +47,65 @@ impl KeyChord {
             return None;
         }
 
-        // Split on `+`, preserving a trailing `+` (e.g. `"Ctrl++"` or `"+"`) as `"Plus"`.
-        let mut parts: Vec<&str> = Vec::new();
-        let mut rest = trimmed;
-        while !rest.is_empty() {
-            if rest == "+" {
-                parts.push("+");
-                break;
+        // Special-case `"+"` or `"<mods>++"` where the final key token is a literal `'+'`.
+        // Note: `"++"` (empty modifier before `++`), `"Ctrl+"` (single trailing `+`),
+        // `"+A"` (leading `+`), and `"Ctrl++A"` (empty middle segment) are all rejected.
+        let (mod_part, key_token) = if trimmed == "+" {
+            (None, "+")
+        } else if let Some(prefix) = trimmed.strip_suffix("++") {
+            let prefix = prefix.trim();
+            if prefix.is_empty() {
+                return None;
             }
-            if let Some(idx) = rest.find('+') {
-                let head = rest[..idx].trim();
-                let tail = &rest[idx + 1..];
-                if !head.is_empty() {
-                    parts.push(head);
-                }
-                if tail.is_empty() {
-                    // Trailing `+` like `"Ctrl++"` where the last character is the key.
-                    parts.push("+");
-                    break;
-                }
-                rest = tail;
-            } else {
-                parts.push(rest.trim());
-                break;
-            }
-        }
-
-        if parts.is_empty() {
+            (Some(prefix), "+")
+        } else if trimmed.ends_with('+') || trimmed.starts_with('+') {
             return None;
-        }
+        } else if let Some(last_plus) = trimmed.rfind('+') {
+            let prefix = trimmed[..last_plus].trim();
+            let tail = trimmed[last_plus + 1..].trim();
+            if prefix.is_empty() || tail.is_empty() {
+                return None;
+            }
+            (Some(prefix), tail)
+        } else {
+            (None, trimmed)
+        };
 
         let mut ctrl = false;
         let mut alt = false;
         let mut shift = false;
-        let mut key: Option<&'static str> = None;
 
-        for (idx, part) in parts.iter().enumerate() {
-            let lower = part.to_ascii_lowercase();
-            let is_last = idx + 1 == parts.len();
-            match lower.as_str() {
-                "ctrl" | "control" | "cmd" | "command" | "meta" | "super" | "⌘" => {
-                    if is_last {
-                        return None;
-                    }
-                    ctrl = true;
+        if let Some(mods) = mod_part {
+            for raw_mod in mods.split('+') {
+                let part = raw_mod.trim();
+                if part.is_empty() {
+                    return None;
                 }
-                "alt" | "option" | "opt" | "⌥" => {
-                    if is_last {
-                        return None;
+                match part.to_ascii_lowercase().as_str() {
+                    "ctrl" | "control" | "cmd" | "command" | "meta" | "super" | "⌘" => {
+                        if ctrl {
+                            return None;
+                        }
+                        ctrl = true;
                     }
-                    alt = true;
-                }
-                "shift" | "⇧" => {
-                    if is_last {
-                        return None;
+                    "alt" | "option" | "opt" | "⌥" => {
+                        if alt {
+                            return None;
+                        }
+                        alt = true;
                     }
-                    shift = true;
-                }
-                _ => {
-                    if !is_last || key.is_some() {
-                        return None;
+                    "shift" | "⇧" => {
+                        if shift {
+                            return None;
+                        }
+                        shift = true;
                     }
-                    key = Some(canonicalize_key(part)?);
+                    _ => return None,
                 }
             }
         }
 
-        let key = key?;
+        let key = canonicalize_key(key_token)?;
         Some(Self {
             ctrl,
             alt,
@@ -245,7 +237,6 @@ pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
         "space" | "spacebar" => Some("Space"),
         "backspace" => Some("Backspace"),
         "delete" | "del" => Some("Delete"),
-        "escape" | "esc" => Some("Escape"),
         "insert" | "ins" => Some("Insert"),
         "home" => Some("Home"),
         "end" => Some("End"),
@@ -406,6 +397,8 @@ mod tests {
             ("Alt+1", "Alt+1", "⌥1"),
             ("Cmd+Delete", "Ctrl+Delete", "⌘Delete"),
             ("Ctrl++", "Ctrl+Plus", "⌘Plus"),
+            ("+", "Plus", "Plus"),
+            ("Ctrl+Plus", "Ctrl+Plus", "⌘Plus"),
             ("Ctrl+Minus", "Ctrl+Minus", "⌘Minus"),
             ("Ctrl+Tab", "Ctrl+Tab", "⌘Tab"),
         ];
@@ -418,8 +411,27 @@ mod tests {
             assert_eq!(KeyChord::parse(&chord.format_canonical()), Some(chord));
         }
 
-        // Invalid inputs
-        for bad in ["", "   ", "Ctrl", "Ctrl+Shift", "Ctrl+UnknownKey", "O+Ctrl"] {
+        // Invalid & malformed inputs (including reserved Escape, trailing/empty `+`, duplicate modifiers)
+        for bad in [
+            "",
+            "   ",
+            "Ctrl",
+            "Ctrl+Shift",
+            "Ctrl+UnknownKey",
+            "O+Ctrl",
+            "Ctrl+",
+            "Ctrl+ ",
+            "++",
+            "+A",
+            "Ctrl++A",
+            "Ctrl+Ctrl+O",
+            "Cmd+Ctrl+O",
+            "Alt+Option+1",
+            "Shift+Shift+F1",
+            "Escape",
+            "esc",
+            "Ctrl+Escape",
+        ] {
             assert_eq!(KeyChord::parse(bad), None, "expected {bad:?} to fail parse");
         }
     }

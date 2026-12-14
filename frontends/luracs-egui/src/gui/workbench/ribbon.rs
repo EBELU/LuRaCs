@@ -38,13 +38,29 @@ pub struct RibbonTelemetry {
 
 /// Persistent UI state for interactive controls inside the options bar (Save As, inline rename,
 /// and command palette highlight).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RibbonState {
     pub save_as_name: String,
     pub renaming_preset_id: Option<String>,
     pub rename_buffer: String,
     pub rename_focus_requested: bool,
     pub command_palette_open: bool,
+    /// Live shortcut hint for `options.command_palette.open` (or `None` when unbound).
+    pub palette_shortcut_label: Option<String>,
+}
+
+impl Default for RibbonState {
+    fn default() -> Self {
+        Self {
+            save_as_name: String::new(),
+            renaming_preset_id: None,
+            rename_buffer: String::new(),
+            rename_focus_requested: false,
+            command_palette_open: false,
+            palette_shortcut_label: luracs_core::Keymap::new()
+                .effective_label("options.command_palette.open", cfg!(target_os = "macos")),
+        }
+    }
 }
 
 impl RibbonState {
@@ -670,10 +686,14 @@ pub fn render_options_bar(
             }
 
             // Search IconButton (to the left of Workspace Switcher)
+            let search_tooltip = ribbon_state.palette_shortcut_label.as_deref().map_or_else(
+                || "Search commands & panels".to_owned(),
+                |chord| format!("Search commands & panels ({chord})"),
+            );
             if IconButton::new(IconId::Search)
                 .active(ribbon_state.command_palette_open)
                 .size(ctrl_h)
-                .tooltip("Search commands & panels (Ctrl+K)")
+                .tooltip(search_tooltip)
                 .show(ui)
                 .clicked()
             {

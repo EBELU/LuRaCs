@@ -114,12 +114,19 @@ fn gated_radio(
     target: bool,
     label: &str,
     command_id: &str,
-    availability: &AvailabilityContext,
+    state: &MenuBarViewState,
 ) {
     let spec = CommandRegistry::find(command_id);
-    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, availability));
-    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, availability));
-    let mut resp = ui.add_enabled(enabled, egui::RadioButton::new(*current == target, label));
+    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, &state.availability));
+    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, &state.availability));
+    let display_label = state
+        .keymap
+        .effective_label(command_id, cfg!(target_os = "macos"))
+        .map_or_else(|| label.to_owned(), |sc| format!("{label} ({sc})"));
+    let mut resp = ui.add_enabled(
+        enabled,
+        egui::RadioButton::new(*current == target, display_label),
+    );
     if let Some(text) = reason {
         resp = resp.on_disabled_hover_text(text);
     }
@@ -357,27 +364,36 @@ fn draw_options_menu(
         }
         menu_divider(ui);
         let mut si_clicked = state.si_mode;
-        if ui.checkbox(&mut si_clicked, "Toggle Si-Mode").changed() {
+        let si_label = state
+            .keymap
+            .effective_label("options.si_mode.toggle", cfg!(target_os = "macos"))
+            .map_or_else(
+                || "Toggle Si-Mode".to_owned(),
+                |sc| format!("Toggle Si-Mode ({sc})"),
+            );
+        if ui.checkbox(&mut si_clicked, si_label).changed() {
             cmds.push(MenuBarCommand::ToggleSiMode(si_clicked));
         }
         menu_divider(ui);
         let prev_tabbed = state.tabbed_spectrum_view;
+        let mut tabbed = state.tabbed_spectrum_view;
         gated_radio(
             ui,
-            &mut state.tabbed_spectrum_view,
+            &mut tabbed,
             false,
             "Combined Spectrum View",
             "view.spectrum.combined",
-            &state.availability,
+            state,
         );
         gated_radio(
             ui,
-            &mut state.tabbed_spectrum_view,
+            &mut tabbed,
             true,
             "Tabbed Spectrum View",
             "view.spectrum.tabbed",
-            &state.availability,
+            state,
         );
+        state.tabbed_spectrum_view = tabbed;
         if state.tabbed_spectrum_view != prev_tabbed {
             cmds.push(MenuBarCommand::SetSpectrumTabbed(
                 state.tabbed_spectrum_view,

@@ -729,13 +729,21 @@ impl Gui {
         };
 
         if !any_modal_shell_open && !self.settings_dialog.is_capturing_shortcut() {
+            let wants_kb = ui.ctx().egui_wants_keyboard_input();
             let palette_triggered = luracs_core::command_registry::CommandRegistry::is_available(
                 "options.command_palette.open",
                 &availability,
             ) && self
                 .keymap
                 .effective_chord("options.command_palette.open")
-                .is_some_and(|chord| consume_exact_chord(ui.ctx(), &chord));
+                .is_some_and(|chord| {
+                    let allowed = if self.command_palette.is_open() {
+                        chord.ctrl || chord.alt || is_chord_function_key(&chord)
+                    } else {
+                        !wants_kb
+                    };
+                    allowed && consume_exact_chord(ui.ctx(), &chord)
+                });
             if palette_triggered {
                 self.command_palette.toggle();
                 egui::Popup::close_all(ui.ctx());
@@ -744,7 +752,7 @@ impl Gui {
                 }
             } else if !self.command_palette.is_open()
                 && !self.connections_hub.is_open()
-                && !ui.ctx().egui_wants_keyboard_input()
+                && !wants_kb
                 && let Some(cmd_id) =
                     poll_global_shortcut_command_id(ui.ctx(), &self.keymap, &availability)
             {
@@ -1003,6 +1011,9 @@ impl Gui {
         let active_id = self.workbench.store.active_preset_id().to_owned();
         let active_locked = self.workbench.is_locked();
         self.ribbon_state.command_palette_open = self.command_palette.is_open();
+        self.ribbon_state.palette_shortcut_label = self
+            .keymap
+            .effective_label("options.command_palette.open", cfg!(target_os = "macos"));
         let mut actions = Vec::new();
 
         egui::Panel::top("menu_bar")
@@ -2576,6 +2587,23 @@ fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyChord) -> bo
     consume_exact_key(ctx, modifiers, key)
 }
 
+fn is_chord_function_key(chord: &luracs_core::KeyChord) -> bool {
+    matches!(
+        chord.key.as_str(),
+        "F1" | "F2"
+            | "F3"
+            | "F4"
+            | "F5"
+            | "F6"
+            | "F7"
+            | "F8"
+            | "F9"
+            | "F10"
+            | "F11"
+            | "F12"
+    )
+}
+
 fn poll_global_shortcut_command_id(
     ctx: &egui::Context,
     keymap: &luracs_core::Keymap,
@@ -2583,17 +2611,23 @@ fn poll_global_shortcut_command_id(
 ) -> Option<&'static str> {
     use luracs_core::command_registry::CommandRegistry;
 
-    for spec in CommandRegistry::all() {
-        if spec.id == "options.command_palette.open" {
-            continue;
-        }
-        if !CommandRegistry::is_enabled(spec, availability) {
-            continue;
-        }
-        if let Some(chord) = keymap.effective_chord(spec.id)
-            && consume_exact_chord(ctx, &chord)
-        {
-            return Some(spec.id);
+    // Prefer explicit user overrides over unedited defaults on conflict.
+    for overridden_pass in [true, false] {
+        for spec in CommandRegistry::all() {
+            if spec.id == "options.command_palette.open" {
+                continue;
+            }
+            if keymap.is_overridden(spec.id) != overridden_pass {
+                continue;
+            }
+            if !CommandRegistry::is_enabled(spec, availability) {
+                continue;
+            }
+            if let Some(chord) = keymap.effective_chord(spec.id)
+                && consume_exact_chord(ctx, &chord)
+            {
+                return Some(spec.id);
+            }
         }
     }
     None
@@ -3732,6 +3766,54 @@ pub mod tests {
             harness.query_by_label(&expected_import_hint).is_some(),
             "Command Palette must display live remapped shortcut {expected_import_hint:?}"
         );
+
+        // Ribbon Search button tooltip updates dynamically when palette shortcut is remapped.
+        harness.state_mut().gui.command_palette.close();
+        harness.state_mut().gui.keymap.set_override(
+            "options.command_palette.open",
+            luracs_core::KeyChord::parse("Ctrl+Shift+P"),
+        );
+        harness.step();
+        let expected_palette_label = harness
+            .state()
+            .gui
+            .keymap
+            .effective_label("options.command_palette.open", cfg!(target_os = "macos"))
+            .unwrap();
+        assert!(
+            harness
+                .query_by_label(&format!("Search commands & panels ({expected_palette_label})"))
+                .is_some(),
+            "Ribbon Search button tooltip must reflect remapped Command Palette shortcut"
+        );
+
+        // Overridden binding wins over unedited default on conflict.
+        let mut conflict_km = luracs_core::Keymap::new();
+        conflict_km.set_override(
+            "panel.console.focus",
+            luracs_core::KeyChord::parse("Ctrl+O"),
+        );
+        let avail = luracs_core::command_registry::AvailabilityContext::default();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::O,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |_ui| {
+            let winner = poll_global_shortcut_command_id(&ctx, &conflict_km, &avail);
+            assert_eq!(
+                winner,
+                Some("panel.console.focus"),
+                "explicit user override must win over unedited default on conflict"
+            );
+        });
+        out.textures_delta.clear();
 
         drop(std::fs::remove_dir_all(&dir));
     }

@@ -208,7 +208,7 @@ impl IconButton {
 #[derive(Clone, Copy, Debug)]
 pub struct Segmented {
     id: Id,
-    height: f32,
+    height: Option<f32>,
 }
 
 impl Segmented {
@@ -217,14 +217,14 @@ impl Segmented {
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
             id: Id::unique(id_salt),
-            height: 26.0,
+            height: None,
         }
     }
 
-    /// Override control height (default `26.0 px`).
+    /// Override control height (defaults to `tokens.size.control_height`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
-        self.height = height;
+        self.height = Some(height);
         self
     }
 
@@ -239,7 +239,7 @@ impl Segmented {
         let font = FontId::proportional(tokens.typography.small);
         let pad_x = tokens.size.pad_md;
         let track_pad = 2.0;
-        let height = self.height.max(20.0);
+        let height = self.height.unwrap_or(tokens.size.control_height).max(20.0);
 
         let item_widths: Vec<f32> = items
             .iter()

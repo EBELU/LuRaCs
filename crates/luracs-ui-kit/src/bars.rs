@@ -42,8 +42,16 @@ impl Bar {
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
         match self.kind {
             BarKind::Menu => {
-                let scaled = tokens.typography.body + 12.0;
-                if scaled > 26.0 { scaled } else { 26.0 }
+                let pad = match tokens.density {
+                    luracs_ui_theme::Density::Compact => 8.0,
+                    luracs_ui_theme::Density::Comfortable => 12.0,
+                };
+                let scaled = tokens.typography.body + pad;
+                if tokens.size.menu_bar_height > scaled {
+                    tokens.size.menu_bar_height
+                } else {
+                    scaled
+                }
             }
             BarKind::Options => {
                 let scaled = tokens.typography.body + 16.0;
