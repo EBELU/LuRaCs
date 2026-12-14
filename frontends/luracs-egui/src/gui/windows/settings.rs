@@ -17,6 +17,7 @@
 //! Apply.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use serde_json::Value;
@@ -25,7 +26,8 @@ use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::SettingsSideEffects;
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::widgets::form_grid::form_grid;
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind};
+use crate::gui::workbench::LayoutStore;
+use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::RunManager;
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::theme::{ColorScheme, ThemeManager};
@@ -207,10 +209,11 @@ pub enum AppSettingsSection {
     RealTime,
     Spectrogram,
     Logging,
+    Layouts,
 }
 
 impl AppSettingsSection {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Theme,
         Self::Plotting,
         Self::Importing,
@@ -220,6 +223,7 @@ impl AppSettingsSection {
         Self::RealTime,
         Self::Spectrogram,
         Self::Logging,
+        Self::Layouts,
     ];
 
     const fn label(self) -> &'static str {
@@ -233,8 +237,14 @@ impl AppSettingsSection {
             Self::RealTime => "Real-time values",
             Self::Spectrogram => "Spectrogram",
             Self::Logging => "Logging",
+            Self::Layouts => "Layouts",
         }
     }
+}
+
+enum LayoutFileResult {
+    Export(Option<PathBuf>),
+    Import(Option<PathBuf>),
 }
 
 /// Active item in the two-pane Settings window sidebar.
@@ -253,6 +263,7 @@ pub struct SettingsDialog {
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
+    layout_file_slot: PendingFileSlot<LayoutFileResult>,
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_sidebar_rect: egui::Rect,
@@ -268,6 +279,7 @@ impl SettingsDialog {
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
+            layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
@@ -283,6 +295,7 @@ impl SettingsDialog {
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
+            layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
@@ -321,9 +334,15 @@ impl SettingsDialog {
         modal_stack: &mut Vec<Modal>,
     ) {
         let mut effects = SettingsSideEffects::default();
+        self.poll_layout_file_dialog();
         if !self.open {
             return;
         }
+
+        let layouts_path = {
+            let s = settings.read_settings();
+            LayoutStore::layouts_path_from_persistence(&s.paths.persistence_file)
+        };
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
 
@@ -361,7 +380,13 @@ impl SettingsDialog {
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
 
-                self.render_two_pane_content(ui, theme_manager.registry(), run_manager, modal_open);
+                self.render_two_pane_content(
+                    ui,
+                    theme_manager.registry(),
+                    run_manager,
+                    &layouts_path,
+                    modal_open,
+                );
 
                 if matches!(
                     crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
@@ -401,11 +426,29 @@ impl SettingsDialog {
         }
     }
 
+    fn poll_layout_file_dialog(&mut self) {
+        let Some(result) = self.layout_file_slot.take_ready() else {
+            return;
+        };
+        match result {
+            LayoutFileResult::Export(Some(path)) => {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ExportLayouts(path));
+            }
+            LayoutFileResult::Import(Some(path)) => {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ImportLayouts(path));
+            }
+            LayoutFileResult::Export(None) | LayoutFileResult::Import(None) => {}
+        }
+    }
+
     fn render_two_pane_content(
         &mut self,
         ui: &mut egui::Ui,
         registry: &luracs_core::theme::ThemeRegistry,
         run_manager: &RunManager,
+        layouts_path: &Path,
         modal_open: bool,
     ) {
         let mut connected = run_manager.list_devices();
@@ -475,7 +518,7 @@ impl SettingsDialog {
                     ScrollMode::Vertical,
                     |ui| match &active_nav {
                         SettingsNavSelection::App(sec) => {
-                            self.render_single_app_section(*sec, registry, ui);
+                            self.render_single_app_section(*sec, registry, layouts_path, ui);
                         }
                         SettingsNavSelection::Detector(name) => {
                             if let Some(dev) = run_manager.get_device(name) {
@@ -518,6 +561,7 @@ impl SettingsDialog {
         &mut self,
         sec: AppSettingsSection,
         registry: &luracs_core::theme::ThemeRegistry,
+        layouts_path: &Path,
         ui: &mut egui::Ui,
     ) {
         section(ui, sec.label(), |ui| match sec {
@@ -530,6 +574,7 @@ impl SettingsDialog {
             AppSettingsSection::RealTime => self.render_real_time(ui),
             AppSettingsSection::Spectrogram => self.render_spectrogram(ui),
             AppSettingsSection::Logging => self.render_logging(ui),
+            AppSettingsSection::Layouts => self.render_layouts(layouts_path, ui),
         });
     }
 
@@ -834,6 +879,47 @@ impl SettingsDialog {
                 .small()
                 .italics(),
         );
+    }
+
+    fn render_layouts(&mut self, layouts_path: &Path, ui: &mut egui::Ui) {
+        form_grid(ui, "settings_layouts_grid", 2, |ui| {
+            ui.label("Layouts file");
+            ui.label(egui::RichText::new(layouts_path.display().to_string()).monospace());
+            ui.end_row();
+
+            ui.label("Built-in presets");
+            if ui.button("Reset All Built-in Presets").clicked() {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ResetBuiltInLayouts);
+            }
+            ui.end_row();
+
+            ui.label("Backup / transfer");
+            ui.horizontal(|ui| {
+                if ui.button("Export Layouts…").clicked() {
+                    let mut dlg = rfd::FileDialog::new()
+                        .set_title("Export Layouts")
+                        .add_filter("JSON", &["json"])
+                        .set_file_name("layouts.json");
+                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
+                        dlg = dlg.set_directory(parent);
+                    }
+                    self.layout_file_slot
+                        .spawn(ui.ctx(), move || LayoutFileResult::Export(dlg.save_file()));
+                }
+                if ui.button("Import Layouts…").clicked() {
+                    let mut dlg = rfd::FileDialog::new()
+                        .set_title("Import Layouts")
+                        .add_filter("JSON", &["json"]);
+                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
+                        dlg = dlg.set_directory(parent);
+                    }
+                    self.layout_file_slot
+                        .spawn(ui.ctx(), move || LayoutFileResult::Import(dlg.pick_file()));
+                }
+            });
+            ui.end_row();
+        });
     }
 
     fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
@@ -1254,6 +1340,7 @@ mod tests {
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
+            layout_file_slot: PendingFileSlot::new(),
             gui_actions: crate::gui::GuiActionQueue::new(),
             last_sidebar_rect: egui::Rect::NOTHING,
         };
@@ -1366,7 +1453,7 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (dlg, reg, rm): &mut (SettingsDialog, ThemeRegistry, RunManager)| {
-                    dlg.render_two_pane_content(ui, reg, rm, false);
+                    dlg.render_two_pane_content(ui, reg, rm, Path::new("layouts.json"), false);
                 },
                 (dlg, reg, rm),
             );
@@ -1583,6 +1670,109 @@ mod tests {
             harness.state().modals.len(),
             1,
             "repeated OS close while DiscardSettingsChanges is open must not push duplicate modals"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn settings_layouts_section_displays_path_and_emits_actions() {
+        use crate::app::tests::make_headless_app;
+        use crate::gui::GuiAction;
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_settings_layouts_section_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+        let expected_path = LayoutStore::layouts_path_from_persistence(
+            &app.core.settings.read_settings().paths.persistence_file,
+        );
+
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct HarnessState {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut HarnessState| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                HarnessState {
+                    dlg,
+                    app,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+        harness.get_by_label("Layouts").click();
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.selected_nav,
+            SettingsNavSelection::App(AppSettingsSection::Layouts)
+        );
+        assert!(
+            harness
+                .query_by_label(expected_path.display().to_string().as_str())
+                .is_some(),
+            "Layouts section must display layouts.json path"
+        );
+        assert!(harness.query_by_label("Export Layouts…").is_some());
+        assert!(harness.query_by_label("Import Layouts…").is_some());
+
+        harness.get_by_label("Reset All Built-in Presets").click();
+        harness.run();
+        let actions = harness.state_mut().dlg.gui_actions.drain();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, GuiAction::ResetBuiltInLayouts)),
+            "clicking Reset All Built-in Presets must emit GuiAction::ResetBuiltInLayouts"
+        );
+
+        let export_path = dir.join("exported_layouts.json");
+        harness
+            .state_mut()
+            .dlg
+            .layout_file_slot
+            .set_ready_for_test(LayoutFileResult::Export(Some(export_path.clone())));
+        harness.run();
+        let actions = harness.state_mut().dlg.gui_actions.drain();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, GuiAction::ExportLayouts(p) if p == &export_path)),
+            "completed export file slot must emit GuiAction::ExportLayouts"
+        );
+
+        let import_path = dir.join("imported_layouts.json");
+        harness
+            .state_mut()
+            .dlg
+            .layout_file_slot
+            .set_ready_for_test(LayoutFileResult::Import(Some(import_path.clone())));
+        harness.run();
+        let actions = harness.state_mut().dlg.gui_actions.drain();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, GuiAction::ImportLayouts(p) if p == &import_path)),
+            "completed import file slot must emit GuiAction::ImportLayouts"
         );
 
         drop(std::fs::remove_dir_all(&dir));

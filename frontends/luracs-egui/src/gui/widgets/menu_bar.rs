@@ -82,7 +82,16 @@ pub struct MenuBarViewState {
 pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
     let mut cmds = Vec::new();
     egui::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button("File", |ui| {
+        cmds.extend(draw_menu_items(ui, state));
+    });
+    cmds
+}
+
+/// Draws all 8 LuRaCs menu groups (`File`, `View`, `Detector`, `Devices`,
+/// `Gamma Tools`, `Tools`, `Options`, `Help`) into the current menu/container.
+pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
+    let mut cmds = Vec::new();
+    ui.menu_button("File", |ui| {
             if ui.button("Import").clicked() {
                 cmds.push(MenuBarCommand::Import);
             }
@@ -264,7 +273,6 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
                 cmds.push(MenuBarCommand::ShowAbout);
             }
         });
-    });
     cmds
 }
 

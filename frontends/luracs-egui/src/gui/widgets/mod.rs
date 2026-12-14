@@ -12,7 +12,9 @@ pub use file_dialog::{
     build_pick_files_dialog, pick_file,
 };
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
-pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
+pub use menu_bar::{
+    MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menu_items, draw_menus,
+};
 pub use modals::*;
 pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;

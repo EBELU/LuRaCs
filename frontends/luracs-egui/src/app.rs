@@ -35,7 +35,9 @@ use luracs_core::{
 };
 
 use crate::gui::workbench::{
-    DockLayoutFingerprint, DockModalFlags, PanelId, WorkbenchState, WorkbenchTabViewer,
+    ACTIVITY_RAIL_WIDTH, DockLayoutFingerprint, DockModalFlags, LayoutStore, PanelId, RailAction,
+    RailViewState, RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, WorkbenchState,
+    WorkbenchTabViewer, render_activity_rail, render_ribbon, render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -46,7 +48,7 @@ use crate::gui::{
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramCommand,
     SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
     SystemLogTab, UsbWindow, build_export_library_dialog, build_import_library_dialog,
-    build_pick_files_dialog, draw_menus, format_match_result, pick_file, render_modals_in_stack,
+    build_pick_files_dialog, format_match_result, pick_file, render_modals_in_stack,
 };
 use crate::theme_egui::{ThemeManagerExt, dock_style_from_theme};
 
@@ -262,6 +264,8 @@ pub struct Gui {
 
     // --- Layout & Workbench state ---
     pub workbench: WorkbenchState,
+    pub ribbon_state: RibbonState,
+    pub acquiring: bool,
     pub top_tab: TopTab,
     pub bottom_tab: BottomTab,
     synced_top_tab: TopTab,
@@ -382,6 +386,8 @@ impl Gui {
             menu_file_dialog: MenuFileDialog::new(),
 
             workbench,
+            ribbon_state: RibbonState::default(),
+            acquiring: false,
             top_tab: TopTab::Spectrum,
             bottom_tab: BottomTab::SpectrumInfo,
             synced_top_tab: TopTab::Spectrum,
@@ -518,14 +524,34 @@ impl Gui {
         };
         let any_root_modal_open = modal_flags.any_open();
 
-        // --- Menu bar ---
-        egui::Panel::top("menu_bar")
+        // --- Unified top instrument ribbon ---
+        egui::Panel::top("instrument_ribbon")
             .resizable(false)
             .show(ui, |ui| {
                 ui.add_enabled_ui(!any_root_modal_open, |ui| {
-                    self.render_menu_bar(ui, core);
+                    self.render_ribbon_panel(ui, core);
                 });
             });
+
+        // --- Slim bottom status strip (26 px) ---
+        egui::Panel::bottom("status_strip")
+            .exact_size(26.0)
+            .resizable(false)
+            .show(ui, |ui| {
+                self.render_status_strip_panel(ui, core);
+            });
+
+        // --- Left Activity Rail (hidden when active preset is locked / SI mode) ---
+        if !self.workbench.is_locked() {
+            egui::Panel::left("activity_rail")
+                .exact_size(ACTIVITY_RAIL_WIDTH)
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!any_root_modal_open, |ui| {
+                        self.render_activity_rail_panel(ui, core);
+                    });
+                });
+        }
 
         // --- Dockable workbench shell ---
         egui::CentralPanel::default()
@@ -674,9 +700,9 @@ impl Gui {
             .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
-    fn render_menu_bar(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+    fn render_ribbon_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         self.poll_menu_file_dialog();
-        let mut state = {
+        let mut menu_state = {
             let s = core.settings.read_settings();
             MenuBarViewState {
                 track_current_location: self.map_screen.track_current_location,
@@ -691,20 +717,181 @@ impl Gui {
             }
         };
 
-        let cmds = draw_menus(ui, &mut state);
+        let mut connected_devices = core.run_manager().list_devices();
+        connected_devices.sort();
+        if connected_devices.is_empty() {
+            self.acquiring = false;
+        }
+        let cps = connected_devices.first().and_then(|name| {
+            self.real_time_values_tab
+                .cps_buffers
+                .get(name)
+                .and_then(|buf| buf.iter().rev().copied().find(|v| v.is_finite()))
+        });
+        let dose_rate_usv_h = connected_devices.first().and_then(|name| {
+            self.real_time_values_tab
+                .dr_buffers
+                .get(name)
+                .and_then(|buf| buf.iter().rev().copied().find(|v| v.is_finite()))
+        });
+        let telemetry = RibbonTelemetry {
+            acquiring: self.acquiring && !connected_devices.is_empty(),
+            gps_connected: core.run_manager().has_gps(),
+            connected_devices,
+            cps,
+            dose_rate_usv_h,
+        };
 
-        self.map_screen.track_current_location = state.track_current_location;
-        self.view_realtime_avg_line = state.view_realtime_avg_line;
-        self.view_spectrogram_rois_compact = state.view_spectrogram_rois_compact;
+        let active_id = self.workbench.store.active_preset_id().to_owned();
+        let active_locked = self.workbench.is_locked();
+        let actions = render_ribbon(
+            ui,
+            &mut menu_state,
+            self.workbench.store.presets(),
+            &active_id,
+            active_locked,
+            &telemetry,
+            &mut self.ribbon_state,
+        );
+
+        self.map_screen.track_current_location = menu_state.track_current_location;
+        self.view_realtime_avg_line = menu_state.view_realtime_avg_line;
+        self.view_spectrogram_rois_compact = menu_state.view_spectrogram_rois_compact;
         {
             let mut s = core.settings.write_settings();
-            s.temp.spectrum_view_emission_lines_to_cursor = state.show_cursor_emissions;
-            s.temp.spectrum_view_show_roi_labels = state.show_roi_labels;
+            s.temp.spectrum_view_emission_lines_to_cursor = menu_state.show_cursor_emissions;
+            s.temp.spectrum_view_show_roi_labels = menu_state.show_roi_labels;
         }
 
-        for cmd in cmds {
-            self.handle_menu_command(ui.ctx(), core, cmd);
+        for action in actions {
+            self.handle_ribbon_action(ui.ctx(), core, action);
         }
+    }
+
+    fn handle_ribbon_action(&mut self, ctx: &egui::Context, core: &AppCore, action: RibbonAction) {
+        match action {
+            RibbonAction::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
+            RibbonAction::SelectPreset(id) => {
+                if self.workbench.select_preset(&id) {
+                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                }
+            }
+            RibbonAction::SavePresetAs(name) => {
+                self.workbench.store.save_current_as(&name);
+                self.workbench.mark_dirty();
+                self.workbench.save_if_dirty();
+                self.toast(format!("Saved layout \"{name}\""));
+            }
+            RibbonAction::ResetActivePreset => {
+                let id = self.workbench.store.active_preset_id().to_owned();
+                if self.workbench.store.reset_built_in(&id) {
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                    self.toast("Active layout reset to default.");
+                }
+            }
+            RibbonAction::DeleteUserPreset(id) => {
+                if self.workbench.store.delete_user_preset(&id) {
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                }
+            }
+            RibbonAction::OpenCommandPalette => {
+                self.toast("Command Palette (Ctrl+K)");
+            }
+            RibbonAction::ToggleConnectionsHub => {
+                self.workbench.focus_or_open(PanelId::Detectors);
+                self.workbench.save_if_dirty();
+            }
+            RibbonAction::ToggleAcquisition => {
+                if self.acquiring {
+                    self.acquiring = false;
+                    self.pending_commands.push(AppCommand::StopAcquisitionAll);
+                } else {
+                    self.acquiring = true;
+                    self.pending_commands.push(AppCommand::StartAcquisitionAll);
+                }
+            }
+        }
+    }
+
+    fn render_activity_rail_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
+        let view = RailViewState {
+            data_library_open: self.workbench.is_panel_open(PanelId::DataLibrary),
+            detectors_open: self.workbench.is_panel_open(PanelId::Detectors),
+            documentation_open: self.documentation_dialog.open,
+            si_mode: self.si_mode,
+            settings_open: self.settings_dialog.open,
+            locked: self.workbench.is_locked(),
+        };
+        let actions = render_activity_rail(ui, &view);
+        for action in actions {
+            match action {
+                RailAction::ToggleDataLibrary => {
+                    if !self.workbench.is_panel_open(PanelId::DataLibrary) {
+                        self.data_library.open();
+                    }
+                    self.workbench.toggle_panel(PanelId::DataLibrary);
+                    self.workbench.save_if_dirty();
+                }
+                RailAction::ToggleDetectors => {
+                    self.workbench.toggle_panel(PanelId::Detectors);
+                    self.workbench.save_if_dirty();
+                }
+                RailAction::OpenDocumentation => self.documentation_dialog.open(),
+                RailAction::ToggleSiMode => {
+                    self.handle_menu_command(
+                        ui.ctx(),
+                        core,
+                        MenuBarCommand::ToggleSiMode(!self.si_mode),
+                    );
+                }
+                RailAction::OpenSettings => {
+                    self.handle_menu_command(ui.ctx(), core, MenuBarCommand::OpenSettings);
+                }
+            }
+        }
+    }
+
+    fn render_status_strip_panel(&self, ui: &mut egui::Ui, core: &AppCore) {
+        let sm = core.spectrum_manager();
+        let (spectrum_summary, calibration_status) = if sm.spectrum_registry.is_empty() {
+            ("No spectra loaded".to_owned(), "Uncalibrated".to_owned())
+        } else {
+            let mut names: Vec<&String> = sm.spectrum_registry.keys().collect();
+            names.sort();
+            let primary_name = names[0];
+            let primary = &sm.spectrum_registry[primary_name];
+            let counts: f64 = primary
+                .foreground
+                .as_ref()
+                .or(primary.background.as_ref())
+                .map_or(0.0, |d| d.y_axis.iter().sum());
+            let summary = if names.len() == 1 {
+                format!("{primary_name} · {:.0} cts", counts)
+            } else {
+                format!(
+                    "{primary_name} (+{} more) · {:.0} cts",
+                    names.len() - 1,
+                    counts
+                )
+            };
+            let cal = if primary.calibrated {
+                "Calibrated"
+            } else {
+                "Uncalibrated"
+            };
+            (summary, cal.to_owned())
+        };
+
+        let active_preset = self.workbench.active_preset();
+        let info = StatusStripInfo {
+            spectrum_summary,
+            calibration_status,
+            active_layout_name: active_preset.name.clone(),
+            locked: active_preset.locked,
+        };
+        render_status_strip(ui, &info);
     }
 
     fn render_windows(&mut self, ui: &egui::Ui, core: &AppCore) {
@@ -980,6 +1167,36 @@ impl Gui {
                         app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
                     }
                 }
+                GuiAction::ResetBuiltInLayouts => {
+                    self.workbench.store.reset_all_built_ins();
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                    self.toast("Built-in layouts reset to defaults.");
+                }
+                GuiAction::ExportLayouts(path) => match self.workbench.store.save(&path) {
+                    Ok(()) => {
+                        self.toast(format!("Exported layouts to {}", path.display()));
+                    }
+                    Err(err) => {
+                        self.push_info_modal(
+                            "Export Layouts Failed",
+                            format!("Could not save {}: {err}", path.display()),
+                        );
+                    }
+                },
+                GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
+                    Ok(store) => {
+                        self.workbench.store = store;
+                        self.workbench.mark_dirty();
+                        self.workbench.save_if_dirty();
+                        self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                        self.toast(format!("Imported layouts from {}", path.display()));
+                    }
+                    Err(err) => {
+                        self.push_info_modal("Import Layouts Failed", err);
+                    }
+                },
                 GuiAction::AutoSetIsotopicEmissions => {
                     let matches = self.spectrum_screen.match_nuclide_to_rois(
                         core.spectrum_manager(),
@@ -1053,9 +1270,11 @@ impl Gui {
             MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
             MenuBarCommand::MapMoveToEnd => self.map_screen.move_to_end(),
             MenuBarCommand::StartAcquisition => {
+                self.acquiring = true;
                 self.pending_commands.push(AppCommand::StartAcquisitionAll);
             }
             MenuBarCommand::StopAcquisition => {
+                self.acquiring = false;
                 self.pending_commands.push(AppCommand::StopAcquisitionAll);
             }
             MenuBarCommand::ResetAllSpectra => {

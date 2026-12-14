@@ -194,6 +194,28 @@ impl LayoutStore {
         store
     }
 
+    /// Strictly loads presets from `path`, returning an error message on I/O,
+    /// JSON parse, or unsupported schema version failures.
+    pub fn load_strict(path: &Path) -> Result<Self, String> {
+        let contents = std::fs::read_to_string(path)
+            .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+        let persisted: PersistedLayouts = serde_json::from_str(&contents)
+            .map_err(|err| format!("Invalid layouts JSON in {}: {err}", path.display()))?;
+        if persisted.schema_version != CURRENT_SCHEMA_VERSION {
+            return Err(format!(
+                "Unsupported layouts schema_version {} (expected {CURRENT_SCHEMA_VERSION})",
+                persisted.schema_version
+            ));
+        }
+        let mut store = Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            active_preset_id: persisted.active_preset_id,
+            presets: persisted.presets,
+        };
+        store.normalize_loaded(path);
+        Ok(store)
+    }
+
     /// Persists the store atomically by writing a sibling `.tmp` file and renaming.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {

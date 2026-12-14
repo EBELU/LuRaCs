@@ -5,6 +5,8 @@
 //! their [`GuiActionQueue`] during `render()`; `Gui` drains and dispatches
 //! them once per frame in `handle_gui_actions`.
 
+use std::path::PathBuf;
+
 use luracs_core::theme::ColorScheme;
 
 use crate::gui::workbench::PanelId;
@@ -21,6 +23,9 @@ pub enum GuiAction {
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),
+    ResetBuiltInLayouts,
+    ExportLayouts(PathBuf),
+    ImportLayouts(PathBuf),
     AutoSetIsotopicEmissions,
     Command(Box<luracs_core::AppCommand>),
 }
