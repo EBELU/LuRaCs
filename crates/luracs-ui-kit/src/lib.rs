@@ -2852,14 +2852,459 @@ mod tests {
 
     #[test]
     fn tab_strip_focused_vs_unfocused_active_accent_distinction() {
-        let tokens = resolve_tokens(Scheme::Flat, Brightness::MediumDark);
-        let focused_color = TabStrip::active_accent_color(&tokens, true);
-        let unfocused_color = TabStrip::active_accent_color(&tokens, false);
-        assert_eq!(focused_color, tokens.colors.accent.accent);
-        assert_eq!(unfocused_color, tokens.colors.line.border);
-        assert_ne!(
-            focused_color, unfocused_color,
-            "focused and unfocused active-tab top bars must be visually distinct"
+        for scheme in [Scheme::Flat, Scheme::Quiet] {
+            for brightness in [
+                Brightness::Dark,
+                Brightness::MediumDark,
+                Brightness::MediumLight,
+                Brightness::Light,
+            ] {
+                let tokens = resolve_tokens(scheme, brightness);
+                let focused_color = TabStrip::active_accent_color(&tokens, true);
+                let unfocused_color = TabStrip::active_accent_color(&tokens, false);
+                assert_eq!(focused_color, tokens.colors.accent.accent);
+                assert_eq!(unfocused_color, tokens.colors.line.button_edge);
+                assert_ne!(
+                    focused_color, unfocused_color,
+                    "focused and unfocused active-tab top bars must be distinct for {scheme:?}/{brightness:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn floating_resize_edges_escape_cancel_viewport_clamp_and_tab_strip_coexistence() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            locked: bool,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        let _ = ws.focus_or_open(TestTab::Inspector);
+        let _ = ws.focus_or_open(TestTab::Console);
+        let float_id = ws
+            .tear_off_tab(TestTab::Inspector, [200.0, 140.0], [280.0, 200.0])
+            .expect("tear off");
+        assert!(ws.insert_tab_at(TestTab::Console, float_id, 1));
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("floating_resize_full")
+                        .locked(st.locked)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    locked: false,
+                },
+            );
+
+        harness.run();
+
+        // 1. Clicking a tab at y = top + 14 inside the floating window selects it (not stolen by top resize).
+        let pos = harness.state().ws.floating[0].pos;
+        click_at(&mut harness, Pos2::new(pos[0] + 30.0, pos[1] + 14.0));
+        assert_eq!(
+            harness.state().ws.floating[0].active,
+            0,
+            "clicking floating tab 0 must select it without resize interference"
+        );
+
+        // 2. Dragging Top edge upward grows height and moves top upward, clamped at viewport top (>= 0).
+        let pos0 = harness.state().ws.floating[0].pos;
+        let size0 = harness.state().ws.floating[0].size;
+        let top_mid = Pos2::new(size0[0].mul_add(0.5, pos0[0]), pos0[1] + 1.5);
+        drag_between(&mut harness, top_mid, Pos2::new(top_mid.x, -40.0));
+        let pos1 = harness.state().ws.floating[0].pos;
+        let size1 = harness.state().ws.floating[0].size;
+        assert!(
+            pos1[1] >= 0.0 && pos1[1] <= 2.0,
+            "top edge drag must clamp at viewport top, got y={}",
+            pos1[1]
+        );
+        assert!(
+            size1[1] > size0[1] + 100.0,
+            "top edge drag upward must increase height: {} -> {}",
+            size0[1],
+            size1[1]
+        );
+
+        // 3. Dragging Left edge leftward and Right edge rightward updates pos/size.
+        let left_mid = Pos2::new(pos1[0] + 2.0, size1[1].mul_add(0.5, pos1[1]));
+        drag_between(&mut harness, left_mid, Pos2::new(left_mid.x - 40.0, left_mid.y));
+        let pos2 = harness.state().ws.floating[0].pos;
+        let size2 = harness.state().ws.floating[0].size;
+        assert!(
+            (pos2[0] - (pos1[0] - 40.0)).abs() <= 4.0 && (size2[0] - (size1[0] + 40.0)).abs() <= 4.0,
+            "left edge drag should shift left -40 and widen +40: ({pos1:?},{size1:?}) -> ({pos2:?},{size2:?})"
+        );
+
+        // 4. Dragging NE corner then pressing Escape cancels resize and restores pre-drag geometry.
+        let ne_start = Pos2::new(pos2[0] + size2[0] - 3.0, pos2[1] + 2.0);
+        let ne_mid = Pos2::new(ne_start.x + 60.0, ne_start.y + 40.0);
+        harness.input_mut().events.push(Event::PointerMoved(ne_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: ne_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerMoved(ne_mid));
+        harness.step();
+        harness.key_press(Key::Escape);
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: ne_mid,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        let pos3 = harness.state().ws.floating[0].pos;
+        let size3 = harness.state().ws.floating[0].size;
+        assert!(
+            (pos3[0] - pos2[0]).abs() <= 2.0
+                && (pos3[1] - pos2[1]).abs() <= 2.0
+                && (size3[0] - size2[0]).abs() <= 2.0
+                && (size3[1] - size2[1]).abs() <= 2.0,
+            "Escape mid-resize must restore geometry ({pos2:?},{size2:?}), got ({pos3:?},{size3:?})"
+        );
+
+        // 5. Dragging floating grip band still works cleanly (not stolen by NE resize) and
+        //    re-docks the floating group into the underlying docked leaf on drop.
+        let grip_pos = Pos2::new(pos3[0] + size3[0] - 18.0, pos3[1] + 14.0);
+        let target_grip = Pos2::new(grip_pos.x + 80.0, grip_pos.y + 80.0);
+        drag_between(&mut harness, grip_pos, target_grip);
+        assert!(
+            harness.state().ws.floating.is_empty(),
+            "dragging floating grip onto docked leaf must still work cleanly (not stolen by NE resize)"
+        );
+
+        // 6. Stale ActiveResize cleanup when a floating group is locked or removed mid-resize.
+        let _ = harness
+            .state_mut()
+            .ws
+            .tear_off_tab(TestTab::Inspector, [180.0, 120.0], [260.0, 180.0])
+            .expect("tear off for stale resize check");
+        harness.run();
+        let pos4 = harness.state().ws.floating[0].pos;
+        let size4 = harness.state().ws.floating[0].size;
+        let sw_start = Pos2::new(pos4[0] + 3.0, pos4[1] + size4[1] - 3.0);
+        harness.input_mut().events.push(Event::PointerMoved(sw_start));
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: sw_start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.state_mut().locked = true;
+        harness.step();
+        harness.state_mut().locked = false;
+        harness.state_mut().ws.floating.clear();
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: sw_start,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+
+    #[test]
+    fn tab_strip_overflow_keeps_active_visible_closes_from_popup_and_respects_non_interactive() {
+        struct State {
+            tabs: Vec<TabItem>,
+            active: usize,
+            interactive: bool,
+            visible_start: usize,
+            tab_rects: Vec<Rect>,
+            overflow_rect: Option<Rect>,
+            closed: Option<usize>,
+        }
+
+        let tabs = vec![
+            TabItem::new("Very Long First Tab Title That Wants Max Width"),
+            TabItem::new("Alpha"),
+            TabItem::new("Beta"),
+            TabItem::new("Gamma"),
+            TabItem::new("Delta"),
+        ];
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(240.0, 220.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let out = TabStrip::new("overflow_active_keep", &st.tabs, st.active)
+                        .interactive(st.interactive)
+                        .focused(true)
+                        .show(ui);
+                    st.visible_start = out.visible_start;
+                    st.tab_rects = out.tab_rects;
+                    st.overflow_rect = out.overflow_rect;
+                    if let Some(sel) = out.selected {
+                        st.active = sel;
+                    }
+                    if let Some(c) = out.closed {
+                        st.closed = Some(c);
+                    }
+                },
+                State {
+                    tabs,
+                    // Intentionally out-of-bounds active -> clamps to last tab (index 4).
+                    active: 99,
+                    interactive: true,
+                    visible_start: 0,
+                    tab_rects: Vec::new(),
+                    overflow_rect: None,
+                    closed: None,
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().overflow_rect.is_some());
+        // Last tab (index 4) MUST be rendered inside tab_rects despite long tab 0!
+        let vis_end = harness.state().visible_start + harness.state().tab_rects.len();
+        assert_eq!(
+            vis_end, 5,
+            "clamped active tab (index 4) must be the last visible tab, got range {}..{}",
+            harness.state().visible_start,
+            vis_end
+        );
+
+        // Open overflow popup and click the close `×` button on row 0.
+        let ov = harness.state().overflow_rect.unwrap();
+        click_at(&mut harness, ov.center());
+        let popup_rect = harness
+            .ctx
+            .memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .filter(|l| l.order == egui::Order::Foreground)
+                    .filter_map(|l| m.area_rect(l.id))
+                    .next()
+            })
+            .expect("overflow popup should open");
+        let row0_close = Pos2::new(popup_rect.right() - 16.0, popup_rect.top() + 16.0);
+        click_at(&mut harness, row0_close);
+        assert_eq!(
+            harness.state().closed,
+            Some(0),
+            "clicking × inside overflow popup must emit closed = Some(0)"
+        );
+
+        // Non-interactive mode must not open the overflow popup.
+        harness.state_mut().interactive = false;
+        harness.run();
+        let ov = harness.state().overflow_rect.unwrap();
+        click_at(&mut harness, ov.center());
+        let fg_open = harness.ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .any(|l| l.order == egui::Order::Foreground)
+        });
+        assert!(!fg_open, "interactive(false) must not open overflow popup");
+    }
+
+    #[test]
+    fn dock_area_overflow_drag_reorder_uses_visible_start_offset() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            dock_rect: Rect,
+        }
+
+        // 5 tabs in a narrow 240 px dock so overflow is active; set active = 4 so visible_start > 0!
+        let mut ws = DockWorkspace::new_leaf(vec![
+            TestTab::Spectrum,
+            TestTab::Spectrogram,
+            TestTab::Inspector,
+            TestTab::Console,
+            TestTab::Log,
+        ]);
+        let leaf = ws.first_leaf_id().expect("leaf");
+        assert!(ws.set_active_tab(leaf, 4));
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(260.0, 200.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("overflow_reorder_dock").show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+        // With ~244 px dock_rect width, grip_reserve=36, overflow=22 => avail=~186 => 3 visible tabs
+        // (~62 px each): visible_start = 2, visible tabs = [Inspector (2), Console (3), Log (4)].
+        // Log starts around x = left + 124; pick x = left + 140 (well away from its trailing `×`).
+        // 1. Self-drag Log slightly within itself -> no-op, order unchanged!
+        drag_between(
+            &mut harness,
+            Pos2::new(dock_rect.left() + 140.0, strip_y),
+            Pos2::new(dock_rect.left() + 144.0, strip_y),
+        );
+        assert!(matches!(
+            harness.state().ws.root,
+            DockNode::Leaf { ref tabs, .. }
+                if tabs == &[
+                    TestTab::Spectrum,
+                    TestTab::Spectrogram,
+                    TestTab::Inspector,
+                    TestTab::Console,
+                    TestTab::Log,
+                ]
+        ));
+
+        // 2. Drag Log (index 4) before the first visible tab Inspector (index 2, ~x=10)
+        //    -> must insert at real index 2 (NOT index 0!).
+        drag_between(
+            &mut harness,
+            Pos2::new(dock_rect.left() + 140.0, strip_y),
+            Pos2::new(dock_rect.left() + 10.0, strip_y),
+        );
+        assert!(
+            matches!(
+                harness.state().ws.root,
+                DockNode::Leaf { ref tabs, active: 2, .. }
+                    if tabs == &[
+                        TestTab::Spectrum,
+                        TestTab::Spectrogram,
+                        TestTab::Log,
+                        TestTab::Inspector,
+                        TestTab::Console,
+                    ]
+            ),
+            "overflow drag reorder must offset by visible_start=2, got {:?}",
+            harness.state().ws.root
+        );
+    }
+
+    #[test]
+    fn dock_context_menu_close_tab_over_x_float_group_redock_from_grip_and_non_interactive() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+            interactive: bool,
+            dock_rect: Rect,
+        }
+
+        let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum, TestTab::Inspector]);
+        let left_leaf = ws.first_leaf_id().expect("left leaf");
+        let _right_leaf = ws
+            .split_leaf(left_leaf, DropZone::Right, 0.5, vec![TestTab::Console])
+            .expect("right leaf");
+        // Focus is on right_leaf; left_leaf is unfocused.
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 360.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.dock_rect = ui.available_rect_before_wrap();
+                    st.viewer.rendered_bodies.clear();
+                    DockArea::new("ctx_extra_dock")
+                        .interactive(st.interactive)
+                        .show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws,
+                    viewer: TestViewer::new(),
+                    interactive: true,
+                    dock_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let dock_rect = harness.state().dock_rect;
+        let strip_y = dock_rect.top() + 14.0;
+
+        let find_fg_popup = |ctx: &egui::Context| -> Option<Rect> {
+            ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .filter(|l| l.order == egui::Order::Foreground)
+                    .filter_map(|l| m.area_rect(l.id))
+                    .next()
+            })
+        };
+
+        // 1. Right-click directly over Spectrum's close `×` on the unfocused left leaf -> click "Close".
+        //    Spectrum tab is ~96 px wide, so its `×` is around x = dock_rect.left() + 82.
+        right_click_at(&mut harness, Pos2::new(dock_rect.left() + 82.0, strip_y));
+        let menu_rect = find_fg_popup(&harness.ctx)
+            .expect("right-clicking over × on unfocused leaf must open context menu");
+        click_at(
+            &mut harness,
+            Pos2::new(menu_rect.center().x, menu_rect.top() + 14.0),
+        );
+        assert!(
+            !harness.state().ws.is_panel_open(&TestTab::Spectrum),
+            "Close from tab context menu must close Spectrum"
+        );
+
+        // 2. Right-click right leaf's grip band -> click "Float Group" (top row).
+        right_click_at(&mut harness, Pos2::new(dock_rect.right() - 18.0, strip_y));
+        let menu_rect = find_fg_popup(&harness.ctx).expect("grip context menu should open");
+        click_at(
+            &mut harness,
+            Pos2::new(menu_rect.center().x, menu_rect.top() + 14.0),
+        );
+        assert_eq!(harness.state().ws.floating.len(), 1);
+        assert_eq!(harness.state().ws.floating[0].tabs, vec![TestTab::Console]);
+
+        // 3. Right-click floating group's grip band -> click "Re-dock Group" (top row).
+        let fl_pos = harness.state().ws.floating[0].pos;
+        let fl_size = harness.state().ws.floating[0].size;
+        right_click_at(
+            &mut harness,
+            Pos2::new(fl_pos[0] + fl_size[0] - 18.0, fl_pos[1] + 14.0),
+        );
+        let menu_rect =
+            find_fg_popup(&harness.ctx).expect("floating grip context menu should open");
+        click_at(
+            &mut harness,
+            Pos2::new(menu_rect.center().x, menu_rect.top() + 14.0),
+        );
+        assert!(
+            harness.state().ws.floating.is_empty(),
+            "Re-dock Group from floating grip menu must re-dock group"
+        );
+
+        // 4. interactive(false) suppresses context menus.
+        harness.state_mut().interactive = false;
+        harness.run();
+        right_click_at(&mut harness, Pos2::new(dock_rect.left() + 40.0, strip_y));
+        assert!(
+            find_fg_popup(&harness.ctx).is_none(),
+            "interactive(false) must suppress context menus"
         );
     }
 }

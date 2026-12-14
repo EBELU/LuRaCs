@@ -137,6 +137,8 @@ pub struct TabStripOutput {
     pub grip_rect: Option<Rect>,
     /// Bounding rectangle of the entire tab strip.
     pub strip_rect: Rect,
+    /// Index in `tabs` of the first rendered tab (`0` unless overflow shifted the visible window).
+    pub visible_start: usize,
     /// Bounding rectangles of each rendered tab in display order.
     pub tab_rects: Vec<Rect>,
     /// Overall strip response.
@@ -233,14 +235,15 @@ impl<'a> TabStrip<'a> {
 
     /// Resolve the 2 px top indicator color for the active tab based on focus state.
     ///
-    /// Focused strips use the bright Craft accent; unfocused strips use a subtle muted border
-    /// indicator so the active leaf is immediately distinguishable at a glance.
+    /// Focused strips use the bright Craft accent; unfocused strips use `line.button_edge`
+    /// so the active leaf stays legible across all dark and light Craft themes while remaining
+    /// clearly distinct from the focused accent.
     #[must_use]
     pub const fn active_accent_color(tokens: &Tokens, focused: bool) -> Color32 {
         if focused {
             tokens.colors.accent.accent
         } else {
-            tokens.colors.line.border
+            tokens.colors.line.button_edge
         }
     }
 
@@ -373,11 +376,11 @@ impl<'a> TabStrip<'a> {
             })
             .collect();
 
+        let clamped_active = self.active.min(self.tabs.len().saturating_sub(1));
         let visible_range = if has_overflow {
             let max_visible = ((avail_for_tabs / OVERFLOW_MIN_TAB_W).floor() as usize)
                 .max(1)
                 .min(self.tabs.len());
-            let clamped_active = self.active.min(self.tabs.len().saturating_sub(1));
             if clamped_active < max_visible {
                 0..max_visible
             } else {
@@ -387,14 +390,39 @@ impl<'a> TabStrip<'a> {
         } else {
             0..self.tabs.len()
         };
+        let visible_start = visible_range.start;
 
         let visible_count = visible_range.len();
-        let sum_w: f32 = visible_range.clone().map(|i| ideal_widths[i]).sum();
-        let scale = if sum_w > avail_for_tabs && sum_w > 0.0 {
-            avail_for_tabs / sum_w
-        } else {
-            1.0
-        };
+        let mut tab_widths = Vec::with_capacity(visible_count);
+        if visible_count > 0 {
+            let equal_share = avail_for_tabs / (visible_count as f32);
+            let min_w = if has_overflow {
+                equal_share.min(OVERFLOW_MIN_TAB_W)
+            } else {
+                equal_share.clamp(20.0, 40.0).min(equal_share)
+            };
+            let sum_ideal: f32 = visible_range.clone().map(|i| ideal_widths[i]).sum();
+            if sum_ideal <= avail_for_tabs {
+                for i in visible_range.clone() {
+                    tab_widths.push(ideal_widths[i]);
+                }
+            } else {
+                let base_total = min_w * (visible_count as f32);
+                let surplus = (avail_for_tabs - base_total).max(0.0);
+                let excess_sum: f32 = visible_range
+                    .clone()
+                    .map(|i| (ideal_widths[i] - min_w).max(0.0))
+                    .sum();
+                for i in visible_range.clone() {
+                    let extra = if excess_sum > 0.0 {
+                        surplus * ((ideal_widths[i] - min_w).max(0.0) / excess_sum)
+                    } else {
+                        0.0
+                    };
+                    tab_widths.push(min_w + extra);
+                }
+            }
+        }
 
         let sense = if self.interactive {
             Sense::click_and_drag()
@@ -404,21 +432,14 @@ impl<'a> TabStrip<'a> {
 
         let base_id = ui.make_persistent_id(self.id);
         let mut tab_rects = Vec::with_capacity(visible_count);
-        let tab_count_f = (visible_count.max(1)) as f32;
-        let min_tab_w = if has_overflow {
-            (avail_for_tabs / tab_count_f).clamp(20.0, OVERFLOW_MIN_TAB_W)
-        } else {
-            (avail_for_tabs / tab_count_f).clamp(20.0, 40.0)
-        };
         let mut x = strip_rect.left();
         for (display_idx, idx) in visible_range.enumerate() {
             let tab = &self.tabs[idx];
-            let ideal_w = ideal_widths[idx];
             let remaining = tabs_right_limit - x;
             if remaining <= 2.0 {
                 break;
             }
-            let tab_w = (ideal_w * scale).max(min_tab_w.min(remaining)).min(remaining);
+            let tab_w = tab_widths[display_idx].min(remaining);
             if tab_w <= 2.0 {
                 break;
             }
@@ -426,7 +447,7 @@ impl<'a> TabStrip<'a> {
             tab_rects.push(tab_rect);
             x += tab_w;
 
-            let is_active = idx == self.active;
+            let is_active = idx == clamped_active;
             let close_rect = if tab.closable && tab_w >= 48.0 {
                 Some(Rect::from_center_size(
                     Pos2::new(
@@ -485,7 +506,10 @@ impl<'a> TabStrip<'a> {
                     let show_float_group = !self.is_floating;
                     let show_redock_group = self.is_floating;
 
-                    egui::Popup::context_menu(&tab_resp)
+                    let ctx_resp = close_resp
+                        .as_ref()
+                        .map_or_else(|| tab_resp.clone(), |c| tab_resp.clone().union(c.clone()));
+                    egui::Popup::context_menu(&ctx_resp)
                         .id(base_id.with(("tab_ctx_menu", idx)))
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
@@ -711,7 +735,7 @@ impl<'a> TabStrip<'a> {
                         ui.set_min_width(180.0);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (idx, tab) in self.tabs.iter().enumerate() {
-                            let is_active = idx == self.active;
+                            let is_active = idx == clamped_active;
                             let (row_clicked, row_closed) =
                                 draw_overflow_tab_row(ui, idx, tab, is_active, &tokens);
                             if row_closed {
@@ -844,6 +868,7 @@ impl<'a> TabStrip<'a> {
             overflow_rect: overflow_rect_out,
             grip_rect: grip_rect_out,
             strip_rect,
+            visible_start,
             tab_rects,
             response: strip_resp,
         }

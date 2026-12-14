@@ -19,10 +19,16 @@ use crate::tabs::{
 const FLOATING_MIN_WIDTH: f32 = 200.0;
 /// Minimum height of a floating dock window in logical points.
 const FLOATING_MIN_HEIGHT: f32 = 140.0;
-/// Edge resize hit-zone thickness in logical points.
-const RESIZE_EDGE_THICKNESS: f32 = 6.0;
-/// Corner resize hit-zone square size in logical points.
-const RESIZE_CORNER_SIZE: f32 = 10.0;
+/// Edge resize outward overhang beyond the floating window border in logical points.
+const RESIZE_OUTER_OVERHANG: f32 = 3.0;
+/// Edge resize inward intrusion on left/right/bottom borders in logical points.
+const RESIZE_EDGE_INSET: f32 = 4.0;
+/// Slim top-edge inward intrusion so the tab strip and grip band interior stay unobstructed.
+const RESIZE_TOP_INSET: f32 = 3.0;
+/// Corner resize inward horizontal/bottom extent in logical points.
+const RESIZE_CORNER_INSET: f32 = 7.0;
+/// Top corner resize inward vertical extent so tabs and grip band remain unobstructed.
+const RESIZE_TOP_CORNER_V_INSET: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ResizeEdge {
@@ -221,10 +227,12 @@ impl DockArea {
             ui.ctx()
                 .data_mut(|d| d.remove::<ActiveDrag<K>>(drag_state_id));
         }
-        if active_resize
-            .as_ref()
-            .is_some_and(|r| !workspace.floating.iter().any(|g| g.id == r.group_id))
-        {
+        if active_resize.as_ref().is_some_and(|r| {
+            !workspace
+                .floating
+                .iter()
+                .any(|g| g.id == r.group_id && !g.tabs.is_empty())
+        }) {
             active_resize = None;
             ui.ctx()
                 .data_mut(|d| d.remove::<ActiveResize>(resize_state_id));
@@ -330,8 +338,9 @@ impl DockArea {
                 ignore_floating,
             ) {
                 StripLookup::Hit(target) => {
-                    let (insert_idx, insert_x) =
+                    let (local_slot, insert_x) =
                         compute_tab_insert_slot(target.strip_rect, &target.tab_rects, drag.pointer.x);
+                    let insert_idx = target.visible_start + local_slot;
                     let is_noop = match &drag.kind {
                         DragKind::SingleTab { source_index, .. } => {
                             target.leaf_id == drag.source_leaf
@@ -432,11 +441,12 @@ impl DockArea {
                     ignore_floating,
                 ) {
                     StripLookup::Hit(target) => {
-                        let (insert_idx, _) = compute_tab_insert_slot(
+                        let (local_slot, _) = compute_tab_insert_slot(
                             target.strip_rect,
                             &target.tab_rects,
                             drag.pointer.x,
                         );
+                        let insert_idx = target.visible_start + local_slot;
                         match drag.kind {
                             DragKind::SingleTab { tab, .. } => {
                                 actions.push(DockAction::InsertTabAt {
@@ -636,6 +646,7 @@ impl DockArea {
 struct StripTarget {
     leaf_id: LeafId,
     strip_rect: Rect,
+    visible_start: usize,
     tab_rects: Vec<Rect>,
 }
 
@@ -815,6 +826,7 @@ fn render_leaf<K, V>(
         rcx.docked_strips.push(StripTarget {
             leaf_id,
             strip_rect: strip_out.strip_rect,
+            visible_start: strip_out.visible_start,
             tab_rects: strip_out.tab_rects,
         });
 
@@ -1113,6 +1125,7 @@ fn render_floating<K, V>(
                 captured_strip = Some(StripTarget {
                     leaf_id: group.id,
                     strip_rect: strip_out.strip_rect,
+                    visible_start: strip_out.visible_start,
                     tab_rects: strip_out.tab_rects,
                 });
 
@@ -1310,30 +1323,43 @@ fn render_floating<K, V>(
 }
 
 fn resize_edge_rect(win: Rect, edge: ResizeEdge) -> Rect {
-    let e = RESIZE_EDGE_THICKNESS;
-    let c = RESIZE_CORNER_SIZE;
+    let out = RESIZE_OUTER_OVERHANG;
+    let edge_in = RESIZE_EDGE_INSET;
+    let top_in = RESIZE_TOP_INSET;
+    let c_in = RESIZE_CORNER_INSET;
+    let top_c_v = RESIZE_TOP_CORNER_V_INSET;
     match edge {
-        ResizeEdge::Nw => Rect::from_min_size(win.min, Vec2::splat(c)),
-        ResizeEdge::Ne => Rect::from_min_size(Pos2::new(win.right() - c, win.top()), Vec2::splat(c)),
-        ResizeEdge::Sw => Rect::from_min_size(Pos2::new(win.left(), win.bottom() - c), Vec2::splat(c)),
-        ResizeEdge::Se => {
-            Rect::from_min_size(Pos2::new(win.right() - c, win.bottom() - c), Vec2::splat(c))
-        }
+        ResizeEdge::Nw => Rect::from_min_max(
+            Pos2::new(win.left() - out, win.top() - out),
+            Pos2::new(win.left() + c_in, win.top() + top_c_v),
+        ),
+        ResizeEdge::Ne => Rect::from_min_max(
+            Pos2::new(win.right() - c_in, win.top() - out),
+            Pos2::new(win.right() + out, win.top() + top_c_v),
+        ),
+        ResizeEdge::Sw => Rect::from_min_max(
+            Pos2::new(win.left() - out, win.bottom() - c_in),
+            Pos2::new(win.left() + c_in, win.bottom() + out),
+        ),
+        ResizeEdge::Se => Rect::from_min_max(
+            Pos2::new(win.right() - c_in, win.bottom() - c_in),
+            Pos2::new(win.right() + out, win.bottom() + out),
+        ),
         ResizeEdge::Top => Rect::from_min_max(
-            Pos2::new(win.left() + c, win.top()),
-            Pos2::new((win.right() - c).max(win.left() + c), win.top() + e),
+            Pos2::new(win.left() + c_in, win.top() - out),
+            Pos2::new((win.right() - c_in).max(win.left() + c_in), win.top() + top_in),
         ),
         ResizeEdge::Bottom => Rect::from_min_max(
-            Pos2::new(win.left() + c, win.bottom() - e),
-            Pos2::new((win.right() - c).max(win.left() + c), win.bottom()),
+            Pos2::new(win.left() + c_in, win.bottom() - edge_in),
+            Pos2::new((win.right() - c_in).max(win.left() + c_in), win.bottom() + out),
         ),
         ResizeEdge::Left => Rect::from_min_max(
-            Pos2::new(win.left(), win.top() + c),
-            Pos2::new(win.left() + e, (win.bottom() - c).max(win.top() + c)),
+            Pos2::new(win.left() - out, win.top() + top_c_v),
+            Pos2::new(win.left() + edge_in, (win.bottom() - c_in).max(win.top() + top_c_v)),
         ),
         ResizeEdge::Right => Rect::from_min_max(
-            Pos2::new(win.right() - e, win.top() + c),
-            Pos2::new(win.right(), (win.bottom() - c).max(win.top() + c)),
+            Pos2::new(win.right() - edge_in, win.top() + top_c_v),
+            Pos2::new(win.right() + out, (win.bottom() - c_in).max(win.top() + top_c_v)),
         ),
     }
 }
