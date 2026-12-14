@@ -13,12 +13,12 @@ use luracs_core::spectrogram::WrappedSpectrogramData;
 
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
-    EfficiencyWindow, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
+    EfficiencyWindow, GuiAction, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
     SpectrumRoisTab, SpectrumScreen, SystemLogTab,
 };
 
-use super::PanelId;
+use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
 
 /// Per-frame modal interaction flags forwarded into [`WorkbenchTabViewer`].
 #[derive(Debug, Clone, Copy)]
@@ -76,6 +76,8 @@ pub struct WorkbenchTabViewer<'a> {
 
     pub locked: bool,
     pub modal_flags: DockModalFlags,
+    pub selection: &'a SelectionContext,
+    pub inspector_actions: Vec<GuiAction>,
     pub closed_any: bool,
     pub close_requested_panels: Vec<PanelId>,
     pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
@@ -368,17 +370,20 @@ impl TabViewer for WorkbenchTabViewer<'_> {
             }
             PanelId::Inspector => {
                 ui.add_enabled_ui(!m.any_open(), |ui| {
-                    render_placeholder(ui, tab.title());
+                    let mut inspector_ctx = InspectorContext {
+                        core: self.core,
+                        spectrum_screen: self.spectrum_screen,
+                        spectrogram_screen: self.spectrogram_screen,
+                        map_screen: self.map_screen,
+                        devices_tab: self.devices_tab,
+                        spectrogram_data: self.spectrogram_data,
+                    };
+                    let actions = render_inspector(ui, self.selection, &mut inspector_ctx);
+                    self.inspector_actions.extend(actions);
                 });
             }
         }
     }
-}
-
-fn render_placeholder(ui: &mut egui::Ui, title: &str) {
-    ui.centered_and_justified(|ui| {
-        ui.label(egui::RichText::new(format!("{title} panel")).weak());
-    });
 }
 
 #[cfg(test)]

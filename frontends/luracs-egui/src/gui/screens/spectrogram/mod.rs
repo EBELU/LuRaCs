@@ -245,6 +245,19 @@ pub struct SpectrogramScreen {
 
 impl SpectrogramScreen {
     #[must_use]
+    pub const fn lut_auto(&self) -> bool {
+        self.lut_auto
+    }
+
+    pub fn set_lut_auto(&mut self, auto: bool) {
+        self.lut_auto = auto;
+        if auto {
+            self.lut_state.auto_level();
+            self.lut_dirty = true;
+        }
+    }
+
+    #[must_use]
     pub const fn has_open_modal(&self) -> bool {
         self.start_dialog.is_some()
             || self.export_dialog.is_some()

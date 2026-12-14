@@ -1,5 +1,6 @@
 pub mod command_palette;
 pub mod connections_hub;
+pub mod inspector;
 pub mod layouts;
 pub mod rail;
 pub mod ribbon;
@@ -13,6 +14,7 @@ pub use command_palette::{CommandPaletteState, PaletteCommand};
 pub use connections_hub::{
     ConnectionTab, ConnectionsHubContext, ConnectionsHubOutcome, ConnectionsHubState,
 };
+pub use inspector::{InspectorContext, SelectionContext, render_inspector};
 pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset};
 pub use rail::{ACTIVITY_RAIL_WIDTH, RailAction, RailViewState, render_activity_rail};
 pub use ribbon::{
@@ -94,6 +96,7 @@ pub struct WorkbenchState {
     pub store: LayoutStore,
     pub layouts_path: PathBuf,
     pub pre_si_preset_id: Option<String>,
+    pub selection: SelectionContext,
     pub dirty: bool,
 }
 
@@ -106,6 +109,7 @@ impl WorkbenchState {
             store,
             layouts_path,
             pre_si_preset_id: None,
+            selection: SelectionContext::None,
             dirty: false,
         }
     }

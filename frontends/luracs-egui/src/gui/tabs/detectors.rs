@@ -33,6 +33,7 @@ struct DetectorRowState {
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
     sort: SortState<DetectorCol>,
+    selected_device: Option<String>,
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -47,8 +48,19 @@ impl DetectorsTab {
         Self {
             rows: HashMap::new(),
             sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
+            selected_device: None,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
+    }
+
+    #[must_use]
+    pub fn device_telemetry(
+        &self,
+        name: &str,
+    ) -> (Option<DeviceState>, Option<&WrappedStatusPackage>) {
+        self.rows
+            .get(name)
+            .map_or((None, None), |r| (r.state, r.status.as_ref()))
     }
 
     pub fn on_device_wrapped(&mut self, name: &str) {
@@ -65,6 +77,9 @@ impl DetectorsTab {
 
     pub fn on_device_removed(&mut self, name: &str) {
         self.rows.remove(name);
+        if self.selected_device.as_deref() == Some(name) {
+            self.selected_device = None;
+        }
     }
 
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
@@ -142,6 +157,7 @@ impl DetectorsTab {
 
         let mut disconnect_target: Option<String> = None;
         let mut open_settings_for: Option<String> = None;
+        let mut newly_selected: Option<String> = None;
         let mut pending_cmds: Vec<AppCommand> = Vec::new();
 
         data_table(ui, "detectors_tab_table", None, |ui| {
@@ -197,7 +213,10 @@ impl DetectorsTab {
                     }
                 });
 
-                ui.label(name);
+                let is_selected = self.selected_device.as_deref() == Some(name.as_str());
+                if ui.selectable_label(is_selected, name).clicked() {
+                    newly_selected = Some(name.clone());
+                }
 
                 let temp = status.filter(|s| s.temperature.is_finite()).map_or_else(
                     || MISSING_VALUE.to_string(),
@@ -227,6 +246,13 @@ impl DetectorsTab {
 
         for cmd in pending_cmds {
             self.gui_actions.push_cmd(cmd);
+        }
+
+        if let Some(dev_name) = newly_selected {
+            self.selected_device = Some(dev_name.clone());
+            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
+                crate::gui::workbench::SelectionContext::Detector(dev_name),
+            ));
         }
 
         if let Some(dev_name) = open_settings_for {

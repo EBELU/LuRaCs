@@ -39,8 +39,8 @@ use crate::gui::workbench::{
     ACTIVITY_RAIL_WIDTH, CommandPaletteState, ConnectionTab, ConnectionsHubContext,
     ConnectionsHubState, DockLayoutFingerprint, DockModalFlags, LayoutStore, PaletteCommand,
     PanelId, RailAction, RailViewState, RibbonAction, RibbonState, RibbonTelemetry,
-    StatusStripInfo, WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_ribbon,
-    render_status_strip,
+    SelectionContext, StatusStripInfo, WorkbenchState, WorkbenchTabViewer, render_activity_rail,
+    render_ribbon, render_status_strip,
 };
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
@@ -275,6 +275,9 @@ pub struct Gui {
     pub bottom_tab: BottomTab,
     synced_top_tab: TopTab,
     synced_bottom_tab: BottomTab,
+    last_selected_roi: Option<String>,
+    last_focused_panel: Option<PanelId>,
+    last_spectrum_tab: Option<String>,
     pub si_mode: bool,
     #[doc(hidden)]
     pub last_central_rect: egui::Rect,
@@ -400,6 +403,9 @@ impl Gui {
             bottom_tab: BottomTab::SpectrumInfo,
             synced_top_tab: TopTab::Spectrum,
             synced_bottom_tab: BottomTab::SpectrumInfo,
+            last_selected_roi: None,
+            last_focused_panel: None,
+            last_spectrum_tab: None,
             si_mode,
             last_central_rect: egui::Rect::NOTHING,
             last_top_pane_rect: egui::Rect::NOTHING,
@@ -482,6 +488,101 @@ impl Gui {
         }
     }
 
+    fn sync_selection_context(&mut self, core: &AppCore) {
+        let current_roi = core.roi_manager().selected_roi().map(str::to_owned);
+        if current_roi != self.last_selected_roi {
+            self.last_selected_roi = current_roi.clone();
+            if let Some(tag) = current_roi
+                && let Some(spectrum) = self.resolve_roi_spectrum(core, &tag)
+            {
+                self.workbench.selection = SelectionContext::Roi {
+                    spectrum,
+                    roi_tag: tag,
+                };
+            }
+        }
+
+        let focused = focused_panel_in_dock(&self.workbench.store.active_preset().dock_state);
+        if focused != self.last_focused_panel {
+            self.last_focused_panel = focused;
+            match focused {
+                Some(PanelId::Spectrum) => {
+                    if !matches!(self.workbench.selection, SelectionContext::Roi { .. })
+                        && let Some(name) = self.active_spectrum_name(core)
+                    {
+                        self.workbench.selection = SelectionContext::Spectrum(name);
+                    }
+                }
+                Some(PanelId::Spectrogram) => {
+                    if let Some(name) = self.active_spectrogram_name(core) {
+                        self.workbench.selection = SelectionContext::Spectrogram(name);
+                    }
+                }
+                Some(PanelId::Map) => {
+                    self.workbench.selection = SelectionContext::Map;
+                }
+                _ => {}
+            }
+        }
+
+        if self.spectrum_screen.current_tab != self.last_spectrum_tab {
+            self.last_spectrum_tab = self.spectrum_screen.current_tab.clone();
+            if matches!(self.workbench.selection, SelectionContext::Spectrum(_))
+                && let Some(name) = &self.spectrum_screen.current_tab
+            {
+                self.workbench.selection = SelectionContext::Spectrum(name.clone());
+            }
+        }
+    }
+
+    fn resolve_roi_spectrum(&self, core: &AppCore, tag: &str) -> Option<String> {
+        let sm = core.spectrum_manager();
+        if let Some(owner) = core
+            .roi_manager()
+            .get_roi(tag)
+            .and_then(|r| r.owner_spectrum.as_deref())
+            && sm.spectrum_registry.contains_key(owner)
+        {
+            return Some(owner.to_owned());
+        }
+        if let Some(owner) = self.spectrum_screen.current_owner()
+            && sm.spectrum_registry.contains_key(owner)
+        {
+            return Some(owner.to_owned());
+        }
+        let mut names: Vec<&String> = sm.spectrum_registry.keys().collect();
+        names.sort();
+        names
+            .iter()
+            .find(|name| sm.spectrum_registry[**name].rois.contains_key(tag))
+            .or_else(|| names.first())
+            .map(|name| (*name).clone())
+    }
+
+    fn active_spectrum_name(&self, core: &AppCore) -> Option<String> {
+        let sm = core.spectrum_manager();
+        if let Some(owner) = self.spectrum_screen.current_owner()
+            && sm.spectrum_registry.contains_key(owner)
+        {
+            return Some(owner.to_owned());
+        }
+        let mut names: Vec<&String> = sm.spectrum_registry.keys().collect();
+        names.sort();
+        names.first().map(|s| (*s).clone())
+    }
+
+    fn active_spectrogram_name(&self, core: &AppCore) -> Option<String> {
+        let sg = core.spectrogram_manager();
+        if let Some(name) = &self.spectrogram_screen.selected_spectrogram
+            && (sg.spectrogram_registry.contains(name) || self.spectrogram_data.contains_key(name))
+        {
+            return Some(name.clone());
+        }
+        let mut names: Vec<&String> = sg.spectrogram_registry.iter().collect();
+        names.sort();
+        names.first().map(|s| (*s).clone())
+    }
+
     // -----------------------------------------------------------------------
     // Frame Rendering
     // -----------------------------------------------------------------------
@@ -523,6 +624,7 @@ impl Gui {
         }
 
         self.sync_legacy_tab_selection();
+        self.sync_selection_context(core);
 
         let raw_root_modal_open = crate::gui::modals::has_modal_in_stack(
             &self.modal_stack,
@@ -588,6 +690,7 @@ impl Gui {
         }
 
         // --- Dockable workbench shell ---
+        let mut inspector_actions: Vec<GuiAction> = Vec::new();
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
@@ -627,6 +730,8 @@ impl Gui {
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
                     locked,
                     modal_flags,
+                    selection: &self.workbench.selection,
+                    inspector_actions: Vec::new(),
                     closed_any: false,
                     close_requested_panels: Vec::new(),
                     panel_rects: &mut self.last_panel_rects,
@@ -645,6 +750,7 @@ impl Gui {
                         .show_inside(ui, &mut viewer);
                 });
 
+                inspector_actions = viewer.inspector_actions;
                 let close_requested_panels = viewer.close_requested_panels;
                 let mut closed_any = viewer.closed_any;
                 if !locked {
@@ -720,7 +826,8 @@ impl Gui {
             .poll_json_dialogs(core.spectrum_manager());
 
         // --- Unified GUI action dispatch ---
-        let gui_actions = self.collect_gui_actions();
+        let mut gui_actions = self.collect_gui_actions();
+        gui_actions.extend(inspector_actions);
         self.handle_gui_actions(ui.ctx(), core, gui_actions);
 
         // --- Modals for the main viewport ---
@@ -1355,6 +1462,7 @@ impl Gui {
                         .open_for_device(&core.settings.read_settings(), name);
                 }
                 GuiAction::SelectSpectrogram(name) => {
+                    self.workbench.selection = SelectionContext::Spectrogram(name.clone());
                     self.spectrogram_screen.selected_spectrogram = Some(name);
                     self.top_tab = TopTab::Spectrogram;
                     self.synced_top_tab = TopTab::Spectrogram;
@@ -1367,8 +1475,14 @@ impl Gui {
                     self.workbench.save_if_dirty();
                 }
                 GuiAction::FocusOrOpenPanel(panel) => {
+                    if panel == PanelId::Calibration {
+                        self.calibration_window.open();
+                    }
                     self.workbench.focus_or_open(panel);
                     self.workbench.save_if_dirty();
+                }
+                GuiAction::SetSelection(selection) => {
+                    self.workbench.selection = selection;
                 }
                 GuiAction::Spectrogram(s_cmd) => {
                     self.handle_spectrogram_commands(core, vec![s_cmd])
@@ -1891,6 +2005,12 @@ fn find_first_leaf_with_any(
     candidates
         .iter()
         .find_map(|panel| dock_state.find_main_surface_tab(panel).map(|(node, _)| node))
+}
+
+fn focused_panel_in_dock(dock_state: &egui_dock::DockState<PanelId>) -> Option<PanelId> {
+    let path = dock_state.focused_leaf()?;
+    let leaf = dock_state[path.surface][path.node].get_leaf()?;
+    leaf.tabs.get(leaf.active.0).copied()
 }
 
 fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {

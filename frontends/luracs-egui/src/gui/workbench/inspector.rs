@@ -1,0 +1,1002 @@
+//! Contextual Inspector panel driven by [`SelectionContext`].
+//!
+//! Renders properties, display toggles, telemetry, and quick actions for the
+//! currently selected workbench entity inside `PanelId::Inspector`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use eframe::egui;
+use luracs_clients::{DeviceCommand, DeviceState};
+use luracs_core::settings::SharedSettingsExt;
+use luracs_core::spectrogram::WrappedSpectrogramData;
+use luracs_core::{AppCommand, AppCore};
+use luracs_domain::{CountField, Roi};
+
+use crate::gui::{DetectorsTab, GuiAction, MapScreen, PlotMode, SpectrogramScreen, SpectrumScreen};
+
+use super::PanelId;
+
+/// Currently inspected entity driving the contextual Inspector panel.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SelectionContext {
+    #[default]
+    None,
+    Spectrum(String),
+    Roi {
+        spectrum: String,
+        roi_tag: String,
+    },
+    Spectrogram(String),
+    Map,
+    Detector(String),
+}
+
+/// Borrowed application state required by [`render_inspector`].
+pub struct InspectorContext<'a> {
+    pub core: &'a AppCore,
+    pub spectrum_screen: &'a mut SpectrumScreen,
+    pub spectrogram_screen: &'a mut SpectrogramScreen,
+    pub map_screen: &'a mut MapScreen,
+    pub devices_tab: &'a DetectorsTab,
+    pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
+}
+
+/// Renders the contextual Inspector panel for `selection`, returning any
+/// [`GuiAction`]s triggered by user interaction.
+pub fn render_inspector(
+    ui: &mut egui::Ui,
+    selection: &SelectionContext,
+    ctx: &mut InspectorContext<'_>,
+) -> Vec<GuiAction> {
+    let mut actions = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("workbench_inspector_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            match selection {
+                SelectionContext::None => render_empty_state(
+                    ui,
+                    "No selection",
+                    "Select a spectrum, ROI, spectrogram, map, or detector to inspect its properties and actions.",
+                ),
+                SelectionContext::Spectrum(name) => {
+                    render_spectrum_inspector(ui, name, ctx, &mut actions);
+                }
+                SelectionContext::Roi { spectrum, roi_tag } => {
+                    render_roi_inspector(ui, spectrum, roi_tag, ctx, &mut actions);
+                }
+                SelectionContext::Spectrogram(name) => {
+                    render_spectrogram_inspector(ui, name, ctx);
+                }
+                SelectionContext::Map => {
+                    render_map_inspector(ui, ctx);
+                }
+                SelectionContext::Detector(name) => {
+                    render_detector_inspector(ui, name, ctx, &mut actions);
+                }
+            }
+        });
+    actions
+}
+
+fn render_empty_state(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.add_space(12.0);
+    ui.vertical_centered(|ui| {
+        ui.strong(title);
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(subtitle).weak());
+    });
+}
+
+fn section_heading(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.strong(title);
+    ui.separator();
+}
+
+fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.label(egui::RichText::new(label).weak());
+    ui.label(value);
+    ui.end_row();
+}
+
+fn render_roi_inspector(
+    ui: &mut egui::Ui,
+    spectrum_name: &str,
+    roi_tag: &str,
+    ctx: &InspectorContext<'_>,
+    actions: &mut Vec<GuiAction>,
+) {
+    let base_roi = ctx.core.roi_manager().get_roi(roi_tag);
+    let spec = ctx
+        .core
+        .spectrum_manager()
+        .spectrum_registry
+        .get(spectrum_name);
+
+    let Some(roi) = spec
+        .zip(base_roi)
+        .map(|(s, base)| s.rois.get(roi_tag).unwrap_or(base))
+    else {
+        render_empty_state(
+            ui,
+            "ROI no longer available",
+            "The selected ROI or its parent spectrum was removed.",
+        );
+        return;
+    };
+
+    ui.heading(format!("ROI: {}", roi.alias));
+    ui.label(egui::RichText::new(format!("Spectrum: {spectrum_name}")).weak());
+
+    section_heading(ui, "Fit Metrics");
+    egui::Grid::new("inspector_roi_metrics")
+        .num_columns(2)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            kv_row(
+                ui,
+                "Bounds",
+                &format!("{:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1),
+            );
+            let gross = roi
+                .get_count_data(CountField::RoiCounts, false)
+                .unwrap_or(roi.roi_counts);
+            kv_row(ui, "Gross Counts", &format!("{gross:.0}"));
+
+            if let Some(fit) = &roi.fit {
+                kv_row(
+                    ui,
+                    "Centroid",
+                    &format!("{:.2} +/- {:.2} keV", fit.mu(), fit.mu_err()),
+                );
+                kv_row(
+                    ui,
+                    "FWHM",
+                    &format!("{:.2} +/- {:.2} keV", fit.fwhm(), fit.fwhm_err()),
+                );
+                let net_str = format_opt_val_err(
+                    roi.get_count_data(CountField::N, false),
+                    roi.get_count_data(CountField::NErr, false),
+                );
+                kv_row(ui, "Net Counts", &net_str);
+                let bkg_str = format_opt_val_err(
+                    roi.get_count_data(CountField::B, false),
+                    roi.get_count_data(CountField::BErr, false),
+                );
+                kv_row(ui, "Background Counts", &bkg_str);
+            } else {
+                kv_row(ui, "Centroid", "Not fitted");
+                kv_row(ui, "FWHM", "-");
+                kv_row(ui, "Net Counts", "-");
+                kv_row(ui, "Background Counts", "-");
+            }
+
+            let nuclide = format_matched_nuclide(roi);
+            kv_row(ui, "Matched Nuclide", &nuclide);
+        });
+
+    section_heading(ui, "Actions");
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Copy").clicked() {
+            ui.ctx()
+                .copy_text(format_roi_summary(spectrum_name, roi));
+        }
+        if ui.button("Refit").clicked() {
+            actions.push(GuiAction::Command(Box::new(AppCommand::FitRoi {
+                tag: roi_tag.to_owned(),
+                update_all: true,
+            })));
+        }
+        if ui.button("Delete").clicked() {
+            actions.push(GuiAction::Command(Box::new(AppCommand::RemoveRoi {
+                tag: roi_tag.to_owned(),
+            })));
+        }
+    });
+}
+
+fn format_opt_val_err(val: Option<f64>, err: Option<f64>) -> String {
+    match (val, err) {
+        (Some(v), Some(e)) => format!("{v:.0} +/- {e:.0}"),
+        (Some(v), None) => format!("{v:.0}"),
+        _ => "-".to_owned(),
+    }
+}
+
+fn format_matched_nuclide(roi: &Roi) -> String {
+    let Some(em) = &roi.emission else {
+        return "-".to_owned();
+    };
+    let name = em
+        .parent_nuclide
+        .as_ref()
+        .map_or_else(|| "Annihilation".to_owned(), |id| id.to_name());
+    if let Some(e) = &em.energy_kev {
+        format!("{name} ({:.2} keV)", e.value.mean())
+    } else {
+        name
+    }
+}
+
+fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
+    let mut lines = vec![
+        format!("ROI: {} ({})", roi.alias, roi.tag),
+        format!("Spectrum: {spectrum_name}"),
+        format!(
+            "Bounds: {:.2} - {:.2} keV",
+            roi.roi_bound.0, roi.roi_bound.1
+        ),
+        format!("Gross Counts: {:.0}", roi.roi_counts),
+    ];
+    if let Some(fit) = &roi.fit {
+        lines.push(format!(
+            "Centroid: {:.2} +/- {:.2} keV",
+            fit.mu(),
+            fit.mu_err()
+        ));
+        lines.push(format!(
+            "FWHM: {:.2} +/- {:.2} keV",
+            fit.fwhm(),
+            fit.fwhm_err()
+        ));
+        lines.push(format!(
+            "Net Counts: {}",
+            format_opt_val_err(
+                roi.get_count_data(CountField::N, false),
+                roi.get_count_data(CountField::NErr, false),
+            )
+        ));
+        lines.push(format!(
+            "Background Counts: {}",
+            format_opt_val_err(
+                roi.get_count_data(CountField::B, false),
+                roi.get_count_data(CountField::BErr, false),
+            )
+        ));
+    } else {
+        lines.push("Fit: None".to_owned());
+    }
+    lines.push(format!("Nuclide: {}", format_matched_nuclide(roi)));
+    lines.join("\n")
+}
+
+fn render_spectrum_inspector(
+    ui: &mut egui::Ui,
+    name: &str,
+    ctx: &mut InspectorContext<'_>,
+    actions: &mut Vec<GuiAction>,
+) {
+    let Some(spec) = ctx.core.spectrum_manager().spectrum_registry.get(name) else {
+        render_empty_state(
+            ui,
+            "Spectrum no longer available",
+            "The selected spectrum was removed or closed.",
+        );
+        return;
+    };
+
+    ui.heading(format!("Spectrum: {name}"));
+
+    section_heading(ui, "Display");
+    let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
+        let s = ctx.core.settings.read_settings();
+        (
+            s.temp.spectrum_view_emission_lines_to_cursor,
+            s.temp.spectrum_view_show_roi_labels,
+            s.plotting.tabbed_spectrum_view,
+        )
+    };
+    let cursor_changed = ui
+        .checkbox(&mut show_cursor_emissions, "Show Cursor Emissions")
+        .changed();
+    let labels_changed = ui
+        .checkbox(&mut show_roi_labels, "Show ROI Labels")
+        .changed();
+    if cursor_changed || labels_changed {
+        let mut s = ctx.core.settings.write_settings();
+        s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
+        s.temp.spectrum_view_show_roi_labels = show_roi_labels;
+    }
+
+    let prev_tabbed = tabbed;
+    ui.horizontal(|ui| {
+        ui.label("View Mode:");
+        ui.selectable_value(&mut tabbed, false, "Combined");
+        ui.selectable_value(&mut tabbed, true, "Tabbed");
+    });
+    if tabbed != prev_tabbed {
+        ctx.core.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
+        actions.push(GuiAction::Command(Box::new(
+            AppCommand::SetTabbedSpectrumView(tabbed),
+        )));
+        ctx.spectrum_screen.set_mode(if tabbed {
+            PlotMode::Tabbed
+        } else {
+            PlotMode::Combined
+        });
+    }
+
+    section_heading(ui, "Metadata & Calibration");
+    let fg_counts: f64 = spec
+        .foreground
+        .as_ref()
+        .map_or(0.0, |d| d.y_axis.iter().sum());
+    let live_time = spec
+        .foreground
+        .as_ref()
+        .map_or_else(|| "-".to_owned(), |d| format!("{:.1} s", d.live_time));
+    let cal_summary = if spec.calibrated {
+        spec.calibration_coefficients.as_ref().map_or_else(
+            || "Calibrated".to_owned(),
+            |c| format!("Calibrated ({} coeffs)", c.len()),
+        )
+    } else {
+        "Uncalibrated".to_owned()
+    };
+
+    egui::Grid::new("inspector_spectrum_meta")
+        .num_columns(2)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            kv_row(ui, "Channels", &spec.channels.to_string());
+            kv_row(ui, "Total Counts", &format!("{fg_counts:.0}"));
+            kv_row(ui, "Live Time", &live_time);
+            kv_row(
+                ui,
+                "Background",
+                if spec.background.is_some() {
+                    "Loaded"
+                } else {
+                    "None"
+                },
+            );
+            kv_row(ui, "Calibration", &cal_summary);
+            kv_row(ui, "ROIs", &spec.rois.len().to_string());
+            if let Some(model) = &spec.instrument_model {
+                kv_row(ui, "Instrument", model);
+            }
+            if !spec.remark.is_empty() {
+                kv_row(ui, "Remark", &spec.remark);
+            }
+        });
+
+    section_heading(ui, "Tools");
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Calibration").clicked() {
+            actions.push(GuiAction::FocusOrOpenPanel(PanelId::Calibration));
+        }
+        if ui.button("Derivatives").clicked() {
+            actions.push(GuiAction::FocusOrOpenPanel(PanelId::SpectrumDerivatives));
+        }
+    });
+}
+
+fn render_spectrogram_inspector(
+    ui: &mut egui::Ui,
+    name: &str,
+    ctx: &mut InspectorContext<'_>,
+) {
+    let exists = ctx
+        .core
+        .spectrogram_manager()
+        .spectrogram_registry
+        .contains(name)
+        || ctx.spectrogram_data.contains_key(name);
+    if !exists {
+        render_empty_state(
+            ui,
+            "Spectrogram no longer available",
+            "The selected spectrogram was closed.",
+        );
+        return;
+    }
+
+    ui.heading(format!("Spectrogram: {name}"));
+
+    section_heading(ui, "Display & LUT");
+    let mut lut_auto = ctx.spectrogram_screen.lut_auto();
+    if ui.checkbox(&mut lut_auto, "Auto").changed() {
+        ctx.spectrogram_screen.set_lut_auto(lut_auto);
+    }
+    ui.checkbox(
+        &mut ctx.spectrogram_screen.time_selector_enabled,
+        "Time Selector",
+    );
+    ui.checkbox(
+        &mut ctx.spectrogram_screen.show_break_lines,
+        "Show Break Lines",
+    );
+    ui.checkbox(
+        &mut ctx.spectrogram_screen.show_date_on_y,
+        "Show Date on Y",
+    );
+    ui.checkbox(
+        &mut ctx.spectrogram_screen.pause_visual,
+        "Pause Visual Updates",
+    );
+
+    section_heading(ui, "Run Summary");
+    if let Some(data) = ctx.spectrogram_data.get(name) {
+        egui::Grid::new("inspector_spectrogram_summary")
+            .num_columns(2)
+            .striped(true)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                kv_row(ui, "Status", &format!("{:?}", data.status));
+                kv_row(ui, "Instrument", &data.instrument);
+                kv_row(ui, "Rows", &data.spectrogram.len().to_string());
+                kv_row(ui, "Channels", &data.spect_channels.to_string());
+                kv_row(ui, "Interval", &format!("{:.1} s", data.save_interval));
+                kv_row(ui, "Duration", &format!("{:.1} s", data.duration));
+                kv_row(
+                    ui,
+                    "Est. Dose",
+                    &format!("{:.3} uSv", data.estimated_dose),
+                );
+            });
+    } else {
+        ui.label(egui::RichText::new("Waiting for spectrogram data...").weak());
+    }
+}
+
+fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
+    ui.heading("Map");
+
+    section_heading(ui, "Navigation");
+    ui.checkbox(
+        &mut ctx.map_screen.track_current_location,
+        "Track Current Location",
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Move to Current").clicked() {
+            ctx.map_screen.move_to_current();
+        }
+        if ui.button("Track Start").clicked() {
+            ctx.map_screen.move_to_start();
+        }
+        if ui.button("Track End").clicked() {
+            ctx.map_screen.move_to_end();
+        }
+    });
+
+    section_heading(ui, "Map & GPS Status");
+    let map_name = ctx.map_screen.loaded_map_name();
+    let map_label = if map_name.is_empty() {
+        "None"
+    } else {
+        map_name
+    };
+    let track_name = ctx.map_screen.selected_track();
+    let track_label = if track_name.is_empty() {
+        "None"
+    } else {
+        track_name
+    };
+    let gps_status = if ctx.map_screen.gps_connected() {
+        "Connected"
+    } else {
+        "Disconnected"
+    };
+    let gps_fix = ctx
+        .map_screen
+        .latest_gps()
+        .filter(|g| g.valid)
+        .and_then(|g| Some((g.latitude?, g.longitude?)))
+        .map_or_else(
+            || "-".to_owned(),
+            |(lat, lon)| format!("{lat:.5}, {lon:.5}"),
+        );
+
+    egui::Grid::new("inspector_map_status")
+        .num_columns(2)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            kv_row(ui, "Loaded Map", map_label);
+            kv_row(ui, "Selected Track", track_label);
+            kv_row(ui, "Tracks", &ctx.map_screen.track_count().to_string());
+            kv_row(ui, "GPS", gps_status);
+            kv_row(ui, "Position", &gps_fix);
+        });
+}
+
+fn render_detector_inspector(
+    ui: &mut egui::Ui,
+    name: &str,
+    ctx: &InspectorContext<'_>,
+    actions: &mut Vec<GuiAction>,
+) {
+    let Some(dev) = ctx.core.run_manager().get_device(name) else {
+        render_empty_state(
+            ui,
+            "Detector no longer connected",
+            "The selected detector was disconnected.",
+        );
+        return;
+    };
+
+    let (tab_state, status) = ctx.devices_tab.device_telemetry(name);
+    let state = tab_state
+        .or_else(|| ctx.core.run_manager().device_state(name))
+        .unwrap_or(DeviceState::Connecting);
+
+    let voltage = status
+        .filter(|s| s.voltage.is_finite())
+        .map_or_else(|| "-".to_owned(), |s| format!("{:.1} V", s.voltage));
+    let temperature = status
+        .filter(|s| s.temperature.is_finite())
+        .map_or_else(|| "-".to_owned(), |s| format!("{:.1} C", s.temperature));
+    let battery = status
+        .and_then(|s| s.battery)
+        .map_or_else(|| "-".to_owned(), |b| format!("{b}%"));
+
+    ui.heading(format!("Detector: {name}"));
+
+    section_heading(ui, "Telemetry");
+    egui::Grid::new("inspector_detector_telemetry")
+        .num_columns(2)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            kv_row(ui, "State", &format!("{state:?}"));
+            kv_row(ui, "Model", &dev.model);
+            kv_row(ui, "Connection", &format!("{:?}", dev.connection_type));
+            kv_row(ui, "Voltage", &voltage);
+            kv_row(ui, "Temperature", &temperature);
+            kv_row(ui, "Battery", &battery);
+        });
+
+    section_heading(ui, "Actions");
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Start Acquisition").clicked() {
+            actions.push(GuiAction::Command(Box::new(
+                AppCommand::SendDeviceCommand {
+                    name: name.to_owned(),
+                    command: DeviceCommand::StartAcquisition,
+                },
+            )));
+        }
+        if ui.button("Stop Acquisition").clicked() {
+            actions.push(GuiAction::Command(Box::new(
+                AppCommand::SendDeviceCommand {
+                    name: name.to_owned(),
+                    command: DeviceCommand::StopAcquisition,
+                },
+            )));
+        }
+        if ui.button("Reset Spectrum").clicked() {
+            actions.push(GuiAction::Command(Box::new(
+                AppCommand::SendDeviceCommand {
+                    name: name.to_owned(),
+                    command: DeviceCommand::ResetSpectrum,
+                },
+            )));
+        }
+        if ui.button("Disconnect").clicked() {
+            actions.push(GuiAction::Command(Box::new(
+                AppCommand::DisconnectDevice {
+                    name: name.to_owned(),
+                    remove_spectrum: false,
+                },
+            )));
+        }
+    });
+
+    ui.add_space(6.0);
+    if ui.button("Detector Settings...").clicked() {
+        actions.push(GuiAction::OpenDetectorSettings(name.to_owned()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use luracs_clients::link::MockLink;
+    use luracs_clients::{
+        ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
+        DeviceKind, PollConfig, WrappedRealTimePackage, WrappedSpectrumPackage,
+        WrappedStatusPackage, register_driver,
+    };
+    use luracs_core::logging::LogBuffer;
+    use luracs_core::settings::{PathOverrides, Paths, Settings};
+    use luracs_core::spectrogram::SpectrogramState;
+    use luracs_core::theme::ColorScheme;
+    use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
+
+    use super::*;
+    use crate::app::EguiApp;
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_inspector_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    struct InspectorMockDriver(DeviceInfo);
+
+    #[async_trait::async_trait]
+    impl DeviceDriver for InspectorMockDriver {
+        fn info(&self) -> DeviceInfo {
+            self.0.clone()
+        }
+
+        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+            Ok(WrappedRealTimePackage::default())
+        }
+
+        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+            Ok(WrappedStatusPackage::default())
+        }
+
+        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+            Ok(WrappedSpectrumPackage {
+                y_axis: ndarray::Array1::zeros(self.0.channels),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn inspector_renders_all_selection_variants_and_handles_deleted_entities() {
+        let dir = TempDirGuard::new("all_variants");
+
+        let paths = Paths::with_overrides(
+            PathOverrides::default()
+                .config(dir.0.join("cfg"))
+                .appdata(dir.0.join("app"))
+                .last_opened_dir(dir.0.clone()),
+        )
+        .expect("build test paths");
+        let settings = Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .paths(paths)
+                .build()
+                .expect("build settings"),
+        ));
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.0.join("app").join("unique_instrument_library"),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .expect("spectrum manager");
+        sm.create_spectrum("SpecA", 1024, None, false)
+            .expect("create SpecA");
+
+        let io = IoManager::from_settings(&settings.read_settings());
+        let mut rm = RunManager::new(8, PollConfig::default()).expect("run manager");
+
+        register_driver("InspectorDummy", |addr, conn| {
+            let name = match addr {
+                DeviceAddress::Other(s) => s,
+                _ => "DetA".to_owned(),
+            };
+            Ok(ConnectedDriver {
+                driver: Box::new(InspectorMockDriver(DeviceInfo {
+                    name,
+                    model: "InspectorDummy".to_owned(),
+                    kind: DeviceKind::Mock,
+                    channels: 1024,
+                    connection_type: conn,
+                    supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
+                })),
+                link: Box::new(MockLink::usb_mock("MOCK:InspectorDet")),
+            })
+        });
+        let jh = rm.add_device(
+            DeviceAddress::Other("DetA".to_owned()),
+            DeviceKind::Custom("InspectorDummy".to_owned()),
+            ConnectionType::Usb,
+        );
+        rm.runtime_handle().block_on(jh).expect("join add_device");
+        let det_name = rm
+            .list_devices()
+            .into_iter()
+            .next()
+            .expect("connected mock detector");
+
+        let mut sg = SpectrogramManager::new();
+        sg.spectrogram_registry.insert("SgA".to_owned());
+
+        let log_buffer = Arc::new(LogBuffer::new(100));
+        let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
+
+        app.gui
+            .pending_commands
+            .push(AppCommand::AddAndFitRoi(Box::new(
+                luracs_core::NewRoi::new(100.0, 200.0),
+            )));
+        app.core.tick(&mut app.gui);
+        let roi_tag = app
+            .core
+            .roi_manager()
+            .registry()
+            .keys()
+            .next()
+            .expect("seeded ROI")
+            .clone();
+
+        app.gui.spectrogram_data.insert(
+            "SgA".to_owned(),
+            Arc::new(WrappedSpectrogramData {
+                db_name: "SgA".to_owned(),
+                instrument: "MockDet".to_owned(),
+                calibration_coefficients: vec![0.0, 1.0],
+                start_date: 0.0,
+                duration: 42.0,
+                concat: 1,
+                spect_channels: 1024,
+                save_interval: 1.0,
+                latest_spectrum: None,
+                spectrogram: Vec::new(),
+                timestamp_deque: Vec::new(),
+                time_delta: 0.0,
+                estimated_dose: 0.12,
+                status: SpectrogramState::Active,
+                gps_queue: Vec::new(),
+                count_rate_queue: Vec::new(),
+                dose_rate_queue: Vec::new(),
+            }),
+        );
+        app.gui.devices_tab.on_device_connected(&det_name);
+        app.gui.devices_tab.on_status_updated(
+            &det_name,
+            &WrappedStatusPackage {
+                temperature: 23.4,
+                battery: Some(91),
+                charging: false,
+                voltage: 12.1,
+                device_state: Some(DeviceState::Connected),
+                ..Default::default()
+            },
+        );
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Inspector);
+        harness.run();
+
+        // 1. None
+        harness.state_mut().gui.workbench.selection = SelectionContext::None;
+        harness.run();
+        assert!(harness.query_by_label("No selection").is_some());
+
+        // 2. Spectrum (existing)
+        harness.state_mut().gui.workbench.selection = SelectionContext::Spectrum("SpecA".into());
+        harness.run();
+        assert!(harness.query_by_label("Show Cursor Emissions").is_some());
+        assert!(harness.query_by_label("Show ROI Labels").is_some());
+        assert!(harness.query_all_by_label("Calibration").next().is_some());
+        assert!(harness.query_by_label("Derivatives").is_some());
+
+        // 3. ROI (existing)
+        harness.state_mut().gui.workbench.selection = SelectionContext::Roi {
+            spectrum: "SpecA".into(),
+            roi_tag,
+        };
+        harness.run();
+        assert!(harness.query_by_label("Copy").is_some());
+        assert!(harness.query_by_label("Refit").is_some());
+        assert!(harness.query_by_label("Delete").is_some());
+
+        // 4. Spectrogram (existing)
+        harness.state_mut().gui.workbench.selection =
+            SelectionContext::Spectrogram("SgA".into());
+        harness.run();
+        assert!(harness.query_by_label("Auto").is_some());
+        assert!(harness.query_by_label("Time Selector").is_some());
+        assert!(harness.query_by_label("Show Break Lines").is_some());
+        assert!(harness.query_by_label("Show Date on Y").is_some());
+        assert!(harness.query_by_label("Pause Visual Updates").is_some());
+
+        // 5. Map
+        harness.state_mut().gui.workbench.selection = SelectionContext::Map;
+        harness.run();
+        assert!(harness.query_by_label("Track Current Location").is_some());
+        assert!(harness.query_by_label("Move to Current").is_some());
+        assert!(harness.query_by_label("Track Start").is_some());
+        assert!(harness.query_by_label("Track End").is_some());
+
+        // 6. Detector (existing)
+        harness.state_mut().gui.workbench.selection = SelectionContext::Detector(det_name);
+        harness.run();
+        assert!(harness.query_by_label("Start Acquisition").is_some());
+        assert!(harness.query_by_label("Stop Acquisition").is_some());
+        assert!(harness.query_by_label("Reset Spectrum").is_some());
+        assert!(harness.query_by_label("Disconnect").is_some());
+        assert!(harness.query_by_label("Detector Settings...").is_some());
+
+        // 7-10. Deleted / missing entities must render graceful empty states without panicking.
+        let missing_cases = [
+            (
+                SelectionContext::Spectrum("MissingSpec".into()),
+                "Spectrum no longer available",
+            ),
+            (
+                SelectionContext::Roi {
+                    spectrum: "SpecA".into(),
+                    roi_tag: "MissingRoi".into(),
+                },
+                "ROI no longer available",
+            ),
+            (
+                SelectionContext::Roi {
+                    spectrum: "MissingSpec".into(),
+                    roi_tag: "MissingRoi".into(),
+                },
+                "ROI no longer available",
+            ),
+            (
+                SelectionContext::Spectrogram("MissingSg".into()),
+                "Spectrogram no longer available",
+            ),
+            (
+                SelectionContext::Detector("MissingDet".into()),
+                "Detector no longer connected",
+            ),
+        ];
+
+        for (selection, expected_msg) in missing_cases {
+            harness.state_mut().gui.workbench.selection = selection;
+            harness.run();
+            assert!(
+                harness.query_by_label(expected_msg).is_some(),
+                "expected graceful empty-state label {expected_msg:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_context_updates_on_roi_and_panel_focus_without_clobbering_roi() {
+        let dir = TempDirGuard::new("selection_sync");
+
+        let paths = Paths::with_overrides(
+            PathOverrides::default()
+                .config(dir.0.join("cfg"))
+                .appdata(dir.0.join("app"))
+                .last_opened_dir(dir.0.clone()),
+        )
+        .expect("build test paths");
+        let settings = Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .paths(paths)
+                .build()
+                .expect("build settings"),
+        ));
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.0.join("app").join("unique_instrument_library"),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .expect("spectrum manager");
+        sm.create_spectrum("SpecSync", 1024, None, false)
+            .expect("create SpecSync");
+
+        let io = IoManager::from_settings(&settings.read_settings());
+        let rm = RunManager::new(8, PollConfig::default()).expect("run manager");
+        let sg = SpectrogramManager::new();
+        let log_buffer = Arc::new(LogBuffer::new(100));
+        let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
+
+        app.gui
+            .pending_commands
+            .push(AppCommand::AddAndFitRoi(Box::new(
+                luracs_core::NewRoi::new(100.0, 200.0),
+            )));
+        app.core.tick(&mut app.gui);
+        let roi_tag = app
+            .core
+            .roi_manager()
+            .registry()
+            .keys()
+            .next()
+            .expect("seeded ROI")
+            .clone();
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // Focusing Map sets SelectionContext::Map.
+        harness.state_mut().gui.workbench.focus_or_open(PanelId::Map);
+        harness.run();
+        assert_eq!(harness.state().gui.workbench.selection, SelectionContext::Map);
+
+        // Selecting an ROI via AppCommand sets SelectionContext::Roi.
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::SelectRoi(Some(roi_tag.clone())));
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Roi {
+                spectrum: "SpecSync".to_owned(),
+                roi_tag: roi_tag.clone(),
+            }
+        );
+
+        // Focusing Spectrum while inspecting an ROI must NOT clobber the active ROI selection.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Spectrum);
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Roi {
+                spectrum: "SpecSync".to_owned(),
+                roi_tag,
+            }
+        );
+
+        // Clearing selection and focusing Map -> Spectrum selects SpecSync.
+        harness.state_mut().gui.workbench.focus_or_open(PanelId::Map);
+        harness.run();
+        assert_eq!(harness.state().gui.workbench.selection, SelectionContext::Map);
+
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Spectrum);
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("SpecSync".to_owned())
+        );
+    }
+}

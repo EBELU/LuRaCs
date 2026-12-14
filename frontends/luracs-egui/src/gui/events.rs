@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use luracs_core::theme::ColorScheme;
 
-use crate::gui::workbench::PanelId;
+use crate::gui::workbench::{PanelId, SelectionContext};
 
 /// UI-layer requests and notifications emitted by widgets to `Gui`.
 #[derive(Debug)]
@@ -20,6 +20,7 @@ pub enum GuiAction {
     OpenDetectorSettings(String),
     SelectSpectrogram(String),
     FocusOrOpenPanel(PanelId),
+    SetSelection(SelectionContext),
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),

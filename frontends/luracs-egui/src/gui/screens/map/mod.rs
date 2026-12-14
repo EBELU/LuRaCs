@@ -185,6 +185,31 @@ impl MapScreen {
             }
         }
     }
+    #[must_use]
+    pub fn loaded_map_name(&self) -> &str {
+        &self.loaded_map_name
+    }
+
+    #[must_use]
+    pub const fn gps_connected(&self) -> bool {
+        self.gps_connected
+    }
+
+    #[must_use]
+    pub const fn latest_gps(&self) -> Option<&GpsData> {
+        self.latest_gps.as_ref()
+    }
+
+    #[must_use]
+    pub fn selected_track(&self) -> &str {
+        &self.selected_track
+    }
+
+    #[must_use]
+    pub const fn track_count(&self) -> usize {
+        self.track_names.len()
+    }
+
     pub fn move_to_current(&mut self) {
         if let Some(gps) = &self.latest_gps
             && gps.valid

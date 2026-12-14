@@ -168,6 +168,9 @@ impl SpectrumRoisTab {
         }
         sort_roi_rows(&mut rows, self.sort, self.cps);
 
+        let selected_roi = roi_manager.selected_roi();
+        let mut clicked_roi: Option<(String, String)> = None;
+
         data_table(ui, "spectrum_rois_table", None, |ui| {
             for (col, label) in [
                 (RoiTableCol::Roi, "ROI"),
@@ -189,9 +192,20 @@ impl SpectrumRoisTab {
             ui.end_row();
 
             for (spec_name, show_in_plot, roi) in &rows {
-                render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps);
+                let is_selected = selected_roi == Some(roi.tag.as_str());
+                if render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps, is_selected) {
+                    clicked_roi = Some(((*spec_name).to_owned(), roi.tag.clone()));
+                }
             }
         });
+
+        if let Some((spectrum, roi_tag)) = clicked_roi {
+            self.gui_actions
+                .push_cmd(luracs_core::AppCommand::SelectRoi(Some(roi_tag.clone())));
+            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
+                crate::gui::workbench::SelectionContext::Roi { spectrum, roi_tag },
+            ));
+        }
     }
 
     fn render_info_dialog(
@@ -445,9 +459,10 @@ fn render_roi_row(
     show_in_plot: bool,
     roi: &luracs_domain::Roi,
     cps: bool,
-) {
+    is_selected: bool,
+) -> bool {
     if !show_in_plot {
-        ui.label(&roi.alias);
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", roi.roi_bound.0));
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
@@ -456,12 +471,12 @@ fn render_roi_row(
             ui.label(MISSING_VALUE);
         }
         ui.end_row();
-        return;
+        return clicked;
     }
 
     let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
 
-    if let Some(fit) = &roi.fit {
+    let clicked = if let Some(fit) = &roi.fit {
         let peak_area = format_val_err(
             roi.get_count_data(CountField::PeakArea, cps),
             roi.get_count_data(CountField::PeakAreaErr, cps),
@@ -500,7 +515,7 @@ fn render_roi_row(
             },
         );
 
-        ui.label(&roi.alias);
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", fit.lower));
         ui.label(format!("{:.0} keV", fit.upper));
@@ -513,8 +528,9 @@ fn render_roi_row(
         ui.label(nuc_name);
         ui.label(photo_peak);
         ui.label(diff_str);
+        clicked
     } else {
-        ui.label(&roi.alias);
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", roi.roi_bound.0));
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
@@ -525,8 +541,10 @@ fn render_roi_row(
         for _ in 0..5 {
             ui.label(MISSING_VALUE);
         }
-    }
+        clicked
+    };
     ui.end_row();
+    clicked
 }
 
 fn format_count(val: Option<f64>, cps: bool) -> String {
