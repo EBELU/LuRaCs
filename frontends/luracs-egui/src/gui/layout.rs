@@ -123,7 +123,7 @@ fn valid_ratios(ratios: &[f32], expected_len: usize) -> Option<f32> {
         return None;
     }
     let sum: f32 = ratios.iter().sum();
-    (sum.is_finite() && sum > 0.0).then_some(sum)
+    (sum.is_finite() && sum > 0.0 && (1.0 / sum).is_finite()).then_some(sum)
 }
 
 fn scale_to_usable(sizes: &mut [f32], usable: f32) {
@@ -260,11 +260,10 @@ pub fn solve_ratios(available: f32, gap: f32, specs: &[SizeSpec], ratios: &[f32]
         return vec![0.0; specs.len()];
     }
 
-    let inv_sum = 1.0 / ratio_sum;
     let mut sizes: Vec<f32> = specs
         .iter()
         .zip(ratios.iter())
-        .map(|(&spec, &ratio)| (usable * (ratio * inv_sum)).max(min_floor_for_spec(spec)))
+        .map(|(&spec, &ratio)| (usable * (ratio / ratio_sum)).max(min_floor_for_spec(spec)))
         .collect();
 
     let total: f32 = sizes.iter().sum();
@@ -294,7 +293,7 @@ pub fn apply_drag_delta(
     delta_px: f32,
 ) -> bool {
     if ratios.len() != specs.len()
-        || divider_idx + 1 >= ratios.len()
+        || divider_idx >= ratios.len().saturating_sub(1)
         || !delta_px.is_finite()
         || delta_px == 0.0
     {
@@ -310,9 +309,8 @@ pub fn apply_drag_delta(
 
     let a = divider_idx;
     let b = divider_idx + 1;
-    let inv_sum = 1.0 / ratio_sum;
-    let a_px = (ratios[a] * inv_sum) * usable;
-    let b_px = (ratios[b] * inv_sum) * usable;
+    let a_px = (ratios[a] / ratio_sum) * usable;
+    let b_px = (ratios[b] / ratio_sum) * usable;
     let pair_px = a_px + b_px;
     if !pair_px.is_finite() || pair_px <= 0.0 {
         return false;
@@ -336,7 +334,7 @@ pub fn apply_drag_delta(
 
     let new_b_px = (pair_px - new_a_px).max(0.0);
     for ratio in ratios.iter_mut() {
-        *ratio *= inv_sum;
+        *ratio /= ratio_sum;
     }
     ratios[a] = new_a_px / usable;
     ratios[b] = new_b_px / usable;
@@ -699,14 +697,12 @@ fn handle_resizers(
             .data_mut(|d| d.remove_temp::<Vec<f32>>(geom.split_id));
         ui.ctx().request_repaint();
     } else if let Some((idx, delta_px)) = drag_event {
-        let mut next_ratios = stored_ratios.unwrap_or_else(|| {
-            let total: f32 = sizes.iter().sum();
-            if total.is_finite() && total > 0.0 {
-                sizes.iter().map(|&s| s / total).collect()
-            } else {
-                vec![1.0 / specs.len() as f32; specs.len()]
-            }
-        });
+        let total: f32 = sizes.iter().sum();
+        let mut next_ratios = if total.is_finite() && total > 0.0 {
+            sizes.iter().map(|&s| s / total).collect()
+        } else {
+            stored_ratios.unwrap_or_else(|| vec![1.0 / specs.len() as f32; specs.len()])
+        };
         if apply_drag_delta(
             &mut next_ratios,
             specs,
@@ -1025,6 +1021,31 @@ mod tests {
         assert!(approx_eq(ratios[0], 0.80), "got {ratios:?}");
         assert!(approx_eq(ratios[1], 0.20), "got {ratios:?}");
         assert!(approx_eq(ratios.iter().sum(), 1.0), "got {ratios:?}");
+
+        // Out-of-bounds divider_idx including usize::MAX must return false without overflow.
+        assert!(!apply_drag_delta(
+            &mut ratios,
+            &specs,
+            1006.0,
+            6.0,
+            usize::MAX,
+            10.0
+        ));
+
+        // Subnormal ratio sum (1.0 / sum == Inf) must be rejected without producing NaN.
+        let mut subnormal = [0.0_f32, 1e-40];
+        assert!(!apply_drag_delta(
+            &mut subnormal,
+            &specs,
+            1006.0,
+            6.0,
+            0,
+            10.0
+        ));
+        assert!(subnormal.iter().all(|r| r.is_finite()));
+        let fallback = solve_ratios(1006.0, 6.0, &specs, &[0.0, 1e-40]);
+        assert!(fallback.iter().all(|s| s.is_finite()));
+        assert_eq!(fallback, solve_axis(1006.0, 6.0, &specs));
     }
 
     #[test]
@@ -1202,7 +1223,7 @@ mod tests {
             SizeSpec::Fill { min: 100.0 },
         ];
 
-        for bad_ratios in [vec![f32::NAN, 0.5], vec![0.5]] {
+        for bad_ratios in [vec![f32::NAN, 0.5], vec![0.5], vec![0.0, 1e-40]] {
             let ctx = egui::Context::default();
             let mut avail = egui::Rect::NOTHING;
             let mut r0 = egui::Rect::NOTHING;
@@ -1253,5 +1274,304 @@ mod tests {
                 expected[1]
             );
         }
+    }
+
+    #[test]
+    fn resizable_split_drag_after_clamped_shrink_has_no_deadzone() {
+        let ctx = egui::Context::default();
+        let specs = [
+            SizeSpec::Fill { min: 100.0 },
+            SizeSpec::Fill { min: 100.0 },
+        ];
+        let gap = 6.0;
+
+        let run_frame = |time: f64,
+                         width: f32,
+                         events: Vec<egui::Event>|
+         -> (egui::Rect, egui::Rect, egui::Rect) {
+            let mut avail = egui::Rect::NOTHING;
+            let mut r0 = egui::Rect::NOTHING;
+            let mut r1 = egui::Rect::NOTHING;
+            let raw_input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(width, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        avail = ui.available_rect_before_wrap();
+                        Split::horizontal("clamped_shrink_drag_test")
+                            .gap(gap)
+                            .resizable(true)
+                            .pane(specs[0], ScrollMode::None, |ui| {
+                                r0 = ui.max_rect();
+                            })
+                            .pane(specs[1], ScrollMode::None, |ui| {
+                                r1 = ui.max_rect();
+                            })
+                            .show(ui);
+                    });
+            });
+            output.textures_delta.clear();
+            (avail, r0, r1)
+        };
+
+        // 1. Wide viewport (usable = 2000.0): drag pane 0 all the way left to min = 100.0 (ratio = 0.05).
+        let (avail_wide, r0_init, r1_init) = run_frame(0.0, 2006.0, Vec::new());
+        assert!(approx_eq(avail_wide.width() - gap, 2000.0));
+        let div_wide = egui::pos2(0.5 * (r0_init.max.x + r1_init.min.x), avail_wide.center().y);
+        run_frame(
+            0.02,
+            2006.0,
+            vec![
+                egui::Event::PointerMoved(div_wide),
+                egui::Event::PointerButton {
+                    pos: div_wide,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let dragged_left = div_wide + egui::vec2(-1000.0, 0.0);
+        run_frame(0.04, 2006.0, vec![egui::Event::PointerMoved(dragged_left)]);
+        let (_, r0_wide_min, _) = run_frame(
+            0.06,
+            2006.0,
+            vec![egui::Event::PointerButton {
+                pos: dragged_left,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            approx_eq(r0_wide_min.width(), 100.0),
+            "pane 0 should clamp to 100.0 at wide viewport, got {}",
+            r0_wide_min.width()
+        );
+
+        // 2. Shrink to usable = 500.0 (non-drag resize frame): pane 0 clamps up to 100.0,
+        // and temp memory ratios remain untouched (verified by resizing back up and down).
+        let (avail_narrow, r0_narrow, _r1_narrow) = run_frame(0.08, 506.0, Vec::new());
+        assert!(approx_eq(avail_narrow.width() - gap, 500.0));
+        assert!(
+            approx_eq(r0_narrow.width(), 100.0),
+            "pane 0 should clamp up to 100.0 at narrow viewport, got {}",
+            r0_narrow.width()
+        );
+
+        let (_, r0_reexpanded, _) = run_frame(0.10, 2006.0, Vec::new());
+        assert!(
+            approx_eq(r0_reexpanded.width(), 100.0),
+            "non-drag shrink must leave stored_ratios (0.05) untouched, got {}",
+            r0_reexpanded.width()
+        );
+
+        let (_, r0_narrow, r1_narrow) = run_frame(0.12, 506.0, Vec::new());
+        assert!(approx_eq(r0_narrow.width(), 100.0));
+
+        // 3. Drag +20.0 px right at usable = 500.0: must immediately move pane 0 to ~120.0 px with no deadzone.
+        let div_narrow = egui::pos2(
+            0.5 * (r0_narrow.max.x + r1_narrow.min.x),
+            avail_narrow.center().y,
+        );
+        run_frame(
+            0.14,
+            506.0,
+            vec![
+                egui::Event::PointerMoved(div_narrow),
+                egui::Event::PointerButton {
+                    pos: div_narrow,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let dragged_right = div_narrow + egui::vec2(20.0, 0.0);
+        run_frame(0.16, 506.0, vec![egui::Event::PointerMoved(dragged_right)]);
+        let (_, r0_after_drag, r1_after_drag) = run_frame(
+            0.18,
+            506.0,
+            vec![egui::Event::PointerButton {
+                pos: dragged_right,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            approx_eq(r0_after_drag.width(), 120.0),
+            "expected ~120.0 with no deadzone, got {}",
+            r0_after_drag.width()
+        );
+        assert!(
+            approx_eq(r1_after_drag.width(), 380.0),
+            "expected ~380.0 for pane 1, got {}",
+            r1_after_drag.width()
+        );
+    }
+
+    #[test]
+    fn grid_2x2_inner_split_drag_and_double_click_reset_are_isolated() {
+        let ctx = egui::Context::default();
+
+        let run_frame = |time: f64, events: Vec<egui::Event>| -> [egui::Rect; 4] {
+            let mut tl = egui::Rect::NOTHING;
+            let mut tr = egui::Rect::NOTHING;
+            let mut bl = egui::Rect::NOTHING;
+            let mut br = egui::Rect::NOTHING;
+            let raw_input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        grid_2x2(
+                            ui,
+                            "isolation_grid",
+                            |ui| tl = ui.max_rect(),
+                            |ui| tr = ui.max_rect(),
+                            |ui| bl = ui.max_rect(),
+                            |ui| br = ui.max_rect(),
+                        );
+                    });
+            });
+            output.textures_delta.clear();
+            [tl, tr, bl, br]
+        };
+
+        // 1. Initial equal 2x2 layout: [tl, tr, bl, br].
+        let init = run_frame(0.0, Vec::new());
+        assert!(approx_eq(init[0].width(), init[1].width()));
+        assert!(approx_eq(init[0].width(), init[2].width()));
+        assert!(approx_eq(init[0].width(), init[3].width()));
+        assert!(approx_eq(init[0].height(), init[2].height()));
+
+        // 2. Drag the outer vertical divider down by +50.0 px so we can also verify
+        // double-clicking an inner divider preserves outer split state.
+        let outer_div = egui::pos2(init[0].center().x, 0.5 * (init[0].max.y + init[2].min.y));
+        run_frame(
+            0.02,
+            vec![
+                egui::Event::PointerMoved(outer_div),
+                egui::Event::PointerButton {
+                    pos: outer_div,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let outer_dragged_pos = outer_div + egui::vec2(0.0, 50.0);
+        run_frame(0.04, vec![egui::Event::PointerMoved(outer_dragged_pos)]);
+        let after_outer = run_frame(
+            0.06,
+            vec![egui::Event::PointerButton {
+                pos: outer_dragged_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(approx_eq(after_outer[0].height(), init[0].height() + 50.0));
+        assert!(approx_eq(after_outer[2].height(), init[2].height() - 50.0));
+
+        // 3. Drag the top row's inner horizontal divider +80.0 px right:
+        // only top row columns move; bottom row columns and outer vertical heights stay unchanged.
+        let top_div = egui::pos2(
+            0.5 * (after_outer[0].max.x + after_outer[1].min.x),
+            after_outer[0].center().y,
+        );
+        run_frame(
+            0.08,
+            vec![
+                egui::Event::PointerMoved(top_div),
+                egui::Event::PointerButton {
+                    pos: top_div,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let top_dragged_pos = top_div + egui::vec2(80.0, 0.0);
+        run_frame(0.10, vec![egui::Event::PointerMoved(top_dragged_pos)]);
+        let after_top = run_frame(
+            0.12,
+            vec![egui::Event::PointerButton {
+                pos: top_dragged_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            approx_eq(after_top[0].width(), init[0].width() + 80.0),
+            "top-left width expected {}, got {}",
+            init[0].width() + 80.0,
+            after_top[0].width()
+        );
+        assert!(approx_eq(after_top[1].width(), init[1].width() - 80.0));
+        assert!(
+            approx_eq(after_top[2].width(), init[2].width()),
+            "bottom-left width should stay unchanged"
+        );
+        assert!(
+            approx_eq(after_top[3].width(), init[3].width()),
+            "bottom-right width should stay unchanged"
+        );
+        assert!(approx_eq(after_top[0].height(), after_outer[0].height()));
+        assert!(approx_eq(after_top[2].height(), after_outer[2].height()));
+
+        // 4. Double-click the top row's inner horizontal divider:
+        // resets only the top row split while preserving the outer vertical split.
+        let top_div_moved = egui::pos2(
+            0.5 * (after_top[0].max.x + after_top[1].min.x),
+            after_top[0].center().y,
+        );
+        for (t, pressed) in [(0.14, true), (0.16, false), (0.18, true), (0.20, false)] {
+            run_frame(
+                t,
+                vec![
+                    egui::Event::PointerMoved(top_div_moved),
+                    egui::Event::PointerButton {
+                        pos: top_div_moved,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let after_reset = run_frame(0.22, Vec::new());
+        assert!(
+            approx_eq(after_reset[0].width(), init[0].width()),
+            "top-left width should reset to {}, got {}",
+            init[0].width(),
+            after_reset[0].width()
+        );
+        assert!(approx_eq(after_reset[1].width(), init[1].width()));
+        assert!(approx_eq(after_reset[2].width(), init[2].width()));
+        assert!(approx_eq(after_reset[3].width(), init[3].width()));
+        assert!(
+            approx_eq(after_reset[0].height(), after_outer[0].height()),
+            "outer vertical split height should remain preserved"
+        );
+        assert!(approx_eq(after_reset[2].height(), after_outer[2].height()));
     }
 }

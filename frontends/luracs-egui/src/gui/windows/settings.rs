@@ -1472,7 +1472,7 @@ mod tests {
             "Apply button must be disabled when settings are not dirty"
         );
 
-        // 2. Sidebar and content render inside [720, 560] with non-movable Split::horizontal
+        // 2. Sidebar and content render inside [720, 560] with resizable Split::horizontal
         // (no collapsible header toggle; heading + separator) and sidebar width clamped to [150, 220].
         let sidebar_w = harness.state().dlg.last_sidebar_rect.width();
         assert!(

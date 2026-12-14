@@ -27,12 +27,12 @@ flowchart TD
         T1["spectrum_info.rs · spectrum_rois.rs (ROI Info Viewer ModalShell)"]
         T2["spectrogram_rois.rs · real_time_values.rs (resizable Splits)"]
         T3["detectors.rs (routes all actions via AppCommand)"]
-        T4["isotopics.rs (3-pane resizable Split · Clear Selected · filter popover · Derivatives viewport)"]
+        T4["isotopics.rs (3-pane resizable Split · Clear Selected · filter popover · Derivatives viewport w/ resizable spectrum_derivatives_split)"]
         T5["console.rs (ScriptEngine::GuiConsole) · system_log.rs"]
     end
 
     subgraph WINDOWS["15 Secondary Viewports (gui/windows/)"]
-        W_RES["7 Resizable Analytical/Library: calibration · resolution · efficiency · data_library (tabs · export · 5 modals) · settings (+ detector_settings) · documentation (+ Bibliography)"]
+        W_RES["7 Resizable Analytical/Library: calibration · resolution · efficiency (resizable efficiency_main_split) · data_library (tabs · export · 5 modals) · settings (+ detector_settings · resizable settings_two_pane) · documentation (+ Bibliography · resizable doc_win_split)"]
         W_FIX["8 Fixed Utility Dialogs: connections (usb · ble · network · serial_gps · driver_library) · deconvolution · peak_features · stubs"]
     end
 
