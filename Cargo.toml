@@ -24,6 +24,7 @@ members = [
     "crates/luracs-domain",
     "crates/luracs-io",
     "crates/luracs-numerics",
+    "crates/luracs-ui-theme",
     "frontends/luracs-egui",
     "frontends/luracs-headless",
 ]
@@ -80,6 +81,7 @@ clap = "4.6.10"
 csv = "1.4.0"
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false }
+egui = { version = "0.38.0", default-features = false }
 egui_commonmark = "0.27"
 egui_dock = { version = "0.23", features = ["serde"] }
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
@@ -94,6 +96,7 @@ luracs-egui = { path = "frontends/luracs-egui" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }
+luracs-ui-theme = { path = "crates/luracs-ui-theme" }
 nalgebra = "0.35.0"
 ndarray = "0.17.2"
 ndarray-npy = "0.11.0"
