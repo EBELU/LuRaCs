@@ -5,6 +5,7 @@ pub mod screens;
 pub mod tabs;
 pub mod widgets;
 pub mod windows;
+pub mod workbench;
 
 pub use events::*;
 pub use screens::*;

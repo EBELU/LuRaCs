@@ -7,6 +7,7 @@ edition = "2024"
 jiff = { workspace = true, features = ["serde"] }
 eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
 egui_commonmark = { workspace = true }
+egui_dock = { workspace = true }
 egui_histogram_lut = { workspace = true }
 futures-util = { workspace = true }
 luracs-clients = { workspace = true }
