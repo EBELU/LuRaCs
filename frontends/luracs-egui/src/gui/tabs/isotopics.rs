@@ -850,7 +850,11 @@ impl IsotopicsTab {
                                 ui.add_space(4.0);
 
                                 // Dataset filter
-                                ui.label(egui::RichText::new("Dataset").small().weak());
+                                ui.label(
+                                    egui::RichText::new("Dataset")
+                                        .small()
+                                        .color(tokens.colors.text.muted),
+                                );
                                 egui::ComboBox::from_id_salt("isotopics_filter_source")
                                     .selected_text(self.filter_options.source.label())
                                     .width(ui.available_width())
@@ -871,7 +875,11 @@ impl IsotopicsTab {
                                 ui.add_space(6.0);
 
                                 // Radiation filter
-                                ui.label(egui::RichText::new("Radiation").small().weak());
+                                ui.label(
+                                    egui::RichText::new("Radiation")
+                                        .small()
+                                        .color(tokens.colors.text.muted),
+                                );
                                 egui::ComboBox::from_id_salt("isotopics_filter_radiation")
                                     .selected_text(self.filter_options.radiation.label())
                                     .width(ui.available_width())
@@ -895,7 +903,11 @@ impl IsotopicsTab {
                                 ui.add_space(6.0);
 
                                 // Min half-life filter
-                                ui.label(egui::RichText::new("Min Half-Life").small().weak());
+                                ui.label(
+                                    egui::RichText::new("Min Half-Life")
+                                        .small()
+                                        .color(tokens.colors.text.muted),
+                                );
                                 egui::ComboBox::from_id_salt("isotopics_filter_halflife")
                                     .selected_text(self.filter_options.min_half_life.label())
                                     .width(ui.available_width())
@@ -939,7 +951,11 @@ impl IsotopicsTab {
                                 luracs_ui_kit::Divider::horizontal().show(ui);
                                 ui.add_space(4.0);
 
-                                ui.label(egui::RichText::new("Matching:").small().weak());
+                                ui.label(
+                                    egui::RichText::new("Matching:")
+                                        .small()
+                                        .color(tokens.colors.text.muted),
+                                );
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "{} entries",

@@ -247,12 +247,26 @@ impl DetectorsTab {
                     |s| format!("{:.1}V", s.voltage),
                 );
                 let state = row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
+                let badge_tone = match state {
+                    DeviceState::Connected => luracs_ui_kit::BadgeTone::Success,
+                    DeviceState::Connecting | DeviceState::Stopping => {
+                        luracs_ui_kit::BadgeTone::Warning
+                    }
+                    DeviceState::ConnectionFailed
+                    | DeviceState::ConnectionLost
+                    | DeviceState::Error => luracs_ui_kit::BadgeTone::Error,
+                    DeviceState::Stopped | DeviceState::Uninitialized => {
+                        luracs_ui_kit::BadgeTone::Neutral
+                    }
+                };
 
                 ui.label(temp);
                 ui.label(battery);
                 ui.label(charging);
                 ui.label(voltage);
-                ui.label(format!("{state:?}"));
+                luracs_ui_kit::Badge::new(format!("{state:?}"))
+                    .tone(badge_tone)
+                    .show(ui);
                 ui.label(&dev.model);
                 ui.label(format!("{:?}", dev.connection_type));
                 ui.end_row();

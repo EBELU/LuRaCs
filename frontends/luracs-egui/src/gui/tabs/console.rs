@@ -69,7 +69,7 @@ impl ConsoleTab {
                             });
                     });
             })
-            .pane(SizeSpec::Fixed(input_h + 4.0), ScrollMode::None, |ui| {
+            .pane(SizeSpec::Fixed(input_h + 10.0), ScrollMode::None, |ui| {
                 luracs_ui_kit::Divider::horizontal().show(ui);
                 ui.add_space(2.0);
                 let mut enter_clicked = false;

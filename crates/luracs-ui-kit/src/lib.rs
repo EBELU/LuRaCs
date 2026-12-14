@@ -235,6 +235,45 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_divider_inside_vertical_centered_does_not_overflow_right_edge() {
+        struct State {
+            parent_rect: Rect,
+            div_rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    st.parent_rect = ui.available_rect_before_wrap();
+                    ui.vertical_centered(|ui| {
+                        ui.label("Centered header");
+                        st.div_rect = Divider::horizontal().show(ui).rect;
+                    });
+                },
+                State {
+                    parent_rect: Rect::NOTHING,
+                    div_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let parent = harness.state().parent_rect;
+        let div = harness.state().div_rect;
+        assert!(
+            div.left() >= parent.left() - 0.5 && div.right() <= parent.right() + 0.5,
+            "divider rect {div:?} must stay within parent rect {parent:?}"
+        );
+        assert!(
+            (div.height() - 1.0).abs() <= 0.1,
+            "horizontal divider should be 1 px tall, got {}",
+            div.height()
+        );
+    }
+
+    #[test]
     fn section_toggles_open_and_closed() {
         struct State {
             header_rect: Rect,

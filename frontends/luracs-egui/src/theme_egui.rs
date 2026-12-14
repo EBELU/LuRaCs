@@ -4,7 +4,8 @@ use eframe::egui;
 use luracs_core::theme::{ResolvedPlotColors, ThemeDefinition, ThemeManager, ThemeResult, Variant};
 use luracs_domain::{Color, Stroke};
 use luracs_ui_theme::{
-    CustomColors, Scheme, Tokens, apply_tokens_to_ctx, tokens_from_ctx, tokens_from_custom_colors,
+    Brightness, CustomColors, Scheme, ShapeTokens, Tokens, apply_tokens_to_ctx, resolve_tokens,
+    tokens_from_ctx, tokens_from_custom_colors,
 };
 
 pub trait ToEguiColor {
@@ -83,6 +84,10 @@ fn craft_scheme_storage_id() -> egui::Id {
     egui::Id::unique("luracs_egui::craft_scheme")
 }
 
+fn craft_brightness_storage_id() -> egui::Id {
+    egui::Id::unique("luracs_egui::craft_brightness")
+}
+
 /// Return the currently selected Craft surface [`Scheme`] for `ctx` (defaults to [`Scheme::Flat`]).
 #[must_use]
 pub fn active_craft_scheme(ctx: &egui::Context) -> Scheme {
@@ -90,12 +95,70 @@ pub fn active_craft_scheme(ctx: &egui::Context) -> Scheme {
         .unwrap_or(Scheme::Flat)
 }
 
-/// Store `scheme` in `ctx` and immediately re-apply `theme` using the new Craft [`Scheme`].
-pub fn set_craft_scheme(theme: &ThemeDefinition, ctx: &egui::Context, scheme: Scheme) {
+/// Return the currently selected Craft [`Brightness`] override for `ctx`, or `None` when using the
+/// active theme's own palette.
+#[must_use]
+pub fn active_craft_brightness(ctx: &egui::Context) -> Option<Brightness> {
+    ctx.data(|d| d.get_temp::<Option<Brightness>>(craft_brightness_storage_id()))
+        .flatten()
+}
+
+/// Store `scheme` in `ctx` and immediately re-apply `theme` (or the active Craft palette when
+/// `theme` is `None`) using the new Craft [`Scheme`].
+pub fn set_craft_scheme(theme: Option<&ThemeDefinition>, ctx: &egui::Context, scheme: Scheme) {
+    let font_size = current_body_font_size(ctx);
+    let brightness = active_craft_brightness(ctx);
+    apply_craft_appearance(theme, ctx, scheme, brightness, font_size);
+}
+
+/// Store `scheme` and `Some(brightness)` in `ctx` and immediately apply the resolved Craft palette
+/// via [`resolve_tokens`] + [`apply_tokens_to_ctx`].
+pub fn set_craft_brightness(
+    ctx: &egui::Context,
+    scheme: Scheme,
+    brightness: Brightness,
+    font_size: f32,
+) {
     ctx.data_mut(|d| {
         d.insert_temp(craft_scheme_storage_id(), scheme);
+        d.insert_temp(craft_brightness_storage_id(), Some(brightness));
     });
-    apply_theme_to_ctx(theme, ctx);
+    let tokens = resolve_tokens(scheme, brightness);
+    apply_tokens_to_ctx(ctx, &tokens, font_size);
+}
+
+/// Commit Craft `scheme` and optional `brightness` override to `ctx`, falling back to `theme`
+/// (or updating the active token geometry when `theme` is `None`) when `brightness` is `None`.
+pub fn apply_craft_appearance(
+    theme: Option<&ThemeDefinition>,
+    ctx: &egui::Context,
+    scheme: Scheme,
+    brightness: Option<Brightness>,
+    font_size: f32,
+) {
+    ctx.data_mut(|d| {
+        d.insert_temp(craft_scheme_storage_id(), scheme);
+        d.insert_temp(craft_brightness_storage_id(), brightness);
+    });
+    if let Some(tone) = brightness {
+        let tokens = resolve_tokens(scheme, tone);
+        apply_tokens_to_ctx(ctx, &tokens, font_size);
+    } else if let Some(theme_def) = theme {
+        let tokens = tokens_from_theme_with_scheme(theme_def, scheme);
+        apply_tokens_to_ctx(ctx, &tokens, font_size);
+    } else {
+        let mut tokens = tokens_from_ctx(ctx);
+        tokens.scheme = scheme;
+        tokens.shape = ShapeTokens::for_scheme(scheme);
+        apply_tokens_to_ctx(ctx, &tokens, font_size);
+    }
+}
+
+fn current_body_font_size(ctx: &egui::Context) -> f32 {
+    ctx.style_of(ctx.theme())
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or_else(|| tokens_from_ctx(ctx).typography.body, |f| f.size)
 }
 
 /// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] using an explicit [`Scheme`].
@@ -137,23 +200,22 @@ pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
 /// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` (pinning both Dark & Light slots),
 /// preserving the current body font size.
 pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
-    let font_size = ctx
-        .style_of(ctx.theme())
-        .text_styles
-        .get(&egui::TextStyle::Body)
-        .map_or_else(|| tokens_from_ctx(ctx).typography.body, |f| f.size);
+    let font_size = current_body_font_size(ctx);
     apply_theme_to_ctx_with_font_size(theme, ctx, font_size);
 }
 
 /// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` at an explicit `font_size`,
-/// respecting the active Craft [`Scheme`] stored in `ctx`.
+/// respecting the active Craft [`Scheme`] and [`Brightness`] override stored in `ctx`.
 pub fn apply_theme_to_ctx_with_font_size(
     theme: &ThemeDefinition,
     ctx: &egui::Context,
     font_size: f32,
 ) {
     let scheme = active_craft_scheme(ctx);
-    let tokens = tokens_from_theme_with_scheme(theme, scheme);
+    let tokens = active_craft_brightness(ctx).map_or_else(
+        || tokens_from_theme_with_scheme(theme, scheme),
+        |brightness| resolve_tokens(scheme, brightness),
+    );
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
@@ -259,7 +321,7 @@ mod tests {
         assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 4.0);
         assert_eq!(tokens_from_ctx(&ctx).shape.floating_radius, 8.0);
 
-        set_craft_scheme(&dark, &ctx, Scheme::Quiet);
+        set_craft_scheme(Some(&dark), &ctx, Scheme::Quiet);
         assert_eq!(active_craft_scheme(&ctx), Scheme::Quiet);
         assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
         assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 8.0);
@@ -270,5 +332,18 @@ mod tests {
         apply_theme_to_ctx(&light, &ctx);
         assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
         assert_eq!(tokens_from_ctx(&ctx).shape.control_radius, 8.0);
+
+        // Brightness override applies resolved Craft palette and persists across scheme changes.
+        assert_eq!(active_craft_brightness(&ctx), None);
+        set_craft_brightness(&ctx, Scheme::Quiet, Brightness::Light, 14.0);
+        assert_eq!(active_craft_brightness(&ctx), Some(Brightness::Light));
+        assert_eq!(tokens_from_ctx(&ctx).brightness, Brightness::Light);
+        assert!(!tokens_from_ctx(&ctx).dark_mode);
+
+        // Even with theme=None, set_craft_scheme stores the scheme in ctx.
+        set_craft_scheme(None, &ctx, Scheme::Flat);
+        assert_eq!(active_craft_scheme(&ctx), Scheme::Flat);
+        assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Flat);
+        assert_eq!(tokens_from_ctx(&ctx).brightness, Brightness::Light);
     }
 }

@@ -471,12 +471,13 @@ impl Divider {
         let thickness = self.thickness.max(1.0);
         match self.axis {
             DividerAxis::Horizontal => {
-                // Allocate zero horizontal width (matching `egui::Separator`) so horizontal
-                // hairlines never inflate auto-sizing windows or oscillate modal layout widths.
-                let avail_w = ui.available_width().max(1.0);
+                // Anchor to the parent's horizontal available range (matching `egui::Separator`)
+                // while allocating zero horizontal width so auto-sizing windows never inflate and
+                // centered layouts (`ui.vertical_centered`) never overflow past the right edge.
+                let avail_x = ui.available_rect_before_wrap().x_range();
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(0.0, thickness), Sense::hover());
-                let paint_rect = Rect::from_min_size(rect.min, Vec2::new(avail_w, thickness));
+                let paint_rect = Rect::from_x_y_ranges(avail_x, rect.y_range());
                 if ui.is_rect_visible(paint_rect) {
                     ui.painter().rect_filled(
                         paint_rect,

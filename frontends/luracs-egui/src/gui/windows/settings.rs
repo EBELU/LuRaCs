@@ -92,6 +92,8 @@ const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
 struct SettingsDraft {
     // Theme
     theme_name: String,
+    craft_scheme: luracs_ui_theme::Scheme,
+    craft_brightness: Option<luracs_ui_theme::Brightness>,
     color_rotator_scheme: ColorScheme,
     font_size: u32,
 
@@ -139,18 +141,25 @@ struct SettingsDraft {
 }
 
 impl SettingsDraft {
-    /// True when the draft differs from `s` in any field. Compares by
-    /// constructing a fresh draft so adding a field to `SettingsDraft`
-    /// automatically participates in the check — no second field list to
-    /// forget to update.
-    fn has_changes(&self, s: &Settings) -> bool {
-        *self != Self::from_settings(s)
+    /// True when the draft differs from `s` or from the committed Craft appearance.
+    fn has_changes_with_craft(
+        &self,
+        s: &Settings,
+        committed_scheme: luracs_ui_theme::Scheme,
+        committed_brightness: Option<luracs_ui_theme::Brightness>,
+    ) -> bool {
+        let mut baseline = Self::from_settings(s);
+        baseline.craft_scheme = committed_scheme;
+        baseline.craft_brightness = committed_brightness;
+        *self != baseline
     }
 
     /// Create a new `SettingsDraft` from a `Settings` instance.
     fn from_settings(s: &Settings) -> Self {
         Self {
             theme_name: s.theme.name.clone(),
+            craft_scheme: luracs_ui_theme::Scheme::Flat,
+            craft_brightness: None,
             color_rotator_scheme: s.theme.color_rotator_scheme,
             font_size: s.theme.font_size,
 
@@ -260,6 +269,9 @@ pub struct SettingsDialog {
     /// flips it back to `true` after refreshing the draft.
     pub open: bool,
     draft: SettingsDraft,
+    committed_craft_scheme: luracs_ui_theme::Scheme,
+    committed_craft_brightness: Option<luracs_ui_theme::Brightness>,
+    sync_craft_from_ctx_pending: bool,
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
@@ -278,6 +290,9 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::default(),
+            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
+            committed_craft_brightness: None,
+            sync_craft_from_ctx_pending: false,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -294,6 +309,9 @@ impl SettingsDialog {
         Self {
             open: false,
             draft: SettingsDraft::from_settings(settings),
+            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
+            committed_craft_brightness: None,
+            sync_craft_from_ctx_pending: false,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -308,6 +326,7 @@ impl SettingsDialog {
     /// Call this from a menu-item handler.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
+        self.sync_craft_from_ctx_pending = true;
         self.open = true;
         self.close_after_modal = false;
     }
@@ -316,10 +335,19 @@ impl SettingsDialog {
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
+            self.sync_craft_from_ctx_pending = true;
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
         self.open = true;
         self.close_after_modal = false;
+    }
+
+    fn is_dirty(&self, s: &Settings) -> bool {
+        self.draft.has_changes_with_craft(
+            s,
+            self.committed_craft_scheme,
+            self.committed_craft_brightness,
+        )
     }
 
     // -----------------------------------------------------------------------
@@ -341,6 +369,16 @@ impl SettingsDialog {
             return;
         }
 
+        if self.sync_craft_from_ctx_pending {
+            let scheme = crate::theme_egui::active_craft_scheme(ui.ctx());
+            let brightness = crate::theme_egui::active_craft_brightness(ui.ctx());
+            self.committed_craft_scheme = scheme;
+            self.committed_craft_brightness = brightness;
+            self.draft.craft_scheme = scheme;
+            self.draft.craft_brightness = brightness;
+            self.sync_craft_from_ctx_pending = false;
+        }
+
         let layouts_path = {
             let s = settings.read_settings();
             LayoutStore::layouts_path_from_persistence(&s.paths.persistence_file)
@@ -356,7 +394,7 @@ impl SettingsDialog {
             return;
         }
 
-        let dirty = self.draft.has_changes(&settings.read_settings());
+        let dirty = self.is_dirty(&settings.read_settings());
         let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
         let cancel_label = if dirty { "Cancel" } else { "Close" };
 
@@ -411,7 +449,7 @@ impl SettingsDialog {
         );
 
         if apply_clicked {
-            effects = self.apply(ui, settings, modal_stack);
+            effects = self.apply(ui, settings, theme_manager.registry(), modal_stack);
         }
         if !modal_open
             && (cancel_clicked || outcome.close_requested)
@@ -520,7 +558,10 @@ impl SettingsDialog {
                             );
                             ui.add_space(2.0);
                             if connected.is_empty() {
-                                ui.weak("None connected");
+                                ui.label(
+                                    egui::RichText::new("None connected")
+                                        .color(tokens.colors.text.muted),
+                                );
                             } else {
                                 for name in &connected {
                                     let is_sel = matches!(
@@ -555,7 +596,7 @@ impl SettingsDialog {
                                         "Detector settings commit live to the device.",
                                     )
                                     .small()
-                                    .weak(),
+                                    .color(tokens.colors.text.muted),
                                 );
                                 ui.add_space(metrics.gap.y);
                                 let draft = self.device_drafts.entry(name.clone()).or_default();
@@ -567,7 +608,10 @@ impl SettingsDialog {
                                     &mut self.gui_actions,
                                 );
                             } else {
-                                ui.weak("Detector disconnected.");
+                                ui.label(
+                                    egui::RichText::new("Detector disconnected.")
+                                        .color(tokens.colors.text.muted),
+                                );
                             }
                         }
                     },
@@ -686,29 +730,33 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Surface Style");
-            let mut craft_scheme = crate::theme_egui::active_craft_scheme(ui.ctx());
-            let scheme_resp = luracs_ui_kit::Segmented::new("settings_craft_scheme").show(
+            luracs_ui_kit::Segmented::new("settings_craft_scheme").show(
                 ui,
-                &mut craft_scheme,
+                &mut self.draft.craft_scheme,
                 &[
                     (luracs_ui_theme::Scheme::Flat, "Flat"),
                     (luracs_ui_theme::Scheme::Quiet, "Quiet"),
                 ],
             );
-            if scheme_resp.changed() {
-                if let Some(theme_def) = registry
-                    .get(&self.draft.theme_name)
-                    .or_else(|| registry.iter().next())
-                {
-                    crate::theme_egui::set_craft_scheme(theme_def, ui.ctx(), craft_scheme);
-                } else {
-                    let mut tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-                    let font_size = tokens.typography.body;
-                    tokens.scheme = craft_scheme;
-                    tokens.shape = luracs_ui_theme::ShapeTokens::for_scheme(craft_scheme);
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, font_size);
-                }
-            }
+            ui.end_row();
+
+            ui.label("Craft Tone");
+            let tone_label = self
+                .draft
+                .craft_brightness
+                .map_or("Theme Default", luracs_ui_theme::Brightness::label);
+            egui::ComboBox::from_id_salt("settings_craft_brightness")
+                .selected_text(tone_label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.draft.craft_brightness, None, "Theme Default");
+                    for tone in luracs_ui_theme::Brightness::ALL {
+                        ui.selectable_value(
+                            &mut self.draft.craft_brightness,
+                            Some(tone),
+                            tone.label(),
+                        );
+                    }
+                });
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
@@ -978,7 +1026,7 @@ impl SettingsDialog {
 
     pub fn request_cancel(&self, settings: &SharedSettings, modal_stack: &mut Vec<Modal>) -> bool {
         let settings_guard = settings.read_settings();
-        let dirty = self.draft.has_changes(&settings_guard);
+        let dirty = self.is_dirty(&settings_guard);
         drop(settings_guard);
 
         if !dirty {
@@ -1010,9 +1058,28 @@ impl SettingsDialog {
         &mut self,
         ui: &egui::Ui,
         settings: &SharedSettings,
+        registry: &luracs_core::theme::ThemeRegistry,
         modal_stack: &mut Vec<Modal>,
     ) -> SettingsSideEffects {
         let mut effects = SettingsSideEffects::default();
+        // ---- 0. Craft Surface Style & Tone ----
+        if self.draft.craft_scheme != self.committed_craft_scheme
+            || self.draft.craft_brightness != self.committed_craft_brightness
+        {
+            let theme_def = registry
+                .get(&self.draft.theme_name)
+                .or_else(|| registry.iter().next());
+            crate::theme_egui::apply_craft_appearance(
+                theme_def,
+                ui.ctx(),
+                self.draft.craft_scheme,
+                self.draft.craft_brightness,
+                self.draft.font_size as f32,
+            );
+            self.committed_craft_scheme = self.draft.craft_scheme;
+            self.committed_craft_brightness = self.draft.craft_brightness;
+        }
+
         // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
@@ -1401,6 +1468,9 @@ mod tests {
         let dlg = SettingsDialog {
             open: false,
             draft,
+            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
+            committed_craft_brightness: None,
+            sync_craft_from_ctx_pending: false,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             close_after_modal: false,
@@ -1838,6 +1908,103 @@ mod tests {
                 .any(|a| matches!(a, GuiAction::ImportLayouts(p) if p == &import_path)),
             "completed import file slot must emit GuiAction::ImportLayouts"
         );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn settings_craft_scheme_and_brightness_stage_cancel_and_apply() {
+        use crate::theme_egui::{active_craft_brightness, active_craft_scheme};
+        use luracs_ui_theme::{Brightness, Scheme, tokens_from_ctx};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_craft_stage_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct HarnessState {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut HarnessState| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                HarnessState {
+                    dlg,
+                    app,
+                    modals: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Flat);
+        assert_eq!(active_craft_brightness(&harness.ctx), None);
+        assert!(!harness.state().dlg.is_dirty(&harness.state().app.core.settings.read_settings()));
+
+        // Stage Scheme::Quiet + Brightness::Light without applying -> dirty, but ctx unchanged.
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        harness.state_mut().dlg.draft.craft_brightness = Some(Brightness::Light);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings()),
+            "staging Craft scheme/brightness must mark settings dirty"
+        );
+        assert_eq!(
+            active_craft_scheme(&harness.ctx),
+            Scheme::Flat,
+            "staging must not mutate ctx before Apply"
+        );
+        assert_eq!(active_craft_brightness(&harness.ctx), None);
+
+        // Cancel -> opens discard modal; OK discard closes without mutating ctx.
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(harness.state().dlg.open);
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().dlg.open);
+        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Flat);
+        assert_eq!(active_craft_brightness(&harness.ctx), None);
+
+        // Reopen, stage Quiet + Dark, and Apply -> commits to ctx and clears dirty.
+        {
+            let st = harness.state_mut();
+            st.dlg.open_with(&st.app.core.settings.read_settings());
+        }
+        harness.run();
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        harness.state_mut().dlg.draft.craft_brightness = Some(Brightness::Dark);
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+
+        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Quiet);
+        assert_eq!(active_craft_brightness(&harness.ctx), Some(Brightness::Dark));
+        let tokens = tokens_from_ctx(&harness.ctx);
+        assert_eq!(tokens.scheme, Scheme::Quiet);
+        assert_eq!(tokens.brightness, Brightness::Dark);
+        assert!(!harness.state().dlg.is_dirty(&harness.state().app.core.settings.read_settings()));
 
         drop(std::fs::remove_dir_all(&dir));
     }
