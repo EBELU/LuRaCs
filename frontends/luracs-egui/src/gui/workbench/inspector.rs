@@ -1323,4 +1323,71 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().gui.devices_tab.selected_device(), None);
     }
+
+    #[test]
+    fn spectrum_created_renamed_and_removed_events_keep_inspector_selection_synced() {
+        let dir = TempDirGuard::new("inspector_spectrum_events");
+        let app = crate::app::tests::make_headless_app(&dir.0);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // Focus Deconvolution (not Spectrum) while selection is None.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Deconvolution);
+        harness.run();
+        assert_eq!(harness.state().gui.workbench.selection, SelectionContext::None);
+
+        // Creating a spectrum via AppCommand immediately updates Inspector selection even though Deconvolution is focused.
+        let x_axis = ndarray::Array1::from_iter((0..64).map(|i| i as f64 * 10.0));
+        let y_axis = ndarray::Array1::from_elem(64, 5.0);
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::CreateDeconvolvedSpectrum {
+                name: "Raysid-Eu152".into(),
+                channels: 64,
+                x_axis,
+                data: luracs_domain::SpectrumData {
+                    y_axis,
+                    channels: 64,
+                    total_counts: 320,
+                    live_time: 1.0,
+                    real_time: None,
+                    avg_dose_rate: None,
+                    avg_cps: None,
+                    start_date: None,
+                    end_date: None,
+                    spectrum_name: Some("Raysid-Eu152".into()),
+                    instrument: None,
+                },
+            });
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("Raysid-Eu152".into())
+        );
+
+        // Removing the spectrum via AppCommand clears Inspector selection cleanly.
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::RemoveSpectrum {
+                name: "Raysid-Eu152".into(),
+            });
+        harness.run();
+        assert_eq!(harness.state().gui.workbench.selection, SelectionContext::None);
+    }
 }

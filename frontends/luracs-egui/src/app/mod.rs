@@ -40,7 +40,7 @@ use luracs_core::theme::{ColorScheme, ThemeManager};
 use luracs_core::{
     AppCommand, AppCore, AppEvent, Frontend, ImportFilter, IoManager, IoManagerEvent,
     RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
-    SpectrumManager, resolve_connection_command,
+    SpectrumManager, SpectrumManagerEvent, resolve_connection_command,
 };
 use luracs_ui_kit::dock::DockArea;
 use luracs_ui_theme::tokens_from_ctx;
@@ -1205,6 +1205,38 @@ impl Gui {
     fn apply_core_events(&mut self, core: &AppCore, frame_events: &[AppEvent]) {
         for ev in frame_events {
             match ev {
+                AppEvent::Spectrum(spec_ev) => match spec_ev {
+                    SpectrumManagerEvent::SpectrumCreated(name) => {
+                        if matches!(
+                            self.workbench.selection,
+                            SelectionContext::None | SelectionContext::Spectrum(_)
+                        ) {
+                            self.workbench.selection = SelectionContext::Spectrum(name.clone());
+                        }
+                    }
+                    SpectrumManagerEvent::SpectrumRemoved(name) => {
+                        if matches!(
+                            &self.workbench.selection,
+                            SelectionContext::Spectrum(sel) if sel == name
+                        ) {
+                            self.workbench.selection = self
+                                .active_spectrum_name(core)
+                                .map_or(SelectionContext::None, SelectionContext::Spectrum);
+                        }
+                    }
+                    SpectrumManagerEvent::SpectrumRenamed { old_name, new_name } => {
+                        match &mut self.workbench.selection {
+                            SelectionContext::Spectrum(sel) if sel == old_name => {
+                                *sel = new_name.clone();
+                            }
+                            SelectionContext::Roi { spectrum, .. } if spectrum == old_name => {
+                                *spectrum = new_name.clone();
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                },
                 AppEvent::Roi(RoiManagerEvent::Created { tag }) => {
                     self.spectrum_screen.on_roi_created(
                         tag,
@@ -1216,6 +1248,9 @@ impl Gui {
                     SpectrogramManagerEvent::Started { name } => {
                         self.spectrogram_screen.selected_spectrogram = Some(name.clone());
                         self.map_screen.on_spectrogram_added(name);
+                        if matches!(self.workbench.selection, SelectionContext::None) {
+                            self.workbench.selection = SelectionContext::Spectrogram(name.clone());
+                        }
                     }
                     SpectrogramManagerEvent::Closed { name } => {
                         self.map_screen.on_spectrogram_closed(name);
