@@ -335,13 +335,29 @@ fn render_roi_bands(
         RoiInteraction::DraggingEdge { tag, edge } => Some((tag.as_str(), *edge)),
         _ => None,
     };
+    let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
 
-    for roi in roi_manager.registry().values().filter(|r| is_visible(r)) {
-        let (lo, hi) = roi.roi_bound;
-        let lo_px = x_to_px(lo);
-        let hi_px = x_to_px(hi);
+    // Sort visible ROIs deterministically left-to-right so overlapping labels stagger
+    // consistently without frame-to-frame flicker.
+    let mut visible_rois: Vec<(&Roi, f32, f32)> = roi_manager
+        .registry()
+        .values()
+        .filter(|r| is_visible(r))
+        .map(|roi| {
+            let (lo, hi) = roi.roi_bound;
+            (roi, x_to_px(lo), x_to_px(hi))
+        })
+        .collect();
+    visible_rois.sort_by(|(a, a_lo, a_hi), (b, b_lo, b_hi)| {
+        a_lo.min(*a_hi)
+            .total_cmp(&b_lo.min(*b_hi))
+            .then_with(|| a.tag.cmp(&b.tag))
+    });
 
-        let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
+    let mut label_candidates: Vec<(&Roi, f32, f32, bool, Color32)> =
+        Vec::with_capacity(visible_rois.len());
+
+    for (roi, lo_px, hi_px) in visible_rois {
         let is_selected = selected_tag == Some(roi.tag.as_str());
         let line_color = if tokens.dark_mode {
             if is_selected {
@@ -397,6 +413,75 @@ fn render_roi_bands(
 
         painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], lo_stroke);
         painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], hi_stroke);
+
+        label_candidates.push((roi, lo_px, hi_px, is_selected, line_color));
+    }
+
+    // Paint ROI labels in a second pass on top of all bands so adjacent fills/edges never
+    // obscure text, truncating with ellipsis when narrow and staggering overlapping labels.
+    let label_font = egui::FontId::proportional(11.0);
+    let badge_fill = tokens.colors.surface.panel.gamma_multiply(0.84);
+    let h_pad = 4.0_f32;
+    let v_pad = 2.0_f32;
+    let band_inset = 2.0_f32;
+    let mut occupied_label_rects: Vec<Rect> = Vec::with_capacity(label_candidates.len());
+
+    for (roi, lo_px, hi_px, is_selected, line_color) in label_candidates {
+        let vis_lo = lo_px.min(hi_px).max(plot_area.left());
+        let vis_hi = lo_px.max(hi_px).min(plot_area.right());
+        let max_text_width = 2.0_f32.mul_add(-(h_pad + band_inset), vis_hi - vis_lo);
+        if max_text_width <= 0.0 {
+            continue;
+        }
+
+        let raw_label = roi_label_text(roi);
+        let measure = |s: &str| {
+            painter
+                .layout_no_wrap(s.to_owned(), label_font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let Some(display_label) = truncate_label_to_width(&raw_label, max_text_width, &measure)
+        else {
+            continue;
+        };
+
+        let text_color = if is_selected {
+            tokens.colors.text.primary
+        } else {
+            line_color
+        };
+        let galley = painter.layout_no_wrap(display_label, label_font.clone(), text_color);
+        let badge_size = galley.size() + egui::vec2(2.0 * h_pad, 2.0 * v_pad);
+
+        let Some(badge_rect) = place_roi_label_rect(
+            vis_lo,
+            vis_hi,
+            plot_area,
+            badge_size,
+            &occupied_label_rects,
+        ) else {
+            continue;
+        };
+        occupied_label_rects.push(badge_rect);
+
+        let badge_stroke = if is_selected {
+            Stroke::new(1.0, line_color.gamma_multiply(0.75))
+        } else {
+            Stroke::NONE
+        };
+        painter.rect(
+            badge_rect,
+            3.0,
+            badge_fill,
+            badge_stroke,
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(
+            badge_rect.min + egui::vec2(h_pad, v_pad),
+            galley,
+            text_color,
+        );
     }
 
     if let RoiInteraction::Creating { start_x, current_x } = &view.interaction {
@@ -419,6 +504,96 @@ fn render_roi_bands(
             preview_stroke,
         );
     }
+}
+
+fn roi_label_text(roi: &Roi) -> String {
+    let trimmed = roi.alias.trim();
+    if trimmed.is_empty() {
+        format!("{:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn truncate_label_to_width(
+    label: &str,
+    max_width: f32,
+    measure: &impl Fn(&str) -> f32,
+) -> Option<String> {
+    if max_width <= 0.0 || label.is_empty() {
+        return None;
+    }
+    if measure(label) <= max_width {
+        return Some(label.to_owned());
+    }
+
+    let boundaries: Vec<usize> = label
+        .char_indices()
+        .skip(1)
+        .map(|(idx, _)| idx)
+        .chain(std::iter::once(label.len()))
+        .collect();
+
+    let mut lo = 0_usize;
+    let mut hi = boundaries.len();
+    let mut best: Option<String> = None;
+
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let prefix = label[..boundaries[mid]].trim_end();
+        if prefix.is_empty() {
+            lo = mid + 1;
+            continue;
+        }
+        let candidate = format!("{prefix}…");
+        if measure(&candidate) <= max_width {
+            best = Some(candidate);
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+
+    best
+}
+
+fn place_roi_label_rect(
+    vis_lo: f32,
+    vis_hi: f32,
+    plot_area: Rect,
+    badge_size: egui::Vec2,
+    occupied: &[Rect],
+) -> Option<Rect> {
+    const EDGE_MARGIN: f32 = 2.0;
+    const TOP_MARGIN: f32 = 4.0;
+    const ROW_GAP: f32 = 3.0;
+
+    let min_x = plot_area.left() + EDGE_MARGIN;
+    let max_x = plot_area.right() - EDGE_MARGIN - badge_size.x;
+    if max_x < min_x {
+        return None;
+    }
+
+    let center_x = 0.5 * (vis_lo + vis_hi);
+    let x = 0.5_f32.mul_add(-badge_size.x, center_x).clamp(min_x, max_x);
+    let row_step = badge_size.y + ROW_GAP;
+    let max_y = plot_area.bottom() - TOP_MARGIN - badge_size.y;
+
+    for row in 0..=occupied.len() {
+        let y = (row as f32).mul_add(row_step, plot_area.top() + TOP_MARGIN);
+        if y > max_y {
+            break;
+        }
+        let candidate = Rect::from_min_size(egui::pos2(x, y), badge_size);
+        let overlaps = occupied
+            .iter()
+            .any(|other| candidate.expand2(egui::vec2(2.0, 1.0)).intersects(*other));
+        if !overlaps {
+            return Some(candidate);
+        }
+    }
+
+    None
 }
 
 fn render_roi_edit_modal(
@@ -2050,5 +2225,71 @@ mod tests {
 
         let label = format_emission_label(&em_hi);
         assert!(label.contains("661.66 keV") && label.contains("85.10%") && label.contains('γ'));
+    }
+
+    #[test]
+    fn test_roi_label_text_uses_alias_or_energy_range_fallback() {
+        let mut mgr = RoiManager::default();
+        let tag = mgr.add_roi(luracs_core::NewRoi::new(640.0, 680.5));
+        let mut roi = mgr.get_roi(&tag).unwrap().clone();
+        assert_eq!(roi_label_text(&roi), roi.alias);
+
+        roi.alias.clear();
+        assert_eq!(roi_label_text(&roi), "640.0 - 680.5 keV");
+
+        roi.alias = "   ".to_owned();
+        assert_eq!(roi_label_text(&roi), "640.0 - 680.5 keV");
+
+        roi.alias = "  Cs-137  ".to_owned();
+        assert_eq!(roi_label_text(&roi), "Cs-137");
+    }
+
+    #[test]
+    fn test_truncate_label_to_width_handles_fit_ellipsis_utf8_and_narrow() {
+        // Fixed 10 px per Unicode scalar value for deterministic testing.
+        let measure = |s: &str| (s.chars().count() as f32) * 10.0;
+
+        assert_eq!(
+            truncate_label_to_width("Cs-137", 60.0, &measure),
+            Some("Cs-137".to_owned())
+        );
+        assert_eq!(
+            truncate_label_to_width("Cs-137 662 keV", 70.0, &measure),
+            Some("Cs-137…".to_owned())
+        );
+        // Trailing space before ellipsis is trimmed cleanly.
+        assert_eq!(
+            truncate_label_to_width("Cs-137 662", 80.0, &measure),
+            Some("Cs-137…".to_owned())
+        );
+        // Multi-byte UTF-8 characters truncate cleanly on char boundaries.
+        assert_eq!(
+            truncate_label_to_width("γ-peak", 40.0, &measure),
+            Some("γ-p…".to_owned())
+        );
+        // Too narrow for at least 1 character + ellipsis -> None.
+        assert_eq!(truncate_label_to_width("Cs-137", 15.0, &measure), None);
+        assert_eq!(truncate_label_to_width("Cs-137", 0.0, &measure), None);
+    }
+
+    #[test]
+    fn test_place_roi_label_rect_stays_inside_plot_and_staggers_overlaps() {
+        let plot_area = Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(210.0, 120.0));
+        let badge = egui::vec2(50.0, 16.0);
+
+        let first = place_roi_label_rect(50.0, 150.0, plot_area, badge, &[]).unwrap();
+        assert!(plot_area.contains_rect(first));
+        assert!((first.center().x - 100.0).abs() < 1e-3);
+        assert!((first.top() - 24.0).abs() < 1e-3);
+
+        // Overlapping ROI at the same horizontal span staggers downward inside plot_area.
+        let second = place_roi_label_rect(60.0, 140.0, plot_area, badge, &[first]).unwrap();
+        assert!(plot_area.contains_rect(second));
+        assert!(second.top() > first.bottom());
+
+        // Non-overlapping ROI stays on the top row.
+        let beside = place_roi_label_rect(155.0, 210.0, plot_area, badge, &[first]).unwrap();
+        assert!(plot_area.contains_rect(beside));
+        assert!((beside.top() - first.top()).abs() < 1e-3);
     }
 }
