@@ -782,6 +782,52 @@ fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -
 
 type ResponseData = (Array2<f64>, Array1<f64>, Array1<f64>);
 
+/// Read a 2D numeric array from an `.npz` archive, accepting both `f64` (`<f8`)
+/// and `f32` (`<f4`) dtypes and widening `f32` to `f64`.
+fn read_npz_array2_f64<R: std::io::Read + std::io::Seek>(
+    npz: &mut NpzReader<R>,
+    name: &str,
+) -> Result<Array2<f64>, String> {
+    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix2>(name) {
+        Ok(arr) => Ok(arr),
+        Err(first_err) => {
+            if let Ok(arr32) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix2>(name) {
+                return Ok(arr32.mapv(f64::from));
+            }
+            Err(format!("{name}: {first_err}"))
+        }
+    }
+}
+
+/// Read a 1D numeric array from an `.npz` archive, accepting `f64`, `f32`, and
+/// common integer dtypes (`i64`, `i32`, `u64`, `u32`) and widening to `f64`.
+fn read_npz_array1_f64<R: std::io::Read + std::io::Seek>(
+    npz: &mut NpzReader<R>,
+    name: &str,
+) -> Result<Array1<f64>, String> {
+    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix1>(name) {
+        Ok(arr) => Ok(arr),
+        Err(first_err) => {
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i64>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(|v| v as f64));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u64>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(|v| v as f64));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            Err(format!("{name}: {first_err}"))
+        }
+    }
+}
+
 /// Load + validate the `.npz` response matrix on the calling thread.
 fn load_response_npz(path: &str) -> Result<ResponseData, String> {
     use std::fs::File;
@@ -795,15 +841,9 @@ fn load_response_npz(path: &str) -> Result<ResponseData, String> {
         }
     }
 
-    let response_matrix: Array2<f64> = npz
-        .by_name("response_matrix")
-        .map_err(|e| format!("response_matrix: {e}"))?;
-    let indices: Array1<f64> = npz
-        .by_name("indices")
-        .map_err(|e| format!("indices: {e}"))?;
-    let bin_centres: Array1<f64> = npz
-        .by_name("bin_centres")
-        .map_err(|e| format!("bin_centres: {e}"))?;
+    let response_matrix = read_npz_array2_f64(&mut npz, "response_matrix")?;
+    let indices = read_npz_array1_f64(&mut npz, "indices")?;
+    let bin_centres = read_npz_array1_f64(&mut npz, "bin_centres")?;
 
     Ok((response_matrix, indices, bin_centres))
 }
@@ -1083,6 +1123,38 @@ mod tests {
         harness.get_by_label("Close").click();
         harness.run();
         assert!(!harness.state().open);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn load_response_npz_accepts_f32_and_integer_arrays() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_deconv_npz_f32_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let npz_path = dir.join("f32_response.npz");
+
+        {
+            let file = std::fs::File::create(&npz_path).expect("create npz");
+            let mut npz = ndarray_npy::NpzWriter::new(file);
+            let mat: Array2<f32> = ndarray::arr2(&[[1.0_f32, 0.25_f32], [0.5_f32, 2.0_f32]]);
+            let idx: Array1<i32> = ndarray::arr1(&[10_i32, 20_i32]);
+            let bins: Array1<f32> = ndarray::arr1(&[100.5_f32, 200.5_f32]);
+            npz.add_array("response_matrix", &mat).expect("add mat");
+            npz.add_array("indices", &idx).expect("add idx");
+            npz.add_array("bin_centres", &bins).expect("add bins");
+            npz.finish().expect("finish npz");
+        }
+
+        let (mat, idx, bins) =
+            load_response_npz(npz_path.to_str().expect("utf8 path")).expect("load f32 npz");
+        assert_eq!(mat.shape(), &[2, 2]);
+        assert!((mat[[0, 1]] - 0.25).abs() < 1e-6);
+        assert!((mat[[1, 1]] - 2.0).abs() < 1e-6);
+        assert_eq!(idx.to_vec(), vec![10.0, 20.0]);
+        assert_eq!(bins.to_vec(), vec![100.5, 200.5]);
 
         drop(std::fs::remove_dir_all(&dir));
     }
