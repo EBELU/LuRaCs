@@ -2782,7 +2782,6 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "nuclide",
- "nusb",
  "quick-xml 0.42.0",
  "rusqlite",
  "serde",
