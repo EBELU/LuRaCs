@@ -1,6 +1,5 @@
 use eframe::egui;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::ConnectionCommand;
 use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::form_grid::form_grid;
@@ -78,22 +77,6 @@ impl SerialGpsWindow {
                 self.ports.clear();
                 self.error_message = Some(format!("Failed to list serial ports: {e}"));
             }
-        }
-    }
-
-    pub fn render(&mut self, ui: &egui::Ui, gps_connected: bool) {
-        if !self.open {
-            return;
-        }
-
-        let (request, close_requested) = self.render_viewport(ui, gps_connected);
-
-        if close_requested {
-            self.open = false;
-        }
-        if let Some(req) = request {
-            self.gui_actions
-                .push(crate::gui::GuiAction::Connection(req));
         }
     }
 
@@ -196,80 +179,5 @@ impl SerialGpsWindow {
             .add_enabled(self.is_valid(), egui::Button::new("Connect"))
             .clicked();
         (cancel, connect)
-    }
-
-    pub(super) fn render_viewport(
-        &mut self,
-        ui: &egui::Ui,
-        gps_connected: bool,
-    ) -> (Option<ConnectionCommand>, bool) {
-        let mut body_request = None;
-        let mut body_close = false;
-        let mut rescan_requested = false;
-        let mut mock_gps_clicked = false;
-        let mut disconnect_clicked = false;
-        let mut cancel_clicked = false;
-        let mut connect_clicked = false;
-
-        let valid = self.is_valid();
-        let error_text = self.error_message.clone();
-        let outcome = ViewportShell::new(
-            "connection_window_serial_gps",
-            "Connect USB Serial GPS",
-            WindowPolicy::Fixed {
-                base_size: [480.0, 340.0],
-            },
-        )
-        .status(error_text.as_deref().map(StatusMessage::error))
-        .show(
-            ui,
-            |ui| {
-                let (req, close) = self.render_body(ui);
-                body_request = req;
-                body_close = close;
-            },
-            |ui| {
-                if ui.button("Rescan").clicked() {
-                    rescan_requested = true;
-                }
-                if ui.button("Mock GPS").clicked() {
-                    mock_gps_clicked = true;
-                }
-                if ui
-                    .add_enabled(gps_connected, egui::Button::new("Disconnect"))
-                    .clicked()
-                {
-                    disconnect_clicked = true;
-                }
-            },
-            |ui| {
-                if ui.button("Cancel").clicked() {
-                    cancel_clicked = true;
-                }
-                if ui
-                    .add_enabled(valid, egui::Button::new("Connect"))
-                    .clicked()
-                {
-                    connect_clicked = true;
-                }
-            },
-        );
-
-        if rescan_requested {
-            self.refresh_ports();
-        }
-        let mut request = body_request;
-        let mut close_requested = body_close || cancel_clicked || outcome.close_requested;
-        if mock_gps_clicked {
-            request = Some(ConnectionCommand::MockGps);
-            close_requested = true;
-        } else if disconnect_clicked {
-            request = Some(ConnectionCommand::DisconnectGps);
-            close_requested = true;
-        } else if connect_clicked && let Some(cmd) = self.build_command() {
-            request = Some(cmd);
-            close_requested = true;
-        }
-        (request, close_requested)
     }
 }

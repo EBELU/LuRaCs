@@ -10,7 +10,7 @@
 //!
 //! Features:
 //! - Pinned bottom button bar with action handlers (Load, Export, Delete, Close).
-//! - Resizable secondary viewport via [`ViewportShell`].
+//! - Docked workbench panel rendered via [`DataLibraryWindow::render_contents`].
 //! - Support for single and multi-selection, file export (XML, CSV, XLSX, SQLite DB),
 //!   and deletion with confirmation.
 
@@ -28,7 +28,7 @@ use crate::gui::widgets::table_sort::{SortDir, SortState};
 use eframe::egui;
 
 use crate::gui::chrome::{
-    StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+    StatusMessage, render_footer_bar, render_status_strip,
 };
 use crate::gui::layout::UiMetrics;
 use crate::gui::events::DataLibraryTab;
@@ -376,90 +376,6 @@ impl DataLibraryWindow {
         )
     }
 
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        io_manager: &IoManager,
-        _spectrum_manager: &SpectrumManager,
-        spectrogram_manager: &SpectrogramManager,
-        settings: &SharedSettings,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        self.prepare_frame();
-
-        let modal_open = self.has_open_modal();
-        let status_owned = self.status_message.clone();
-        let status = status_owned.as_ref().map(|(msg, is_err)| {
-            if *is_err {
-                StatusMessage::error(msg.as_str())
-            } else {
-                StatusMessage::info(msg.as_str())
-            }
-        });
-
-        let active_tab = self.active_tab;
-        let sel_count = self.active_selection_count();
-        let mut load_instrument = self.load_instrument;
-        let mut load_rois = self.load_rois;
-        let mut export_spectrum_data = self.export_spectrum_data;
-        let mut left_action: Option<FooterEvent> = None;
-        let mut right_action: Option<FooterEvent> = None;
-
-        let outcome = ViewportShell::new(
-            VIEWPORT_ID,
-            "Data Library",
-            WindowPolicy::Resizable {
-                default: [900.0, 580.0],
-                min: [720.0, 460.0],
-            },
-        )
-        .status(status)
-        .modal_open(modal_open)
-        .show(
-            ui,
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    self.render_content(ui, io_manager, settings);
-                });
-                self.render_modals(ui, io_manager, spectrogram_manager);
-            },
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    render_footer_left_ui(
-                        ui,
-                        active_tab,
-                        sel_count > 0,
-                        &mut load_instrument,
-                        &mut load_rois,
-                        &mut export_spectrum_data,
-                        &mut left_action,
-                    );
-                });
-            },
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    render_footer_right_ui(ui, active_tab, sel_count, true, &mut right_action);
-                });
-            },
-        );
-
-        let _ = self.finish_footer_frame(
-            ui.ctx(),
-            load_instrument,
-            load_rois,
-            export_spectrum_data,
-            left_action.or(right_action),
-            io_manager,
-            spectrogram_manager,
-            settings,
-        );
-        if outcome.close_requested {
-            self.open = false;
-        }
-    }
     pub fn render_tabs_table(
         &mut self,
         ui: &mut egui::Ui,

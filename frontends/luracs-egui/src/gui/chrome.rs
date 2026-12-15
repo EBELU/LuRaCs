@@ -135,57 +135,6 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
     response.on_hover_text(status.text);
 }
 
-/// Descriptor for a button rendered in a footer bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FooterButton<'a> {
-    pub label: &'a str,
-    pub enabled: bool,
-    pub id: &'a str,
-}
-
-/// Action returned by declarative footer helpers.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct FooterAction {
-    pub clicked_id: Option<String>,
-}
-
-/// Renders declarative left/right [`FooterButton`] slices through [`render_footer_bar`].
-#[must_use]
-pub fn render_footer_buttons(
-    ui: &mut egui::Ui,
-    left: &[FooterButton<'_>],
-    right: &[FooterButton<'_>],
-) -> FooterAction {
-    let mut left_clicked = None;
-    let mut right_clicked = None;
-    render_footer_bar(
-        ui,
-        |ui| {
-            for btn in left {
-                if ui
-                    .add_enabled(btn.enabled, egui::Button::new(btn.label))
-                    .clicked()
-                {
-                    left_clicked = Some(btn.id.to_owned());
-                }
-            }
-        },
-        |ui| {
-            for btn in right {
-                if ui
-                    .add_enabled(btn.enabled, egui::Button::new(btn.label))
-                    .clicked()
-                {
-                    right_clicked = Some(btn.id.to_owned());
-                }
-            }
-        },
-    );
-    FooterAction {
-        clicked_id: left_clicked.or(right_clicked),
-    }
-}
-
 /// Renders a two-sided footer bar (secondary actions left, `[Cancel/Close | Primary]` right)
 /// that wraps onto two rows when `ui.available_width()` is insufficient.
 pub fn render_footer_bar(

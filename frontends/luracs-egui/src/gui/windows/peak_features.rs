@@ -9,7 +9,7 @@
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
-use crate::gui::chrome::{ViewportShell, WindowPolicy, render_footer_bar};
+use crate::gui::chrome::render_footer_bar;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
@@ -237,66 +237,6 @@ impl PeakFeaturesWindow {
         }
         close_requested
     }
-
-    pub fn render(&mut self, ui: &egui::Ui, spectrum_screen: &mut SpectrumScreen) {
-        self.render_with(ui, |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        });
-    }
-
-    pub fn render_with(
-        &mut self,
-        ui: &egui::Ui,
-        mut set_line: impl FnMut(&'static str, bool, f64, Color32),
-    ) {
-        if !self.open {
-            return;
-        }
-
-        let mut close_requested = false;
-        let mut apply_requested = false;
-        let mut clear_requested = false;
-
-        let outcome = ViewportShell::new(
-            "peak_features_window",
-            "Peak Features",
-            WindowPolicy::Fixed {
-                base_size: [380.0, 250.0],
-            },
-        )
-        .show(
-            ui,
-            |ui| {
-                self.render_body(ui);
-            },
-            |ui| {
-                if ui.button("Remove Lines").clicked() {
-                    clear_requested = true;
-                }
-            },
-            |ui| {
-                if ui.button("Cancel").clicked() {
-                    close_requested = true;
-                }
-                if ui.button("Apply").clicked() {
-                    apply_requested = true;
-                }
-                if ui.button("OK").clicked() {
-                    apply_requested = true;
-                    close_requested = true;
-                }
-            },
-        );
-        close_requested |= outcome.close_requested;
-
-        if clear_requested {
-            self.clear_lines_with(&mut set_line);
-        }
-        if apply_requested {
-            self.apply_with(&mut set_line);
-        }
-        self.open = !close_requested;
-    }
 }
 
 #[cfg(test)]
@@ -339,9 +279,13 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    st.win.render_with(ui, |label, enabled, val, _color| {
-                        st.calls.push((label, enabled, val));
-                    });
+                    if st.win.open
+                        && st.win.render_contents_with(ui, true, |label, enabled, val, _color| {
+                            st.calls.push((label, enabled, val));
+                        })
+                    {
+                        st.win.open = false;
+                    }
                 },
                 State::default(),
             );

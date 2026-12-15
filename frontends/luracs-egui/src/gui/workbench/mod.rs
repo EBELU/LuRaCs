@@ -19,7 +19,7 @@ pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset}
 pub use rail::{ACTIVITY_RAIL_WIDTH, RailAction, RailViewState, render_activity_rail};
 pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
-    render_options_bar, render_ribbon, render_status_strip,
+    render_options_bar, render_status_strip,
 };
 pub use viewer::{DockModalFlags, WorkbenchTabViewer};
 

@@ -325,12 +325,13 @@ fn data_library_export_disabled_when_empty_and_status_clears_on_tab_change() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut State| {
-                st.win.render(
+                st.win.render_contents(
                     ui,
                     st.app.core.io_manager(),
                     st.app.core.spectrum_manager(),
                     st.app.core.spectrogram_manager(),
                     &st.app.core.settings,
+                    true,
                 );
             },
             State { win, app },

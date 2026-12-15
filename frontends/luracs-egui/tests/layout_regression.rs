@@ -24,13 +24,13 @@ use luracs_core::settings::{PathOverrides, Paths, Settings, SharedSettingsExt};
 use luracs_core::spectrogram::{SpectrogramState, WrappedSpectrogramData};
 use luracs_core::theme::ColorScheme;
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
-use luracs_egui::app::{BottomTab, EguiApp, TopTab};
+use luracs_egui::app::EguiApp;
 use luracs_egui::gui::chrome::{BASE_FONT_SIZE, WindowPolicy};
 use luracs_egui::gui::layout::{ScrollMode, SizeSpec, Split};
 use luracs_egui::gui::workbench::{ConnectionTab, LayoutStore, PanelId, WorkbenchState};
 use luracs_egui::gui::{
     CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, GuiAction, InfoModal, Modal,
-    ModalKind, PlotMode, ResolutionWindow, SettingsDialog, UsbWindow,
+    ModalKind, PlotMode, ResolutionWindow, SettingsDialog,
 };
 use luracs_egui::theme_egui::{active_craft_brightness, active_craft_scheme, set_craft_brightness};
 use luracs_ui_theme::{Brightness, Scheme};
@@ -164,23 +164,30 @@ fn assert_button_visible_in_viewport<T>(
     );
 }
 
-const ALL_TOP_TABS: [TopTab; 4] = [
-    TopTab::Spectrum,
-    TopTab::Spectrogram,
-    TopTab::Map,
-    TopTab::Measure,
+const ALL_SCREEN_PANELS: [PanelId; 4] = [
+    PanelId::Spectrum,
+    PanelId::Spectrogram,
+    PanelId::Map,
+    PanelId::Measure,
 ];
 
-const KEY_BOTTOM_TABS: [BottomTab; 8] = [
-    BottomTab::SpectrumInfo,
-    BottomTab::SpectrumRois,
-    BottomTab::SpectrogramRois,
-    BottomTab::RealTimeValues,
-    BottomTab::Detectors,
-    BottomTab::Isotopics,
-    BottomTab::Console,
-    BottomTab::SystemLog,
+const KEY_DOCK_PANELS: [PanelId; 8] = [
+    PanelId::SpectrumInfo,
+    PanelId::SpectrumRois,
+    PanelId::SpectrogramRois,
+    PanelId::RealTimeValues,
+    PanelId::Detectors,
+    PanelId::Isotopics,
+    PanelId::Console,
+    PanelId::SystemLog,
 ];
+
+fn first_panel_rect(app: &EguiApp, candidates: &[PanelId]) -> egui::Rect {
+    candidates
+        .iter()
+        .find_map(|p| app.gui.last_panel_rects.get(p).copied())
+        .unwrap_or(egui::Rect::NOTHING)
+}
 
 // ===========================================================================
 // Matrix 1: 800×600 (minimum main window)
@@ -204,20 +211,26 @@ fn main_app_800x600_all_screens_and_tabs_positive_non_overlapping_panes() {
             app,
         );
 
-    for top in ALL_TOP_TABS {
-        harness.state_mut().gui.top_tab = top;
+    for top in ALL_SCREEN_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(top);
         harness.run();
 
         let central = harness.state().gui.last_central_rect;
-        let top_rect = harness.state().gui.last_top_pane_rect;
-        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&top)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
 
         assert_positive_rect(central, &format!("800x600 {top:?} central"));
         assert_positive_rect(top_rect, &format!("800x600 {top:?} top pane"));
         assert_positive_rect(bottom_rect, &format!("800x600 {top:?} bottom pane"));
         assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
 
-        if top == TopTab::Spectrogram {
+        if top == PanelId::Spectrogram {
             let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
             let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
             let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
@@ -229,13 +242,22 @@ fn main_app_800x600_all_screens_and_tabs_positive_non_overlapping_panes() {
         }
     }
 
-    harness.state_mut().gui.top_tab = TopTab::Spectrum;
-    for bottom in KEY_BOTTOM_TABS {
-        harness.state_mut().gui.bottom_tab = bottom;
+    harness
+        .state_mut()
+        .gui
+        .focus_or_open_panel(PanelId::Spectrum);
+    for bottom in KEY_DOCK_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(bottom);
         harness.run();
 
-        let top_rect = harness.state().gui.last_top_pane_rect;
-        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+        let bottom_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&bottom)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
         assert_positive_rect(top_rect, &format!("800x600 {bottom:?} top pane"));
         assert_positive_rect(bottom_rect, &format!("800x600 {bottom:?} bottom pane"));
         assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
@@ -265,34 +287,52 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
             );
 
         // Render all 4 screens & verify positive non-overlapping panes.
-        for top in ALL_TOP_TABS {
-            harness.state_mut().gui.top_tab = top;
+        for top in ALL_SCREEN_PANELS {
+            harness.state_mut().gui.focus_or_open_panel(top);
             harness.run();
-            let top_rect = harness.state().gui.last_top_pane_rect;
-            let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+            let top_rect = harness
+                .state()
+                .gui
+                .last_panel_rects
+                .get(&top)
+                .copied()
+                .unwrap_or(egui::Rect::NOTHING);
+            let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
             assert_positive_rect(top_rect, &format!("{name} {top:?} top pane"));
             assert_positive_rect(bottom_rect, &format!("{name} {top:?} bottom pane"));
             assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
         }
 
         // Render key bottom tabs.
-        for bottom in KEY_BOTTOM_TABS {
-            harness.state_mut().gui.bottom_tab = bottom;
+        for bottom in KEY_DOCK_PANELS {
+            harness.state_mut().gui.focus_or_open_panel(bottom);
             harness.run();
-            assert_no_overlap(
-                harness.state().gui.last_top_pane_rect,
-                harness.state().gui.last_bottom_pane_rect,
-                "top_pane",
-                "bottom_pane",
-            );
+            let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+            let bottom_rect = harness
+                .state()
+                .gui
+                .last_panel_rects
+                .get(&bottom)
+                .copied()
+                .unwrap_or(egui::Rect::NOTHING);
+            assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
         }
 
         // Measure Spectrogram bar plot + main shell panes.
-        harness.state_mut().gui.top_tab = TopTab::Spectrogram;
+        harness
+            .state_mut()
+            .gui
+            .focus_or_open_panel(PanelId::Spectrogram);
         harness.run();
 
-        let top_rect = harness.state().gui.last_top_pane_rect;
-        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Spectrogram)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
         let bar_rect = harness.state().gui.spectrogram_screen.last_bar_rect;
         let wf_rect = harness.state().gui.spectrogram_screen.last_waterfall_rect;
         let lut_rect = harness.state().gui.spectrogram_screen.last_lut_rect;
@@ -348,7 +388,6 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
 #[test]
 fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
     let tmp = TempDirGuard::new("sec_windows_std");
-    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
 
     // 1. Resolution (Resizable: min 720×480, tested at 800×600 and 1280×800)
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
@@ -362,7 +401,16 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
                 |ui, (w, app): &mut (ResolutionWindow, EguiApp)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -388,7 +436,16 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
                 |ui, (w, app): &mut (EfficiencyWindow, EguiApp)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -430,7 +487,16 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
                 |ui, (w, app): &mut (CalibrationWindow, EguiApp)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -481,12 +547,17 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
                 |ui, (w, app): &mut (DeconvolutionWindow, EguiApp)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        &app.core.settings,
-                    );
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            &app.core.settings,
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -496,22 +567,21 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         }
     }
 
-    // 6. USB (Fixed: UsbWindow::BASE_SIZE)
+    // 6. Connections Hub USB tab (rendered inside main app overlay)
     {
-        let size = egui::Vec2::from(UsbWindow::BASE_SIZE);
-        let mut win = UsbWindow::new();
-        win.open = true;
-        let handle = rt.handle().clone();
+        let size = egui::vec2(800.0, 600.0);
+        let mut app = make_headless_app(tmp.path(), None);
+        app.gui.connections_hub.open_tab(ConnectionTab::Usb);
         let mut harness = Harness::builder()
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                move |ui, w: &mut UsbWindow| {
+                |ui, app: &mut EguiApp| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, &handle);
+                    app.render_ui(ui);
                 },
-                win,
+                app,
             );
         harness.run();
         for label in ["Rescan", "Cancel", "Connect"] {
@@ -543,17 +613,23 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
             app,
         );
 
-    for top in ALL_TOP_TABS {
-        harness.state_mut().gui.top_tab = top;
+    for top in ALL_SCREEN_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(top);
         harness.run();
 
-        let top_rect = harness.state().gui.last_top_pane_rect;
-        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&top)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
         assert_positive_rect(top_rect, &format!("font24 {top:?} top pane"));
         assert_positive_rect(bottom_rect, &format!("font24 {top:?} bottom pane"));
         assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
 
-        if top == TopTab::Spectrogram {
+        if top == PanelId::Spectrogram {
             let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
             let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
             let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
@@ -565,12 +641,21 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
         }
     }
 
-    harness.state_mut().gui.top_tab = TopTab::Spectrum;
-    for bottom in KEY_BOTTOM_TABS {
-        harness.state_mut().gui.bottom_tab = bottom;
+    harness
+        .state_mut()
+        .gui
+        .focus_or_open_panel(PanelId::Spectrum);
+    for bottom in KEY_DOCK_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(bottom);
         harness.run();
-        let top_rect = harness.state().gui.last_top_pane_rect;
-        let bottom_rect = harness.state().gui.last_bottom_pane_rect;
+        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+        let bottom_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&bottom)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
         assert_positive_rect(top_rect, &format!("font24 {bottom:?} top pane"));
         assert_positive_rect(bottom_rect, &format!("font24 {bottom:?} bottom pane"));
         assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
@@ -625,7 +710,6 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
 #[test]
 fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     let tmp = TempDirGuard::new("font24_dialogs");
-    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let font_size = 24.0_f32;
     assert!(font_size > BASE_FONT_SIZE);
 
@@ -649,12 +733,17 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
-                    w.render(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        &app.core.settings,
-                    );
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            &app.core.settings,
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -669,29 +758,22 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         );
     }
 
-    // 2. Fixed dialog: USB scales up from UsbWindow::BASE_SIZE and Cancel is clickable.
+    // 2. Connections Hub USB tab: Cancel stays visible & clickable at font_size = 24.0.
     {
-        let base = UsbWindow::BASE_SIZE;
-        let scaled = WindowPolicy::Fixed { base_size: base }.scaled_size(font_size);
-        assert!(
-            scaled[0] > base[0] && scaled[1] > base[1],
-            "USB Fixed dialog must scale up at font_size=24: base={base:?}, scaled={scaled:?}"
-        );
-        let size = egui::vec2(scaled[0], scaled[1]);
-        let mut win = UsbWindow::new();
-        win.open = true;
-        let handle = rt.handle().clone();
+        let size = egui::vec2(1280.0, 800.0);
+        let mut app = make_headless_app(tmp.path(), Some(24));
+        app.gui.connections_hub.open_tab(ConnectionTab::Usb);
         let mut harness = Harness::builder()
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                move |ui, w: &mut UsbWindow| {
+                |ui, app: &mut EguiApp| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
-                    w.render(ui, &handle);
+                    app.render_ui(ui);
                 },
-                win,
+                app,
             );
         harness.run();
         for label in ["Rescan", "Cancel", "Connect"] {
@@ -700,7 +782,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(
-            !harness.state().open,
+            !harness.state().gui.connections_hub.is_open(),
             "USB Cancel button must remain clickable at font_size=24"
         );
     }
@@ -754,7 +836,16 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -778,7 +869,16 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -821,7 +921,16 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
-                    w.render(ui, app.core.spectrum_manager(), app.core.io_manager());
+                    if w.open
+                        && w.render_contents(
+                            ui,
+                            app.core.spectrum_manager(),
+                            app.core.io_manager(),
+                            true,
+                        )
+                    {
+                        w.open = false;
+                    }
                 },
                 (win, app),
             );
@@ -852,8 +961,8 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
         );
     harness.run();
 
-    let top_rect_0 = harness.state().gui.last_top_pane_rect;
-    let bottom_rect_0 = harness.state().gui.last_bottom_pane_rect;
+    let top_rect_0 = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+    let bottom_rect_0 = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
     let top_h_0 = top_rect_0.height();
     let bottom_h_0 = bottom_rect_0.height();
     assert_positive_rect(top_rect_0, "initial Spectrum dock pane");
@@ -890,8 +999,8 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
     harness.step();
     harness.run();
 
-    let top_rect_dragged = harness.state().gui.last_top_pane_rect;
-    let bottom_rect_dragged = harness.state().gui.last_bottom_pane_rect;
+    let top_rect_dragged = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+    let bottom_rect_dragged = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
     assert!(
         bottom_rect_dragged.height() > bottom_h_0 + 40.0,
         "bottom dock pane should grow by > 40 px after upward drag: initial={bottom_h_0}, after={}",
@@ -927,17 +1036,13 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
     harness.state_mut().gui.set_si_mode(false);
     harness.run();
     assert!(!harness.state().gui.workbench.is_locked());
-    assert_positive_rect(
-        harness.state().gui.last_top_pane_rect,
-        "restored top dock pane",
-    );
-    assert_positive_rect(
-        harness.state().gui.last_bottom_pane_rect,
-        "restored bottom dock pane",
-    );
+    let restored_top = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+    let restored_bottom = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
+    assert_positive_rect(restored_top, "restored top dock pane");
+    assert_positive_rect(restored_bottom, "restored bottom dock pane");
     assert_no_overlap(
-        harness.state().gui.last_top_pane_rect,
-        harness.state().gui.last_bottom_pane_rect,
+        restored_top,
+        restored_bottom,
         "restored_top",
         "restored_bottom",
     );

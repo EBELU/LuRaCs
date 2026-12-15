@@ -32,7 +32,7 @@ use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
-use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy, render_footer_bar};
+use crate::gui::chrome::{ModalOutcome, ModalShell, render_footer_bar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 // ===========================================================================
@@ -276,74 +276,6 @@ impl DeconvolutionWindow {
             ui.ctx().request_repaint();
         }
         close_requested
-    }
-
-    // -----------------------------------------------------------------------
-    // Public entry point
-    // -----------------------------------------------------------------------
-
-    /// Called every frame when rendered as a standalone floating viewport.
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-        settings: &SharedSettings,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        self.step_frame(ui.ctx(), spectrum_manager, io_manager, settings);
-        self.render_viewport(ui);
-
-        if self.is_calculating {
-            ui.ctx().request_repaint();
-        }
-    }
-
-    fn render_viewport(&mut self, ui: &egui::Ui) {
-        let modal_open = self.pending_confirmation.is_some() || self.error_message.is_some();
-        let can_calculate = !self.is_calculating && !modal_open;
-        let mut close_requested = false;
-        let mut calculate_clicked = false;
-
-        let outcome = ViewportShell::new(
-            VIEWPORT_ID,
-            "Deconvolution",
-            WindowPolicy::Fixed {
-                base_size: Self::BASE_SIZE,
-            },
-        )
-        .modal_open(modal_open)
-        .show(
-            ui,
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    self.draw_main_ui(ui);
-                });
-                self.draw_modal(ui);
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Close").clicked() {
-                    close_requested = true;
-                }
-                if ui
-                    .add_enabled(can_calculate, egui::Button::new("Calculate"))
-                    .clicked()
-                {
-                    calculate_clicked = true;
-                }
-            },
-        );
-
-        if calculate_clicked {
-            self.calculate_requested = true;
-        }
-        if close_requested || outcome.close_requested {
-            self.open = false;
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1003,6 +935,8 @@ mod tests {
 
     #[test]
     fn test_deconvolution_window_kittest_ui_and_modals() {
+        use std::sync::{Arc, RwLock};
+
         let mut win = DeconvolutionWindow::new();
         win.open = true;
         win.instruments = vec![("inst1".into(), "Inst 1".into())];
@@ -1011,14 +945,31 @@ mod tests {
         win.selected_spectrum = Some("spec1".into());
         win.lists_dirty = false;
 
+        let dir = std::env::temp_dir().join("luracs_test_deconv_kittest");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spectrum_manager = SpectrumManager::new(
+            luracs_core::theme::ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let settings: SharedSettings =
+            Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
+
         let mut harness = Harness::builder()
             .with_size(egui::vec2(620.0, 340.0))
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, win: &mut DeconvolutionWindow| {
+                move |ui, win: &mut DeconvolutionWindow| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    win.render_viewport(ui);
+                    win.render_contents(ui, &spectrum_manager, &io_manager, &settings, true);
                 },
                 win,
             );
@@ -1046,10 +997,11 @@ mod tests {
         harness.run();
         assert!(matches!(harness.state().algorithm, Algorithm::Mlem));
 
-        // Click Calculate -> sets calculate_requested
+        // Click Calculate -> sets calculate_requested (before step_frame consumes it on the next frame)
         harness.get_by_label("Calculate").click();
-        harness.run();
+        harness.step();
         assert!(harness.state().calculate_requested);
+        harness.state_mut().calculate_requested = false;
 
         // Error modal -> OK clears error_message
         harness.state_mut().set_error("bad input");
@@ -1066,11 +1018,12 @@ mod tests {
         });
         harness.run();
         harness.get_by_label("Yes").click();
-        harness.run();
+        harness.step();
         assert!(matches!(
             harness.state().confirmed_algorithm,
             Some(Algorithm::Rl)
         ));
+        harness.state_mut().confirmed_algorithm = None;
 
         // Confirmation modal -> No clears without setting confirmed_algorithm
         harness.state_mut().confirmed_algorithm = None;
@@ -1082,6 +1035,8 @@ mod tests {
         harness.get_by_label("No").click();
         harness.run();
         assert!(harness.state().confirmed_algorithm.is_none());
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -1155,7 +1110,11 @@ mod tests {
                 move |ui, win: &mut DeconvolutionWindow| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    win.render(ui, &spectrum_manager, &io_manager, &settings);
+                    if win.open
+                        && win.render_contents(ui, &spectrum_manager, &io_manager, &settings, true)
+                    {
+                        win.open = false;
+                    }
                 },
                 win,
             );

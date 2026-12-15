@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::gui::chrome::{ModalOutcome, ModalShell, StatusMessage, ViewportShell, WindowPolicy};
+use crate::gui::chrome::{ModalOutcome, ModalShell};
 
 // ---------------------------------------------------------------------------
 // DriverLibraryDialog (port of luracs/gui/dialogs/driver_library_dialog.py)
@@ -136,60 +136,6 @@ impl DriverLibraryDialog {
         }
     }
 
-    pub fn render(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
-        if !self.open {
-            return;
-        }
-        self.ensure_loaded(drivers_dir);
-
-        let mut delete_requested = false;
-        let mut close_requested = false;
-
-        let modal_open = self.has_open_modal();
-        let can_delete = self.can_delete();
-        let error_text = self.error_message.clone();
-        let outcome = ViewportShell::new(
-            "driver_library_dialog",
-            "Driver Library",
-            WindowPolicy::Fixed {
-                base_size: [400.0, 280.0],
-            },
-        )
-        .modal_open(modal_open)
-        .status(error_text.as_deref().map(StatusMessage::error))
-        .show(
-            ui,
-            |ui| {
-                self.render_body_list(ui);
-                self.render_confirm_modal(ui, drivers_dir);
-            },
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    if ui
-                        .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                        .clicked()
-                    {
-                        delete_requested = true;
-                    }
-                });
-            },
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    if ui.button("Close").clicked() {
-                        close_requested = true;
-                    }
-                });
-            },
-        );
-
-        if delete_requested {
-            self.request_delete_selected();
-        }
-        if close_requested || outcome.close_requested {
-            self.pending_delete = None;
-            self.open = false;
-        }
-    }
     pub(super) fn reload(&mut self, dir: &std::path::Path) {
         self.drivers.clear();
         if let Ok(entries) = std::fs::read_dir(dir) {

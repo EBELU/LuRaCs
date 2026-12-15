@@ -1,6 +1,5 @@
 use eframe::egui;
 
-use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
 use crate::gui::widgets::form_grid::form_grid;
 
@@ -100,59 +99,5 @@ impl NetworkWindow {
             .add_enabled(self.is_valid(), egui::Button::new("Connect"))
             .clicked();
         (cancel_clicked, connect_clicked)
-    }
-
-    pub fn render(&mut self, ui: &egui::Ui) {
-        if !self.open {
-            return;
-        }
-
-        let (request, close_requested) = self.render_viewport(ui);
-
-        if close_requested {
-            self.open = false;
-        }
-        if let Some(req) = request {
-            self.gui_actions
-                .push(crate::gui::GuiAction::Connection(req));
-        }
-    }
-
-    pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool) {
-        let mut cancel_clicked = false;
-        let mut connect_clicked = false;
-        let valid = self.is_valid();
-
-        let outcome = ViewportShell::new(
-            "connection_window_network",
-            "Connect Network Device",
-            WindowPolicy::Fixed {
-                base_size: [380.0, 185.0],
-            },
-        )
-        .show(
-            ui,
-            |ui| {
-                self.render_body(ui);
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Cancel").clicked() {
-                    cancel_clicked = true;
-                }
-                if ui
-                    .add_enabled(valid, egui::Button::new("Connect"))
-                    .clicked()
-                {
-                    connect_clicked = true;
-                }
-            },
-        );
-
-        if connect_clicked && let Some(cmd) = self.build_command() {
-            (Some(cmd), true)
-        } else {
-            (None, cancel_clicked || outcome.close_requested)
-        }
     }
 }

@@ -5,7 +5,6 @@ use eframe::egui;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::{BleDeviceKind, ConnectionCommand};
 
 // ---------------------------------------------------------------------------
@@ -95,30 +94,6 @@ impl BluetoothWindow {
         self.scanning = false;
         self.scan_started_at = None;
         self.rx = None;
-    }
-    pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) {
-        if !self.open {
-            return;
-        }
-
-        self.poll_scan();
-        if self.scanning {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
-
-        let (request, rescan_requested, close_requested) = self.render_viewport(ui);
-
-        if rescan_requested {
-            self.start_scan(handle, ui.ctx());
-        }
-        if close_requested {
-            self.cancel_scan();
-            self.open = false;
-        }
-        if let Some(req) = request {
-            self.gui_actions
-                .push(crate::gui::GuiAction::Connection(req));
-        }
     }
 
     pub(crate) fn error_message(&self) -> Option<&str> {
@@ -223,62 +198,6 @@ impl BluetoothWindow {
         (cancel_clicked, connect_clicked)
     }
 
-    pub(super) fn render_viewport(&mut self, ui: &egui::Ui) -> (Option<ConnectionCommand>, bool, bool) {
-        let mut body_request = None;
-        let mut body_close = false;
-        let mut rescan_requested = false;
-        let mut cancel_clicked = false;
-        let mut connect_clicked = false;
-
-        let scanning = self.scanning;
-        let can_connect = self.can_connect();
-        let error_text = self.error_message.clone();
-
-        let outcome = ViewportShell::new(
-            "connection_window_bluetooth",
-            "Select Bluetooth Device",
-            WindowPolicy::Fixed {
-                base_size: [440.0, 360.0],
-            },
-        )
-        .status(error_text.as_deref().map(StatusMessage::error))
-        .show(
-            ui,
-            |ui| {
-                let (req, close) = self.render_body(ui);
-                body_request = req;
-                body_close = close;
-            },
-            |ui| {
-                if ui
-                    .add_enabled(!scanning, egui::Button::new("Rescan"))
-                    .clicked()
-                {
-                    rescan_requested = true;
-                }
-            },
-            |ui| {
-                if ui.button("Cancel").clicked() {
-                    cancel_clicked = true;
-                }
-                if ui
-                    .add_enabled(can_connect, egui::Button::new("Connect"))
-                    .clicked()
-                {
-                    connect_clicked = true;
-                }
-            },
-        );
-
-        let (request, close_requested) = if connect_clicked
-            && let Some(cmd) = self.selected_command()
-        {
-            (Some(cmd), true)
-        } else {
-            (body_request, body_close || cancel_clicked || outcome.close_requested)
-        };
-        (request, rescan_requested, close_requested)
-    }
     pub(crate) fn poll_scan(&mut self) {
         if let Some(rx) = &self.rx
             && let Ok(BleScanMessage::Finished(res)) = rx.try_recv()

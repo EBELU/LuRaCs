@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use crate::gui::chrome::{
-    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+    StatusLevel, StatusMessage, render_footer_bar, render_status_strip,
 };
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
@@ -537,76 +537,6 @@ impl EfficiencyWindow {
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
-        }
-    }
-
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        let mut close_requested = false;
-        let mut do_assign_one = false;
-        let mut do_assign_model = false;
-
-        let status_text = self.status_msg.clone();
-        let status = (!status_text.is_empty()).then_some(StatusMessage {
-            level: self.status_level,
-            text: &status_text,
-        });
-
-        let outcome = ViewportShell::new(
-            "efficiency_window",
-            "Efficiency Window",
-            WindowPolicy::Resizable {
-                default: [1120.0, 760.0],
-                min: [860.0, 580.0],
-            },
-        )
-        .status(status)
-        .show(
-            ui,
-            |ui| {
-                self.render_body(ui, spectrum_manager, io_manager);
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Close").clicked() {
-                    close_requested = true;
-                }
-                if ui
-                    .button("Assign to Instrument Model")
-                    .on_hover_text(
-                        "Assign the calculation to all instruments of the same model as the selected instrument",
-                    )
-                    .clicked()
-                {
-                    do_assign_model = true;
-                }
-                if ui
-                    .button("Assign to Selected Instrument")
-                    .on_hover_text("Assign the calculation to only the selected Instrument")
-                    .clicked()
-                {
-                    do_assign_one = true;
-                }
-            },
-        );
-        close_requested |= outcome.close_requested;
-
-        if do_assign_one {
-            self.assign_to_instruments(io_manager, false);
-        }
-        if do_assign_model {
-            self.assign_to_instruments(io_manager, true);
-        }
-        if close_requested {
-            self.open = false;
         }
     }
 
@@ -2142,7 +2072,9 @@ mod tests {
             noop(),
         );
         let mut harness = Harness::builder().build_ui(|ui| {
-            win.render(ui, &sm, &io);
+            if win.open {
+                win.render_contents(ui, &sm, &io, true);
+            }
         });
         harness.run();
         drop(harness);
@@ -2177,7 +2109,9 @@ mod tests {
                 |ui, state: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    state.win.render(ui, &state.sm, &state.io);
+                    if state.win.render_contents(ui, &state.sm, &state.io, true) {
+                        state.win.open = false;
+                    }
                     state.closed = !state.win.open;
                 },
                 State {
@@ -2322,7 +2256,7 @@ mod tests {
                 |ui, (w, sm, io): &mut (EfficiencyWindow, SpectrumManager, IoManager)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, sm, io);
+                    w.render_contents(ui, sm, io, true);
                 },
                 (win, sm, io),
             );

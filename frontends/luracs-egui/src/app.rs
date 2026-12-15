@@ -63,10 +63,9 @@ use crate::gui::{
     SystemLogTab, UsbWindow, build_export_library_dialog, build_import_library_dialog,
     build_pick_files_dialog, format_match_result, pick_file, render_modals_in_stack,
 };
-use crate::theme_egui::ThemeManagerExt;
 
 // ===========================================================================
-// UI Types & Tab Enums
+// UI Types
 // ===========================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,26 +83,6 @@ pub struct ToastMessage {
     pub text: String,
     pub tone: ToastTone,
     pub expires_at: std::time::Instant,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopTab {
-    Spectrum,
-    Spectrogram,
-    Map,
-    Measure,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BottomTab {
-    SpectrumInfo,
-    SpectrumRois,
-    SpectrogramRois,
-    RealTimeValues,
-    Detectors,
-    Isotopics,
-    Console,
-    SystemLog,
 }
 
 // ===========================================================================
@@ -300,10 +279,6 @@ pub struct Gui {
     pub keymap: luracs_core::Keymap,
     pub connections_hub: ConnectionsHubState,
     pub acquiring_devices: HashSet<String>,
-    pub top_tab: TopTab,
-    pub bottom_tab: BottomTab,
-    synced_top_tab: TopTab,
-    synced_bottom_tab: BottomTab,
     last_selected_roi: Option<String>,
     last_focused_panel: Option<PanelId>,
     last_spectrum_tab: Option<String>,
@@ -311,10 +286,6 @@ pub struct Gui {
     pub si_mode: bool,
     #[doc(hidden)]
     pub last_central_rect: egui::Rect,
-    #[doc(hidden)]
-    pub last_top_pane_rect: egui::Rect,
-    #[doc(hidden)]
-    pub last_bottom_pane_rect: egui::Rect,
     #[doc(hidden)]
     pub last_panel_rects: HashMap<PanelId, egui::Rect>,
 
@@ -432,18 +403,12 @@ impl Gui {
             keymap,
             connections_hub: ConnectionsHubState::new(),
             acquiring_devices: HashSet::new(),
-            top_tab: TopTab::Spectrum,
-            bottom_tab: BottomTab::SpectrumInfo,
-            synced_top_tab: TopTab::Spectrum,
-            synced_bottom_tab: BottomTab::SpectrumInfo,
             last_selected_roi: None,
             last_focused_panel: None,
             last_spectrum_tab: None,
             last_selected_spectrogram: None,
             si_mode,
             last_central_rect: egui::Rect::NOTHING,
-            last_top_pane_rect: egui::Rect::NOTHING,
-            last_bottom_pane_rect: egui::Rect::NOTHING,
             last_panel_rects: HashMap::new(),
             last_theme_version: initial_theme_version,
 
@@ -491,29 +456,9 @@ impl Gui {
     pub fn set_si_mode(&mut self, enabled: bool) {
         self.si_mode = enabled;
         if enabled {
-            self.top_tab = TopTab::Measure;
-            self.synced_top_tab = TopTab::Measure;
             self.workbench.enter_si_mode();
         } else {
             self.workbench.exit_si_mode();
-        }
-    }
-
-    fn sync_legacy_tab_selection(&mut self) {
-        if self.si_mode {
-            return;
-        }
-        if self.top_tab != self.synced_top_tab {
-            let panel = panel_for_top_tab(self.top_tab);
-            let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
-            self.workbench.focus_or_open_in_leaf(panel, screen_leaf);
-            self.synced_top_tab = self.top_tab;
-        }
-        if self.bottom_tab != self.synced_bottom_tab {
-            let panel = panel_for_bottom_tab(self.bottom_tab);
-            let dock_leaf = self.workbench.find_first_leaf_with_any(&DOCK_PANELS);
-            self.workbench.focus_or_open_in_leaf(panel, dock_leaf);
-            self.synced_bottom_tab = self.bottom_tab;
         }
     }
 
@@ -662,7 +607,7 @@ impl Gui {
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
-            tm.apply_visuals(ui.ctx());
+            crate::theme_egui::apply_theme_to_ctx(tm.current(), ui.ctx());
             self.last_theme_version = tm.version();
             let colors = tm.current().resolved_plot();
             self.spectrum_screen.retheme(&colors);
@@ -689,7 +634,6 @@ impl Gui {
                 .push(AppCommand::ImportPaths { paths: dropped });
         }
 
-        self.sync_legacy_tab_selection();
         self.sync_selection_context(core);
         self.reconcile_inactive_deconvolution_modal();
 
@@ -873,44 +817,6 @@ impl Gui {
                 if !ui.ctx().input(|i| i.pointer.any_down()) {
                     self.workbench.save_if_dirty();
                 }
-
-                let preferred_top = panel_for_top_tab(self.top_tab);
-                self.last_top_pane_rect = self
-                    .last_panel_rects
-                    .get(&preferred_top)
-                    .copied()
-                    .or_else(|| {
-                        [
-                            PanelId::Spectrum,
-                            PanelId::Spectrogram,
-                            PanelId::Map,
-                            PanelId::Measure,
-                        ]
-                        .iter()
-                        .find_map(|p| self.last_panel_rects.get(p).copied())
-                    })
-                    .unwrap_or(egui::Rect::NOTHING);
-
-                let preferred_bottom = panel_for_bottom_tab(self.bottom_tab);
-                self.last_bottom_pane_rect = self
-                    .last_panel_rects
-                    .get(&preferred_bottom)
-                    .copied()
-                    .or_else(|| {
-                        [
-                            PanelId::SpectrumRois,
-                            PanelId::SpectrumInfo,
-                            PanelId::SpectrogramRois,
-                            PanelId::RealTimeValues,
-                            PanelId::Detectors,
-                            PanelId::Isotopics,
-                            PanelId::Console,
-                            PanelId::SystemLog,
-                        ]
-                        .iter()
-                        .find_map(|p| self.last_panel_rects.get(p).copied())
-                    })
-                    .unwrap_or(egui::Rect::NOTHING);
             });
 
         // --- Floating windows ---
@@ -1740,8 +1646,6 @@ impl Gui {
                     }
                     self.workbench.selection = SelectionContext::Spectrogram(name.clone());
                     self.spectrogram_screen.selected_spectrogram = Some(name);
-                    self.top_tab = TopTab::Spectrogram;
-                    self.synced_top_tab = TopTab::Spectrogram;
                     let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
                     self.workbench
                         .focus_or_open_in_leaf(PanelId::Spectrogram, screen_leaf);
@@ -1780,8 +1684,6 @@ impl Gui {
                             self.render_state.as_ref(),
                         );
                         self.spectrum_screen.open_roi_edit(&spectrum, roi);
-                        self.top_tab = TopTab::Spectrum;
-                        self.synced_top_tab = TopTab::Spectrum;
                         let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
                         self.workbench
                             .focus_or_open_in_leaf(PanelId::Spectrum, screen_leaf);
@@ -2011,8 +1913,6 @@ impl Gui {
                     return;
                 }
                 self.spectrogram_roi_tab.add_calc_roi();
-                self.bottom_tab = BottomTab::SpectrogramRois;
-                self.synced_bottom_tab = BottomTab::SpectrogramRois;
                 let dock_leaf = self.workbench.find_first_leaf_with_any(&DOCK_PANELS);
                 self.workbench
                     .focus_or_open_in_leaf(PanelId::SpectrogramRois, dock_leaf);
@@ -2207,7 +2107,7 @@ impl Gui {
     /// Initializes any promoted panel's `.open()` state (preserving `Efficiency`
     /// state when already open), focuses or opens it in the workbench dock, and
     /// persists layout changes.
-    pub(crate) fn focus_or_open_panel(&mut self, panel: PanelId) {
+    pub fn focus_or_open_panel(&mut self, panel: PanelId) {
         if self.workbench.is_locked() && !self.workbench.is_panel_open(panel) {
             return;
         }
@@ -2328,28 +2228,6 @@ const DOCK_PANELS: [PanelId; 8] = [
     PanelId::Console,
     PanelId::SystemLog,
 ];
-
-const fn panel_for_top_tab(tab: TopTab) -> PanelId {
-    match tab {
-        TopTab::Spectrum => PanelId::Spectrum,
-        TopTab::Spectrogram => PanelId::Spectrogram,
-        TopTab::Map => PanelId::Map,
-        TopTab::Measure => PanelId::Measure,
-    }
-}
-
-const fn panel_for_bottom_tab(tab: BottomTab) -> PanelId {
-    match tab {
-        BottomTab::SpectrumInfo => PanelId::SpectrumInfo,
-        BottomTab::SpectrumRois => PanelId::SpectrumRois,
-        BottomTab::SpectrogramRois => PanelId::SpectrogramRois,
-        BottomTab::RealTimeValues => PanelId::RealTimeValues,
-        BottomTab::Detectors => PanelId::Detectors,
-        BottomTab::Isotopics => PanelId::Isotopics,
-        BottomTab::Console => PanelId::Console,
-        BottomTab::SystemLog => PanelId::SystemLog,
-    }
-}
 
 /// Infer a semantic [`ToastTone`] from a status message string.
 #[must_use]
@@ -2694,7 +2572,7 @@ pub mod tests {
         assert!(!app.gui.si_mode);
         app.gui.set_si_mode(true);
         assert!(app.gui.si_mode);
-        assert_eq!(app.gui.top_tab, TopTab::Measure);
+        assert!(app.gui.workbench.is_panel_active(PanelId::Measure));
         app.gui.set_si_mode(false);
         assert!(!app.gui.si_mode);
 
@@ -2767,26 +2645,26 @@ pub mod tests {
             );
         harness.run();
 
-        for top in [
-            TopTab::Spectrum,
-            TopTab::Spectrogram,
-            TopTab::Map,
-            TopTab::Measure,
+        for panel in [
+            PanelId::Spectrum,
+            PanelId::Spectrogram,
+            PanelId::Map,
+            PanelId::Measure,
         ] {
-            harness.state_mut().gui.top_tab = top;
+            harness.state_mut().gui.focus_or_open_panel(panel);
             harness.run();
         }
-        for bottom in [
-            BottomTab::SpectrumInfo,
-            BottomTab::SpectrumRois,
-            BottomTab::SpectrogramRois,
-            BottomTab::RealTimeValues,
-            BottomTab::Detectors,
-            BottomTab::Isotopics,
-            BottomTab::Console,
-            BottomTab::SystemLog,
+        for panel in [
+            PanelId::SpectrumInfo,
+            PanelId::SpectrumRois,
+            PanelId::SpectrogramRois,
+            PanelId::RealTimeValues,
+            PanelId::Detectors,
+            PanelId::Isotopics,
+            PanelId::Console,
+            PanelId::SystemLog,
         ] {
-            harness.state_mut().gui.bottom_tab = bottom;
+            harness.state_mut().gui.focus_or_open_panel(panel);
             harness.run();
         }
 
@@ -2837,8 +2715,8 @@ pub mod tests {
         harness.run();
 
         let central_h = harness.state().gui.last_central_rect.height();
-        let top_h = harness.state().gui.last_top_pane_rect.height();
-        let bottom_h = harness.state().gui.last_bottom_pane_rect.height();
+        let top_h = harness.state().gui.last_panel_rects[&PanelId::Spectrum].height();
+        let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumRois].height();
 
         assert!(
             top_h >= central_h * 0.50,
@@ -2920,7 +2798,12 @@ pub mod tests {
         );
         assert!(!harness.state().gui.workbench.is_locked());
         assert!(
-            harness.state().gui.last_top_pane_rect.height() > 0.0,
+            harness
+                .state()
+                .gui
+                .last_panel_rects
+                .get(&PanelId::Map)
+                .is_some_and(|r| r.height() > 0.0),
             "primary height must be non-zero after exiting si_mode"
         );
 
@@ -3003,7 +2886,10 @@ pub mod tests {
             );
 
         // --- Spectrum screen with open root modal ---
-        harness.state_mut().gui.top_tab = TopTab::Spectrum;
+        harness
+            .state_mut()
+            .gui
+            .focus_or_open_panel(PanelId::Spectrum);
         harness
             .state_mut()
             .gui
@@ -3045,7 +2931,10 @@ pub mod tests {
         );
 
         // --- Spectrogram screen with open root modal ---
-        harness.state_mut().gui.top_tab = TopTab::Spectrogram;
+        harness
+            .state_mut()
+            .gui
+            .focus_or_open_panel(PanelId::Spectrogram);
         harness
             .state_mut()
             .gui

@@ -3,7 +3,7 @@
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
 use crate::gui::chrome::{
-    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+    StatusLevel, StatusMessage, render_footer_bar, render_status_strip,
 };
 use crate::gui::layout::{UiMetrics, toolbar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
@@ -256,76 +256,6 @@ impl CalibrationWindow {
         close_requested
     }
 
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
-
-        let mut close_requested = false;
-        let mut do_calc = false;
-        let mut do_assign_spec = false;
-        let mut do_assign_instr = false;
-        let mut do_get_instr = false;
-
-        let status_text = self.status_msg.clone();
-        let status = (!status_text.is_empty()).then_some(StatusMessage {
-            level: self.status_level,
-            text: &status_text,
-        });
-
-        let outcome = ViewportShell::new(
-            "calibration_window",
-            "Calibration Window",
-            WindowPolicy::Resizable {
-                default: [880.0, 600.0],
-                min: [720.0, 480.0],
-            },
-        )
-        .status(status)
-        .show(
-            ui,
-            |ui| {
-                self.render_body(
-                    ui,
-                    spectrum_manager,
-                    &spectra,
-                    &instr_name,
-                    &mut do_get_instr,
-                    &mut do_calc,
-                );
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Close").clicked() {
-                    close_requested = true;
-                }
-                if ui.button("Assign to spectrum").clicked() {
-                    do_assign_spec = true;
-                }
-                if ui.button("Assign to instrument").clicked() {
-                    do_assign_instr = true;
-                }
-            },
-        );
-        close_requested |= outcome.close_requested;
-
-        self.apply_actions(
-            spectrum_manager,
-            io_manager,
-            do_get_instr,
-            do_calc,
-            do_assign_spec,
-            do_assign_instr,
-        );
-        self.open = !close_requested;
-    }
     fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
         self.rows.clear();
         self.sync_rows(spectrum_manager);
@@ -821,7 +751,9 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    w.render(ui, sm, io);
+                    if w.open && w.render_contents(ui, sm, io, true) {
+                        w.open = false;
+                    }
                     for ev in w.gui_actions.drain() {
                         if let crate::gui::GuiAction::Command(cmd) = ev {
                             sm.handle_command(&cmd, false);
@@ -988,7 +920,9 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    w.render(ui, sm, io);
+                    if w.open && w.render_contents(ui, sm, io, true) {
+                        w.open = false;
+                    }
                 },
                 (win1, sm1, io1),
             );
@@ -1017,7 +951,9 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    w.render(ui, sm, io);
+                    if w.open && w.render_contents(ui, sm, io, true) {
+                        w.open = false;
+                    }
                 },
                 (win2, sm2, io2),
             );

@@ -137,18 +137,11 @@ fn test_driver_library_dialog_reload() {
 
 #[test]
 fn test_kittest_bluetooth_window() {
+    use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    let rt = tokio::runtime::Runtime::new().unwrap();
     let mut win = BluetoothWindow::new();
-    let mut closed_harness = Harness::builder().build_ui(|ui| {
-        win.render(ui, rt.handle());
-        assert!(win.gui_actions.is_empty());
-    });
-    closed_harness.run();
-    drop(closed_harness);
-
     let (tx, rx) = mpsc::channel();
     drop(tx.send(BleScanMessage::Finished(Ok(vec![
         BleScannedDevice {
@@ -184,7 +177,29 @@ fn test_kittest_bluetooth_window() {
             |ui, st: &mut State| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let (req, rescan, close) = st.win.render_viewport(ui);
+                let (body_req, body_close) = st.win.render_body(ui);
+                if let Some(err) = st.win.error_message().map(str::to_owned) {
+                    render_status_strip(ui, StatusMessage::error(&err));
+                }
+                let mut rescan = false;
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        rescan = st.win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                let (req, close) = if connect && let Some(cmd) = st.win.selected_command() {
+                    (Some(cmd), true)
+                } else {
+                    (body_req, body_close || cancel)
+                };
                 if req.is_some() {
                     st.last_req = req;
                 }
@@ -230,18 +245,11 @@ fn test_kittest_bluetooth_window() {
 
 #[test]
 fn test_kittest_usb_window() {
+    use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    let rt = tokio::runtime::Runtime::new().unwrap();
     let mut win = UsbWindow::new();
-    let mut closed_harness = Harness::builder().build_ui(|ui| {
-        win.render(ui, rt.handle());
-        assert!(win.gui_actions.is_empty());
-    });
-    closed_harness.run();
-    drop(closed_harness);
-
     let (tx, rx) = mpsc::channel();
     drop(tx.send(Ok(vec![UsbScannedDevice {
         vendor_id: 0x0483,
@@ -271,7 +279,26 @@ fn test_kittest_usb_window() {
             |ui, st: &mut State| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let (req, rescan, close) = st.win.render_viewport(ui);
+                let (body_req, body_close) = st.win.render_body(ui);
+                let mut rescan = false;
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        rescan = st.win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                let (req, close) = if connect && let Some(cmd) = st.win.selected_command() {
+                    (Some(cmd), true)
+                } else {
+                    (body_req, body_close || cancel)
+                };
                 if req.is_some() {
                     st.last_req = req;
                 }
@@ -308,18 +335,12 @@ fn test_kittest_usb_window() {
 
 #[test]
 fn test_kittest_network_and_serial_gps_windows() {
+    use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
     // NetworkWindow
     let mut net = NetworkWindow::new();
-    let mut closed = Harness::builder().build_ui(|ui| {
-        net.render(ui);
-        assert!(net.gui_actions.is_empty());
-    });
-    closed.run();
-    drop(closed);
-
     net.open_with_last_ip("10.0.0.42");
     assert!(net.open);
     struct NetState {
@@ -332,7 +353,23 @@ fn test_kittest_network_and_serial_gps_windows() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut NetState| {
-                let (r, c) = st.win.render_viewport(ui);
+                st.win.render_body(ui);
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                let (r, c) = if connect && let Some(cmd) = st.win.build_command() {
+                    (Some(cmd), true)
+                } else {
+                    (None, cancel)
+                };
                 if r.is_some() {
                     st.req = r;
                 }
@@ -361,13 +398,6 @@ fn test_kittest_network_and_serial_gps_windows() {
 
     // SerialGpsWindow
     let mut gps = SerialGpsWindow::new();
-    let mut gps_closed = Harness::builder().build_ui(|ui| {
-        gps.render(ui, false);
-        assert!(gps.gui_actions.is_empty());
-    });
-    gps_closed.run();
-    drop(gps_closed);
-
     gps.open = true;
     gps.ports = vec![SerialPortEntry {
         port_name: "/dev/ttyUSB0".into(),
@@ -383,7 +413,41 @@ fn test_kittest_network_and_serial_gps_windows() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut GpsState| {
-                let (r, c) = st.win.render_viewport(ui, true);
+                let (body_req, body_close) = st.win.render_body(ui);
+                let mut rescan = false;
+                let mut mock_gps = false;
+                let mut disconnect = false;
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let (r, m, d) = st.win.render_footer_left(ui, true);
+                        rescan = r;
+                        mock_gps = m;
+                        disconnect = d;
+                    },
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                if rescan {
+                    st.win.refresh_ports();
+                }
+                let mut r = body_req;
+                let mut c = body_close || cancel;
+                if mock_gps {
+                    r = Some(ConnectionCommand::MockGps);
+                    c = true;
+                } else if disconnect {
+                    r = Some(ConnectionCommand::DisconnectGps);
+                    c = true;
+                } else if connect && let Some(cmd) = st.win.build_command() {
+                    r = Some(cmd);
+                    c = true;
+                }
                 if r.is_some() {
                     st.req = r;
                 }
@@ -422,6 +486,7 @@ fn test_kittest_network_and_serial_gps_windows() {
 
 #[test]
 fn test_kittest_driver_library_dialog() {
+    use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -439,7 +504,42 @@ fn test_kittest_driver_library_dialog() {
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, dlg: &mut DriverLibraryDialog| {
-                dlg.render(ui, &dir_clone);
+                if !dlg.open {
+                    return;
+                }
+                dlg.ensure_loaded(&dir_clone);
+                dlg.render_body_list(ui);
+                dlg.render_confirm_modal(ui, &dir_clone);
+                let modal_open = dlg.has_open_modal();
+                let can_delete = dlg.can_delete();
+                let mut delete_requested = false;
+                let mut close_requested = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui
+                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                                .clicked()
+                            {
+                                delete_requested = true;
+                            }
+                        });
+                    },
+                    |ui| {
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui.button("Close").clicked() {
+                                close_requested = true;
+                            }
+                        });
+                    },
+                );
+                if delete_requested {
+                    dlg.request_delete_selected();
+                }
+                if close_requested {
+                    dlg.open = false;
+                }
             },
             dlg,
         );
@@ -460,6 +560,7 @@ fn test_kittest_driver_library_dialog() {
 
 #[test]
 fn driver_library_delete_requires_destructive_confirmation() {
+    use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -478,7 +579,29 @@ fn driver_library_delete_requires_destructive_confirmation() {
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, dlg: &mut DriverLibraryDialog| {
-                dlg.render(ui, &dir_clone);
+                dlg.ensure_loaded(&dir_clone);
+                dlg.render_body_list(ui);
+                dlg.render_confirm_modal(ui, &dir_clone);
+                let modal_open = dlg.has_open_modal();
+                let can_delete = dlg.can_delete();
+                let mut delete_requested = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui
+                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                                .clicked()
+                            {
+                                delete_requested = true;
+                            }
+                        });
+                    },
+                    |_| {},
+                );
+                if delete_requested {
+                    dlg.request_delete_selected();
+                }
             },
             dlg,
         );
@@ -516,23 +639,31 @@ fn driver_library_delete_requires_destructive_confirmation() {
 
 #[test]
 fn connection_dialogs_use_standardized_footer_order() {
+    use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    let rt = tokio::runtime::Runtime::new().unwrap();
     let width = 480.0;
     let height = 360.0;
 
     // 1. USB: Rescan left, [Cancel | Connect] right
     let mut usb = UsbWindow::new();
     usb.open = true;
-    let handle = rt.handle().clone();
     let mut usb_harness = Harness::builder()
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, win: &mut UsbWindow| {
-                win.render(ui, &handle);
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
             },
             usb,
         );
@@ -552,13 +683,21 @@ fn connection_dialogs_use_standardized_footer_order() {
     // 2. BLE: Rescan left, [Cancel | Connect] right
     let mut ble = BluetoothWindow::new();
     ble.open = true;
-    let handle = rt.handle().clone();
     let mut ble_harness = Harness::builder()
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, win: &mut BluetoothWindow| {
-                win.render(ui, &handle);
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
             },
             ble,
         );
@@ -583,7 +722,14 @@ fn connection_dialogs_use_standardized_footer_order() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, win: &mut NetworkWindow| {
-                win.render(ui);
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
             },
             net,
         );
@@ -607,7 +753,16 @@ fn connection_dialogs_use_standardized_footer_order() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, win: &mut SerialGpsWindow| {
-                win.render(ui, false);
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui, false);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
             },
             gps,
         );

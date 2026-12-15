@@ -1,8 +1,7 @@
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 
-//! Craft UI component kit, crisp vector icons, desktop `AppShell`, and native `DockWorkspace`
-//! for LuRaCs.
+//! Craft UI component kit, crisp vector icons, and native `DockWorkspace` for LuRaCs.
 
 pub mod bars;
 pub mod controls;
@@ -11,7 +10,6 @@ pub mod dock;
 pub mod icons;
 pub mod rail;
 pub mod sections;
-pub mod shell;
 pub mod tabs;
 pub mod widgets;
 
@@ -26,7 +24,6 @@ pub use dock::{
 pub use icons::{IconId, icon_rect_in, paint_icon};
 pub use rail::{RailItem, RailOutput, ToolRail};
 pub use sections::{Section, SectionResponse, SectionStack};
-pub use shell::{AppShell, AppShellOutput};
 pub use tabs::{
     CollapseSide, GripMarks, TabContextAction, TabItem, TabStrip, TabStripOutput,
     compute_tab_insert_slot, paint_tab_insert_bar,
@@ -172,7 +169,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Widgets, Bars, Rail, Sections, Tabs, Dialog, AppShell
+    // Widgets, Bars, Rail, Sections, Tabs, Dialog
     // -----------------------------------------------------------------------
 
     #[test]
@@ -318,89 +315,6 @@ mod tests {
 
         click_at(&mut harness, hdr);
         assert!(harness.state().body_rendered);
-    }
-
-    #[test]
-    fn app_shell_composes_bars_rail_and_body() {
-        struct State {
-            rail_clicked: Option<String>,
-            shell_rect: Rect,
-            body_rect: Rect,
-        }
-
-        let mut harness = Harness::builder()
-            .with_size(Vec2::new(800.0, 500.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    init_craft_ctx(ui.ctx());
-                    st.shell_rect = ui.available_rect_before_wrap();
-                    let top_rail = [
-                        RailItem::new("library", IconId::Library, "Library").active(true),
-                        RailItem::new("detectors", IconId::Detectors, "Detectors"),
-                    ];
-                    let bottom_rail = [RailItem::new("settings", IconId::Settings, "Settings")];
-
-                    let out = AppShell::new("test_shell")
-                        .options_bar(|ui| {
-                            IconButton::new(IconId::Menu).show(ui);
-                            StatusPill::new("Connected")
-                                .tone(BadgeTone::Success)
-                                .show(ui);
-                        })
-                        .tool_rail(&top_rail, &bottom_rail)
-                        .status_bar(|ui| {
-                            StatusReadout::new("CPS", "1,420.5").show(ui);
-                            Divider::vertical().show(ui);
-                            StatusPill::new("HV ON")
-                                .dot(Color32::from_rgb(0x4c, 0xaf, 0x50))
-                                .show(ui);
-                        })
-                        .show(ui, |ui| {
-                            st.body_rect = ui.available_rect_before_wrap();
-                            ui.label("Central content");
-                        });
-
-                    if out.rail_clicked.is_some() {
-                        st.rail_clicked = out.rail_clicked;
-                    }
-                },
-                State {
-                    rail_clicked: None,
-                    shell_rect: Rect::NOTHING,
-                    body_rect: Rect::NOTHING,
-                },
-            );
-
-        harness.run();
-        // Body should be inset by 40 px rail, 36 px top bar, 24 px bottom bar.
-        let shell = harness.state().shell_rect;
-        let body = harness.state().body_rect;
-        assert!(
-            ((body.left() - shell.left()) - 40.0).abs() <= 1.0,
-            "body.left={} shell.left={}",
-            body.left(),
-            shell.left()
-        );
-        assert!(
-            ((body.top() - shell.top()) - 36.0).abs() <= 1.0,
-            "body.top={} shell.top={}",
-            body.top(),
-            shell.top()
-        );
-        assert!(
-            (body.height() - (shell.height() - 36.0 - 24.0)).abs() <= 1.0,
-            "body.height={} shell.height={}",
-            body.height(),
-            shell.height()
-        );
-
-        // Click the second top rail icon ("detectors").
-        click_at(
-            &mut harness,
-            Pos2::new(shell.left() + 20.0, shell.top() + 36.0 + 6.0 + 36.0 + 4.0 + 18.0),
-        );
-        assert_eq!(harness.state().rail_clicked.as_deref(), Some("detectors"));
     }
 
     #[test]

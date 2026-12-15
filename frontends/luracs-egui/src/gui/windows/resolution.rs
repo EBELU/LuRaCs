@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use crate::gui::chrome::{
-    StatusLevel, StatusMessage, ViewportShell, WindowPolicy, render_footer_bar, render_status_strip,
+    StatusLevel, StatusMessage, render_footer_bar, render_status_strip,
 };
 use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
@@ -258,67 +258,6 @@ impl ResolutionWindow {
         close_requested
     }
 
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) {
-        if !self.open {
-            return;
-        }
-
-        let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
-
-        let mut close_requested = false;
-        let mut do_calc = false;
-        let mut do_assign_one = false;
-        let mut do_assign_model = false;
-
-        let status_text = self.status_msg.clone();
-        let status = (!status_text.is_empty()).then_some(StatusMessage {
-            level: self.status_level,
-            text: &status_text,
-        });
-
-        let outcome = ViewportShell::new(
-            "resolution_window",
-            "Resolution Window",
-            WindowPolicy::Resizable {
-                default: [900.0, 620.0],
-                min: [720.0, 480.0],
-            },
-        )
-        .status(status)
-        .show(
-            ui,
-            |ui| {
-                self.render_body(ui, &peaks, &instruments, &mut do_calc);
-            },
-            |_| {},
-            |ui| {
-                if ui.button("Close").clicked() {
-                    close_requested = true;
-                }
-                if ui.button("Assign to Instrument Model").clicked() {
-                    do_assign_model = true;
-                }
-                if ui.button("Assign to Selected Instrument").clicked() {
-                    do_assign_one = true;
-                }
-            },
-        );
-        close_requested |= outcome.close_requested;
-
-        self.apply_actions(
-            io_manager,
-            &peaks,
-            do_calc,
-            do_assign_one,
-            do_assign_model,
-        );
-        self.open = !close_requested;
-    }
     fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
         let mut out = Vec::new();
         for (spec_name, spec) in &spectrum_manager.spectrum_registry {
@@ -778,7 +717,9 @@ mod tests {
                 |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render(ui, sm, io);
+                    if w.open && w.render_contents(ui, sm, io, true) {
+                        w.open = false;
+                    }
                 },
                 (ResolutionWindow::new(None), sm, io),
             );
@@ -954,7 +895,9 @@ mod tests {
                     |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
                         ui.ctx()
                             .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                        w.render(ui, sm, io);
+                        if w.open && w.render_contents(ui, sm, io, true) {
+                        w.open = false;
+                    }
                     },
                     (win, sm, io),
                 );

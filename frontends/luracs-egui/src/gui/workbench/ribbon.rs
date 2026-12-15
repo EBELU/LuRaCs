@@ -12,7 +12,7 @@ use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
 use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
 
-/// Actions emitted by [`render_menu_bar`], [`render_options_bar`], and [`render_ribbon`].
+/// Actions emitted by [`render_menu_bar`] and [`render_options_bar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RibbonAction {
     Menu(MenuBarCommand),
@@ -705,33 +705,6 @@ pub fn render_options_bar(
     actions
 }
 
-/// Renders both top Craft chrome rows vertically (Row 1: [`render_menu_bar`], Row 2:
-/// [`render_options_bar`]) with zero gap between them.
-pub fn render_ribbon(
-    ui: &mut egui::Ui,
-    menu_state: &mut MenuBarViewState,
-    presets: &[WorkspacePreset],
-    active_preset_id: &str,
-    active_locked: bool,
-    telemetry: &RibbonTelemetry,
-    ribbon_state: &mut RibbonState,
-) -> Vec<RibbonAction> {
-    let mut actions = Vec::new();
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        actions.extend(render_menu_bar(ui, menu_state));
-        actions.extend(render_options_bar(
-            ui,
-            presets,
-            active_preset_id,
-            active_locked,
-            telemetry,
-            ribbon_state,
-        ));
-    });
-    actions
-}
-
 /// Renders the slim Craft bottom status bar (`24 px`).
 pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
     Bar::new("bottom_status_bar", BarKind::Status).show(ui, |ui| {
@@ -842,16 +815,16 @@ mod tests {
                             .show(ui, |ui| {
                                 let locked = st.store.active_preset().locked;
                                 let active_id = st.store.active_preset_id().to_owned();
-                                let emitted = render_ribbon(
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                                st.actions.extend(render_options_bar(
                                     ui,
-                                    &mut st.menu_state,
                                     st.store.presets(),
                                     &active_id,
                                     locked,
                                     &st.telemetry,
                                     &mut st.ribbon_state,
-                                );
-                                st.actions.extend(emitted);
+                                ));
                             });
                         st.last_ribbon_rect = resp.response.rect;
                         egui::CentralPanel::default().show(ui, |_| {});
@@ -992,9 +965,10 @@ mod tests {
                         .show(ui, |ui| {
                             let locked = st.store.active_preset().locked;
                             let active_id = st.store.active_preset_id().to_owned();
-                            st.actions.extend(render_ribbon(
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_options_bar(
                                 ui,
-                                &mut st.menu_state,
                                 st.store.presets(),
                                 &active_id,
                                 locked,
@@ -1062,9 +1036,10 @@ mod tests {
                         .show(ui, |ui| {
                             let locked = st.store.active_preset().locked;
                             let active_id = st.store.active_preset_id().to_owned();
-                            st.actions.extend(render_ribbon(
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_options_bar(
                                 ui,
-                                &mut st.menu_state,
                                 st.store.presets(),
                                 &active_id,
                                 locked,

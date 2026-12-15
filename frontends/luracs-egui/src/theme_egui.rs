@@ -49,26 +49,6 @@ impl ResolvedPlotColorsExt for ResolvedPlotColors {
     }
 }
 
-pub trait ThemeManagerExt {
-    fn apply(&mut self, ui: &egui::Ui, name: &str) -> ThemeResult<()>;
-    fn apply_current(&mut self, ctx: &egui::Context) -> ThemeResult<()>;
-    fn apply_visuals(&self, ctx: &egui::Context);
-}
-
-impl ThemeManagerExt for ThemeManager {
-    fn apply(&mut self, ui: &egui::Ui, name: &str) -> ThemeResult<()> {
-        apply_theme_by_name(self, ui.ctx(), name)
-    }
-
-    fn apply_current(&mut self, ctx: &egui::Context) -> ThemeResult<()> {
-        apply_current_theme(self, ctx)
-    }
-
-    fn apply_visuals(&self, ctx: &egui::Context) {
-        apply_theme_to_ctx(self.current(), ctx);
-    }
-}
-
 /// Apply a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
 pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D) {
     let grid = if colors.grid.a == 255 {
@@ -285,18 +265,6 @@ pub fn tokens_from_theme_with_scheme(theme: &ThemeDefinition, scheme: Scheme) ->
     )
 }
 
-/// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] (defaults to [`Scheme::Flat`]).
-#[must_use]
-pub fn tokens_from_theme(theme: &ThemeDefinition) -> Tokens {
-    tokens_from_theme_with_scheme(theme, Scheme::Flat)
-}
-
-/// Convert a [`ThemeDefinition`] into crisp Craft `egui::Visuals`.
-#[must_use]
-pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
-    luracs_ui_theme::build_visuals(&tokens_from_theme(theme))
-}
-
 /// Apply a [`ThemeDefinition`]'s Craft tokens and visuals to `ctx` (pinning both Dark & Light slots),
 /// preserving the current body font size.
 pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
@@ -368,14 +336,16 @@ mod tests {
     #[test]
     fn build_visuals_reflects_dark_and_light_theme_variants() {
         let dark = catppuccin_mocha();
-        let dark_v = build_visuals(&dark);
+        let dark_v =
+            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&dark, Scheme::Flat));
         assert!(dark_v.dark_mode);
         assert_eq!(dark_v.panel_fill, dark.colors.background.to_egui());
         assert_eq!(dark_v.override_text_color, Some(dark.colors.text.to_egui()));
         assert_eq!(dark_v.error_fg_color, dark.colors.error.to_egui());
 
         let light = catppuccin_latte();
-        let light_v = build_visuals(&light);
+        let light_v =
+            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&light, Scheme::Flat));
         assert!(!light_v.dark_mode);
         assert_eq!(light_v.panel_fill, light.colors.background.to_egui());
     }
