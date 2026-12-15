@@ -11,37 +11,15 @@ pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 // Sparse matrix operations
 // =============================================================================
 
-/// Forward projection: out = A * x.
+/// Forward projection: `out = Rᵀ * x`.
+///
+/// In LuRaCs's response-matrix convention (shared by `process_matrix` and
+/// `build_gaussian_response`), row `j` of `matrix` stores the normalised
+/// detector response to a mono-energetic photon at source channel `j`.
+/// Forward projection therefore scatters each source channel `x[j]` across the
+/// measured channels `idx` listed in row `j`: `out[idx] += x[j] * R[j, idx]`.
 fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
-    assert_eq!(x.len(), matrix.ncols());
-    assert_eq!(out.len(), matrix.nrows());
-
-    let row_dot = |row: usize| {
-        let mut sum = 0.0;
-
-        for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
-            sum = matrix.values[idx].mul_add(x[matrix.indices[idx]], sum);
-        }
-
-        sum
-    };
-
-    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
-        out.as_slice_mut()
-            .expect("output must be contiguous")
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(row, value)| *value = row_dot(row));
-    } else {
-        for row in 0..matrix.nrows() {
-            out[row] = row_dot(row);
-        }
-    }
-}
-
-/// Backward projection: out = Aᵀ * y.
-fn backward(matrix: &CsrMatrix, y: &Array1<f64>, out: &mut Array1<f64>) {
-    assert_eq!(y.len(), matrix.nrows());
+    assert_eq!(x.len(), matrix.nrows());
     assert_eq!(out.len(), matrix.ncols());
 
     if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
@@ -52,7 +30,7 @@ fn backward(matrix: &CsrMatrix, y: &Array1<f64>, out: &mut Array1<f64>) {
             .fold(
                 || vec![0.0; ncols],
                 |mut local, row| {
-                    let value = y[row];
+                    let value = x[row];
 
                     if value != 0.0 {
                         for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
@@ -82,7 +60,7 @@ fn backward(matrix: &CsrMatrix, y: &Array1<f64>, out: &mut Array1<f64>) {
         out.fill(0.0);
 
         for row in 0..matrix.nrows() {
-            let value = y[row];
+            let value = x[row];
 
             if value == 0.0 {
                 continue;
@@ -93,6 +71,38 @@ fn backward(matrix: &CsrMatrix, y: &Array1<f64>, out: &mut Array1<f64>) {
 
                 out[col] = matrix.values[idx].mul_add(value, out[col]);
             }
+        }
+    }
+}
+
+/// Backward projection: `out = R * ratio`.
+///
+/// Gathers the measured-space ratio vector back into each source channel `row`
+/// via the dot product of row `row` with `ratio`:
+/// `out[row] = sum_k R[row, col_k] * ratio[col_k]`.
+fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
+    assert_eq!(ratio.len(), matrix.ncols());
+    assert_eq!(out.len(), matrix.nrows());
+
+    let row_dot = |row: usize| {
+        let mut sum = 0.0;
+
+        for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
+            sum = matrix.values[idx].mul_add(ratio[matrix.indices[idx]], sum);
+        }
+
+        sum
+    };
+
+    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
+        out.as_slice_mut()
+            .expect("output must be contiguous")
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(row, value)| *value = row_dot(row));
+    } else {
+        for row in 0..matrix.nrows() {
+            out[row] = row_dot(row);
         }
     }
 }
@@ -191,5 +201,44 @@ mod tests {
         let sens_big = Array1::ones(n_big);
         let x_big = ml_em(&y_big, &csr_big, &sens_big, &MlEmOptions { iterations: 2 });
         assert!((x_big[100] - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_ml_em_asymmetric_lower_triangular_compton_response() {
+        // Row j is the normalised detector response for a photon at source channel j.
+        // A high-energy photon at channel 3 deposits 50% in its photopeak (col 3)
+        // and 50% into a lower-energy Compton continuum (cols 0, 1, 2).
+        // With a transposed forward/backward operator, ML-EM would push counts down
+        // into low channels and crush channel 3 toward 0.
+        let n = 4;
+        let offsets = vec![0, 1, 3, 6, 10];
+        let indices = vec![
+            0, // row 0: 100% at col 0
+            0, 1, // row 1: 30% col 0, 70% col 1
+            0, 1, 2, // row 2: 20% col 0, 20% col 1, 60% col 2
+            0, 1, 2, 3, // row 3: 15% col 0, 15% col 1, 20% col 2, 50% col 3
+        ];
+        let values = vec![1.0, 0.3, 0.7, 0.2, 0.2, 0.6, 0.15, 0.15, 0.2, 0.5];
+        let csr = CsrMatrix::from_parts(offsets, indices, values, n);
+
+        // True source: 1000 counts purely at high-energy channel 3.
+        let x_true = Array1::from_vec(vec![0.0, 0.0, 0.0, 1000.0]);
+        let mut y_measured = Array1::zeros(n);
+        forward(&csr, &x_true, &mut y_measured);
+        assert!((y_measured[0] - 150.0).abs() < 1e-9);
+        assert!((y_measured[1] - 150.0).abs() < 1e-9);
+        assert!((y_measured[2] - 200.0).abs() < 1e-9);
+        assert!((y_measured[3] - 500.0).abs() < 1e-9);
+
+        let sens = Array1::ones(n);
+        let x_rec = ml_em(&y_measured, &csr, &sens, &MlEmOptions { iterations: 500 });
+        assert!(
+            (x_rec[3] - 1000.0).abs() < 3.0,
+            "high-energy photopeak should recover ~1000 counts, got {x_rec:?}"
+        );
+        assert!(
+            x_rec[0] < 1.0 && x_rec[1] < 1.0 && x_rec[2] < 2.0,
+            "Compton continuum should collapse back into channel 3, got {x_rec:?}"
+        );
     }
 }
