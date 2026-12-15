@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use crate::gui::layout::{ScrollMode, SizeSpec, Split};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
+use crate::gui::widgets::{apply_default_y_margins, padded_y_bounds, padded_y_bounds_from_iter};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -41,6 +42,8 @@ impl RealTimeValuesTab {
             // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
             // and spectrogram (0x2001/0x2002) plot ids.
             let mut cps_plot = Plot1D::new(rs, 0x3001);
+            apply_default_y_margins(&mut cps_plot);
+            cps_plot.set_auto_reset_zoom(false);
             cps_plot.set_graph_x_label("Time [s]");
             cps_plot.set_graph_y_label("CPS", YAxis::Left);
             cps_plot.plot_mut().x_inverted = true;
@@ -48,6 +51,8 @@ impl RealTimeValuesTab {
             cps_plot.set_interaction_mode(PlotInteractionMode::Select);
 
             let mut dr_plot = Plot1D::new(rs, 0x3002);
+            apply_default_y_margins(&mut dr_plot);
+            dr_plot.set_auto_reset_zoom(false);
             dr_plot.set_graph_x_label("Time [s]");
             dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
             dr_plot.plot_mut().x_inverted = true;
@@ -124,30 +129,33 @@ impl RealTimeValuesTab {
             self.ensure_color(&name);
         }
 
-        // Shared Y limits across all devices so both plots stay proportional.
-        let y_max_cps = self
-            .cps_buffers
-            .values()
-            .flat_map(|b| b.iter().copied())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .fold(0.0_f64, f64::max)
-            .max(1.0);
-        let y_max_dr = self
-            .dr_buffers
-            .values()
-            .flat_map(|b| b.iter().copied())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .fold(0.0_f64, f64::max)
-            .max(0.01);
+        // Shared Y limits across all devices with ±15% padding.
+        let (cps_lo, cps_hi) = padded_y_bounds_from_iter(
+            self.cps_buffers
+                .values()
+                .flat_map(|b| b.iter().copied())
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(-1.0)),
+            false,
+        )
+        .unwrap_or_else(|| padded_y_bounds(0.0, 1.0, false).unwrap());
+        let (dr_lo, dr_hi) = padded_y_bounds_from_iter(
+            self.dr_buffers
+                .values()
+                .flat_map(|b| b.iter().copied())
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(-1.0)),
+            false,
+        )
+        .unwrap_or_else(|| padded_y_bounds(0.0, 0.01, false).unwrap());
 
         // Pin the view. X is fixed (0..x_max) so the scroll window is
-        // stable; Y auto-fits the data each frame (pyqtgraph does the same
-        // by default).
+        // stable; Y auto-fits the data each frame with ±15% padding.
         if let Some(plot) = &mut self.cps_plot {
-            plot.plot_mut().limits = (0.0, x_max, 0.0, y_max_cps * 1.10);
+            plot.plot_mut().limits = (0.0, x_max, cps_lo, cps_hi);
         }
         if let Some(plot) = &mut self.dr_plot {
-            plot.plot_mut().limits = (0.0, x_max, 0.0, y_max_dr * 1.10);
+            plot.plot_mut().limits = (0.0, x_max, dr_lo, dr_hi);
         }
 
         // Split borrows so the closures can each take a disjoint field.

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
+use crate::gui::widgets::apply_default_y_margins;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -413,6 +414,7 @@ impl SpectrogramRoisTab {
             let id = self.next_plot_id;
             self.next_plot_id += 1;
             let mut plot = Plot1D::new(render_state, id);
+            apply_default_y_margins(&mut plot);
             plot.set_graph_x_label("Time [s]");
             plot.set_graph_y_label(format!("CPS ({alias})"), YAxis::Left);
             plot.plot_mut().x_inverted = true;

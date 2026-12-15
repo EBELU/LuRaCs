@@ -4,6 +4,7 @@
 
 use crate::gui::chrome::{StatusLevel, StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::layout::toolbar;
+use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
@@ -57,6 +58,7 @@ impl CalibrationWindow {
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
             let mut plot = Plot1D::new(rs, 0x3002);
+            apply_default_y_margins(&mut plot);
             plot.set_graph_x_label("Channels");
             plot.set_graph_y_label("Energy [keV]", YAxis::Left);
             plot

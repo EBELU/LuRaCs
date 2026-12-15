@@ -16,6 +16,7 @@ use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::layout::{grid_2x2, toolbar};
+use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::form_grid;
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_clients::{WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage};
@@ -360,14 +361,17 @@ impl MeasureScreen {
         let (spectrum_plot, count_rate_plot, dose_rate_plot) =
             render_state.map_or((None, None, None), |rs| {
                 let mut spectrum_plot = Plot1D::new(rs, 0x4001);
+                apply_default_y_margins(&mut spectrum_plot);
                 spectrum_plot.set_graph_x_label("Energy [keV]");
                 spectrum_plot.set_graph_y_label("Counts per Channel per Second", YAxis::Left);
 
                 let mut count_rate_plot = Plot1D::new(rs, 0x4002);
+                apply_default_y_margins(&mut count_rate_plot);
                 count_rate_plot.set_graph_x_label("Measurement Time [s]");
                 count_rate_plot.set_graph_y_label("Count Rate [/s]", YAxis::Left);
 
                 let mut dose_rate_plot = Plot1D::new(rs, 0x4003);
+                apply_default_y_margins(&mut dose_rate_plot);
                 dose_rate_plot.set_graph_x_label("Measurement Time [s]");
                 dose_rate_plot.set_graph_y_label("Dose Rate [µSv/h]", YAxis::Left);
 

@@ -32,7 +32,7 @@ use rsplot::{Plot1D, YAxis};
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use crate::gui::{VLine, add_vline};
+use crate::gui::{VLine, add_vline, apply_default_y_margins};
 
 use luracs_core::settings::Settings;
 use luracs_core::{NewRoi, NuclideLibrary, SpectrumManager};
@@ -164,10 +164,15 @@ pub struct DebugViewState {
 
 impl DebugViewState {
     fn new(render_state: Option<&RenderState>) -> Self {
+        let make_plot = |rs: &RenderState, id: u64| {
+            let mut plot = Plot1D::new(rs, id);
+            apply_default_y_margins(&mut plot);
+            plot
+        };
         Self {
-            spectrum_plot: render_state.map(|rs| Plot1D::new(rs, 0x1001)),
-            d1_plot: render_state.map(|rs| Plot1D::new(rs, 0x1002)),
-            d2_plot: render_state.map(|rs| Plot1D::new(rs, 0x1003)),
+            spectrum_plot: render_state.map(|rs| make_plot(rs, 0x1001)),
+            d1_plot: render_state.map(|rs| make_plot(rs, 0x1002)),
+            d2_plot: render_state.map(|rs| make_plot(rs, 0x1003)),
             spectrum_y: None,
             diagnostics: None,
             peaks: None,

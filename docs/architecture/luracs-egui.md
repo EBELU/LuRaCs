@@ -13,7 +13,7 @@ flowchart TD
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
         CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · ModalShell · FooterBar · StatusStrip)"]
-        WID["gui/widgets/ (menu_bar · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines)"]
+        WID["gui/widgets/ (menu_bar · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds)"]
     end
 
     subgraph SCREENS["4 Main Screens (gui/screens/)"]

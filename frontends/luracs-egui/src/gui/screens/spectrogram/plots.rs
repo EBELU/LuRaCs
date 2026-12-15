@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::gui::events::SpectrogramCommand;
 use crate::gui::layout::UiMetrics;
+use crate::gui::widgets::{padded_y_bounds, padded_y_bounds_from_iter};
 use eframe::egui::{self, Color32};
 use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
 
@@ -103,13 +104,9 @@ impl SpectrogramScreen {
                     tracing::warn!("Failed to add bar histogram: {e}");
                 }
 
-                let y_max = self
-                    .last_bar_heights
-                    .iter()
-                    .copied()
-                    .filter(|v| v.is_finite())
-                    .fold(0.0_f64, f64::max);
-                let y_top = (y_max * 1.05).max(1.0);
+                let (y_lo, y_hi) =
+                    padded_y_bounds_from_iter(self.last_bar_heights.iter().copied(), false)
+                        .unwrap_or_else(|| padded_y_bounds(0.0, 1.0, false).unwrap());
                 if reset_bar_zoom {
                     let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0);
                     let x_hi = self
@@ -118,17 +115,14 @@ impl SpectrogramScreen {
                         .copied()
                         .unwrap_or(x_lo + 1.0)
                         .max(x_lo + 1e-6);
-                    plot.set_limits(x_lo, x_hi, 0.0, y_top, None);
+                    plot.set_limits(x_lo, x_hi, y_lo, y_hi, None);
                 } else {
-                    plot.set_graph_y_limits(0.0, y_top, YAxis::Left);
+                    plot.set_graph_y_limits(y_lo, y_hi, YAxis::Left);
                 }
 
                 // Keep the energy axis within the calibrated extent.
                 plot.set_x_min_pos(Some(x_origin));
                 plot.set_x_max_pos(Some(x_end));
-
-                // Counts are non-negative.
-                plot.set_y_min_pos(Some(0.0));
             }
 
             plot.show(ui)

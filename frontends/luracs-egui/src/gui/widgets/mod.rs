@@ -2,6 +2,7 @@ mod file_dialog;
 pub mod form_grid;
 pub mod menu_bar;
 pub mod modals;
+mod plot_bounds;
 mod plot_lines;
 pub mod roi_view;
 pub mod spectrum_plot;
@@ -14,6 +15,9 @@ pub use file_dialog::{
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
 pub use modals::*;
+pub use plot_bounds::{
+    Y_LIMIT_PADDING_FRACTION, apply_default_y_margins, padded_y_bounds, padded_y_bounds_from_iter,
+};
 pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;
 #[allow(unused_imports)]
