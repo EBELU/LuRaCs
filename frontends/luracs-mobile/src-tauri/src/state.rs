@@ -1791,7 +1791,7 @@ pub fn build_settings_dto(s: &Settings) -> SettingsDto {
         spectrogram: to_val(serde_json::to_value(&s.spectrogram)),
         logging: to_val(serde_json::to_value(&s.logging)),
         connections: to_val(serde_json::to_value(&s.connections)),
-        workspace: to_val(serde_json::to_value(&s.workspace)),
+        workspace: serde_json::json!({}),
         session: to_val(serde_json::to_value(&s.session)),
     }
 }

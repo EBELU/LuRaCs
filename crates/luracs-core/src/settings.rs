@@ -67,7 +67,6 @@ pub enum Category {
     Spectrogram,
     Logging,
     Connections,
-    Workspace,
     Session,
 }
 
@@ -84,7 +83,6 @@ impl Category {
         Self::Spectrogram,
         Self::Logging,
         Self::Connections,
-        Self::Workspace,
         Self::Session,
     ];
 
@@ -101,7 +99,6 @@ impl Category {
             Self::Spectrogram => "spectrogram",
             Self::Logging => "logging",
             Self::Connections => "connections",
-            Self::Workspace => "workspace",
             Self::Session => "session",
         }
     }
@@ -119,7 +116,6 @@ impl Category {
             Self::Spectrogram => "Spectrogram",
             Self::Logging => "Logging",
             Self::Connections => "Recent connections",
-            Self::Workspace => "Workspace",
             Self::Session => "Last session",
         }
     }
@@ -154,7 +150,6 @@ impl Category {
                 "write_to_console",
             ],
             Self::Connections => &["recent"],
-            Self::Workspace => &["loaded_spectra", "roi_regions"],
             Self::Session => &[
                 "last_map_url",
                 "last_deconv_response_file",
@@ -415,15 +410,6 @@ impl Connections {
     }
 }
 
-/// Persisted working state: which spectra were loaded and which ROIs were
-/// defined, so the next launch restores the same workspace.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Workspace {
-    pub loaded_spectra: Option<Value>,
-    pub roi_regions: Option<Value>,
-}
-
 /// Last-used values from the previous session.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -462,7 +448,6 @@ pub struct SettingsFile {
     pub spectrogram: Spectrogram,
     pub logging: Logging,
     pub connections: Connections,
-    pub workspace: Workspace,
     pub session: Session,
 }
 
@@ -754,7 +739,6 @@ pub struct Settings {
     pub spectrogram: Spectrogram,
     pub logging: Logging,
     pub connections: Connections,
-    pub workspace: Workspace,
     pub session: Session,
 
     // Runtime-only.
@@ -783,7 +767,6 @@ impl Settings {
             spectrogram: Spectrogram::default(),
             logging: Logging::default(),
             connections: Connections::default(),
-            workspace: Workspace::default(),
             session: Session::default(),
 
             headless: false,
@@ -832,7 +815,6 @@ impl Settings {
         self.spectrogram = file.spectrogram;
         self.logging = file.logging;
         self.connections = file.connections;
-        self.workspace = file.workspace;
         self.session = file.session;
         self.connections.trim();
         self.emit_latest_connections();
@@ -864,7 +846,6 @@ impl Settings {
             spectrogram: self.spectrogram.clone(),
             logging: self.logging.clone(),
             connections: self.connections.clone(),
-            workspace: self.workspace.clone(),
             session: self.session.clone(),
         }
     }
@@ -893,9 +874,6 @@ impl Settings {
             Category::Connections => {
                 update_field(&mut self.connections, category, field, update_value)?
             }
-            Category::Workspace => {
-                update_field(&mut self.workspace, category, field, update_value)?
-            }
             Category::Session => update_field(&mut self.session, category, field, update_value)?,
         }
         self.emit(SettingsEvent::SettingChanged(SettingChanged {
@@ -918,7 +896,6 @@ impl Settings {
             Category::Spectrogram => serde_json::to_value(&self.spectrogram),
             Category::Logging => serde_json::to_value(&self.logging),
             Category::Connections => serde_json::to_value(&self.connections),
-            Category::Workspace => serde_json::to_value(&self.workspace),
             Category::Session => serde_json::to_value(&self.session),
         }
         .unwrap_or(Value::Null)
@@ -1072,7 +1049,6 @@ mod tests {
             Category::Spectrogram,
             Category::Logging,
             Category::Connections,
-            Category::Workspace,
             Category::Session,
         ] {
             assert!(!cat.as_str().is_empty());
@@ -1295,6 +1271,29 @@ mod tests {
             assert!(lib.is_dir(), "expected library dir to be created: {}", lib.display());
         }
 
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_legacy_workspace_key_loads_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_legacy_workspace_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut s = Settings::with_paths(paths);
+        let legacy_json =
+            r#"{"theme":{"font_size":15},"workspace":{"loaded_spectra":["a"],"roi_regions":[]}}"#;
+        s.load_from_str(legacy_json).unwrap();
+        assert_eq!(s.theme.font_size, 15);
         drop(std::fs::remove_dir_all(&dir));
     }
 }
