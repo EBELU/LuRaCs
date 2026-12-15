@@ -1357,6 +1357,7 @@ mod tests {
             .pending_commands
             .push(AppCommand::CreateDeconvolvedSpectrum {
                 name: "Raysid-Eu152".into(),
+                source_name: None,
                 channels: 64,
                 x_axis,
                 data: luracs_domain::SpectrumData {

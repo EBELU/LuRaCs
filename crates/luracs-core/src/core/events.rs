@@ -481,6 +481,7 @@ pub enum AppCommand {
     },
     CreateDeconvolvedSpectrum {
         name: String,
+        source_name: Option<String>,
         channels: usize,
         x_axis: ndarray::Array1<f64>,
         data: luracs_domain::SpectrumData,

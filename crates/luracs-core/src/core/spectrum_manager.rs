@@ -239,24 +239,48 @@ impl SpectrumManager {
             }
             AppCommand::CreateDeconvolvedSpectrum {
                 name,
+                source_name,
                 channels,
                 x_axis,
                 data,
-            } => match self.create_spectrum(name, *channels, None, false) {
-                Ok(_) => {
-                    if let Some(spec) = self.spectrum_registry.get_mut(name) {
-                        spec.x_axis = x_axis.clone();
+            } => {
+                let source_meta = source_name
+                    .as_deref()
+                    .and_then(|src| self.spectrum_registry.get(src))
+                    .map(|src| {
+                        (
+                            src.calibrated,
+                            src.calibration_coefficients.clone(),
+                            src.instrument_id.clone(),
+                            src.instrument_model.clone(),
+                            src.instrument.clone(),
+                        )
+                    });
+                match self.create_spectrum(name, *channels, None, false) {
+                    Ok(_) => {
+                        if let Some(spec) = self.spectrum_registry.get_mut(name) {
+                            spec.x_axis = x_axis.clone();
+                            if let Some((calibrated, coeffs, instr_id, instr_model, instr)) =
+                                source_meta
+                            {
+                                spec.calibrated = calibrated;
+                                spec.calibration_coefficients = coeffs;
+                                spec.instrument_id = instr_id;
+                                spec.instrument_model = instr_model;
+                                spec.instrument = instr;
+                            }
+                        }
+                        if let Err(e) =
+                            self.set_foreground_spectrum(name, ForegroundInput::Raw(data.clone()))
+                        {
+                            tracing::warn!(spectrum = %name, "deconvolved foreground failed: {e}");
+                        }
                     }
-                    if let Err(e) =
-                        self.set_foreground_spectrum(name, ForegroundInput::Raw(data.clone()))
-                    {
-                        tracing::warn!(spectrum = %name, "deconvolved foreground failed: {e}");
+                    Err(e) => {
+                        tracing::warn!(spectrum = %name, "deconvolved create_spectrum failed: {e}");
                     }
                 }
-                Err(e) => {
-                    tracing::warn!(spectrum = %name, "deconvolved create_spectrum failed: {e}");
-                }
-            },
+            }
             _ => {}
         }
     }
