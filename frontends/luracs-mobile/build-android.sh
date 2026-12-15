@@ -44,19 +44,30 @@ case "$MODE" in
   dev)
     npx tauri android dev "$@"
     ;;
-  build)
+  build|build-debug)
     npx tauri android build --debug --apk --target aarch64 "$@"
     ;;
-  build-universal)
+  build-release)
+    npx tauri android build --apk --target aarch64 "$@"
+    ;;
+  build-universal|build-universal-debug)
     npx tauri android build --debug --apk "$@"
     ;;
-  install)
+  build-universal-release)
+    npx tauri android build --apk "$@"
+    ;;
+  install|install-debug)
     npx tauri android build --debug --apk --target aarch64 "$@"
     adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
     adb shell am start -n com.luracs.mobile/.MainActivity
     ;;
+  install-release)
+    npx tauri android build --apk --target aarch64 "$@"
+    adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+    adb shell am start -n com.luracs.mobile/.MainActivity
+    ;;
   *)
-    echo "Usage: $0 [build|install|build-universal|dev] [extra tauri android args...]" >&2
+    echo "Usage: $0 [build|build-debug|build-release|install|install-debug|install-release|build-universal|build-universal-debug|build-universal-release|dev] [extra tauri android args...]" >&2
     exit 1
     ;;
 esac
