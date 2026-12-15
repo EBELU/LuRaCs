@@ -80,6 +80,27 @@ class LuracsAcquisitionService : Service() {
                 .setContentIntent(pendingIntent)
                 .build()
         }
+
+        internal fun buildFallbackServiceTypes(preferredType: Int, sdkInt: Int): List<Int> {
+            val candidates = ArrayList<Int>(3)
+            if (preferredType != 0) {
+                candidates.add(preferredType)
+            }
+            if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val withoutConnectedDevice =
+                    preferredType and ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE.inv()
+                if (withoutConnectedDevice != 0 &&
+                    withoutConnectedDevice != preferredType &&
+                    withoutConnectedDevice != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ) {
+                    candidates.add(withoutConnectedDevice)
+                }
+            }
+            if (!candidates.contains(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)) {
+                candidates.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            }
+            return candidates
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -178,37 +199,18 @@ class LuracsAcquisitionService : Service() {
             startForeground(NOTIFICATION_ID, notification)
             return
         }
-        val preferredType = computeServiceType()
-        try {
-            startForeground(NOTIFICATION_ID, notification, preferredType)
-        } catch (_: SecurityException) {
-            // Android 14+ may reject CONNECTED_DEVICE or LOCATION if an active runtime
-            // prerequisite (such as an active USB device grant) is not currently held.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val withoutConnectedDevice =
-                    preferredType and ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE.inv()
-                if (withoutConnectedDevice != preferredType &&
-                    withoutConnectedDevice != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                ) {
-                    try {
-                        startForeground(NOTIFICATION_ID, notification, withoutConnectedDevice)
-                        return
-                    } catch (_: SecurityException) {
-                        // Fall through to DATA_SYNC.
-                    }
-                }
+        val candidates = buildFallbackServiceTypes(computeServiceType(), Build.VERSION.SDK_INT)
+        for (i in candidates.indices) {
+            val serviceType = candidates[i]
+            val isLast = i == candidates.lastIndex
+            try {
+                startForeground(NOTIFICATION_ID, notification, serviceType)
+                return
+            } catch (e: SecurityException) {
+                if (isLast) throw e
+            } catch (e: IllegalArgumentException) {
+                if (isLast) throw e
             }
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } catch (_: IllegalArgumentException) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
         }
     }
 

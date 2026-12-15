@@ -38,4 +38,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation(project(":tauri-android"))
+    testImplementation("junit:junit:4.13.2")
 }
