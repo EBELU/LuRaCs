@@ -1,14 +1,12 @@
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 
-//! Craft design tokens, palettes, `egui` styling bridge, and atomic file persistence for LuRaCs.
+//! Craft design tokens, palettes, and `egui` styling bridge for LuRaCs.
 
-pub mod atomic;
 pub mod egui_bridge;
 pub mod palettes;
 pub mod tokens;
 
-pub use atomic::atomic_write;
 pub use egui_bridge::{
     CustomColors, apply_tokens_to_ctx, build_visuals, tokens_from_ctx, tokens_from_custom_colors,
 };
@@ -21,25 +19,9 @@ pub use tokens::{
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use egui::{Color32, CornerRadius, TextStyle, Theme, epaint::Shadow};
 
     use super::*;
-
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-        let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_ui_theme_test_{label}_{}_{}",
-            std::process::id(),
-            id
-        ));
-        drop(fs::remove_dir_all(&dir));
-        dir
-    }
 
     #[test]
     fn all_eight_palettes_resolve_with_wcag_aa_text_contrast() {
@@ -188,72 +170,6 @@ mod tests {
         assert_eq!(tokens.colors.accent.accent, custom.accent);
         assert_eq!(tokens.shape.panel_radius, 0.0);
         assert!(contrast_ratio(tokens.colors.text.primary, tokens.colors.surface.panel) >= 4.5);
-    }
-
-    #[test]
-    fn atomic_write_creates_overwrites_and_leaves_no_temp_files() {
-        let root = unique_temp_dir("ok");
-        let target = root.join("nested").join("dir").join("config.json");
-
-        atomic_write(&target, br#"{"v":1}"#).expect("initial atomic_write should succeed");
-        assert_eq!(fs::read(&target).expect("read v1"), br#"{"v":1}"#);
-
-        atomic_write(&target, br#"{"v":2,"longer":true}"#)
-            .expect("overwrite atomic_write should succeed");
-        assert_eq!(
-            fs::read(&target).expect("read v2"),
-            br#"{"v":2,"longer":true}"#
-        );
-
-        // Verify no leftover .tmp files in the parent directory.
-        let parent = target.parent().expect("parent dir");
-        let entries: Vec<_> = fs::read_dir(parent)
-            .expect("read_dir")
-            .map(|e| {
-                e.expect("dir entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        assert_eq!(entries, vec!["config.json".to_owned()]);
-
-        drop(fs::remove_dir_all(&root));
-    }
-
-    #[test]
-    fn atomic_write_cleans_up_temp_file_when_rename_fails() {
-        let root = unique_temp_dir("err");
-        fs::create_dir_all(&root).expect("create root");
-
-        // Destination is a non-empty directory, so rename of a regular file over it must fail.
-        let dir_dest = root.join("existing_dir");
-        fs::create_dir_all(&dir_dest).expect("create dir_dest");
-        fs::write(dir_dest.join("keep.txt"), b"keep").expect("write keep");
-
-        let err = atomic_write(&dir_dest, b"new payload")
-            .expect_err("renaming file over directory must fail");
-        assert_ne!(err.kind(), std::io::ErrorKind::InvalidInput);
-
-        // Ensure no sibling .tmp file was left behind in `root`.
-        let leftover_tmps: Vec<_> = fs::read_dir(&root)
-            .expect("read_dir")
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftover_tmps.is_empty(),
-            "expected no leftover .tmp files, found {leftover_tmps:?}"
-        );
-
-        drop(fs::remove_dir_all(&root));
-    }
-
-    #[test]
-    fn atomic_write_rejects_empty_path() {
-        let err = atomic_write(std::path::Path::new(""), b"data")
-            .expect_err("empty path must be rejected");
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]

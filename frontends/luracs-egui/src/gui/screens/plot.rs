@@ -94,7 +94,7 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
                         luracs_ui_kit::paint_icon(
                             ui.painter(),
                             icon_rect,
-                            luracs_ui_kit::IconId::Spectrum,
+                            luracs_ui_kit::IconId::LineChart,
                             tokens.colors.accent.accent,
                         );
                         ui.add_space(6.0);
@@ -123,7 +123,7 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
                             {
                                 gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
                             }
-                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Detectors)
+                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Crosshair)
                                 .label("Connect Detector…")
                                 .show(ui)
                                 .clicked()

@@ -8,10 +8,10 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 |---|---|
 | `crates/luracs-domain` | [luracs-domain.md](architecture/luracs-domain.md) — Spectrum, ROI, Instrument, Nuclide, Quantity, Reports |
 | `crates/luracs-numerics` | [luracs-numerics.md](architecture/luracs-numerics.md) — Peak Detection, Fitting (`rslmfit`), Calibration, Deconvolution, Filters |
-| `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence |
+| `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence, `atomic_write` |
 | `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, `CommandRegistry`, `KeyChord`/`Keymap` Engine, `Settings`, `Theme`, `Logging` |
-| `crates/luracs-ui-theme` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Semantic `Tokens`, 8 `Scheme × Brightness` Palettes, `Density` (`Compact` / `Comfortable`), `egui` Styling Bridge, `atomic_write` |
+| `crates/luracs-ui-theme` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Semantic `Tokens`, 8 `Scheme × Brightness` Palettes, `Density` (`Compact` / `Comfortable`), `egui` Styling Bridge |
 | `crates/luracs-ui-kit` | [luracs-egui.md](architecture/luracs-egui.md) — Craft UI Kit (45 Vector Icons, `NumberField`/`CraftSlider`/`CraftSelect` Form Controls, `ToolRail`, `Bar`, `Section`, `Badge`, `CraftDialog`, Native `DockWorkspace` with `GripMarks` Whole-Group Drag, Icon-Collapsed Side Dock Columns & Resizable Craft Flyouts, Floating 8-Way Resize + Opt-In Native OS Viewports, `TabStrip` Overflow & Context Menus, Focused/Unfocused Active-Tab Accents) |
 | `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (20 Panels · `layouts.json` v2 · Persisted Craft `Scheme`/`Brightness`/`Density` · Dynamic `Keymap` Shortcut Dispatch & Settings Shortcuts Editor · Uniform Craft `NumberField`/`CraftSlider`/`CraftSelect`/`Divider` Controls Across All Panels · `Badge`-Tagged Palette · `CraftDialog`-Backed `ModalShell` · Craft Toasts · `TabStrip` Connections Hub · Inspector) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
@@ -44,13 +44,13 @@ flowchart TD
 
     subgraph UI_CRATES["Craft Desktop UI Crates"]
         UIKIT["crates/luracs-ui-kit (45 Vector Icons · NumberField/CraftSlider/CraftSelect · ToolRail · Bar · Section · Badge · CraftDialog · DockWorkspace + Icon-Collapsed Side Columns & Flyouts + Opt-In Native OS Floating Viewports)"]
-        UITHEME["crates/luracs-ui-theme (Semantic Tokens · 8 Scheme x Brightness Palettes · Density Compact/Comfortable · egui Bridge · atomic_write)"]
+        UITHEME["crates/luracs-ui-theme (Semantic Tokens · 8 Scheme x Brightness Palettes · Density Compact/Comfortable · egui Bridge)"]
     end
 
     subgraph CORE_CRATES["Core Workspace Crates"]
         CORE["crates/luracs-core (AppCore · EventDispatcher · 7 Managers · CommandRegistry · KeyChord/Keymap · Settings · Theme)"]
         CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan)"]
-        IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP)"]
+        IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP · atomic_write)"]
         DOMAIN["crates/luracs-domain (Spectrum · ROI · Instrument · Nuclide · Quantity)"]
         NUM["crates/luracs-numerics (Peak Search · Fitting · Calibration · Deconv · Filters)"]
     end

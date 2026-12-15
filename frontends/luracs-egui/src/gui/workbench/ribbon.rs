@@ -455,7 +455,7 @@ pub fn render_options_bar(
 
             if active_locked {
                 ribbon_state.clear_popup_drafts();
-                if IconButton::new(IconId::SiMode)
+                if IconButton::new(IconId::Focus)
                     .label("Exit SI Mode…")
                     .size(ctrl_h)
                     .show(ui)

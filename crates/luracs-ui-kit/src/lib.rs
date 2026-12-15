@@ -130,8 +130,8 @@ mod tests {
 
         fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
             Some(match tab {
-                TestTab::Spectrum => IconId::Spectrum,
-                TestTab::Spectrogram => IconId::Spectrogram,
+                TestTab::Spectrum => IconId::LineChart,
+                TestTab::Spectrogram => IconId::Grid,
                 TestTab::Inspector => IconId::Inspector,
                 TestTab::Console => IconId::Console,
                 TestTab::Log => IconId::Log,
@@ -336,7 +336,7 @@ mod tests {
                     let top = [
                         RailItem::new("library", IconId::Library, "Data Library")
                             .active(st.active == "library"),
-                        RailItem::new("detectors", IconId::Detectors, "Detectors")
+                        RailItem::new("detectors", IconId::Crosshair, "Detectors")
                             .active(st.active == "detectors"),
                     ];
                     let bottom = [
@@ -393,7 +393,7 @@ mod tests {
                 |ui, st: &mut State| {
                     init_craft_ctx(ui.ctx());
                     let tabs = [
-                        TabItem::new("Spectrum").icon(Some(IconId::Spectrum)),
+                        TabItem::new("Spectrum").icon(Some(IconId::LineChart)),
                         TabItem::new("Inspector").icon(Some(IconId::Inspector)),
                     ];
                     let out = TabStrip::new("strip", &tabs, st.active)
@@ -1603,7 +1603,7 @@ mod tests {
                 |ui, st: &mut State| {
                     init_craft_ctx(ui.ctx());
                     let tabs = [
-                        TabItem::new("Spectrum").icon(Some(IconId::Spectrum)),
+                        TabItem::new("Spectrum").icon(Some(IconId::LineChart)),
                         TabItem::new("Inspector").icon(Some(IconId::Inspector)),
                     ];
                     let out = TabStrip::new("grip_strip", &tabs, 0)
@@ -4532,7 +4532,7 @@ mod tests {
             fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
                 Some(match tab {
                     TestTab::Inspector => IconId::Inspector,
-                    _ => IconId::Spectrum,
+                    _ => IconId::LineChart,
                 })
             }
 

@@ -21,7 +21,7 @@ pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
     render_options_bar, render_status_strip,
 };
-pub use viewer::{DockModalFlags, WorkbenchTabViewer};
+pub use viewer::{DockModalState, WorkbenchTabViewer};
 
 /// Returns `true` if `panel` is currently the active tab of its leaf or floating group
 /// in `dock_state`.

@@ -20,28 +20,25 @@ use crate::gui::{
 
 use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
 
-/// Per-frame modal interaction flags forwarded into [`WorkbenchTabViewer`].
-#[derive(Debug, Clone, Copy)]
-pub struct DockModalFlags {
+/// Per-frame modal interaction state forwarded into [`WorkbenchTabViewer`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DockModalState {
     pub root_modal_open: bool,
-    pub spectrum_modal_open: bool,
-    pub spectrogram_modal_open: bool,
-    pub spectrum_roi_modal_open: bool,
-    pub data_library_modal_open: bool,
-    pub deconvolution_modal_open: bool,
-    pub isotopics_filter_open: bool,
+    pub active_modal_panel: Option<PanelId>,
 }
 
-impl DockModalFlags {
+impl DockModalState {
     #[must_use]
     pub const fn any_open(self) -> bool {
+        self.root_modal_open || self.active_modal_panel.is_some()
+    }
+
+    #[must_use]
+    pub fn is_panel_blocked(self, panel: PanelId) -> bool {
         self.root_modal_open
-            || self.spectrum_modal_open
-            || self.spectrogram_modal_open
-            || self.spectrum_roi_modal_open
-            || self.data_library_modal_open
-            || self.deconvolution_modal_open
-            || self.isotopics_filter_open
+            || self
+                .active_modal_panel
+                .is_some_and(|active| active != panel)
     }
 }
 
@@ -77,7 +74,7 @@ pub struct WorkbenchTabViewer<'a> {
     pub view_spectrogram_rois_compact: bool,
 
     pub locked: bool,
-    pub modal_flags: DockModalFlags,
+    pub modals: DockModalState,
     pub selection: &'a SelectionContext,
     pub inspector_actions: Vec<GuiAction>,
     pub close_requested_panels: Vec<PanelId>,
@@ -88,7 +85,7 @@ impl std::fmt::Debug for WorkbenchTabViewer<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkbenchTabViewer")
             .field("locked", &self.locked)
-            .field("modal_flags", &self.modal_flags)
+            .field("modals", &self.modals)
             .finish_non_exhaustive()
     }
 }
@@ -111,15 +108,9 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         self.panel_rects.insert(*tab, ui.max_rect());
 
-        let m = self.modal_flags;
+        let enabled = !self.modals.is_panel_blocked(*tab);
         match *tab {
             PanelId::Spectrum => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_roi_modal_open
-                    || m.spectrogram_modal_open
-                    || m.data_library_modal_open
-                    || m.deconvolution_modal_open
-                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let theme_def = self
                         .core
@@ -139,12 +130,6 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::Spectrogram => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_roi_modal_open
-                    || m.spectrum_modal_open
-                    || m.data_library_modal_open
-                    || m.deconvolution_modal_open
-                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let devices = self.core.run_manager().list_devices();
                     let theme = self
@@ -165,24 +150,18 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::Map => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.map_screen
                         .render(ui, &self.core.settings, self.modal_stack);
                 });
             }
             PanelId::Measure => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.measure_screen
                         .render(ui, &self.core.settings, self.modal_stack);
                 });
             }
             PanelId::Isotopics => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_modal_open
-                    || m.spectrogram_modal_open
-                    || m.spectrum_roi_modal_open
-                    || m.data_library_modal_open
-                    || m.deconvolution_modal_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let settings_guard = self.core.settings.read_settings();
                     let active_tab = self.spectrum_screen.current_owner();
@@ -196,17 +175,11 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::SpectrumDerivatives => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.isotopics_tab.render_derivatives(ui);
                 });
             }
             PanelId::SpectrumRois => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_modal_open
-                    || m.spectrogram_modal_open
-                    || m.data_library_modal_open
-                    || m.deconvolution_modal_open
-                    || m.isotopics_filter_open);
                 ui.add_enabled_ui(enabled, |ui| {
                     let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
                     self.spectrum_roi_tab.render(
@@ -219,7 +192,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::SpectrogramRois => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     let settings_guard = self.core.settings.read_settings();
                     self.spectrogram_roi_tab.render_impl(
                         ui,
@@ -231,7 +204,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::SpectrumInfo => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.spectrum_info_tab.render(
                         ui,
                         self.core.spectrum_manager(),
@@ -240,7 +213,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::RealTimeValues => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     let settings_guard = self.core.settings.read_settings();
                     self.real_time_values_tab.render(
                         ui,
@@ -250,27 +223,21 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 });
             }
             PanelId::Detectors => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.devices_tab.render(ui, self.core.run_manager());
                 });
             }
             PanelId::Console => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.console_tab.render(ui, self.core);
                 });
             }
             PanelId::SystemLog => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     self.log_tab.render(ui, &self.core.log_buffer);
                 });
             }
             PanelId::DataLibrary => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_modal_open
-                    || m.spectrogram_modal_open
-                    || m.spectrum_roi_modal_open
-                    || m.deconvolution_modal_open
-                    || m.isotopics_filter_open);
                 let mut close_req = false;
                 ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.data_library.render_contents(
@@ -288,7 +255,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
             }
             PanelId::Calibration => {
                 let mut close_req = false;
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.calibration_window.render_contents(
                         ui,
                         self.core.spectrum_manager(),
@@ -302,7 +269,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
             }
             PanelId::Resolution => {
                 let mut close_req = false;
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.resolution_window.render_contents(
                         ui,
                         self.core.spectrum_manager(),
@@ -316,7 +283,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
             }
             PanelId::Efficiency => {
                 let mut close_req = false;
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.efficiency_window.render_contents(
                         ui,
                         self.core.spectrum_manager(),
@@ -329,12 +296,6 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 }
             }
             PanelId::Deconvolution => {
-                let enabled = !(m.root_modal_open
-                    || m.spectrum_modal_open
-                    || m.spectrogram_modal_open
-                    || m.spectrum_roi_modal_open
-                    || m.data_library_modal_open
-                    || m.isotopics_filter_open);
                 let mut close_req = false;
                 ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.deconvolution_window.render_contents(
@@ -351,7 +312,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
             }
             PanelId::PeakFeatures => {
                 let mut close_req = false;
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     close_req = self.peak_features_window.render_contents(
                         ui,
                         self.spectrum_screen,
@@ -363,7 +324,7 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
                 }
             }
             PanelId::Inspector => {
-                ui.add_enabled_ui(!m.any_open(), |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
                     let mut inspector_ctx = InspectorContext {
                         core: self.core,
                         spectrum_screen: self.spectrum_screen,

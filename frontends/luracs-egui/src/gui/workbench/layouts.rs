@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use luracs_ui_kit::IconId;
 use luracs_ui_kit::dock::{DockWorkspace, DropZone};
-use luracs_ui_theme::atomic_write;
+use luracs_io::atomic_write;
 use serde::{Deserialize, Serialize};
 
 /// Current on-disk schema version for `layouts.json` (v2 = native Craft `DockWorkspace`).
@@ -101,22 +101,22 @@ impl PanelId {
     #[must_use]
     pub const fn icon(self) -> IconId {
         match self {
-            Self::Spectrum => IconId::Spectrum,
-            Self::Spectrogram => IconId::Spectrogram,
+            Self::Spectrum => IconId::LineChart,
+            Self::Spectrogram => IconId::Grid,
             Self::Map => IconId::Map,
             Self::Measure => IconId::Measure,
-            Self::Isotopics => IconId::Isotopics,
-            Self::SpectrumDerivatives => IconId::Derivatives,
-            Self::SpectrumRois | Self::SpectrogramRois => IconId::Roi,
+            Self::Isotopics => IconId::Atom,
+            Self::SpectrumDerivatives => IconId::Waveform,
+            Self::SpectrumRois | Self::SpectrogramRois => IconId::RangeBrackets,
             Self::SpectrumInfo => IconId::Info,
             Self::DataLibrary => IconId::Library,
-            Self::Calibration => IconId::Calibration,
-            Self::Resolution => IconId::Resolution,
-            Self::Efficiency => IconId::Efficiency,
-            Self::Deconvolution => IconId::Deconvolution,
-            Self::PeakFeatures => IconId::PeakFeatures,
+            Self::Calibration => IconId::Ruler,
+            Self::Resolution => IconId::BellCurve,
+            Self::Efficiency => IconId::TrendingUp,
+            Self::Deconvolution => IconId::Waves,
+            Self::PeakFeatures => IconId::PeakMarker,
             Self::RealTimeValues => IconId::RealTime,
-            Self::Detectors => IconId::Detectors,
+            Self::Detectors => IconId::Crosshair,
             Self::Console => IconId::Console,
             Self::SystemLog => IconId::Log,
             Self::Inspector => IconId::Inspector,
@@ -260,7 +260,7 @@ impl LayoutStore {
         Ok(store)
     }
 
-    /// Persists the store atomically via [`luracs_ui_theme::atomic_write`].
+    /// Persists the store atomically via [`luracs_io::atomic_write`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let payload = PersistedLayouts {
             schema_version: self.schema_version,

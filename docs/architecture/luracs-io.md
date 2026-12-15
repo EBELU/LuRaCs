@@ -28,6 +28,7 @@ flowchart LR
         EXP["export.rs (csv::spectrum/rois · xlsx::spectrum/rois)"]
         ZIP["library_zip.rs (zip_library · unzip_library)"]
         SAVE["save_to_internal.rs (save_spectrum / instrument / rois to library)"]
+        ATOM["atomic.rs (crash-safe atomic_write)"]
     end
 
     XML --> N42P

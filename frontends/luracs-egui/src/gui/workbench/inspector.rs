@@ -408,7 +408,7 @@ fn render_spectrum_inspector(
 
         Section::new("inspector_spectrum_tools", "Tools").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if IconButton::new(IconId::Calibration)
+                if IconButton::new(IconId::Ruler)
                     .label("Calibration")
                     .size(24.0)
                     .show(ui)
@@ -416,7 +416,7 @@ fn render_spectrum_inspector(
                 {
                     actions.push(GuiAction::FocusOrOpenPanel(PanelId::Calibration));
                 }
-                if IconButton::new(IconId::Derivatives)
+                if IconButton::new(IconId::Waveform)
                     .label("Derivatives")
                     .size(24.0)
                     .show(ui)

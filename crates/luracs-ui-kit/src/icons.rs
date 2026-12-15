@@ -1,33 +1,33 @@
-//! Crisp vector-painted geometric icons for LuRaCs Craft UI.
+//! Crisp vector-painted geometric icons for the Craft UI kit.
 //!
 //! Every icon is rendered directly via [`egui::Painter`] primitives (`1.5 px` stroke),
 //! guaranteeing crisp rendering at any DPI with zero emoji or missing-glyph tofu.
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
-/// Semantic icon identifiers covering all LuRaCs chrome, toolbars, and panels.
+/// Generic vector icon identifiers for workbench chrome, toolbars, and panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconId {
     Menu,
     Library,
-    Detectors,
+    Crosshair,
     Docs,
     Settings,
-    SiMode,
-    Spectrum,
-    Spectrogram,
+    Focus,
+    LineChart,
+    Grid,
     Map,
     Measure,
-    Isotopics,
-    Derivatives,
-    Roi,
+    Atom,
+    Waveform,
+    RangeBrackets,
     Info,
     Inspector,
-    Calibration,
-    Resolution,
-    Efficiency,
-    Deconvolution,
-    PeakFeatures,
+    Ruler,
+    BellCurve,
+    TrendingUp,
+    Waves,
+    PeakMarker,
     RealTime,
     Console,
     Log,
@@ -44,7 +44,7 @@ pub enum IconId {
     Bluetooth,
     Network,
     Gps,
-    Drivers,
+    Cpu,
     Reset,
     Float,
     ExternalLink,
@@ -60,24 +60,24 @@ impl IconId {
     pub const ALL: [Self; 45] = [
         Self::Menu,
         Self::Library,
-        Self::Detectors,
+        Self::Crosshair,
         Self::Docs,
         Self::Settings,
-        Self::SiMode,
-        Self::Spectrum,
-        Self::Spectrogram,
+        Self::Focus,
+        Self::LineChart,
+        Self::Grid,
         Self::Map,
         Self::Measure,
-        Self::Isotopics,
-        Self::Derivatives,
-        Self::Roi,
+        Self::Atom,
+        Self::Waveform,
+        Self::RangeBrackets,
         Self::Info,
         Self::Inspector,
-        Self::Calibration,
-        Self::Resolution,
-        Self::Efficiency,
-        Self::Deconvolution,
-        Self::PeakFeatures,
+        Self::Ruler,
+        Self::BellCurve,
+        Self::TrendingUp,
+        Self::Waves,
+        Self::PeakMarker,
         Self::RealTime,
         Self::Console,
         Self::Log,
@@ -94,7 +94,7 @@ impl IconId {
         Self::Bluetooth,
         Self::Network,
         Self::Gps,
-        Self::Drivers,
+        Self::Cpu,
         Self::Reset,
         Self::Float,
         Self::ExternalLink,
@@ -200,8 +200,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 true,
             );
         }
-        IconId::Detectors => {
-            // Radiation / sensor probe with concentric emission arcs.
+        IconId::Crosshair => {
+            // Concentric target rings with four axis ticks.
             c.circle(painter, 0.50, 0.50, 0.14);
             c.circle(painter, 0.50, 0.50, 0.38);
             c.line(painter, 0.50, 0.06, 0.50, 0.22);
@@ -240,7 +240,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 );
             }
         }
-        IconId::SiMode => {
+        IconId::Focus => {
             // Fullscreen / focus frame brackets with inner dot.
             c.poly(painter, &[(0.12, 0.34), (0.12, 0.12), (0.34, 0.12)], false);
             c.poly(painter, &[(0.66, 0.12), (0.88, 0.12), (0.88, 0.34)], false);
@@ -248,8 +248,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.poly(painter, &[(0.34, 0.88), (0.12, 0.88), (0.12, 0.66)], false);
             c.dot(painter, 0.50, 0.50, 0.10);
         }
-        IconId::Spectrum => {
-            // Gamma spectrum peak curve over axes.
+        IconId::LineChart => {
+            // Multi-peak line chart over axes.
             c.poly(painter, &[(0.10, 0.14), (0.10, 0.86), (0.90, 0.86)], false);
             c.poly(
                 painter,
@@ -265,8 +265,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 false,
             );
         }
-        IconId::Spectrogram => {
-            // Waterfall / heatmap bands.
+        IconId::Grid => {
+            // 3x3 heatmap grid with highlighted center cell.
             c.rect(painter, 0.10, 0.14, 0.90, 0.86, 0.06);
             c.line(painter, 0.10, 0.38, 0.90, 0.38);
             c.line(painter, 0.10, 0.62, 0.90, 0.62);
@@ -301,15 +301,15 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.50, 0.56, 0.68, 0.40);
             c.dot(painter, 0.50, 0.56, 0.05);
         }
-        IconId::Isotopics => {
-            // Atom / nuclide orbits with nucleus.
+        IconId::Atom => {
+            // Orbital ring with nucleus and satellites.
             c.dot(painter, 0.50, 0.50, 0.09);
             c.circle(painter, 0.50, 0.50, 0.36);
             c.dot(painter, 0.86, 0.50, 0.06);
             c.dot(painter, 0.26, 0.22, 0.06);
         }
-        IconId::Derivatives => {
-            // Bipolar first/second derivative waveform.
+        IconId::Waveform => {
+            // Bipolar waveform over center baseline.
             c.line(painter, 0.10, 0.50, 0.90, 0.50);
             c.poly(
                 painter,
@@ -325,8 +325,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 false,
             );
         }
-        IconId::Roi => {
-            // Region of interest brackets around a peak.
+        IconId::RangeBrackets => {
+            // Vertical range brackets around a curve.
             c.line(painter, 0.20, 0.14, 0.20, 0.86);
             c.line(painter, 0.80, 0.14, 0.80, 0.86);
             c.poly(
@@ -349,15 +349,15 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.dot(painter, 0.68, 0.50, 0.08);
             c.dot(painter, 0.44, 0.74, 0.08);
         }
-        IconId::Calibration => {
-            // Ruler with calibration ticks.
+        IconId::Ruler => {
+            // Ruler with measurement ticks.
             c.rect(painter, 0.12, 0.32, 0.88, 0.68, 0.06);
             c.line(painter, 0.30, 0.32, 0.30, 0.50);
             c.line(painter, 0.50, 0.32, 0.50, 0.56);
             c.line(painter, 0.70, 0.32, 0.70, 0.50);
         }
-        IconId::Resolution => {
-            // FWHM bell curve with horizontal width bar.
+        IconId::BellCurve => {
+            // Bell curve with horizontal width bar.
             c.poly(
                 painter,
                 &[
@@ -373,8 +373,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.line(painter, 0.30, 0.50, 0.70, 0.50);
         }
-        IconId::Efficiency => {
-            // Smooth rising-then-falling efficiency curve over axes.
+        IconId::TrendingUp => {
+            // Smooth curve over axes.
             c.poly(painter, &[(0.12, 0.14), (0.12, 0.86), (0.88, 0.86)], false);
             c.poly(
                 painter,
@@ -382,8 +382,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 false,
             );
         }
-        IconId::Deconvolution => {
-            // Overlapping peaks separated into components.
+        IconId::Waves => {
+            // Dual overlapping curves with vertical divider.
             c.poly(
                 painter,
                 &[(0.10, 0.82), (0.28, 0.26), (0.48, 0.62), (0.68, 0.30), (0.90, 0.82)],
@@ -391,8 +391,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.line(painter, 0.48, 0.20, 0.48, 0.84);
         }
-        IconId::PeakFeatures => {
-            // Peak with top marker diamond/dot.
+        IconId::PeakMarker => {
+            // Peak curve with top marker dot.
             c.poly(
                 painter,
                 &[(0.12, 0.84), (0.34, 0.72), (0.50, 0.24), (0.66, 0.72), (0.88, 0.84)],
@@ -510,7 +510,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
                 true,
             );
         }
-        IconId::Drivers => {
+        IconId::Cpu => {
             // IC chip with pins.
             c.rect(painter, 0.26, 0.26, 0.74, 0.74, 0.06);
             for t in [0.38, 0.62] {

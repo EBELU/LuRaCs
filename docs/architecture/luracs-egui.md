@@ -5,7 +5,7 @@ Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`,
 ```mermaid
 flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
-        CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · Density Compact/Comfortable · WCAG AA · egui Bridge · atomic_write)"]
+        CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · Density Compact/Comfortable · WCAG AA · egui Bridge)"]
         CKIT["luracs-ui-kit (45 Vector IconId · NumberField · CraftSlider · CraftSelect · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + Overflow Menu + Side-Collapse Toggle + Native Pop-Out Toggle + Context Menus + Focus Accents + GripMarks · CraftDialog)"]
         CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · 36 px Icon-Collapsed Side Columns & Resizable Craft Flyouts · FloatingGroup 8-Way Resize + Opt-In Native OS Viewport Pop-Out · Right-Click Tab/Group Menus · Locked SI Mode)"]
         CKIT --> CTHM
@@ -20,7 +20,7 @@ flowchart TD
 
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
         WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json v2 · WorkbenchState)"]
-        WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalFlags)"]
+        WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalState)"]
         WB_CHROME["ribbon.rs & rail.rs (Row 1 Flat Menu Bar · Row 2 Telemetry/Acquisition + right-end Search & Workspace Switcher Dropdown · Density-Scaled ToolRail · Craft Status Bar)"]
         WB_OVR["command_palette.rs & connections_hub.rs (CommandRegistry + Keymap Palette with Craft Badges · 5-Tab Craft TabStrip Connections Hub)"]
         WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext · SectionStack · Segmented · Badge · IconButton)"]

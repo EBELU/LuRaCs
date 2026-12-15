@@ -37,11 +37,11 @@ pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<Rai
 
     let top_items = [
         RailItem::new("library", IconId::Library, "Data Library").active(state.data_library_open),
-        RailItem::new("detectors", IconId::Detectors, "Detectors").active(state.detectors_open),
+        RailItem::new("detectors", IconId::Crosshair, "Detectors").active(state.detectors_open),
         RailItem::new("docs", IconId::Docs, "Documentation").active(state.documentation_open),
     ];
     let bottom_items = [
-        RailItem::new("si_mode", IconId::SiMode, "Toggle SI Mode").active(state.si_mode),
+        RailItem::new("si_mode", IconId::Focus, "Toggle SI Mode").active(state.si_mode),
         RailItem::new("settings", IconId::Settings, "Settings").active(state.settings_open),
     ];
 

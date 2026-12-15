@@ -56,7 +56,7 @@ impl ConnectionTab {
             Self::Ble => IconId::Bluetooth,
             Self::Network => IconId::Network,
             Self::SerialGps => IconId::Gps,
-            Self::Drivers => IconId::Drivers,
+            Self::Drivers => IconId::Cpu,
         }
     }
 }

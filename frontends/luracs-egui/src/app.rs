@@ -47,7 +47,7 @@ use luracs_ui_kit::{IconButton, IconId, paint_icon};
 use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::{
-    CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalFlags,
+    CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,
     LayoutStore, PaletteCommand, PanelId, RailAction, RailViewState, RibbonAction, RibbonState,
     RibbonTelemetry, SelectionContext, StatusStripInfo, WorkbenchState, WorkbenchTabViewer,
     render_activity_rail, render_menu_bar, render_options_bar, render_status_strip,
@@ -646,30 +646,34 @@ impl Gui {
             &self.modal_stack,
             egui::ViewportId::ROOT,
         );
-        let spectrum_modal_open = self.spectrum_screen.has_open_modal()
-            && self.workbench.is_panel_active(PanelId::Spectrum);
-        let spectrogram_modal_open = self.spectrogram_screen.has_open_modal()
-            && self.workbench.is_panel_active(PanelId::Spectrogram);
-        let spectrum_roi_modal_open = self.spectrum_roi_tab.is_modal_open()
-            && self.workbench.is_panel_active(PanelId::SpectrumRois);
-        let data_library_modal_open = self.data_library.has_open_modal()
-            && self.workbench.is_panel_active(PanelId::DataLibrary);
-        let deconvolution_modal_open = self.deconvolution_window.has_open_modal()
-            && self.workbench.is_panel_active(PanelId::Deconvolution);
-        let isotopics_filter_open = self.isotopics_tab.is_filter_overlay_open()
-            && self.workbench.is_panel_active(PanelId::Isotopics);
+        let active_modal_panel = [
+            (self.spectrum_screen.has_open_modal(), PanelId::Spectrum),
+            (
+                self.spectrogram_screen.has_open_modal(),
+                PanelId::Spectrogram,
+            ),
+            (
+                self.spectrum_roi_tab.is_modal_open(),
+                PanelId::SpectrumRois,
+            ),
+            (self.data_library.has_open_modal(), PanelId::DataLibrary),
+            (
+                self.deconvolution_window.has_open_modal(),
+                PanelId::Deconvolution,
+            ),
+            (
+                self.isotopics_tab.is_filter_overlay_open(),
+                PanelId::Isotopics,
+            ),
+        ]
+        .into_iter()
+        .find_map(|(open, panel)| (open && self.workbench.is_panel_active(panel)).then_some(panel));
         let driver_modal_open = self.connections_hub.is_open()
             && self.connections_hub.active_tab() == ConnectionTab::Drivers
             && self.driver_dialog.has_open_modal();
 
-        let any_modal_shell_open = raw_root_modal_open
-            || spectrum_modal_open
-            || spectrogram_modal_open
-            || spectrum_roi_modal_open
-            || data_library_modal_open
-            || deconvolution_modal_open
-            || isotopics_filter_open
-            || driver_modal_open;
+        let any_modal_shell_open =
+            raw_root_modal_open || active_modal_panel.is_some() || driver_modal_open;
 
         let availability = luracs_core::command_registry::AvailabilityContext {
             has_spectrum: !core.spectrum_manager().spectrum_registry.is_empty(),
@@ -711,16 +715,11 @@ impl Gui {
         }
 
         let overlay_open = self.command_palette.is_open() || self.connections_hub.is_open();
-        let modal_flags = DockModalFlags {
+        let modals = DockModalState {
             root_modal_open: raw_root_modal_open || overlay_open,
-            spectrum_modal_open,
-            spectrogram_modal_open,
-            spectrum_roi_modal_open,
-            data_library_modal_open,
-            deconvolution_modal_open,
-            isotopics_filter_open,
+            active_modal_panel,
         };
-        let any_root_modal_open = modal_flags.any_open();
+        let any_root_modal_open = modals.any_open();
 
         let tokens = tokens_from_ctx(ui.ctx());
 
@@ -786,7 +785,7 @@ impl Gui {
                     view_realtime_avg_line: self.view_realtime_avg_line,
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
                     locked,
-                    modal_flags,
+                    modals,
                     selection: &self.workbench.selection,
                     inspector_actions: Vec::new(),
                     close_requested_panels: Vec::new(),
@@ -797,10 +796,10 @@ impl Gui {
                     DockArea::clear_transient_state::<PanelId>(ui.ctx(), WORKBENCH_DOCK_ID);
                 }
 
-                ui.add_enabled_ui(!modal_flags.root_modal_open, |ui| {
+                ui.add_enabled_ui(!modals.root_modal_open, |ui| {
                     DockArea::new(WORKBENCH_DOCK_ID)
                         .locked(locked)
-                        .interactive(!modal_flags.any_open())
+                        .interactive(!modals.any_open())
                         .show(
                             ui,
                             &mut self.workbench.store.active_preset_mut().dock_state,

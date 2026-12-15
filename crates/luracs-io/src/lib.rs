@@ -6,8 +6,10 @@
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
+pub mod atomic;
 pub mod file_io;
 pub mod save_to_internal;
 
+pub use atomic::atomic_write;
 pub use file_io::*;
 pub use save_to_internal::*;
