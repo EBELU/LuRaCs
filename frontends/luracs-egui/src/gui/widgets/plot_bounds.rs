@@ -1,11 +1,17 @@
-//! Shared Y-axis ±15% padding helpers for `rsplot::Plot1D` graphs.
+//! Shared Y-axis padding helpers for `rsplot::Plot1D` graphs.
+//!
+//! * Line graphs use ±15% padding on both top and bottom (`apply_default_y_margins`,
+//!   `padded_y_bounds`, `padded_y_bounds_from_iter`).
+//! * Bar charts and histograms use +15% padding in the positive direction only
+//!   (`apply_histogram_y_margins`, `padded_histogram_y_bounds`,
+//!   `padded_histogram_y_bounds_from_iter`).
 
 use rsplot::{DataMargins, Plot1D};
 
-/// Fractional Y-axis margin applied above `y_max` and below `y_min` (`15%`).
+/// Fractional Y-axis margin applied (`15%`).
 pub const Y_LIMIT_PADDING_FRACTION: f64 = 0.15;
 
-/// Configure `rsplot::DataMargins` on a 1D plot so automatic refits and Reset Zoom
+/// Configure `rsplot::DataMargins` on a 1D line graph so automatic refits and Reset Zoom
 /// apply ±15% Y-axis padding (linear and log10) while leaving X-axis margins at `0.0`.
 pub fn apply_default_y_margins(plot: &mut Plot1D) {
     plot.plot_mut().set_data_margins(DataMargins {
@@ -14,6 +20,68 @@ pub fn apply_default_y_margins(plot: &mut Plot1D) {
         y_min: Y_LIMIT_PADDING_FRACTION,
         y_max: Y_LIMIT_PADDING_FRACTION,
     });
+}
+
+/// Configure `rsplot::DataMargins` on a 1D bar chart / histogram so automatic refits and
+/// Reset Zoom apply +15% Y-axis padding on top only (`y_min = 0.0`, `y_max = 0.15`).
+pub fn apply_histogram_y_margins(plot: &mut Plot1D) {
+    plot.plot_mut().set_data_margins(DataMargins {
+        x_min: 0.0,
+        x_max: 0.0,
+        y_min: 0.0,
+        y_max: Y_LIMIT_PADDING_FRACTION,
+    });
+}
+
+/// Compute padded `(y_lo, y_hi)` bounds for a bar chart / histogram with +15% headroom
+/// in the positive direction only (no bottom padding).
+/// - Linear mode: anchors `y_lo` at `0.0` (or `y_min` if negative) and expands `y_hi` by
+///   `+15%` of the span (falling back to `1.0` when `y_max <= 0.0`).
+/// - Log10 mode: anchors `y_lo` at `y_min.max(1e-6)` and expands `y_hi` by `+15%` of
+///   the log10 span in the positive direction only.
+#[must_use]
+pub fn padded_histogram_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Option<(f64, f64)> {
+    if !y_min.is_finite() || !y_max.is_finite() {
+        return None;
+    }
+    let (y_min, y_max) = if y_min <= y_max {
+        (y_min, y_max)
+    } else {
+        (y_max, y_min)
+    };
+
+    if log_scale {
+        let lo_pos = y_min.max(1e-6);
+        let hi_pos = y_max.max(lo_pos);
+        let log_lo = lo_pos.log10();
+        let log_hi = hi_pos.log10();
+        let log_span = (log_hi - log_lo).max(1.0);
+        let log_pad = log_span * Y_LIMIT_PADDING_FRACTION;
+        let hi = 10f64.powf(log_hi + log_pad);
+        Some((lo_pos, hi))
+    } else {
+        let lo = y_min.min(0.0);
+        let span = y_max - lo;
+        let hi = if span > 1e-12 {
+            span.mul_add(Y_LIMIT_PADDING_FRACTION, y_max)
+        } else {
+            1.0
+        };
+        Some((lo, hi))
+    }
+}
+
+/// Compute histogram `(y_lo, y_hi)` bounds (+15% top only) from an iterator of Y values.
+///
+/// Filters to finite values (and strictly positive values when `log_scale == true`),
+/// returning `None` if no valid samples remain.
+#[must_use]
+pub fn padded_histogram_y_bounds_from_iter(
+    iter: impl IntoIterator<Item = f64>,
+    log_scale: bool,
+) -> Option<(f64, f64)> {
+    let (y_min, y_max) = finite_y_extrema(iter, log_scale)?;
+    padded_histogram_y_bounds(y_min, y_max, log_scale)
 }
 
 /// Compute padded `(y_lo, y_hi)` bounds with ±15% margin around `[y_min, y_max]`.
@@ -60,6 +128,11 @@ pub fn padded_y_bounds_from_iter(
     iter: impl IntoIterator<Item = f64>,
     log_scale: bool,
 ) -> Option<(f64, f64)> {
+    let (y_min, y_max) = finite_y_extrema(iter, log_scale)?;
+    padded_y_bounds(y_min, y_max, log_scale)
+}
+
+fn finite_y_extrema(iter: impl IntoIterator<Item = f64>, log_scale: bool) -> Option<(f64, f64)> {
     let mut y_min = f64::INFINITY;
     let mut y_max = f64::NEG_INFINITY;
     let mut any = false;
@@ -76,10 +149,7 @@ pub fn padded_y_bounds_from_iter(
         }
     }
 
-    if !any {
-        return None;
-    }
-    padded_y_bounds(y_min, y_max, log_scale)
+    any.then_some((y_min, y_max))
 }
 
 #[cfg(test)]
@@ -87,15 +157,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linear_normal_applies_fifteen_percent_padding() {
-        let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
-        assert!((lo - (-15.0)).abs() < 1e-12);
-        assert!((hi - 115.0).abs() < 1e-12);
+    fn iter_helper_filters_and_delegates() {
+        let (lo, hi) =
+            padded_y_bounds_from_iter([f64::NAN, 10.0, 30.0, f64::INFINITY], false).unwrap();
+        // [10, 30] -> span 20, pad 3 -> [7, 33]
+        assert!((lo - 7.0).abs() < 1e-12);
+        assert!((hi - 33.0).abs() < 1e-12);
 
-        // Swapped bounds produce identical result.
-        let (lo_s, hi_s) = padded_y_bounds(100.0, 0.0, false).unwrap();
-        assert!((lo_s - lo).abs() < 1e-12);
-        assert!((hi_s - hi).abs() < 1e-12);
+        let (llo, lhi) = padded_y_bounds_from_iter([-5.0, 0.0, 10.0, 100.0], true).unwrap();
+        // positive range [10, 100] -> log10 [1, 2], pad 0.15 -> [10^0.85, 10^2.15]
+        assert!((llo.log10() - 0.85).abs() < 1e-12);
+        assert!((lhi.log10() - 2.15).abs() < 1e-12);
     }
 
     #[test]
@@ -115,6 +187,18 @@ mod tests {
         // span = 80, pad = 12 -> [-32, 72]
         assert!((lo - (-32.0)).abs() < 1e-12);
         assert!((hi - 72.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn linear_normal_applies_fifteen_percent_padding() {
+        let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
+        assert!((lo - (-15.0)).abs() < 1e-12);
+        assert!((hi - 115.0).abs() < 1e-12);
+
+        // Swapped bounds produce identical result.
+        let (lo_s, hi_s) = padded_y_bounds(100.0, 0.0, false).unwrap();
+        assert!((lo_s - lo).abs() < 1e-12);
+        assert!((hi_s - hi).abs() < 1e-12);
     }
 
     #[test]
@@ -149,16 +233,46 @@ mod tests {
     }
 
     #[test]
-    fn iter_helper_filters_and_delegates() {
-        let (lo, hi) =
-            padded_y_bounds_from_iter([f64::NAN, 10.0, 30.0, f64::INFINITY], false).unwrap();
-        // [10, 30] -> span 20, pad 3 -> [7, 33]
-        assert!((lo - 7.0).abs() < 1e-12);
-        assert!((hi - 33.0).abs() < 1e-12);
+    fn histogram_linear_pads_positive_direction_only() {
+        let (lo, hi) = padded_histogram_y_bounds(0.0, 100.0, false).unwrap();
+        assert_eq!(lo, 0.0);
+        assert!((hi - 115.0).abs() < 1e-12);
 
-        let (llo, lhi) = padded_y_bounds_from_iter([-5.0, 0.0, 10.0, 100.0], true).unwrap();
-        // positive range [10, 100] -> log10 [1, 2], pad 0.15 -> [10^0.85, 10^2.15]
-        assert!((llo.log10() - 0.85).abs() < 1e-12);
-        assert!((lhi.log10() - 2.15).abs() < 1e-12);
+        // Positive baseline still anchors bars at 0.0.
+        let (lo2, hi2) = padded_histogram_y_bounds(20.0, 100.0, false).unwrap();
+        assert_eq!(lo2, 0.0);
+        assert!((hi2 - 115.0).abs() < 1e-12);
+
+        // All-zero histogram falls back to [0.0, 1.0].
+        let (zlo, zhi) = padded_histogram_y_bounds(0.0, 0.0, false).unwrap();
+        assert_eq!(zlo, 0.0);
+        assert!((zhi - 1.0).abs() < 1e-12);
+
+        // Sub-unit CPS keeps tight +15% headroom instead of clamping up to 1.0.
+        let (slo, shi) = padded_histogram_y_bounds(0.0, 0.05, false).unwrap();
+        assert_eq!(slo, 0.0);
+        assert!((shi - 0.0575).abs() < 1e-12);
+    }
+
+    #[test]
+    fn histogram_log_pads_positive_direction_only() {
+        let (lo, hi) = padded_histogram_y_bounds(1.0, 1000.0, true).unwrap();
+        assert!((lo - 1.0).abs() < 1e-12);
+        assert!((hi.log10() - 3.45).abs() < 1e-12);
+
+        let (slo, shi) = padded_histogram_y_bounds(0.1, 0.2, true).unwrap();
+        assert!((slo - 0.1).abs() < 1e-12);
+        assert!(shi > 0.2);
+    }
+
+    #[test]
+    fn histogram_iter_helper_filters_and_delegates() {
+        let (lo, hi) =
+            padded_histogram_y_bounds_from_iter([f64::NAN, 10.0, 100.0, f64::INFINITY], false)
+                .unwrap();
+        assert_eq!(lo, 0.0);
+        assert!((hi - 115.0).abs() < 1e-12);
+
+        assert!(padded_histogram_y_bounds_from_iter(std::iter::empty(), false).is_none());
     }
 }

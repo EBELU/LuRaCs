@@ -44,7 +44,7 @@ use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use super::{VLine, add_vline, apply_default_y_margins, padded_y_bounds};
+use super::{VLine, add_vline, apply_histogram_y_margins, padded_histogram_y_bounds};
 
 use crate::gui::draw_rois;
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -156,7 +156,7 @@ impl SpectrumPlotState {
     fn with_id(render_state: Option<&RenderState>, plot_id: u64) -> Self {
         let plot = render_state.map(|rs| {
             let mut plot = Plot1D::new(rs, plot_id);
-            apply_default_y_margins(&mut plot);
+            apply_histogram_y_margins(&mut plot);
             // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
             plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
             plot.set_x_min_pos(Some(0.0));
@@ -344,9 +344,9 @@ fn configure_and_rebuild_plot(
         rsplot::GraphGrid::Major
     });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    // In linear mode allow negative bounds so ±15% bottom padding and background-subtracted
-    // spectra are never clipped at zero.
-    plot.set_y_min_pos(if log { Some(1e-12) } else { None });
+    // In linear mode, anchor histograms at 0 (background-subtracted spectra may dip below 0
+    // if visible_y_range allows negative y_min).
+    plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
     if !log {
         plot.set_y_max_pos(Some(1e16));
     }
@@ -1214,7 +1214,7 @@ fn visible_y_range(
         return None;
     }
 
-    padded_y_bounds(y_min, y_max, state.log)
+    padded_histogram_y_bounds(y_min, y_max, state.log)
 }
 
 fn scaled_background(

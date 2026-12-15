@@ -16,7 +16,9 @@ pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use menu_bar::{MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menus};
 pub use modals::*;
 pub use plot_bounds::{
-    Y_LIMIT_PADDING_FRACTION, apply_default_y_margins, padded_y_bounds, padded_y_bounds_from_iter,
+    Y_LIMIT_PADDING_FRACTION, apply_default_y_margins, apply_histogram_y_margins,
+    padded_histogram_y_bounds, padded_histogram_y_bounds_from_iter, padded_y_bounds,
+    padded_y_bounds_from_iter,
 };
 pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;

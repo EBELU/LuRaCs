@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::gui::events::SpectrogramCommand;
 use crate::gui::layout::UiMetrics;
-use crate::gui::widgets::{padded_y_bounds, padded_y_bounds_from_iter};
+use crate::gui::widgets::padded_histogram_y_bounds_from_iter;
 use eframe::egui::{self, Color32};
 use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
 
@@ -104,9 +104,11 @@ impl SpectrogramScreen {
                     tracing::warn!("Failed to add bar histogram: {e}");
                 }
 
-                let (y_lo, y_hi) =
-                    padded_y_bounds_from_iter(self.last_bar_heights.iter().copied(), false)
-                        .unwrap_or_else(|| padded_y_bounds(0.0, 1.0, false).unwrap());
+                let (y_lo, y_hi) = padded_histogram_y_bounds_from_iter(
+                    self.last_bar_heights.iter().copied(),
+                    false,
+                )
+                .unwrap_or((0.0, 1.0));
                 if reset_bar_zoom {
                     let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0);
                     let x_hi = self
