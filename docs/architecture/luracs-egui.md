@@ -7,14 +7,14 @@ flowchart TD
     subgraph CRAFT["Craft UI Crates (crates/luracs-ui-theme · crates/luracs-ui-kit)"]
         CTHM["luracs-ui-theme (Semantic Tokens · 8 Flat/Quiet x Brightness Palettes · Density Compact/Comfortable · WCAG AA · egui Bridge)"]
         CKIT["luracs-ui-kit (45 Vector IconId · NumberField · CraftSlider · CraftSelect · IconButton · Segmented · Badge · Divider · Section/SectionStack · Bar + Clickable StatusPill + StatusReadout · ToolRail · TabStrip + Overflow Menu + Side-Collapse Toggle + Native Pop-Out Toggle + Context Menus + Focus Accents + GripMarks · CraftDialog)"]
-        CDOCK["luracs-ui-kit::dock (Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · 36 px Icon-Collapsed Side Columns & Resizable Craft Flyouts · FloatingGroup 8-Way Resize + Opt-In Native OS Viewport Pop-Out · Right-Click Tab/Group Menus · Locked SI Mode)"]
+        CDOCK["luracs-ui-kit::dock (dock/{area,floating,flyout,overlay,drop,workspace}.rs · Native DockWorkspace · DockArea · 5-Zone Compass Drag-to-Dock · GripMarks Whole-Group Drag & Double-Click Float/Re-Dock · 36 px Icon-Collapsed Side Columns & Resizable Craft Flyouts · FloatingGroup 8-Way Resize + Opt-In Native OS Viewport Pop-Out · Right-Click Tab/Group Menus · Locked SI Mode)"]
         CKIT --> CTHM
         CDOCK --> CKIT
     end
 
-    subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
+    subgraph ENTRY["Entry & Shell (lib.rs · app/ · theme_egui.rs)"]
         RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
-        APP["app.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + ToolRail + DockArea + Bar(Status) · Dynamic Keymap Shortcut Dispatch via settings.keybindings · Craft Order::Tooltip Toasts · AppCommand queue)"]
+        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + ToolRail + DockArea + Bar(Status) · Unified 64-Command CommandRegistry Dispatch · Dynamic Keymap Shortcut Dispatch via settings.keybindings · Craft Order::Tooltip Toasts · AppCommand queue)"]
         THM["theme_egui.rs (Canonical CraftAppearance in settings::Theme · apply_appearance / apply_startup_theme · font_size 8..=48 scaling)"]
     end
 
@@ -41,7 +41,7 @@ flowchart TD
 
     subgraph OVERLAYS["Overlays & Secondary Viewports (gui/windows/)"]
         W_OV["Connections Hub Overlay: connections/ (usb · ble · network · serial_gps · driver_library)"]
-        W_VP["Secondary OS Viewports: settings (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · NumberField/CraftSlider/CraftSelect · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
+        W_VP["Secondary OS Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · NumberField/CraftSlider/CraftSelect · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
     end
 
     RUN --> APP
