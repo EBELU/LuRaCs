@@ -192,11 +192,6 @@ fn render_roi_edit_modal(
     let mut delete = false;
 
     let original_roi = roi_manager.get_roi(&draft.tag);
-    let movable_id = egui::Id::unique(("edit_roi_draft_movable", &draft.tag));
-    let initial_movable = original_roi.is_none_or(|r| r.movable);
-    let mut movable = ui
-        .data(|d| d.get_temp::<bool>(movable_id))
-        .unwrap_or(initial_movable);
     let target_energy = original_roi
         .and_then(|r| r.fit.as_ref().map(luracs_numerics::Fit::mu))
         .filter(|v| v.is_finite())
@@ -502,9 +497,7 @@ fn render_roi_edit_modal(
 
                 luracs_ui_kit::Divider::horizontal().show(ui);
                 ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
-                if ui.checkbox(&mut movable, "Movable").changed() {
-                    ui.data_mut(|d| d.insert_temp(movable_id, movable));
-                }
+                ui.checkbox(&mut draft.movable, "Movable");
             },
             |ui| {
                 if ui
@@ -517,13 +510,11 @@ fn render_roi_edit_modal(
         );
 
     if delete {
-        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
         if let Some(draft) = view.edit_draft.take() {
             events.push(RoiEvent::DeleteRequested(draft.tag));
         }
         view.interaction = RoiInteraction::Idle;
     } else if outcome == ModalOutcome::Confirmed {
-        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
         let original_emission = roi_manager
             .get_roi(&draft.tag)
             .and_then(|r| r.emission.clone());
@@ -543,7 +534,7 @@ fn render_roi_edit_modal(
                     bkg_type: Some(draft.bkg_type),
                     bkg_est_channels: Some(draft.bkg_est_channels.max(1).cast_unsigned() as usize),
                     merge: Some(draft.merge),
-                    movable: Some(movable),
+                    movable: Some(draft.movable),
                     weighting: Some(draft.weighting),
                 },
             });
@@ -557,7 +548,6 @@ fn render_roi_edit_modal(
         }
         view.interaction = RoiInteraction::Idle;
     } else if outcome == ModalOutcome::Cancelled {
-        ui.data_mut(|d| d.remove_temp::<bool>(movable_id));
         view.edit_draft = None;
         view.interaction = RoiInteraction::Idle;
     }
@@ -1992,13 +1982,17 @@ mod tests {
             draft.alias = "MutatedAlias".into();
             draft.roi_bound = (120.0, 220.0);
         }
-        let movable_id = egui::Id::unique(("edit_roi_draft_movable", &tag));
         harness.get_by_label("Movable").click();
         harness.step();
         assert_eq!(
-            harness.ctx.data(|d| d.get_temp::<bool>(movable_id)),
+            harness
+                .state()
+                .view
+                .edit_draft
+                .as_ref()
+                .map(|d| d.movable),
             Some(false),
-            "clicking Movable must stage the toggled value in temp data"
+            "clicking Movable must stage the toggled value directly on RoiEditDraft"
         );
         harness.key_press(egui::Key::Escape);
         harness.step();
@@ -2006,11 +2000,6 @@ mod tests {
         assert!(
             harness.state().view.edit_draft.is_none(),
             "Escape should close Edit ROI modal"
-        );
-        assert_eq!(
-            harness.ctx.data(|d| d.get_temp::<bool>(movable_id)),
-            None,
-            "Escape must clear staged movable temp data"
         );
         assert!(
             harness.state().commands.is_empty(),
@@ -2033,6 +2022,38 @@ mod tests {
         assert_eq!(
             harness.state().mgr.get_roi(&tag).unwrap().movable,
             original_roi.movable
+        );
+
+        // Re-open the modal for the same tag, toggle Movable, clear `edit_draft` externally
+        // (bypassing the Cancel/Apply buttons), then re-open again: `draft.movable` must
+        // reset cleanly to the ROI's actual `movable` flag without stale ctx.data leaks.
+        harness.state_mut().view.interaction = RoiInteraction::Editing { tag: tag.clone() };
+        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
+        harness.run();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(true)
+        );
+        harness.get_by_label("Movable").click();
+        harness.step();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(false)
+        );
+
+        // External clear (e.g., spectrum switch or ROI refresh).
+        harness.state_mut().view.edit_draft = None;
+        harness.state_mut().view.interaction = RoiInteraction::Idle;
+        harness.step();
+
+        // Re-open for the same tag: movable must be back to `original_roi.movable` (`true`).
+        harness.state_mut().view.interaction = RoiInteraction::Editing { tag };
+        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
+        harness.run();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(original_roi.movable),
+            "re-opening edit_draft for the same tag after external clear must not leak stale movable state"
         );
     }
 }

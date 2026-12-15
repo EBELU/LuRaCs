@@ -5144,4 +5144,73 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn dock_area_clear_transient_state_flushes_cached_native_init_geom() {
+        struct State {
+            ws: DockWorkspace<TestTab>,
+            viewer: TestViewer,
+        }
+
+        let dock_salt = "clear_transient_native_geom_dock";
+        let mut ws_a = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        ws_a.floating.push(FloatingGroup {
+            id: LeafId(10),
+            tabs: vec![TestTab::Inspector],
+            active: 0,
+            pos: [120.0, 80.0],
+            size: [340.0, 220.0],
+            native: true,
+        });
+        ws_a.next_leaf_id = 11;
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(720.0, 440.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    DockArea::new(dock_salt).show(ui, &mut st.ws, &mut st.viewer);
+                },
+                State {
+                    ws: ws_a,
+                    viewer: TestViewer::new(),
+                },
+            );
+
+        harness.run();
+        assert_eq!(
+            DockArea::cached_native_init_geom(&harness.ctx, dock_salt, LeafId(10)),
+            Some((Some(Pos2::new(120.0, 80.0)), Vec2::new(340.0, 220.0))),
+            "rendering native floating group must cache its initial geometry"
+        );
+
+        // Flush transient state as happens on preset switch / import / reset.
+        DockArea::clear_transient_state::<TestTab>(&harness.ctx, dock_salt);
+        assert_eq!(
+            DockArea::cached_native_init_geom(&harness.ctx, dock_salt, LeafId(10)),
+            None,
+            "clear_transient_state must remove cached NativeInitGeom entries"
+        );
+
+        // Load a new workspace that reuses the same LeafId(10) with fresh native geometry.
+        let mut ws_b = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
+        ws_b.floating.push(FloatingGroup {
+            id: LeafId(10),
+            tabs: vec![TestTab::Console],
+            active: 0,
+            pos: [410.0, 260.0],
+            size: [480.0, 310.0],
+            native: true,
+        });
+        ws_b.next_leaf_id = 11;
+        harness.state_mut().ws = ws_b;
+        harness.run();
+
+        assert_eq!(
+            DockArea::cached_native_init_geom(&harness.ctx, dock_salt, LeafId(10)),
+            Some((Some(Pos2::new(410.0, 260.0)), Vec2::new(480.0, 310.0))),
+            "reloaded workspace with same LeafId must use its own fresh position/size"
+        );
+    }
 }

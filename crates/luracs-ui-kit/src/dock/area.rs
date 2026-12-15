@@ -206,6 +206,48 @@ impl DockArea {
         self
     }
 
+    /// Clears all transient `egui` state (`ActiveDrag`, `ActiveResize`, `ActiveFlyout`,
+    /// cached `NativeInitGeom`, and pending `return_in_app_pos`) for the dock identified
+    /// by `id_salt`.
+    ///
+    /// Call this whenever the active [`DockWorkspace`] is replaced (preset switch,
+    /// reset, layout import, or SI Mode transition) so stale drag/resize gestures or
+    /// cached native viewport positions never bleed into the newly loaded workspace.
+    pub fn clear_transient_state<K: 'static>(
+        ctx: &egui::Context,
+        id_salt: impl Hash + std::fmt::Debug,
+    ) {
+        let dock_id = Id::unique(id_salt);
+        let drag_state_id = dock_id.with("active_tab_drag");
+        let resize_state_id = dock_id.with("active_floating_resize");
+        let flyout_state_id = dock_id.with("active_flyout");
+        let native_init_ids_key = dock_id.with("native_init_ids");
+        ctx.data_mut(|d| {
+            d.remove::<ActiveDrag<K>>(drag_state_id);
+            d.remove::<ActiveResize>(resize_state_id);
+            d.remove::<ActiveFlyout<K>>(flyout_state_id);
+            if let Some(ids) = d.remove_temp::<Vec<LeafId>>(native_init_ids_key) {
+                for leaf_id in ids {
+                    d.remove::<NativeInitGeom>(dock_id.with(("native_init_geom", leaf_id)));
+                    d.remove::<Pos2>(dock_id.with(("return_in_app_pos", leaf_id)));
+                }
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_native_init_geom(
+        ctx: &egui::Context,
+        id_salt: impl Hash + std::fmt::Debug,
+        leaf_id: LeafId,
+    ) -> Option<(Option<Pos2>, Vec2)> {
+        let dock_id = Id::unique(id_salt);
+        ctx.data(|d| {
+            d.get_temp::<NativeInitGeom>(dock_id.with(("native_init_geom", leaf_id)))
+                .map(|g| (g.pos, g.size))
+        })
+    }
+
     /// Render `workspace` into `ui` using `viewer`.
     pub fn show<K, V>(self, ui: &mut Ui, workspace: &mut DockWorkspace<K>, viewer: &mut V)
     where
@@ -862,6 +904,8 @@ impl DockArea {
                     ui.ctx().data_mut(|d| {
                         d.remove::<NativeInitGeom>(self.id.with(("native_init_geom", floating_id)));
                         d.remove::<Pos2>(self.id.with(("return_in_app_pos", floating_id)));
+                        d.get_temp_mut_or_default::<Vec<LeafId>>(self.id.with("native_init_ids"))
+                            .retain(|id| *id != floating_id);
                     });
                     let _ = workspace.redock_floating_group(floating_id);
                 }
@@ -899,6 +943,11 @@ impl DockArea {
                         clamp_floating_into_viewport(group, viewport);
                         let snap = Pos2::new(group.pos[0], group.pos[1]);
                         ui.ctx().data_mut(|d| {
+                            let ids =
+                                d.get_temp_mut_or_default::<Vec<LeafId>>(self.id.with("native_init_ids"));
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
                             d.remove::<NativeInitGeom>(self.id.with(("native_init_geom", id)));
                             d.insert_temp(self.id.with(("return_in_app_pos", id)), snap);
                         });
@@ -2219,7 +2268,12 @@ fn render_native_floating_group<K, V>(
     // Cache the initial geometry once when entering native mode so `ViewportBuilder::patch()`
     // never emits spurious `OuterPosition`/`InnerSize` commands back to the OS WM every frame.
     let init_geom_key = rcx.dock_id.with(("native_init_geom", group.id));
+    let native_init_ids_key = rcx.dock_id.with("native_init_ids");
     let init_geom = ui.ctx().data_mut(|d| {
+        let ids = d.get_temp_mut_or_default::<Vec<LeafId>>(native_init_ids_key);
+        if !ids.contains(&group.id) {
+            ids.push(group.id);
+        }
         *d.get_temp_mut_or_insert_with(init_geom_key, || {
             let size = Vec2::new(
                 group.size[0].max(FLOATING_MIN_WIDTH),

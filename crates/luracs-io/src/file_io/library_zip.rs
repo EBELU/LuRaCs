@@ -42,10 +42,23 @@ pub type LibraryZipResult<T> = std::result::Result<T, LibraryZipError>;
 // Zipping
 // ---------------------------------------------------------------------------
 
+/// Returns `true` for machine-local configuration / UI state files (and their
+/// atomic-write temp files) that must never be bundled into portable data
+/// library archives or overwritten when importing a library ZIP.
+fn is_machine_local_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(name, "settings.json" | "app.ron" | "layouts.json")
+        || (name.starts_with(".layouts.json.") && name.ends_with(".tmp"))
+        || (name.starts_with(".settings.json.") && name.ends_with(".tmp"))
+}
+
 /// Archive every file under `library_path`, preserving relative paths.
 ///
 /// Skipped:
-/// - `settings.json` and `app.ron` anywhere in the tree (per-machine config & UI state)
+/// - `settings.json`, `app.ron`, `layouts.json` (and their atomic temp files)
+///   anywhere in the tree (per-machine config & UI state)
 /// - top-level non-library directories (`resources`, `cache`, `pmtiles`) when
 ///   config/resources/cache share the same root directory
 /// - directories (they are implied by their file entries)
@@ -77,10 +90,7 @@ pub fn zip_library(
 
         let path = entry.path();
 
-        if matches!(
-            path.file_name().and_then(|n| n.to_str()),
-            Some("settings.json" | "app.ron")
-        ) {
+        if is_machine_local_file(path) {
             continue;
         }
 
@@ -134,7 +144,9 @@ pub fn zip_library(
 
 /// Restore an archive created by `zip_library` (or any well-formed zip) into
 /// `library_path`. Creates the directory if it does not exist. Existing
-/// files with the same names are overwritten.
+/// files with the same names are overwritten, except machine-local config/UI
+/// files (`settings.json`, `app.ron`, `layouts.json`, and their atomic temp
+/// files) which are skipped so local settings and dock layouts are preserved.
 pub fn unzip_library(
     zip_file: impl AsRef<Path>,
     library_path: impl AsRef<Path>,
@@ -162,6 +174,10 @@ pub fn unzip_library(
 
         if entry.is_dir() {
             fs::create_dir_all(&out_path)?;
+            continue;
+        }
+
+        if is_machine_local_file(&safe_name) {
             continue;
         }
 
@@ -255,6 +271,69 @@ mod tests {
 
         assert!(matches!(err, LibraryZipError::UnsafeEntry { .. }));
         assert!(!dir.join("escape.txt").exists());
+
+        drop(fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn zip_and_unzip_library_excludes_layouts_json_and_preserves_local_on_import() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_lib_zip_layouts_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let src = dir.join("src_lib");
+        let dst = dir.join("dst_lib");
+        let exported_zip = dir.join("exported.zip");
+        let crafted_zip = dir.join("crafted.zip");
+
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("nuclide.json"), b"{\"nuclide\":true}").unwrap();
+        fs::write(src.join("layouts.json"), b"{\"schema_version\":2,\"src\":true}").unwrap();
+        fs::write(src.join(".layouts.json.1234.tmp"), b"temp").unwrap();
+        fs::write(src.join(".settings.json.1234.tmp"), b"temp").unwrap();
+
+        // 1. Export must exclude layouts.json and atomic temp files.
+        zip_library(&src, &exported_zip).unwrap();
+        {
+            let archive = ZipArchive::new(File::open(&exported_zip).unwrap()).unwrap();
+            let names: Vec<_> = archive.file_names().map(Result::unwrap).collect();
+            assert_eq!(names, vec!["nuclide.json"]);
+        }
+
+        // 2. Import must preserve an existing local layouts.json (and settings.json/app.ron)
+        //    even if a hand-crafted or legacy archive contains those entries.
+        let local_layouts = br#"{"schema_version":2,"local":true}"#;
+        fs::write(dst.join("layouts.json"), local_layouts).unwrap();
+        {
+            let f = File::create(&crafted_zip).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("nuclide.json", opts).unwrap();
+            zw.write_all(b"{\"imported\":true}").unwrap();
+            zw.start_file("layouts.json", opts).unwrap();
+            zw.write_all(b"{\"schema_version\":2,\"overwritten\":true}")
+                .unwrap();
+            zw.start_file(".layouts.json.999.tmp", opts).unwrap();
+            zw.write_all(b"stale-tmp").unwrap();
+            zw.start_file("settings.json", opts).unwrap();
+            zw.write_all(b"{\"overwritten\":true}").unwrap();
+            zw.start_file("app.ron", opts).unwrap();
+            zw.write_all(b"overwritten").unwrap();
+            zw.finish().unwrap();
+        }
+
+        unzip_library(&crafted_zip, &dst).unwrap();
+
+        assert_eq!(
+            fs::read(dst.join("nuclide.json")).unwrap(),
+            b"{\"imported\":true}"
+        );
+        assert_eq!(fs::read(dst.join("layouts.json")).unwrap(), local_layouts);
+        assert!(!dst.join(".layouts.json.999.tmp").exists());
+        assert!(!dst.join("settings.json").exists());
+        assert!(!dst.join("app.ron").exists());
 
         drop(fs::remove_dir_all(&dir));
     }

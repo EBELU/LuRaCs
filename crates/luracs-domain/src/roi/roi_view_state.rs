@@ -53,6 +53,7 @@ pub struct RoiEditDraft {
     pub bkg_type: BkgType,
     pub bkg_est_channels: i32,
     pub merge: bool,
+    pub movable: bool,
     pub weighting: RoiWeighting,
     pub selected_nuclide: Option<NuclideId>,
     pub nuclide_filter: String,
@@ -70,6 +71,7 @@ impl RoiEditDraft {
             bkg_type: r.bkg_type,
             bkg_est_channels: r.bkg_est_channels,
             merge: r.merge,
+            movable: r.movable,
             weighting: r.weighting,
             selected_nuclide,
             nuclide_filter: String::new(),
@@ -84,6 +86,7 @@ impl RoiEditDraft {
         r.bkg_type = self.bkg_type;
         r.bkg_est_channels = self.bkg_est_channels;
         r.merge = self.merge;
+        r.movable = self.movable;
         r.weighting = self.weighting;
         r.emission = self.emission;
     }
@@ -145,7 +148,9 @@ mod tests {
         draft.fit_type = FitType::None;
         draft.bkg_type = BkgType::Quadratic;
         draft.bkg_est_channels = 5;
+        assert!(draft.movable);
         draft.merge = true;
+        draft.movable = false;
         draft.weighting = RoiWeighting::PoissonCash;
         draft.apply_to(&mut roi);
 
@@ -155,6 +160,7 @@ mod tests {
         assert_eq!(roi.bkg_type, BkgType::Quadratic);
         assert_eq!(roi.bkg_est_channels, 5);
         assert!(roi.merge);
+        assert!(!roi.movable);
         assert_eq!(roi.weighting, RoiWeighting::PoissonCash);
     }
 }

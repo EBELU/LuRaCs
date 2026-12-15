@@ -68,6 +68,8 @@ use crate::gui::{
 // UI Types
 // ===========================================================================
 
+const WORKBENCH_DOCK_ID: &str = "luracs_workbench_dock";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastTone {
     #[default]
@@ -284,6 +286,7 @@ pub struct Gui {
     last_spectrum_tab: Option<String>,
     last_selected_spectrogram: Option<String>,
     pub si_mode: bool,
+    pending_clear_dock_transient: bool,
     #[doc(hidden)]
     pub last_central_rect: egui::Rect,
     #[doc(hidden)]
@@ -408,6 +411,7 @@ impl Gui {
             last_spectrum_tab: None,
             last_selected_spectrogram: None,
             si_mode,
+            pending_clear_dock_transient: false,
             last_central_rect: egui::Rect::NOTHING,
             last_panel_rects: HashMap::new(),
             last_theme_version: initial_theme_version,
@@ -455,6 +459,7 @@ impl Gui {
     /// preset (`Measure`) when enabled, and restores the previous preset when disabled.
     pub fn set_si_mode(&mut self, enabled: bool) {
         self.si_mode = enabled;
+        self.pending_clear_dock_transient = true;
         if enabled {
             self.workbench.enter_si_mode();
         } else {
@@ -788,8 +793,12 @@ impl Gui {
                     panel_rects: &mut self.last_panel_rects,
                 };
 
+                if std::mem::take(&mut self.pending_clear_dock_transient) {
+                    DockArea::clear_transient_state::<PanelId>(ui.ctx(), WORKBENCH_DOCK_ID);
+                }
+
                 ui.add_enabled_ui(!modal_flags.root_modal_open, |ui| {
-                    DockArea::new("luracs_workbench_dock")
+                    DockArea::new(WORKBENCH_DOCK_ID)
                         .locked(locked)
                         .interactive(!modal_flags.any_open())
                         .show(
@@ -966,6 +975,7 @@ impl Gui {
             RibbonAction::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
             RibbonAction::SelectPreset(id) => {
                 if self.workbench.select_preset(&id) {
+                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
                 }
             }
@@ -988,13 +998,18 @@ impl Gui {
             RibbonAction::ResetActivePreset => {
                 let id = self.workbench.store.active_preset_id().to_owned();
                 if self.workbench.store.reset_built_in(&id) {
+                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                     self.toast_with_tone(ToastTone::Success, "Active layout reset to default.");
                 }
             }
             RibbonAction::DeleteUserPreset(id) => {
+                let was_active = self.workbench.store.active_preset_id() == id;
                 if self.workbench.store.delete_user_preset(&id) {
+                    if was_active {
+                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+                    }
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                 }
@@ -1280,6 +1295,7 @@ impl Gui {
             }
             PaletteCommand::SelectPreset(id) => {
                 if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
+                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
                 }
             }
@@ -1287,6 +1303,7 @@ impl Gui {
                 if !self.workbench.is_locked() {
                     let id = self.workbench.store.active_preset_id().to_owned();
                     if self.workbench.store.reset_built_in(&id) {
+                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                         self.workbench.mark_dirty();
                         self.workbench.save_if_dirty();
                         self.toast_with_tone(
@@ -1704,6 +1721,7 @@ impl Gui {
                 }
                 GuiAction::ResetBuiltInLayouts => {
                     self.workbench.store.reset_all_built_ins();
+                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                     self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
@@ -1734,6 +1752,7 @@ impl Gui {
                 GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
                     Ok(store) => {
                         self.workbench.store = store;
+                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                         self.workbench.mark_dirty();
                         self.workbench.save_if_dirty();
                         self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
