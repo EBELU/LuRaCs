@@ -1228,6 +1228,7 @@ mod tests {
             Category::Logging,
             Category::Connections,
             Category::Session,
+            Category::Keybindings,
         ] {
             assert!(!cat.as_str().is_empty());
             assert!(!cat.display_name().is_empty());
@@ -1663,6 +1664,44 @@ mod tests {
         assert_eq!(
             changed.value.get("file.import").and_then(Value::as_str),
             Some("Ctrl+Shift+I")
+        );
+
+        // Category::Keybindings via Settings::update error & success paths.
+        assert!(matches!(
+            s.update(Category::Keybindings, "other", Value::Null),
+            Err(SettingsError::UnknownField { ref category, ref field })
+                if category == "keybindings" && field == "other"
+        ));
+        assert!(matches!(
+            s.update(Category::Keybindings, "overrides", Value::Bool(true)),
+            Err(SettingsError::TypeMismatch { ref category, ref field })
+                if category == "keybindings" && field == "overrides"
+        ));
+        assert!(s.drain_events().is_empty());
+
+        s.update(
+            Category::Keybindings,
+            "overrides",
+            serde_json::json!({ "file.import": "Ctrl+Alt+I" }),
+        )
+        .unwrap();
+        assert_eq!(
+            s.keybindings.get("file.import").map(String::as_str),
+            Some("Ctrl+Alt+I")
+        );
+        let update_evs = s.drain_events();
+        assert_eq!(update_evs.len(), 1);
+        let update_changed = update_evs[0]
+            .as_setting_changed()
+            .expect("update(Category::Keybindings, \"overrides\", ...) must emit SettingChanged");
+        assert_eq!(update_changed.category, Category::Keybindings);
+        assert_eq!(update_changed.field, "overrides");
+        assert_eq!(
+            update_changed
+                .value
+                .get("file.import")
+                .and_then(Value::as_str),
+            Some("Ctrl+Alt+I")
         );
 
         // load_from_str safely filters unknown/malformed entries without failing load.

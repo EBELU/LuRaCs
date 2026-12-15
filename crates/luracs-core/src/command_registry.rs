@@ -213,7 +213,7 @@ const COMMANDS: &[CommandSpec] = &[
     // -------------------------------------------------------------------------
     CommandSpec {
         id: "view.map.track_location",
-        label: "Track Current Location",
+        label: "Map: Track Current Location",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -252,8 +252,8 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: false,
     },
     CommandSpec {
-        id: "view.map.mark_average",
-        label: "Mark Average",
+        id: "view.real_time.mark_average",
+        label: "Real Time: Mark Average",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -262,8 +262,8 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: false,
     },
     CommandSpec {
-        id: "view.map.compact",
-        label: "Compact View",
+        id: "view.spectrogram_rois.compact",
+        label: "Spectrogram ROIs: Compact View",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -273,7 +273,7 @@ const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "view.spectrum.cursor_emissions",
-        label: "Show Cursor Emissions",
+        label: "Spectrum: Show Cursor Emissions",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -283,7 +283,7 @@ const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "view.spectrum.roi_labels",
-        label: "Show ROI Labels",
+        label: "Spectrum: Show ROI Labels",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -992,8 +992,8 @@ mod tests {
 
         for view_toggle in [
             "view.map.track_location",
-            "view.map.mark_average",
-            "view.map.compact",
+            "view.real_time.mark_average",
+            "view.spectrogram_rois.compact",
             "view.spectrum.cursor_emissions",
             "view.spectrum.roi_labels",
         ] {

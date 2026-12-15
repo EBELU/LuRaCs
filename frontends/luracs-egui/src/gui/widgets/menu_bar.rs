@@ -6,21 +6,12 @@
 //!
 //! ## Patterns
 //!
-//! - **Confirmations** go through `modals` (`ConfirmModal` + `ConfirmAction`).
-//!   Si-mode uses `EnterSiMode` / `ExitSiMode`, which route through
-//!   `App::set_si_mode` so the tab switch happens too.
-//! - **Info dialogs** go through `modals` (`InfoModal`).
-//! - **Settings toggles** write to `settings.temp.*` (cursor emissions, ROI
-//!   labels) so they persist, and to `App::view_*` for the two that don't.
-//!
-//! ## Signals replaced
-//!
-//! - `sigSetSpectrumViewToTabs` / `ToCombined` → write
-//!   `settings.appearance.tabbed_spectrum_view` then call
-//!   `spectrum_screen.set_mode(...)` when the real SpectrumScreen is ported.
-//!   For now, only the settings write happens.
-//! - `sigUpdateSetting` → direct `settings.write().unwrap().temp.* = value`.
-//! - `sigToggleSiMode` → push `ConfirmAction::EnterSiMode` / `ExitSiMode`.
+//! - **Static menu entries** emit canonical [`CommandRegistry`] IDs via
+//!   [`MenuAction::Command`], which `Gui::execute_command_id` dispatches directly
+//!   (handling confirmations, info modals, view toggles, panel focus, and
+//!   spectrum plot mode switches in one place).
+//! - **Dynamic history entries** (`Recent Files`, `Retry Last Connection`) emit
+//!   [`MenuAction::OpenRecentFile`] and [`MenuAction::RetryBluetooth`].
 
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
@@ -227,7 +218,7 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                 ui,
                 state.track_current_location,
                 "view.map.track_location",
-                None,
+                Some("Track Current Location"),
                 state,
             ) {
                 cmds.push(MenuAction::Command(id));
@@ -246,8 +237,8 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
             if let Some(id) = gated_checkbox(
                 ui,
                 state.view_realtime_avg_line,
-                "view.map.mark_average",
-                None,
+                "view.real_time.mark_average",
+                Some("Mark Average"),
                 state,
             ) {
                 cmds.push(MenuAction::Command(id));
@@ -257,8 +248,8 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
             if let Some(id) = gated_checkbox(
                 ui,
                 state.view_spectrogram_rois_compact,
-                "view.map.compact",
-                None,
+                "view.spectrogram_rois.compact",
+                Some("Compact View"),
                 state,
             ) {
                 cmds.push(MenuAction::Command(id));
@@ -269,7 +260,7 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                 ui,
                 state.show_cursor_emissions,
                 "view.spectrum.cursor_emissions",
-                None,
+                Some("Show Cursor Emissions"),
                 state,
             ) {
                 cmds.push(MenuAction::Command(id));
@@ -278,7 +269,7 @@ fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                 ui,
                 state.show_roi_labels,
                 "view.spectrum.roi_labels",
-                None,
+                Some("Show ROI Labels"),
                 state,
             ) {
                 cmds.push(MenuAction::Command(id));
@@ -537,7 +528,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuAction::Command("view.map.mark_average"))
+            Some(&MenuAction::Command("view.real_time.mark_average"))
         );
 
         // Help -> About

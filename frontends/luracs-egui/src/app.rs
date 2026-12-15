@@ -2459,12 +2459,12 @@ fn dispatch_command_id(
                 gui.map_screen.move_to_end();
             }
         }
-        "view.map.mark_average" => {
+        "view.real_time.mark_average" => {
             if let Some((gui, _, _)) = target {
                 gui.view_realtime_avg_line = !gui.view_realtime_avg_line;
             }
         }
-        "view.map.compact" => {
+        "view.spectrogram_rois.compact" => {
             if let Some((gui, _, _)) = target {
                 gui.view_spectrogram_rois_compact = !gui.view_spectrogram_rois_compact;
             }
@@ -4153,11 +4153,15 @@ pub mod tests {
         assert_eq!(app.gui.map_screen.track_current_location, !orig_track);
 
         let orig_avg = app.gui.view_realtime_avg_line;
-        assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.mark_average"));
+        assert!(app
+            .gui
+            .execute_command_id(&ctx, &app.core, "view.real_time.mark_average"));
         assert_eq!(app.gui.view_realtime_avg_line, !orig_avg);
 
         let orig_compact = app.gui.view_spectrogram_rois_compact;
-        assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.compact"));
+        assert!(app
+            .gui
+            .execute_command_id(&ctx, &app.core, "view.spectrogram_rois.compact"));
         assert_eq!(app.gui.view_spectrogram_rois_compact, !orig_compact);
 
         let orig_cursor = app
@@ -4194,6 +4198,120 @@ pub mod tests {
                 .temp
                 .spectrum_view_show_roi_labels,
             !orig_roi_labels
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_state() {
+        use egui_kittest::kittest::NodeT;
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_view_checkbox_roundtrip_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = make_headless_app(&dir);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // 1. Toggle View -> Spectrogram ROIs -> Compact View (false -> true -> false).
+        assert!(!harness.state().gui.view_spectrogram_rois_compact);
+        harness.get_by_label("View").click();
+        harness.run();
+        harness.get_by_label("Spectrogram ROIs").hover();
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_label("Compact View")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+        harness.get_by_label("Compact View").click();
+        harness.run();
+        assert!(
+            harness.state().gui.view_spectrogram_rois_compact,
+            "clicking View -> Spectrogram ROIs -> Compact View must toggle live state via execute_command_id"
+        );
+
+        // Re-open the submenu on the next frame and verify MenuBarViewState reflects true.
+        if harness.query_by_label("Compact View").is_none() {
+            harness.get_by_label("View").click();
+            harness.run();
+            harness.get_by_label("Spectrogram ROIs").hover();
+            harness.run();
+        }
+        assert_eq!(
+            harness
+                .get_by_label("Compact View")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::True),
+            "next frame's MenuBarViewState must render Compact View checkbox as checked"
+        );
+
+        // 2. Toggle View -> Spectrum -> Show ROI Labels (true -> false) persisted in settings.temp.
+        assert!(
+            harness
+                .state()
+                .core
+                .settings
+                .read_settings()
+                .temp
+                .spectrum_view_show_roi_labels
+        );
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Spectrum")
+            .hover();
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_label("Show ROI Labels")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        harness.get_by_label("Show ROI Labels").click();
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .core
+                .settings
+                .read_settings()
+                .temp
+                .spectrum_view_show_roi_labels,
+            "clicking View -> Spectrum -> Show ROI Labels must toggle settings.temp.spectrum_view_show_roi_labels"
+        );
+
+        if harness.query_by_label("Show ROI Labels").is_none() {
+            harness.get_by_label("View").click();
+            harness.run();
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Button, "Spectrum")
+                .hover();
+            harness.run();
+        }
+        assert_eq!(
+            harness
+                .get_by_label("Show ROI Labels")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::False),
+            "next frame's MenuBarViewState must render Show ROI Labels checkbox as unchecked"
         );
 
         drop(std::fs::remove_dir_all(&dir));

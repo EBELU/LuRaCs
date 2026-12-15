@@ -118,11 +118,29 @@ mod tests {
             );
         }
 
-        // When locked (SI mode), the activity rail is hidden.
+        // When locked (SI mode), the activity rail is hidden and direct render_activity_rail returns empty.
         harness.state_mut().view.locked = true;
         harness.run();
         assert!(harness.query_by_label("Data Library").is_none());
         assert!(harness.query_by_label("Detectors").is_none());
         assert!(harness.query_by_label("Settings").is_none());
+
+        let mut locked_harness = Harness::builder()
+            .with_size(egui::vec2(200.0, 200.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, out: &mut Option<Vec<&'static str>>| {
+                    *out = Some(render_activity_rail(
+                        ui,
+                        &RailViewState {
+                            locked: true,
+                            ..Default::default()
+                        },
+                    ));
+                },
+                None,
+            );
+        locked_harness.run();
+        assert_eq!(*locked_harness.state(), Some(Vec::new()));
     }
 }
