@@ -1721,6 +1721,7 @@ impl Gui {
                 }
                 GuiAction::ResetBuiltInLayouts => {
                     self.workbench.store.reset_all_built_ins();
+                    self.workbench.pre_si_preset_id = None;
                     DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
@@ -1752,6 +1753,7 @@ impl Gui {
                 GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
                     Ok(store) => {
                         self.workbench.store = store;
+                        self.workbench.pre_si_preset_id = None;
                         DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                         self.workbench.mark_dirty();
                         self.workbench.save_if_dirty();

@@ -222,6 +222,7 @@ impl DockArea {
         let resize_state_id = dock_id.with("active_floating_resize");
         let flyout_state_id = dock_id.with("active_flyout");
         let native_init_ids_key = dock_id.with("native_init_ids");
+        let snap_in_app_key = dock_id.with("snap_in_app_floating_pos");
         ctx.data_mut(|d| {
             d.remove::<ActiveDrag<K>>(drag_state_id);
             d.remove::<ActiveResize>(resize_state_id);
@@ -232,6 +233,9 @@ impl DockArea {
                     d.remove::<Pos2>(dock_id.with(("return_in_app_pos", leaf_id)));
                 }
             }
+            // Force one-shot `current_pos` on in-app floating groups on the next frame so
+            // stale `egui::AreaState` from a previous preset with the same `LeafId` never wins.
+            d.insert_temp(snap_in_app_key, true);
         });
     }
 
@@ -446,6 +450,35 @@ impl DockArea {
             None
         };
 
+        let snap_in_app_floating_pos = ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<bool>(self.id.with("snap_in_app_floating_pos")))
+            .unwrap_or(false);
+
+        // Prune any stale `NativeInitGeom` entries whose floating group was closed/removed.
+        let native_init_ids_key = self.id.with("native_init_ids");
+        ui.ctx().data_mut(|d| {
+            if let Some(mut ids) = d.get_temp::<Vec<LeafId>>(native_init_ids_key) {
+                let mut changed = false;
+                ids.retain(|leaf_id| {
+                    let still_floating = workspace.floating.iter().any(|g| g.id == *leaf_id);
+                    if !still_floating {
+                        d.remove::<NativeInitGeom>(self.id.with(("native_init_geom", *leaf_id)));
+                        d.remove::<Pos2>(self.id.with(("return_in_app_pos", *leaf_id)));
+                        changed = true;
+                    }
+                    still_floating
+                });
+                if changed {
+                    if ids.is_empty() {
+                        d.remove::<Vec<LeafId>>(native_init_ids_key);
+                    } else {
+                        d.insert_temp(native_init_ids_key, ids);
+                    }
+                }
+            }
+        });
+
         let mut render_ctx = RenderCtx {
             dock_id: self.id,
             tokens: &tokens,
@@ -455,6 +488,7 @@ impl DockArea {
             collapse_left_leaf,
             collapse_right_leaf,
             cancelled_floating_snap,
+            snap_in_app_floating_pos,
             active_drag: &mut active_drag,
             active_resize: &mut active_resize,
             actions: &mut actions,
@@ -995,6 +1029,7 @@ struct RenderCtx<'a, K> {
     collapse_left_leaf: Option<LeafId>,
     collapse_right_leaf: Option<LeafId>,
     cancelled_floating_snap: Option<(LeafId, Pos2)>,
+    snap_in_app_floating_pos: bool,
     active_drag: &'a mut Option<ActiveDrag<K>>,
     active_resize: &'a mut Option<ActiveResize>,
     actions: &'a mut Vec<DockAction<K>>,
@@ -1954,7 +1989,8 @@ fn render_floating<K, V>(
         let forced_pos = is_grip_dragging
             .or(is_resizing_pos)
             .or(snap_pos)
-            .or(returned_from_native);
+            .or(returned_from_native)
+            .or_else(|| rcx.snap_in_app_floating_pos.then_some(clamped_pos));
 
         let mut captured_strip: Option<StripTarget> = None;
         let mut area = Area::new(area_id)

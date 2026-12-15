@@ -52,6 +52,8 @@ fn is_machine_local_file(path: &Path) -> bool {
     matches!(name, "settings.json" | "app.ron" | "layouts.json")
         || (name.starts_with(".layouts.json.") && name.ends_with(".tmp"))
         || (name.starts_with(".settings.json.") && name.ends_with(".tmp"))
+        || (name.starts_with(".app.ron.") && name.ends_with(".tmp"))
+        || name == "app.ron.tmp"
 }
 
 /// Archive every file under `library_path`, preserving relative paths.
@@ -170,14 +172,14 @@ pub fn unzip_library(
             reason: "path escapes the archive root",
         })?;
 
+        if is_machine_local_file(&safe_name) {
+            continue;
+        }
+
         let out_path = library_path.join(&safe_name);
 
         if entry.is_dir() {
             fs::create_dir_all(&out_path)?;
-            continue;
-        }
-
-        if is_machine_local_file(&safe_name) {
             continue;
         }
 
@@ -305,7 +307,11 @@ mod tests {
         // 2. Import must preserve an existing local layouts.json (and settings.json/app.ron)
         //    even if a hand-crafted or legacy archive contains those entries.
         let local_layouts = br#"{"schema_version":2,"local":true}"#;
+        let local_settings = br#"{"local_settings":true}"#;
+        let local_app_ron = b"local-app-ron";
         fs::write(dst.join("layouts.json"), local_layouts).unwrap();
+        fs::write(dst.join("settings.json"), local_settings).unwrap();
+        fs::write(dst.join("app.ron"), local_app_ron).unwrap();
         {
             let f = File::create(&crafted_zip).unwrap();
             let mut zw = ZipWriter::new(f);
@@ -315,8 +321,14 @@ mod tests {
             zw.start_file("layouts.json", opts).unwrap();
             zw.write_all(b"{\"schema_version\":2,\"overwritten\":true}")
                 .unwrap();
+            zw.start_file("sub/layouts.json", opts).unwrap();
+            zw.write_all(b"nested-layouts").unwrap();
+            zw.start_file("sub\\layouts.json", opts).unwrap();
+            zw.write_all(b"backslash-layouts").unwrap();
             zw.start_file(".layouts.json.999.tmp", opts).unwrap();
             zw.write_all(b"stale-tmp").unwrap();
+            zw.start_file(".app.ron.999.tmp", opts).unwrap();
+            zw.write_all(b"stale-app-ron-tmp").unwrap();
             zw.start_file("settings.json", opts).unwrap();
             zw.write_all(b"{\"overwritten\":true}").unwrap();
             zw.start_file("app.ron", opts).unwrap();
@@ -331,9 +343,11 @@ mod tests {
             b"{\"imported\":true}"
         );
         assert_eq!(fs::read(dst.join("layouts.json")).unwrap(), local_layouts);
+        assert_eq!(fs::read(dst.join("settings.json")).unwrap(), local_settings);
+        assert_eq!(fs::read(dst.join("app.ron")).unwrap(), local_app_ron);
+        assert!(!dst.join("sub").join("layouts.json").exists());
         assert!(!dst.join(".layouts.json.999.tmp").exists());
-        assert!(!dst.join("settings.json").exists());
-        assert!(!dst.join("app.ron").exists());
+        assert!(!dst.join(".app.ron.999.tmp").exists());
 
         drop(fs::remove_dir_all(&dir));
     }
