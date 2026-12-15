@@ -180,7 +180,9 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         BkgType::Linear => 2,
         BkgType::Quadratic | BkgType::Stepped => 3,
     };
-    let use_joint_continuum = opts.continuum_mode == ContinuumMode::Joint
+    let use_joint_continuum = (opts.continuum_mode == ContinuumMode::Joint
+        || opts.bkg_type == BkgType::Stepped
+        || opts.weighting == RoiWeighting::PoissonCash)
         && opts.bkg_type != BkgType::None
         && x_region.len() > n_peaks * peak_arity + continuum_dof + 1;
 
@@ -247,12 +249,15 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         .as_deref()
         .map(|c| descending_to_pivoted(c, x_mid));
 
+    let require_positive_continuum = use_cash || pg_bg.is_some();
+
     let primary_params = fit_spec.make_params(
         &guesses,
         &active_bounds,
         seed_pivoted.as_deref(),
         dx_reg,
         false,
+        require_positive_continuum,
     )?;
 
     let max_iter = opts.max_iter.max(1);
@@ -363,6 +368,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                 seed_pivoted.as_deref(),
                 dx_reg,
                 true,
+                require_positive_continuum,
             )?;
             let rep = run_solver(&retry_params, true)
                 .map_err(|_| FitError::NonPhysical("rslmfit solver failed"))?;
@@ -567,6 +573,7 @@ impl ComposedRoiModel {
         seed_pivoted: Option<&[f64]>,
         dx_reg: f64,
         bounded_shared_sigma: bool,
+        require_positive_continuum: bool,
     ) -> FitterResult<Parameters> {
         let mut params = self
             .model
@@ -687,35 +694,28 @@ impl ComposedRoiModel {
             }
         }
 
-        let region_lo = active_bounds
-            .iter()
-            .fold(f64::INFINITY, |acc, &(l, _)| acc.min(l));
-        let region_hi = active_bounds
-            .iter()
-            .fold(f64::NEG_INFINITY, |acc, &(_, u)| acc.max(u));
-        let half_span = (0.5 * (region_hi - region_lo)).max(dx_reg);
-
         match &self.continuum {
             ContinuumHandle::None => {}
             ContinuumHandle::Linear(lin) => {
-                let c0 = seed_pivoted
-                    .and_then(|s| s.first().copied())
-                    .unwrap_or(0.0)
-                    .max(0.0);
+                let c0 = seed_pivoted.and_then(|s| s.first().copied()).unwrap_or(0.0);
                 let c1 = seed_pivoted.and_then(|s| s.get(1).copied()).unwrap_or(0.0);
-                if c0 > 0.0 {
-                    let max_slope = c0 / half_span;
+                if require_positive_continuum {
+                    let region_lo = active_bounds
+                        .iter()
+                        .fold(f64::INFINITY, |acc, &(l, _)| acc.min(l));
+                    let region_hi = active_bounds
+                        .iter()
+                        .fold(f64::NEG_INFINITY, |acc, &(_, u)| acc.max(u));
+                    let half_span = (0.5 * (region_hi - region_lo)).max(dx_reg);
+                    let c0_pos = c0.max(1e-3);
+                    let max_slope = 0.95 * c0_pos / half_span;
                     params
-                        .set(lin.coeff(0), c0)
-                        .and_then(|p| p.bounds(0.65 * c0, 1.35 * c0))
+                        .set(lin.coeff(0), c0_pos)
+                        .and_then(|p| p.min(1e-6))
                         .map_err(|_| FitError::InvalidInitialParams)?;
-                    let c1_clamped = c1.clamp(-max_slope, max_slope);
-                    let slope_slack = (0.35 * c0 / half_span).max(0.35 * c1.abs());
-                    let s_lo = (c1_clamped - slope_slack).max(-max_slope);
-                    let s_hi = (c1_clamped + slope_slack).min(max_slope);
                     params
-                        .set(lin.coeff(1), c1_clamped)
-                        .and_then(|p| p.bounds(s_lo, s_hi))
+                        .set(lin.coeff(1), c1.clamp(-max_slope, max_slope))
+                        .and_then(|p| p.bounds(-max_slope, max_slope))
                         .map_err(|_| FitError::InvalidInitialParams)?;
                 } else {
                     params
@@ -2043,5 +2043,120 @@ mod tests {
         // Tight Gaussian MAP prior centered at 2.0 pulls fitted sigma toward 2.0.
         assert!(out_prior.fits[0].sigma() < out_unregularized.fits[0].sigma() - 0.1);
         assert!(out_prior.fits[0].quality.durbin_watson.is_some());
+    }
+
+    #[test]
+    fn test_hpge_k40_linear_continuum_not_trapped_above_right_flank() {
+        // Real HPGe K-40 ROI (DetX_Th_Cyklotron, 1454.53..1467.76 keV):
+        // left baseline ~22 counts, right baseline ~15 counts, peak ~629 counts with low-energy tail.
+        let roi_y: [f64; 72] = [
+            26.0, 20.0, 22.0, 24.0, 18.0, 20.0, 11.0, 25.0, 22.0, 24.0, 24.0, 30.0, 28.0, 27.0,
+            29.0, 32.0, 46.0, 48.0, 57.0, 63.0, 71.0, 92.0, 100.0, 114.0, 150.0, 181.0, 221.0,
+            256.0, 309.0, 364.0, 431.0, 530.0, 535.0, 556.0, 623.0, 629.0, 615.0, 525.0, 517.0,
+            445.0, 355.0, 308.0, 246.0, 187.0, 125.0, 87.0, 70.0, 51.0, 28.0, 23.0, 14.0, 14.0,
+            15.0, 16.0, 14.0, 15.0, 10.0, 19.0, 18.0, 14.0, 12.0, 12.0, 15.0, 13.0, 16.0, 20.0,
+            14.0, 20.0, 19.0, 20.0, 10.0, 22.0,
+        ];
+        let x0 = 1_454.642_480_963_514_8_f64;
+        let dx = 0.183_126_874_284_602_f64;
+        let pad = 4usize;
+        let n = roi_y.len() + 2 * pad;
+        let x: Vec<f64> = (0..n)
+            .map(|k| ((k as f64) - (pad as f64)).mul_add(dx, x0))
+            .collect();
+        let fg: Vec<f64> = (0..n)
+            .map(|k| {
+                if k < pad {
+                    roi_y[0]
+                } else if k >= pad + roi_y.len() {
+                    roi_y[roi_y.len() - 1]
+                } else {
+                    roi_y[k - pad]
+                }
+            })
+            .collect();
+
+        // 1. Joint mode must satisfy unweighted normal equations (zero residual sum & first moment)
+        //    and must not get trapped with an upward-sloping baseline above the right flank.
+        let out_joint = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            100.0,
+            None,
+            &[(1454.53, 1467.76)],
+            PeakFitOptions {
+                fit_type: FitType::Gaussian,
+                weighting: RoiWeighting::Unweighted,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 1,
+                continuum_mode: ContinuumMode::Joint,
+                tolerance: 1e-6,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .expect("joint linear fit should succeed");
+        let fit_joint = &out_joint.fits[0];
+        let x_roi = &x[pad..pad + roi_y.len()];
+        let cont_joint = fit_joint.eval_continuum(x_roi);
+        let peak_joint = fit_joint.eval_peak(x_roi);
+        let x_mid = 0.5 * (x_roi[0] + x_roi[x_roi.len() - 1]);
+        let res_sum: f64 = roi_y
+            .iter()
+            .zip(peak_joint.iter().zip(cont_joint.iter()))
+            .map(|(&y, (&p, &c))| y - (p + c))
+            .sum();
+        let moment_sum: f64 = x_roi
+            .iter()
+            .zip(roi_y.iter())
+            .zip(peak_joint.iter().zip(cont_joint.iter()))
+            .map(|((&xi, &y), (&p, &c))| (xi - x_mid) * (y - (p + c)))
+            .sum();
+        assert!(
+            res_sum.abs() < 1e-1,
+            "joint unweighted fit violated sum(r)=0: res_sum={res_sum:.3}, cont_lo={:.2}, cont_hi={:.2}",
+            cont_joint[0],
+            cont_joint[cont_joint.len() - 1],
+        );
+        assert!(
+            moment_sum.abs() < 1.0,
+            "joint unweighted fit violated sum((x-x_mid)*r)=0: moment_sum={moment_sum:.3}, cont_lo={:.2}, cont_hi={:.2}",
+            cont_joint[0],
+            cont_joint[cont_joint.len() - 1],
+        );
+        assert!(
+            cont_joint[cont_joint.len() - 1] < cont_joint[0],
+            "expected downward-sloping continuum on Compton-stepped peak, got lo={:.2}, hi={:.2}",
+            cont_joint[0],
+            cont_joint[cont_joint.len() - 1],
+        );
+
+        // 2. FlankLocked mode must anchor directly to the ROI edge channels.
+        let out_flank = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            100.0,
+            None,
+            &[(1454.53, 1467.76)],
+            PeakFitOptions {
+                fit_type: FitType::Gaussian,
+                weighting: RoiWeighting::Unweighted,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 1,
+                continuum_mode: ContinuumMode::FlankLocked,
+                tolerance: 1e-6,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .expect("flank-locked linear fit should succeed");
+        let cont_flank = out_flank.fits[0].eval_continuum(x_roi);
+        assert!(
+            (cont_flank[0] - roi_y[0]).abs() < 1e-6
+                && (cont_flank[cont_flank.len() - 1] - roi_y[roi_y.len() - 1]).abs() < 1e-6,
+            "flank-locked continuum should anchor to ROI edge channels: got ({:.2}, {:.2}), expected ({:.2}, {:.2})",
+            cont_flank[0],
+            cont_flank[cont_flank.len() - 1],
+            roi_y[0],
+            roi_y[roi_y.len() - 1],
+        );
     }
 }

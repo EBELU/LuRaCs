@@ -1032,13 +1032,17 @@ impl RoiManager {
 
         let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
         let bg = bg_y_axis.as_deref().zip(bg_live);
+        let continuum_mode = match (first.bkg_type, first.weighting) {
+            (BkgType::Stepped, _) | (_, RoiWeighting::PoissonCash) => ContinuumMode::Joint,
+            _ => ContinuumMode::FlankLocked,
+        };
         let options = PeakFitOptions {
             fit_type: first.fit_type,
             weighting: first.weighting,
             scale_covar_chi2: optimizer_use_chi2_weight,
             bkg_type: first.bkg_type,
             bkg_est_channels,
-            continuum_mode: ContinuumMode::Joint,
+            continuum_mode,
             max_iter: self.optimizer_max_iter,
             tolerance: self.optimizer_tolerance,
             sigma_prior: None,
