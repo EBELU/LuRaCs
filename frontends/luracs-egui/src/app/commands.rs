@@ -400,7 +400,6 @@ impl Gui {
             }
         }
     }
-
 }
 
 /// Single exhaustive dispatch table for every [`CommandRegistry`](luracs_core::command_registry::CommandRegistry) ID.

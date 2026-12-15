@@ -3,7 +3,6 @@
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use luracs_ui_theme::Tokens;
 
-pub(super) use crate::dock::drop::paint_drop_overlay;
 use crate::dock::workspace::LeafId;
 
 #[derive(Clone)]

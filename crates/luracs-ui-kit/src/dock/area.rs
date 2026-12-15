@@ -14,9 +14,9 @@ use super::floating::{
 use super::flyout::{ActiveFlyout, render_collapsed_strip, render_flyout};
 use super::overlay::{
     ActiveDrag, DragKind, FloatingTarget, StripLookup, StripTarget, empty_root_center_drop_rect,
-    find_strip_hit, group_ghost_label, paint_drop_overlay, paint_group_drag_ghost,
+    find_strip_hit, group_ghost_label, paint_group_drag_ghost,
 };
-use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point};
+use crate::dock::drop::{DropZone, SplitAxis, drop_zone_for_point, paint_drop_overlay};
 use crate::dock::workspace::{DockNode, DockWorkspace, LeafId, clamp_fraction};
 use crate::icons::IconId;
 use crate::tabs::{

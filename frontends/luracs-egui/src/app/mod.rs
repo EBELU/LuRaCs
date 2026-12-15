@@ -71,7 +71,7 @@ pub(super) const WORKBENCH_DOCK_ID: &str = "luracs_workbench_dock";
 mod commands;
 mod shortcuts;
 #[cfg(test)]
-pub mod tests;
+pub(crate) mod tests;
 mod toasts;
 
 #[cfg(test)]
@@ -1495,7 +1495,6 @@ impl Gui {
         self.modal_stack
             .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
     }
-
 
     fn open_import_dialog(&mut self, ctx: &egui::Context, core: &AppCore) {
         if self.menu_file_dialog.slot.is_pending() {

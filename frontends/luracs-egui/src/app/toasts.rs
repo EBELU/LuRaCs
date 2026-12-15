@@ -23,10 +23,6 @@ pub struct ToastMessage {
     pub expires_at: std::time::Instant,
 }
 
-// ===========================================================================
-// EguiApp (eframe::App entry point)
-// ===========================================================================
-
 /// Infer a semantic [`ToastTone`] from a status message string.
 #[must_use]
 pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
@@ -205,8 +201,4 @@ impl Gui {
             self.toasts.retain(|t| !dismissed_ids.contains(&t.id));
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Core Event Handling (Frontend)
-    // -----------------------------------------------------------------------
 }

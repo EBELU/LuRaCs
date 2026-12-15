@@ -29,7 +29,6 @@ use luracs_core::theme::ThemeManager;
 
 use super::detector_settings::{DeviceSettingsDraft, render_detector_settings_pane};
 
-
 mod draft;
 mod sections;
 mod shortcuts;
@@ -42,7 +41,6 @@ use draft::DrawMode;
 #[cfg(test)]
 use sections::color_scheme_label;
 use sections::section;
-
 
 pub const VIEWPORT_ID: &str = "settings_window";
 
