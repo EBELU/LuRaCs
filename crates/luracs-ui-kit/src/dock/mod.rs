@@ -6,6 +6,9 @@
 
 pub mod area;
 pub mod drop;
+mod floating;
+mod flyout;
+mod overlay;
 pub mod workspace;
 
 pub use area::{COLLAPSED_STRIP_WIDTH, DockArea, DockTabViewer};
