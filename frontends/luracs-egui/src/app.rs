@@ -207,9 +207,9 @@ impl EguiApp {
                 );
             }
             crate::theme_egui::apply_startup_theme(
+                ctx,
                 theme_manager.current(),
                 &theme_settings,
-                ctx,
             );
         }
         // The startup apply is not a user change — discard its event so we
@@ -612,7 +612,13 @@ impl Gui {
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
-            crate::theme_egui::apply_theme_to_ctx(tm.current(), ui.ctx());
+            let theme_settings = core.settings.read_settings().theme.clone();
+            crate::theme_egui::apply_appearance(
+                ui.ctx(),
+                tm.current(),
+                crate::theme_egui::CraftAppearance::from_theme_settings(&theme_settings),
+                theme_settings.font_size as f32,
+            );
             self.last_theme_version = tm.version();
             let colors = tm.current().resolved_plot();
             self.spectrum_screen.retheme(&colors);
@@ -1090,6 +1096,10 @@ impl Gui {
                         .settings_dialog
                         .request_cancel(&core.settings, &mut self.modal_stack)
                     {
+                        if let Some(tm) = core.theme_manager() {
+                            self.settings_dialog
+                                .revert_live_preview(ctx, tm.registry());
+                        }
                         self.settings_dialog.open = false;
                         let settings_vp =
                             egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);

@@ -23,14 +23,14 @@ flowchart TD
         LOG["1. logging::init_logging -> LogBuffer ring buffer"]
         LOAD_S["2. Load SharedSettings from base dir"]
         IDX["3. IoManager::file_index.run_index_all() -> load_indexed_instruments()"]
-        THM_INIT["4. ThemeManager + apply_craft_appearance -> egui Visuals / mobile CSS"]
+        THM_INIT["4. ThemeManager + apply_startup_theme / apply_appearance -> egui Visuals / mobile CSS"]
     end
 
     subgraph LIVE["Live Settings Propagation"]
         UI_SET["SettingsDialog::apply / Mobile SettingsView"]
         SHARED_S["SharedSettings (Arc RwLock Settings) + SettingsApplyEffects"]
         SYNC_POLL["Scanning intervals -> RunManager::set_poll_config() -> live DeviceRunner intervals"]
-        SYNC_FONT["Theme / font_size (8..=48) -> apply_craft_appearance / apply_tokens_to_ctx -> UiMetrics & ViewportShell::Fixed rescale"]
+        SYNC_FONT["Theme / CraftAppearance / font_size (8..=48) -> apply_appearance -> apply_tokens_to_ctx -> UiMetrics & ViewportShell::Fixed rescale"]
         SAVE_S["AppCore::shutdown() -> persist SharedSettings + close SQLite + shutdown RunManager"]
     end
 

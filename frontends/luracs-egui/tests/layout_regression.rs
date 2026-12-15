@@ -32,8 +32,8 @@ use luracs_egui::gui::{
     CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, GuiAction, InfoModal, Modal,
     ModalKind, PlotMode, ResolutionWindow, SettingsDialog,
 };
-use luracs_egui::theme_egui::{active_craft_brightness, active_craft_scheme, set_craft_brightness};
-use luracs_ui_theme::{Brightness, Scheme};
+use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
+use luracs_ui_theme::{Brightness, Density, Scheme, tokens_from_ctx};
 use ndarray::Array1;
 
 struct TempDirGuard(PathBuf);
@@ -2005,7 +2005,17 @@ fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, app: &mut EguiApp| {
-                    set_craft_brightness(ui.ctx(), Scheme::Quiet, brightness, 13.5);
+                    let theme_def = app.core.theme_manager().unwrap().current().clone();
+                    apply_appearance(
+                        ui.ctx(),
+                        &theme_def,
+                        CraftAppearance {
+                            scheme: Scheme::Quiet,
+                            brightness: Some(brightness),
+                            density: Density::Comfortable,
+                        },
+                        13.5,
+                    );
                     app.render_ui(ui);
                 },
                 app,
@@ -2018,8 +2028,9 @@ fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
             );
             harness.run();
 
-            assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Quiet);
-            assert_eq!(active_craft_brightness(&harness.ctx), Some(brightness));
+            let tokens = tokens_from_ctx(&harness.ctx);
+            assert_eq!(tokens.scheme, Scheme::Quiet);
+            assert_eq!(tokens.brightness, brightness);
             assert_all_visible_panels_positive_and_non_overlapping(
                 &harness.state().gui.last_panel_rects,
                 &format!("{label}/{preset_id}"),

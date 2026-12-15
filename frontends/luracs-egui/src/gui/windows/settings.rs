@@ -20,7 +20,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use serde_json::Value;
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::SettingsSideEffects;
@@ -92,9 +91,7 @@ const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
 struct SettingsDraft {
     // Theme
     theme_name: String,
-    craft_scheme: luracs_ui_theme::Scheme,
-    craft_brightness: Option<luracs_ui_theme::Brightness>,
-    craft_density: luracs_ui_theme::Density,
+    appearance: crate::theme_egui::CraftAppearance,
     color_rotator_scheme: ColorScheme,
     font_size: u32,
 
@@ -145,30 +142,11 @@ struct SettingsDraft {
 }
 
 impl SettingsDraft {
-    /// True when the draft differs from `s` or from the committed Craft appearance.
-    fn has_changes_with_craft(
-        &self,
-        s: &Settings,
-        committed_scheme: luracs_ui_theme::Scheme,
-        committed_brightness: Option<luracs_ui_theme::Brightness>,
-        committed_density: luracs_ui_theme::Density,
-    ) -> bool {
-        let mut baseline = Self::from_settings(s);
-        baseline.craft_scheme = committed_scheme;
-        baseline.craft_brightness = committed_brightness;
-        baseline.craft_density = committed_density;
-        *self != baseline
-    }
-
     /// Create a new `SettingsDraft` from a `Settings` instance.
     fn from_settings(s: &Settings) -> Self {
         Self {
             theme_name: s.theme.name.clone(),
-            craft_scheme: crate::theme_egui::parse_craft_scheme(s.theme.craft_scheme.as_deref()),
-            craft_brightness: crate::theme_egui::parse_craft_brightness(
-                s.theme.craft_brightness.as_deref(),
-            ),
-            craft_density: crate::theme_egui::parse_craft_density(s.theme.craft_density.as_deref()),
+            appearance: crate::theme_egui::CraftAppearance::from_theme_settings(&s.theme),
             color_rotator_scheme: s.theme.color_rotator_scheme,
             font_size: s.theme.font_size,
             keybindings: luracs_core::Keymap::from_overrides(&s.keybindings)
@@ -285,11 +263,9 @@ pub struct SettingsDialog {
     pub open: bool,
     draft: SettingsDraft,
     committed_theme_name: String,
-    committed_craft_scheme: luracs_ui_theme::Scheme,
-    committed_craft_brightness: Option<luracs_ui_theme::Brightness>,
-    committed_craft_density: luracs_ui_theme::Density,
+    committed_appearance: crate::theme_egui::CraftAppearance,
+    committed_font_size: u32,
     live_preview_dirty: bool,
-    sync_craft_from_ctx_pending: bool,
     shortcut_filter: String,
     capturing_command: Option<&'static str>,
     selected_nav: SettingsNavSelection,
@@ -312,11 +288,9 @@ impl SettingsDialog {
             open: false,
             draft: SettingsDraft::default(),
             committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
-            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
-            committed_craft_brightness: None,
-            committed_craft_density: luracs_ui_theme::Density::Comfortable,
+            committed_appearance: crate::theme_egui::CraftAppearance::default(),
+            committed_font_size: luracs_core::settings::Theme::default().font_size,
             live_preview_dirty: false,
-            sync_craft_from_ctx_pending: false,
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
@@ -333,21 +307,14 @@ impl SettingsDialog {
     #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn new_with(settings: &Settings) -> Self {
+        let draft = SettingsDraft::from_settings(settings);
         Self {
             open: false,
-            draft: SettingsDraft::from_settings(settings),
-            committed_theme_name: settings.theme.name.clone(),
-            committed_craft_scheme: crate::theme_egui::parse_craft_scheme(
-                settings.theme.craft_scheme.as_deref(),
-            ),
-            committed_craft_brightness: crate::theme_egui::parse_craft_brightness(
-                settings.theme.craft_brightness.as_deref(),
-            ),
-            committed_craft_density: crate::theme_egui::parse_craft_density(
-                settings.theme.craft_density.as_deref(),
-            ),
+            committed_theme_name: draft.theme_name.clone(),
+            committed_appearance: draft.appearance,
+            committed_font_size: draft.font_size,
+            draft,
             live_preview_dirty: false,
-            sync_craft_from_ctx_pending: false,
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
@@ -365,12 +332,10 @@ impl SettingsDialog {
     /// Call this from a menu-item handler.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
-        self.committed_theme_name = settings.theme.name.clone();
-        self.committed_craft_scheme = self.draft.craft_scheme;
-        self.committed_craft_brightness = self.draft.craft_brightness;
-        self.committed_craft_density = self.draft.craft_density;
+        self.committed_theme_name = self.draft.theme_name.clone();
+        self.committed_appearance = self.draft.appearance;
+        self.committed_font_size = self.draft.font_size;
         self.live_preview_dirty = false;
-        self.sync_craft_from_ctx_pending = true;
         self.capturing_command = None;
         self.open = true;
     }
@@ -379,12 +344,10 @@ impl SettingsDialog {
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
-            self.committed_theme_name = settings.theme.name.clone();
-            self.committed_craft_scheme = self.draft.craft_scheme;
-            self.committed_craft_brightness = self.draft.craft_brightness;
-            self.committed_craft_density = self.draft.craft_density;
+            self.committed_theme_name = self.draft.theme_name.clone();
+            self.committed_appearance = self.draft.appearance;
+            self.committed_font_size = self.draft.font_size;
             self.live_preview_dirty = false;
-            self.sync_craft_from_ctx_pending = true;
             self.capturing_command = None;
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
@@ -398,12 +361,7 @@ impl SettingsDialog {
     }
 
     fn is_dirty(&self, s: &Settings) -> bool {
-        self.draft.has_changes_with_craft(
-            s,
-            self.committed_craft_scheme,
-            self.committed_craft_brightness,
-            self.committed_craft_density,
-        )
+        self.draft != SettingsDraft::from_settings(s)
     }
 
     // -----------------------------------------------------------------------
@@ -423,19 +381,6 @@ impl SettingsDialog {
         self.poll_layout_file_dialog();
         if !self.open {
             return;
-        }
-
-        if self.sync_craft_from_ctx_pending {
-            let scheme = crate::theme_egui::active_craft_scheme(ui.ctx());
-            let brightness = crate::theme_egui::active_craft_brightness(ui.ctx());
-            let density = crate::theme_egui::active_craft_density(ui.ctx());
-            self.committed_craft_scheme = scheme;
-            self.committed_craft_brightness = brightness;
-            self.committed_craft_density = density;
-            self.draft.craft_scheme = scheme;
-            self.draft.craft_brightness = brightness;
-            self.draft.craft_density = density;
-            self.sync_craft_from_ctx_pending = false;
         }
 
         let layouts_path = {
@@ -506,12 +451,12 @@ impl SettingsDialog {
             && (cancel_clicked || outcome.close_requested)
             && self.request_cancel(settings, modal_stack)
         {
-            self.revert_live_preview(ui.ctx(), settings, theme_manager.registry());
+            self.revert_live_preview(ui.ctx(), theme_manager.registry());
             self.capturing_command = None;
             self.open = false;
         }
         if close_from_modal {
-            self.revert_live_preview(ui.ctx(), settings, theme_manager.registry());
+            self.revert_live_preview(ui.ctx(), theme_manager.registry());
             self.capturing_command = None;
             self.open = false;
         }
@@ -524,27 +469,23 @@ impl SettingsDialog {
         }
     }
 
-    fn revert_live_preview(
+    pub(crate) fn revert_live_preview(
         &mut self,
         ctx: &egui::Context,
-        settings: &SharedSettings,
         registry: &luracs_core::theme::ThemeRegistry,
     ) {
-        if self.live_preview_dirty
-            || crate::theme_egui::active_craft_density(ctx) != self.committed_craft_density
-        {
-            let theme_def = registry
+        if self.live_preview_dirty {
+            if let Some(theme_def) = registry
                 .get(&self.committed_theme_name)
-                .or_else(|| registry.iter().next());
-            let font_size = settings.read_settings().theme.font_size as f32;
-            crate::theme_egui::apply_craft_appearance(
-                theme_def,
-                ctx,
-                self.committed_craft_scheme,
-                self.committed_craft_brightness,
-                self.committed_craft_density,
-                font_size,
-            );
+                .or_else(|| registry.iter().next())
+            {
+                crate::theme_egui::apply_appearance(
+                    ctx,
+                    theme_def,
+                    self.committed_appearance,
+                    self.committed_font_size as f32,
+                );
+            }
             self.live_preview_dirty = false;
         }
     }
@@ -802,6 +743,10 @@ impl SettingsDialog {
         registry: &luracs_core::theme::ThemeRegistry,
         ui: &mut egui::Ui,
     ) {
+        let prev_theme_name = self.draft.theme_name.clone();
+        let prev_appearance = self.draft.appearance;
+        let prev_font_size = self.draft.font_size;
+
         // Theme picker sourced from the live registry, so user-loaded
         // themes appear here automatically.
         let label = registry
@@ -829,7 +774,7 @@ impl SettingsDialog {
             ui.label("Surface Style");
             luracs_ui_kit::Segmented::new("settings_craft_scheme").show(
                 ui,
-                &mut self.draft.craft_scheme,
+                &mut self.draft.appearance.scheme,
                 &[
                     (luracs_ui_theme::Scheme::Flat, "Flat"),
                     (luracs_ui_theme::Scheme::Quiet, "Quiet"),
@@ -840,7 +785,8 @@ impl SettingsDialog {
             ui.label("Craft Tone");
             let tone_label = self
                 .draft
-                .craft_brightness
+                .appearance
+                .brightness
                 .map_or("Theme Default", luracs_ui_theme::Brightness::label);
             luracs_ui_kit::CraftSelect::new("settings_craft_brightness", tone_label)
                 .width(180.0)
@@ -848,14 +794,14 @@ impl SettingsDialog {
                 .show(ui, |ui| {
                     luracs_ui_kit::CraftSelect::option_value(
                         ui,
-                        &mut self.draft.craft_brightness,
+                        &mut self.draft.appearance.brightness,
                         None,
                         "Theme Default",
                     );
                     for tone in luracs_ui_theme::Brightness::ALL {
                         luracs_ui_kit::CraftSelect::option_value(
                             ui,
-                            &mut self.draft.craft_brightness,
+                            &mut self.draft.appearance.brightness,
                             Some(tone),
                             tone.label(),
                         );
@@ -864,22 +810,14 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("UI Density");
-            let prev_density = self.draft.craft_density;
             luracs_ui_kit::Segmented::new("settings_craft_density").show(
                 ui,
-                &mut self.draft.craft_density,
+                &mut self.draft.appearance.density,
                 &[
                     (luracs_ui_theme::Density::Compact, "Compact"),
                     (luracs_ui_theme::Density::Comfortable, "Comfortable"),
                 ],
             );
-            if self.draft.craft_density != prev_density {
-                let theme_def = registry
-                    .get(&self.committed_theme_name)
-                    .or_else(|| registry.iter().next());
-                crate::theme_egui::set_craft_density(theme_def, ui.ctx(), self.draft.craft_density);
-                self.live_preview_dirty = true;
-            }
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
@@ -909,6 +847,28 @@ impl SettingsDialog {
                 .show(ui);
             ui.end_row();
         });
+
+        let theme_name_changed = self.draft.theme_name != prev_theme_name;
+        if theme_name_changed && self.draft.appearance.brightness == prev_appearance.brightness {
+            // Switching to a named theme clears any active Craft Tone override so the
+            // newly picked theme's own palette is immediately visible.
+            self.draft.appearance.brightness = None;
+        }
+        if (theme_name_changed
+            || self.draft.appearance != prev_appearance
+            || self.draft.font_size != prev_font_size)
+            && let Some(theme_def) = registry
+                .get(&self.draft.theme_name)
+                .or_else(|| registry.iter().next())
+        {
+            crate::theme_egui::apply_appearance(
+                ui.ctx(),
+                theme_def,
+                self.draft.appearance,
+                self.draft.font_size as f32,
+            );
+            self.live_preview_dirty = true;
+        }
     }
 
     fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
@@ -1503,52 +1463,41 @@ impl SettingsDialog {
         let mut effects = SettingsSideEffects::default();
         let current_theme_name = settings.read_settings().theme.name.clone();
         let theme_name_changed = current_theme_name != self.draft.theme_name;
-        if theme_name_changed && self.draft.craft_brightness == self.committed_craft_brightness {
-            self.draft.craft_brightness = None;
+        if theme_name_changed
+            && self.draft.appearance.brightness == self.committed_appearance.brightness
+        {
+            self.draft.appearance.brightness = None;
         }
 
-        // ---- 0. Craft Surface Style, Tone, & Density ----
-        let craft_appearance_changed = self.draft.craft_scheme != self.committed_craft_scheme
-            || self.draft.craft_brightness != self.committed_craft_brightness
-            || self.draft.craft_density != self.committed_craft_density;
-        if craft_appearance_changed {
-            let theme_def = registry
+        // ---- 1. Apply appearance & commit theme/appearance/font state ----
+        let appearance_changed = self.draft.appearance != self.committed_appearance;
+        let font_size_changed = self.draft.font_size != self.committed_font_size;
+        if theme_name_changed || appearance_changed || font_size_changed || self.live_preview_dirty
+        {
+            if let Some(theme_def) = registry
                 .get(&self.draft.theme_name)
-                .or_else(|| registry.iter().next());
-            crate::theme_egui::apply_craft_appearance(
-                theme_def,
-                ui.ctx(),
-                self.draft.craft_scheme,
-                self.draft.craft_brightness,
-                self.draft.craft_density,
-                self.draft.font_size as f32,
-            );
-            self.committed_craft_scheme = self.draft.craft_scheme;
-            self.committed_craft_brightness = self.draft.craft_brightness;
-            self.committed_craft_density = self.draft.craft_density;
+                .or_else(|| registry.iter().next())
+            {
+                crate::theme_egui::apply_appearance(
+                    ui.ctx(),
+                    theme_def,
+                    self.draft.appearance,
+                    self.draft.font_size as f32,
+                );
+            }
+            self.committed_theme_name = self.draft.theme_name.clone();
+            self.committed_appearance = self.draft.appearance;
+            self.committed_font_size = self.draft.font_size;
             self.live_preview_dirty = false;
         }
-
-        // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         if theme_name_changed {
-            self.committed_theme_name = self.draft.theme_name.clone();
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetTheme {
                     name: self.draft.theme_name.clone(),
                 });
-            // Belt-and-braces: also persist here so `settings.theme.name`
-            // is correct on this frame even before the event queue drains.
-            let mut s = settings.write_settings();
-            drop(s.update(
-                Category::Theme,
-                "name",
-                Value::String(self.draft.theme_name.clone()),
-            ));
-            drop(s);
         }
 
-        // ---- 2. Everything else, under a single write lock ----
-        let mut font_size_changed = false;
+        // ---- 2. Persist all settings under a single write lock ----
         let mut color_scheme_changed = false;
         let mut spectrogram_history_changed: Option<usize> = None;
         let mut logging_catch_changed: Option<bool> = None;
@@ -1565,26 +1514,12 @@ impl SettingsDialog {
                 };
             }
 
-            // Theme (remaining)
-            if craft_appearance_changed {
-                let scheme_val = Some(
-                    crate::theme_egui::format_craft_scheme(self.draft.craft_scheme).to_string(),
-                );
-                if s.theme.craft_scheme != scheme_val {
-                    put!(Category::Theme, "craft_scheme", scheme_val);
-                }
-                let brightness_val =
-                    crate::theme_egui::format_craft_brightness(self.draft.craft_brightness)
-                        .map(str::to_string);
-                if s.theme.craft_brightness != brightness_val {
-                    put!(Category::Theme, "craft_brightness", brightness_val);
-                }
-                let density_val = Some(
-                    crate::theme_egui::format_craft_density(self.draft.craft_density).to_string(),
-                );
-                if s.theme.craft_density != density_val {
-                    put!(Category::Theme, "craft_density", density_val);
-                }
+            // Theme
+            if theme_name_changed {
+                s.theme.name = self.draft.theme_name.clone();
+            }
+            if appearance_changed {
+                self.draft.appearance.write_to_theme_settings(&mut s.theme);
             }
             if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {
                 put!(
@@ -1596,7 +1531,6 @@ impl SettingsDialog {
             }
             if s.theme.font_size != self.draft.font_size {
                 put!(Category::Theme, "font_size", self.draft.font_size);
-                font_size_changed = true;
             }
 
             // Plotting
@@ -1809,13 +1743,6 @@ impl SettingsDialog {
         } // write lock released
 
         // ---- 3. Side effects ----
-        if font_size_changed {
-            luracs_ui_theme::apply_tokens_to_ctx(
-                ui.ctx(),
-                &luracs_ui_theme::tokens_from_ctx(ui.ctx()),
-                self.draft.font_size as f32,
-            );
-        }
         if color_scheme_changed {
             effects.color_scheme = Some(self.draft.color_rotator_scheme);
             tracing::info!(
@@ -2028,25 +1955,7 @@ mod tests {
         )
         .unwrap();
         let settings = Settings::builder().paths(paths).build().unwrap();
-        let draft = SettingsDraft::from_settings(&settings);
-        let dlg = SettingsDialog {
-            open: false,
-            draft,
-            committed_theme_name: settings.theme.name,
-            committed_craft_scheme: luracs_ui_theme::Scheme::Flat,
-            committed_craft_brightness: None,
-            committed_craft_density: luracs_ui_theme::Density::Comfortable,
-            live_preview_dirty: false,
-            sync_craft_from_ctx_pending: false,
-            shortcut_filter: String::new(),
-            capturing_command: None,
-            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
-            device_drafts: HashMap::new(),
-            layout_file_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
-            last_sidebar_rect: egui::Rect::NOTHING,
-            last_content_rect: egui::Rect::NOTHING,
-        };
+        let dlg = SettingsDialog::new_with(&settings);
 
         let registry = ThemeRegistry::with_builtins();
 
@@ -2240,6 +2149,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
@@ -2331,6 +2241,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut HarnessState| {
@@ -2408,6 +2319,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut HarnessState| {
@@ -2486,9 +2398,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_craft_scheme_and_brightness_stage_cancel_and_apply() {
-        use crate::theme_egui::{active_craft_brightness, active_craft_scheme};
-        use luracs_ui_theme::{Brightness, Scheme, tokens_from_ctx};
+    fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
+        use crate::theme_egui::apply_startup_theme;
+        use luracs_ui_theme::{Brightness, Density, Scheme, tokens_from_ctx};
 
         let dir = std::env::temp_dir().join(format!(
             "luracs_test_settings_craft_stage_{}",
@@ -2496,6 +2408,8 @@ mod tests {
         ));
         drop(std::fs::remove_dir_all(&dir));
         let app = crate::app::tests::make_headless_app(&dir);
+        let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+        let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
         let mut dlg = SettingsDialog::new();
         dlg.open_with(&app.core.settings.read_settings());
 
@@ -2507,6 +2421,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut HarnessState| {
@@ -2525,41 +2440,101 @@ mod tests {
                 },
             );
 
+        // Apply initial startup theme to the test harness ctx so tokens reflect committed state.
+        apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+        let baseline_tokens = tokens_from_ctx(&harness.ctx);
         harness.run();
-        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Flat);
-        assert_eq!(active_craft_brightness(&harness.ctx), None);
-        assert!(!harness.state().dlg.is_dirty(&harness.state().app.core.settings.read_settings()));
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
+        assert_eq!(
+            tokens_from_ctx(&harness.ctx).typography.body,
+            initial_theme_settings.font_size as f32
+        );
+        assert!(
+            !harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
 
-        // Stage Scheme::Quiet + Brightness::Light without applying -> dirty, but ctx unchanged.
+        // Live preview all 5 appearance controls:
+        // 1. Surface Style -> Quiet
         harness.get_by_label("Quiet").click();
         harness.run();
-        harness.state_mut().dlg.draft.craft_brightness = Some(Brightness::Light);
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+
+        // 2. UI Density -> Compact
+        harness.get_by_label("Compact").click();
         harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
+        assert_eq!(tokens_from_ctx(&harness.ctx).size.rail_width, 36.0);
+
+        // 3. Craft Tone -> Light (via CraftSelect popup)
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Craft Tone")
+            .click();
+        harness.run();
+        harness.get_by_label("Light").click();
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Light);
+        assert!(!tokens_from_ctx(&harness.ctx).dark_mode);
+
+        // 4. Font size -> increment via slider keyboard step
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Font size")
+            .focus();
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run();
+        let previewed_font_size = harness.state().dlg.draft.font_size;
+        assert_ne!(previewed_font_size, initial_theme_settings.font_size);
+        assert_eq!(
+            tokens_from_ctx(&harness.ctx).typography.body,
+            previewed_font_size as f32
+        );
+
+        // 5. Theme -> Catppuccin Latte (clears Craft Tone override and shows light theme palette)
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme")
+            .click();
+        harness.run();
+        harness.get_by_label("Catppuccin Latte").click();
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.draft.theme_name,
+            luracs_core::theme::names::CATPPUCCIN_LATTE
+        );
+        assert_eq!(harness.state().dlg.draft.appearance.brightness, None);
+        assert!(!tokens_from_ctx(&harness.ctx).dark_mode);
+
         assert!(
             harness
                 .state()
                 .dlg
                 .is_dirty(&harness.state().app.core.settings.read_settings()),
-            "staging Craft scheme/brightness must mark settings dirty"
+            "live-previewed appearance changes must mark settings dirty"
         );
-        assert_eq!(
-            active_craft_scheme(&harness.ctx),
-            Scheme::Flat,
-            "staging must not mutate ctx before Apply"
-        );
-        assert_eq!(active_craft_brightness(&harness.ctx), None);
 
-        // Cancel -> opens discard modal; OK discard closes without mutating ctx.
+        // Cancel -> opens discard modal; OK discard reverts ALL 5 back to committed baseline.
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(harness.state().dlg.open);
         harness.get_by_label("OK").click();
         harness.run();
         assert!(!harness.state().dlg.open);
-        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Flat);
-        assert_eq!(active_craft_brightness(&harness.ctx), None);
 
-        // Reopen, stage Quiet + Dark, and Apply -> commits to ctx and clears dirty.
+        let reverted = tokens_from_ctx(&harness.ctx);
+        assert_eq!(reverted.scheme, baseline_tokens.scheme);
+        assert_eq!(reverted.brightness, baseline_tokens.brightness);
+        assert_eq!(reverted.density, baseline_tokens.density);
+        assert_eq!(reverted.dark_mode, baseline_tokens.dark_mode);
+        assert_eq!(reverted.typography.body, baseline_tokens.typography.body);
+        assert_eq!(
+            reverted.colors.surface.panel,
+            baseline_tokens.colors.surface.panel
+        );
+
+        // Reopen, select Quiet + Dark + Compact, and Apply -> commits to ctx, persists to disk,
+        // and restores identically via apply_startup_theme.
         {
             let st = harness.state_mut();
             st.dlg.open_with(&st.app.core.settings.read_settings());
@@ -2567,42 +2542,59 @@ mod tests {
         harness.run();
         harness.get_by_label("Quiet").click();
         harness.run();
-        harness.state_mut().dlg.draft.craft_brightness = Some(Brightness::Dark);
+        harness.get_by_label("Compact").click();
+        harness.run();
+        harness.state_mut().dlg.draft.appearance.brightness = Some(Brightness::Dark);
         harness.run();
         harness.get_by_label("Apply").click();
         harness.run();
 
-        assert_eq!(active_craft_scheme(&harness.ctx), Scheme::Quiet);
-        assert_eq!(active_craft_brightness(&harness.ctx), Some(Brightness::Dark));
-        let tokens = tokens_from_ctx(&harness.ctx);
-        assert_eq!(tokens.scheme, Scheme::Quiet);
-        assert_eq!(tokens.brightness, Brightness::Dark);
-        assert!(!harness.state().dlg.is_dirty(&harness.state().app.core.settings.read_settings()));
+        let applied_tokens = tokens_from_ctx(&harness.ctx);
+        assert_eq!(applied_tokens.scheme, Scheme::Quiet);
+        assert_eq!(applied_tokens.brightness, Brightness::Dark);
+        assert_eq!(applied_tokens.density, Density::Compact);
+        assert!(
+            !harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
 
-        // Verify persisted into settings.theme and written to settings.json.
+        // Verify persisted into settings.theme, written to settings.json, and startup-restored identically.
         {
             let s = harness.state().app.core.settings.read_settings();
             assert_eq!(s.theme.craft_scheme.as_deref(), Some("quiet"));
             assert_eq!(s.theme.craft_brightness.as_deref(), Some("dark"));
+            assert_eq!(s.theme.craft_density.as_deref(), Some("compact"));
             let paths = s.paths.clone();
             drop(s);
             let mut reloaded = Settings::with_paths(paths);
             reloaded.load().unwrap();
             assert_eq!(reloaded.theme.craft_scheme.as_deref(), Some("quiet"));
             assert_eq!(reloaded.theme.craft_brightness.as_deref(), Some("dark"));
+            assert_eq!(reloaded.theme.craft_density.as_deref(), Some("compact"));
+
+            let fresh_ctx = egui::Context::default();
+            apply_startup_theme(&fresh_ctx, &initial_theme_def, &reloaded.theme);
+            let restored = tokens_from_ctx(&fresh_ctx);
+            assert_eq!(restored.scheme, applied_tokens.scheme);
+            assert_eq!(restored.brightness, applied_tokens.brightness);
+            assert_eq!(restored.density, applied_tokens.density);
+            assert_eq!(restored.typography.body, applied_tokens.typography.body);
         }
 
         // Clearing craft_brightness back to Theme Default (None) omits it from settings.json.
-        harness.state_mut().dlg.draft.craft_brightness = None;
+        harness.state_mut().dlg.draft.appearance.brightness = None;
         harness.run();
-        assert!(harness
-            .state()
-            .dlg
-            .is_dirty(&harness.state().app.core.settings.read_settings()));
+        assert!(
+            harness
+                .state()
+                .dlg
+                .is_dirty(&harness.state().app.core.settings.read_settings())
+        );
         harness.get_by_label("Apply").click();
         harness.run();
 
-        assert_eq!(active_craft_brightness(&harness.ctx), None);
         {
             let s = harness.state().app.core.settings.read_settings();
             assert_eq!(s.theme.craft_brightness, None);
@@ -2620,8 +2612,7 @@ mod tests {
 
     #[test]
     fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
-        use crate::theme_egui::active_craft_density;
-        use luracs_ui_theme::Density;
+        use luracs_ui_theme::{Density, tokens_from_ctx};
 
         let dir = std::env::temp_dir().join(format!(
             "luracs_test_settings_density_{}",
@@ -2660,12 +2651,12 @@ mod tests {
             );
 
         harness.run();
-        assert_eq!(active_craft_density(&harness.ctx), Density::Comfortable);
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
         // Click "Compact" -> live previews Density::Compact and marks dirty.
         harness.get_by_label("Compact").click();
         harness.run();
-        assert_eq!(active_craft_density(&harness.ctx), Density::Compact);
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
         assert!(
             harness
                 .state()
@@ -2679,7 +2670,7 @@ mod tests {
         harness.get_by_label("OK").click();
         harness.run();
         assert!(!harness.state().dlg.open);
-        assert_eq!(active_craft_density(&harness.ctx), Density::Comfortable);
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
         // Reopen, click Compact, and Apply -> commits and persists to settings.json.
         {
@@ -2692,7 +2683,7 @@ mod tests {
         harness.get_by_label("Apply").click();
         harness.run();
 
-        assert_eq!(active_craft_density(&harness.ctx), Density::Compact);
+        assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
         assert!(
             !harness
                 .state()

@@ -15,7 +15,7 @@ flowchart TD
     subgraph ENTRY["Entry & Shell (lib.rs · app.rs · theme_egui.rs)"]
         RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
         APP["app.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + ToolRail + DockArea + Bar(Status) · Dynamic Keymap Shortcut Dispatch via settings.keybindings · Craft Order::Tooltip Toasts · AppCommand queue)"]
-        THM["theme_egui.rs (Persisted Craft Scheme/Brightness/Density in settings::Theme · apply_craft_appearance · font_size 8..=48 scaling)"]
+        THM["theme_egui.rs (Canonical CraftAppearance in settings::Theme · apply_appearance / apply_startup_theme · font_size 8..=48 scaling)"]
     end
 
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
