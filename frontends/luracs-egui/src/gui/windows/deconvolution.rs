@@ -338,22 +338,27 @@ impl DeconvolutionWindow {
 
         let y_array: Array1<f64> = Array1::from_iter(data.iter().copied());
 
-        let (channels, x_axis) = spectrum_manager
-            .spectrum_registry
-            .get(source_key)
+        let source = spectrum_manager.spectrum_registry.get(source_key);
+        let (channels, x_axis) = source
             .map(|s| (s.channels, s.x_axis.clone()))
             .unwrap_or_else(|| (n, Array1::from_iter((0..n).map(|i| i as f64))));
+        let source_fg = source.and_then(|s| s.foreground.as_ref());
+        let total_counts = y_array
+            .iter()
+            .filter(|v| v.is_finite() && **v > 0.0)
+            .sum::<f64>()
+            .round() as u64;
 
         let sd = SpectrumData {
             y_axis: y_array,
             channels,
-            total_counts: 0,
-            live_time: 1.0,
-            real_time: None,
+            total_counts,
+            live_time: source_fg.map_or(1.0, |fg| fg.live_time),
+            real_time: source_fg.and_then(|fg| fg.real_time),
             avg_dose_rate: None,
             avg_cps: None,
-            start_date: None,
-            end_date: None,
+            start_date: source_fg.and_then(|fg| fg.start_date.clone()),
+            end_date: source_fg.and_then(|fg| fg.end_date.clone()),
             spectrum_name: Some(deconv_name.clone()),
             instrument: None,
         };
@@ -361,6 +366,7 @@ impl DeconvolutionWindow {
         self.gui_actions
             .push_cmd(luracs_core::AppCommand::CreateDeconvolvedSpectrum {
                 name: deconv_name,
+                source_name: Some(source_key.to_owned()),
                 channels,
                 x_axis,
                 data: sd,
