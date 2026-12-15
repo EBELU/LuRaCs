@@ -44,7 +44,7 @@ use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use super::{VLine, add_vline, apply_default_y_margins, padded_y_bounds};
+use super::{VLine, add_vline, apply_histogram_y_margins, padded_histogram_y_bounds};
 
 use crate::gui::draw_rois;
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -280,8 +280,8 @@ fn add_solid_curve(
 /// Mirrors pyqtgraph's `enableAutoRange(axis='y')` + `setAutoVisible(y=True)`
 /// combination: only data whose x falls inside `state.x_range` contributes.
 ///
-/// * Linear mode: expands `[y_min, y_max]` by ±15% (`padded_y_bounds`).
-/// * Log mode: expands `[y_min, y_max]` by ±15% in log10 space, staying strictly positive.
+/// * Linear mode: anchors at 0 (or `y_min` if negative) with +15% headroom (`padded_histogram_y_bounds`).
+/// * Log mode: anchors at `y_min` with +15% headroom in log10 space, staying strictly positive.
 ///
 /// Returns `None` when the window contains no finite data (empty region,
 /// spectrum not loaded, or all-zero data in log mode → all NaN).
@@ -551,9 +551,9 @@ fn configure_and_rebuild_plot(
         rsplot::GraphGrid::Major
     });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    // In linear mode allow negative bounds so ±15% bottom padding and background-subtracted
-    // spectra are never clipped at zero.
-    plot.set_y_min_pos(if log { Some(1e-12) } else { None });
+    // In linear mode, anchor histograms at 0 (background-subtracted spectra may dip below 0
+    // if visible_y_range allows negative y_min).
+    plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
     if !log {
         plot.set_y_max_pos(Some(1e16));
     }
@@ -1430,7 +1430,7 @@ fn visible_y_range(
         return None;
     }
 
-    padded_y_bounds(y_min, y_max, state.log)
+    padded_histogram_y_bounds(y_min, y_max, state.log)
 }
 
 // ===========================================================================
@@ -1478,7 +1478,7 @@ impl SpectrumPlotState {
     fn with_id(render_state: Option<&RenderState>, plot_id: u64) -> Self {
         let plot = render_state.map(|rs| {
             let mut plot = Plot1D::new(rs, plot_id);
-            apply_default_y_margins(&mut plot);
+            apply_histogram_y_margins(&mut plot);
             // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
             plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
             plot.set_x_min_pos(Some(0.0));
@@ -1776,5 +1776,45 @@ mod tests {
         assert!(lo_lc > 0.0 && lo_lc < 0.2 && hi_lc > 0.2);
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn visible_y_range_linear_anchors_at_zero_without_negative_padding() {
+        let mut sm = SpectrumManager::new(
+            luracs_core::theme::ColorScheme::default(),
+            std::path::Path::new("/nonexistent").to_path_buf(),
+            std::path::Path::new("/nonexistent"),
+        )
+        .unwrap();
+        let mut spec = luracs_domain::Spectrum::new(3, "Hist");
+        spec.set_foreground(
+            luracs_domain::SpectrumData {
+                y_axis: ndarray::Array1::from_vec(vec![0.0, 50.0, 100.0]),
+                channels: 3,
+                total_counts: 150,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        sm.spectrum_registry.insert("Hist".into(), spec);
+
+        let mut ps = SpectrumPlotState::new(None);
+        ps.log = false;
+        ps.cps = false;
+        ps.x_range = (0.0, 3.0);
+
+        let (lo, hi) = visible_y_range(&ps, &sm).unwrap();
+        assert_eq!(lo, 0.0);
+        assert!(
+            (hi - 115.0).abs() < 1e-12,
+            "expected +15% headroom (115.0), got {hi}"
+        );
     }
 }

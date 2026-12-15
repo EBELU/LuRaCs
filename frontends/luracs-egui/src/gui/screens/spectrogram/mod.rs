@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use crate::gui::widgets::apply_default_y_margins;
+use crate::gui::widgets::apply_histogram_y_margins;
 use crate::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -321,7 +321,8 @@ impl SpectrogramScreen {
             // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
             // spectrum screen's 0x0 / hash ids, so egui state stays separate.
             let mut bar_plot = Plot1D::new(rs, 0x2001);
-            apply_default_y_margins(&mut bar_plot);
+            apply_histogram_y_margins(&mut bar_plot);
+            bar_plot.set_y_min_pos(Some(0.0));
             bar_plot.set_graph_x_label("");
             bar_plot.set_graph_y_label("", YAxis::Left);
             bar_plot.set_graph_grid(true);
