@@ -2236,7 +2236,6 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "nuclide",
- "nusb",
  "quick-xml",
  "rusqlite",
  "serde",
@@ -2568,6 +2567,7 @@ dependencies = [
 [[package]]
 name = "nuclide"
 version = "0.3.0"
+source = "git+https://github.com/elongatedsquid/Iridium.git#631a3994651c4d0987f2c6bc1618e21db7889a1f"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
