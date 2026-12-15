@@ -1168,8 +1168,6 @@ mod tests {
 
     #[test]
     fn deconvolution_picks_up_spectra_loaded_after_initial_render() {
-        use std::sync::{Arc, RwLock};
-
         let dir = std::env::temp_dir().join(format!(
             "luracs_test_deconv_live_sync_{}",
             std::process::id()
@@ -1188,14 +1186,12 @@ mod tests {
         .unwrap();
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
-        let settings: SharedSettings =
-            Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
 
         let mut win = DeconvolutionWindow::new();
-        let ctx = egui::Context::default();
+        win.open = true;
 
         // Frame 1: no spectra loaded yet.
-        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        win.refresh_lists(&io_manager, &spectrum_manager);
         assert!(win.spectra.is_empty());
         assert!(win.selected_spectrum.is_none());
 
@@ -1203,7 +1199,7 @@ mod tests {
         spectrum_manager
             .spectrum_registry
             .insert("Raysid-GRF-Eu152".into(), Spectrum::new(1024, "Raysid"));
-        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        win.refresh_lists(&io_manager, &spectrum_manager);
         assert_eq!(
             win.selected_spectrum.as_deref(),
             Some("Raysid-GRF-Eu152")
@@ -1211,7 +1207,7 @@ mod tests {
 
         // Frame 3: spectrum removed -> selection cleared cleanly.
         spectrum_manager.spectrum_registry.clear();
-        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        win.refresh_lists(&io_manager, &spectrum_manager);
         assert!(win.selected_spectrum.is_none());
 
         drop(std::fs::remove_dir_all(&dir));
