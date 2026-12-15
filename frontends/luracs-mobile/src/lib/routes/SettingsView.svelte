@@ -677,14 +677,6 @@
       description: 'Display loaded spectra as selectable tabs instead of stacked.',
       defaultValue: false,
     },
-    'workspace.loaded_spectra': {
-      label: 'Persisted Workspace Spectra',
-      description: 'Saved spectrum layout restored on startup.',
-    },
-    'workspace.roi_regions': {
-      label: 'Persisted ROI Regions',
-      description: 'Saved ROI layout restored on startup.',
-    },
 
     // Session (Rust + Mock)
     'session.last_map_url': {

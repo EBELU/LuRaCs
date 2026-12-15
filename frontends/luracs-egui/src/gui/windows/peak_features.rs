@@ -25,7 +25,6 @@ pub struct PeakFeatureRow {
 
 #[derive(Debug, Clone)]
 pub struct PeakFeaturesWindow {
-    pub open: bool,
     pub input_energy: f64,
     pub rows: [PeakFeatureRow; 5],
 }
@@ -40,7 +39,6 @@ impl PeakFeaturesWindow {
     #[must_use]
     pub fn new() -> Self {
         let mut win = Self {
-            open: false,
             input_energy: 661.66,
             rows: [
                 PeakFeatureRow {
@@ -80,7 +78,6 @@ impl PeakFeaturesWindow {
     }
 
     pub fn open(&mut self) {
-        self.open = true;
         self.calculate();
     }
 
@@ -273,28 +270,25 @@ mod tests {
         struct State {
             win: PeakFeaturesWindow,
             calls: Vec<(&'static str, bool, f64)>,
+            closed: bool,
         }
 
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    if st.win.open
+                    if !st.closed
                         && st.win.render_contents_with(ui, true, |label, enabled, val, _color| {
                             st.calls.push((label, enabled, val));
                         })
                     {
-                        st.win.open = false;
+                        st.closed = true;
                     }
                 },
                 State::default(),
             );
 
-        // Closed by default
-        harness.run();
-        assert!(harness.query_by_label("Apply").is_none());
-
-        // Open and render
+        // Render and verify feature labels
         harness.state_mut().win.open();
         harness.run();
         assert!(harness.query_by_label("Backscatter").is_some());
@@ -314,20 +308,21 @@ mod tests {
         assert_eq!(harness.state().calls.len(), 5);
         assert!(harness.state().calls.iter().all(|(_, en, _)| !*en));
 
-        // Click OK -> applies and closes
+        // Click OK -> applies and signals close
         harness.state_mut().calls.clear();
         harness.get_by_label("OK").click();
         harness.run();
         assert_eq!(harness.state().calls.len(), 5);
-        assert!(!harness.state().win.open);
+        assert!(harness.state().closed);
 
-        // Re-open and click Cancel -> closes without applying
+        // Re-open and click Cancel -> signals close without applying
+        harness.state_mut().closed = false;
         harness.state_mut().win.open();
         harness.state_mut().calls.clear();
         harness.run();
         harness.get_by_label("Cancel").click();
         harness.run();
         assert!(harness.state().calls.is_empty());
-        assert!(!harness.state().win.open);
+        assert!(harness.state().closed);
     }
 }

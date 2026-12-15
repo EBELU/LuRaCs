@@ -108,11 +108,9 @@ fn test_usb_priority_sorting() {
 #[test]
 fn test_driver_library_dialog_reload() {
     let mut dialog = DriverLibraryDialog::new();
-    assert!(!dialog.open);
     assert!(dialog.drivers.is_empty());
 
-    dialog.open();
-    assert!(dialog.open);
+    dialog.prepare_for_open();
 
     let dir = std::env::temp_dir().join("luracs_test_driver_library");
     let _res = std::fs::remove_dir_all(&dir);
@@ -157,7 +155,6 @@ fn test_kittest_bluetooth_window() {
             is_priority: true,
         },
     ]))));
-    win.open = true;
     win.scanning = true;
     win.rx = Some(rx);
     win.poll_scan();
@@ -260,7 +257,6 @@ fn test_kittest_usb_window() {
         device_address: 3,
         is_priority: true,
     }])));
-    win.open = true;
     win.scanning = true;
     win.rx = Some(rx);
     win.poll_scan();
@@ -341,8 +337,8 @@ fn test_kittest_network_and_serial_gps_windows() {
 
     // NetworkWindow
     let mut net = NetworkWindow::new();
-    net.open_with_last_ip("10.0.0.42");
-    assert!(net.open);
+    net.init_last_ip("10.0.0.42");
+    assert_eq!(net.address, "10.0.0.42");
     struct NetState {
         win: NetworkWindow,
         req: Option<ConnectionCommand>,
@@ -398,7 +394,6 @@ fn test_kittest_network_and_serial_gps_windows() {
 
     // SerialGpsWindow
     let mut gps = SerialGpsWindow::new();
-    gps.open = true;
     gps.ports = vec![SerialPortEntry {
         port_name: "/dev/ttyUSB0".into(),
         description: "GPS Receiver".into(),
@@ -496,22 +491,26 @@ fn test_kittest_driver_library_dialog() {
     std::fs::write(dir.join("drv_one.so"), b"").unwrap();
 
     let mut dlg = DriverLibraryDialog::new();
-    dlg.open();
+    dlg.prepare_for_open();
 
+    struct State {
+        dlg: DriverLibraryDialog,
+        closed: bool,
+    }
     let dir_clone = dir.clone();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
-            move |ui, dlg: &mut DriverLibraryDialog| {
-                if !dlg.open {
+            move |ui, st: &mut State| {
+                if st.closed {
                     return;
                 }
-                dlg.ensure_loaded(&dir_clone);
-                dlg.render_body_list(ui);
-                dlg.render_confirm_modal(ui, &dir_clone);
-                let modal_open = dlg.has_open_modal();
-                let can_delete = dlg.can_delete();
+                st.dlg.ensure_loaded(&dir_clone);
+                st.dlg.render_body_list(ui);
+                st.dlg.render_confirm_modal(ui, &dir_clone);
+                let modal_open = st.dlg.has_open_modal();
+                let can_delete = st.dlg.can_delete();
                 let mut delete_requested = false;
                 let mut close_requested = false;
                 render_footer_bar(
@@ -535,13 +534,13 @@ fn test_kittest_driver_library_dialog() {
                     },
                 );
                 if delete_requested {
-                    dlg.request_delete_selected();
+                    st.dlg.request_delete_selected();
                 }
                 if close_requested {
-                    dlg.open = false;
+                    st.closed = true;
                 }
             },
-            dlg,
+            State { dlg, closed: false },
         );
     harness.run();
     harness.get_by_label("drv_one.so").click();
@@ -554,7 +553,7 @@ fn test_kittest_driver_library_dialog() {
     assert!(dir.join("drv_one.so").exists());
     harness.get_by_label("Close").click();
     harness.run();
-    assert!(!harness.state().open);
+    assert!(harness.state().closed);
     drop(std::fs::remove_dir_all(&dir));
 }
 
@@ -571,7 +570,7 @@ fn driver_library_delete_requires_destructive_confirmation() {
     std::fs::write(&driver_path, b"driver bytes").unwrap();
 
     let mut dlg = DriverLibraryDialog::new();
-    dlg.open();
+    dlg.prepare_for_open();
 
     let dir_clone = dir.clone();
     let mut harness = Harness::builder()
@@ -647,8 +646,7 @@ fn connection_dialogs_use_standardized_footer_order() {
     let height = 360.0;
 
     // 1. USB: Rescan left, [Cancel | Connect] right
-    let mut usb = UsbWindow::new();
-    usb.open = true;
+    let usb = UsbWindow::new();
     let mut usb_harness = Harness::builder()
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
@@ -681,8 +679,7 @@ fn connection_dialogs_use_standardized_footer_order() {
     );
 
     // 2. BLE: Rescan left, [Cancel | Connect] right
-    let mut ble = BluetoothWindow::new();
-    ble.open = true;
+    let ble = BluetoothWindow::new();
     let mut ble_harness = Harness::builder()
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
@@ -715,8 +712,7 @@ fn connection_dialogs_use_standardized_footer_order() {
     );
 
     // 3. Network: [Cancel | Connect] right
-    let mut net = NetworkWindow::new();
-    net.open = true;
+    let net = NetworkWindow::new();
     let mut net_harness = Harness::builder()
         .with_size(egui::vec2(380.0, 200.0))
         .with_accessibility_check(false)
@@ -746,8 +742,7 @@ fn connection_dialogs_use_standardized_footer_order() {
     );
 
     // 4. Serial GPS: Rescan left, [Cancel | Connect] right
-    let mut gps = SerialGpsWindow::new();
-    gps.open = true;
+    let gps = SerialGpsWindow::new();
     let mut gps_harness = Harness::builder()
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)

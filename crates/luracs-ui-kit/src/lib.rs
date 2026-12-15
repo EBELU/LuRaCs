@@ -318,6 +318,67 @@ mod tests {
     }
 
     #[test]
+    fn tool_rail_renders_items_selects_on_click_and_exposes_a11y_labels() {
+        use egui_kittest::kittest::Queryable;
+
+        struct State {
+            active: String,
+            clicked: Vec<String>,
+            rail_rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(120.0, 360.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let top = [
+                        RailItem::new("library", IconId::Library, "Data Library")
+                            .active(st.active == "library"),
+                        RailItem::new("detectors", IconId::Detectors, "Detectors")
+                            .active(st.active == "detectors"),
+                    ];
+                    let bottom = [
+                        RailItem::new("settings", IconId::Settings, "Settings")
+                            .active(st.active == "settings"),
+                    ];
+                    let out = ToolRail::new("standalone_rail", &top, &bottom).show(ui);
+                    st.rail_rect = out.response.rect;
+                    if let Some(id) = out.clicked {
+                        st.active.clone_from(&id);
+                        st.clicked.push(id);
+                    }
+                },
+                State {
+                    active: "library".into(),
+                    clicked: Vec::new(),
+                    rail_rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        assert!(
+            (harness.state().rail_rect.width() - ToolRail::DEFAULT_WIDTH).abs() <= 1.0,
+            "rail width must match DEFAULT_WIDTH: {:?}",
+            harness.state().rail_rect
+        );
+        assert!(harness.query_by_label("Data Library").is_some());
+        assert!(harness.query_by_label("Detectors").is_some());
+        assert!(harness.query_by_label("Settings").is_some());
+
+        harness.get_by_label("Detectors").click();
+        harness.run();
+        assert_eq!(harness.state().active, "detectors");
+        assert_eq!(harness.state().clicked, vec!["detectors"]);
+
+        harness.get_by_label("Settings").click();
+        harness.run();
+        assert_eq!(harness.state().active, "settings");
+        assert_eq!(harness.state().clicked, vec!["detectors", "settings"]);
+    }
+
+    #[test]
     fn tab_strip_selects_and_closes_tabs() {
         struct State {
             active: usize,

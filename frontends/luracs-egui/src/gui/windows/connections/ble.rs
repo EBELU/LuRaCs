@@ -24,7 +24,6 @@ pub(super) enum BleScanMessage {
 }
 
 pub struct BluetoothWindow {
-    pub open: bool,
     scan_duration: Duration,
     pub(super) scanning: bool,
     pub(super) scan_started_at: Option<Instant>,
@@ -34,7 +33,6 @@ pub struct BluetoothWindow {
     selected_idx: Option<usize>,
     selected_kind: BleDeviceKind,
     pub(super) error_message: Option<String>,
-    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for BluetoothWindow {
@@ -47,7 +45,6 @@ impl BluetoothWindow {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             scan_duration: Duration::from_secs(5),
             scanning: false,
             scan_started_at: None,
@@ -57,12 +54,7 @@ impl BluetoothWindow {
             selected_idx: None,
             selected_kind: BleDeviceKind::Auto,
             error_message: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-    pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
-        self.open = true;
-        self.start_scan(handle, ctx);
     }
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.cancel_scan();

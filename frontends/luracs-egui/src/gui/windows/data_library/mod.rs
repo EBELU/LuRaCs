@@ -161,7 +161,6 @@ pub(super) enum GenericInstrCol {
 }
 
 pub struct DataLibraryWindow {
-    pub open: bool,
     pub active_tab: DataLibraryTab,
     pub needs_refresh: bool,
 
@@ -207,7 +206,6 @@ impl Default for DataLibraryWindow {
 impl DataLibraryWindow {
     pub fn new() -> Self {
         Self {
-            open: false,
             active_tab: DataLibraryTab::Spectrum,
             needs_refresh: true,
             spectrum_sort: SortState::new(SpectrumLibCol::Date, SortDir::Desc),
@@ -235,11 +233,9 @@ impl DataLibraryWindow {
         }
     }
     pub const fn open(&mut self) {
-        self.open = true;
         self.needs_refresh = true;
     }
     pub const fn open_tab(&mut self, tab: usize) {
-        self.open = true;
         self.needs_refresh = true;
         self.active_tab = match tab {
             1 => DataLibraryTab::Spectrogram,
@@ -260,7 +256,7 @@ impl DataLibraryWindow {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "shared footer state commit between docked and viewport shells"
+        reason = "commits footer checkboxes and dispatched footer event in one pass"
     )]
     fn finish_footer_frame(
         &mut self,
@@ -472,7 +468,7 @@ impl DataLibraryWindow {
         io_manager: &IoManager,
         spectrogram_manager: &SpectrogramManager,
         settings: &SharedSettings,
-    ) {
+    ) -> bool {
         let active_tab = self.active_tab;
         let sel_count = self.active_selection_count();
         let mut load_instrument = self.load_instrument;
@@ -499,13 +495,16 @@ impl DataLibraryWindow {
             },
         );
 
-        self.load_instrument = load_instrument;
-        self.load_rois = load_rois;
-        self.export_spectrum_data = export_spectrum_data;
-
-        if let Some(ev) = left_action.or(right_action) {
-            self.handle_footer_event(ui.ctx(), ev, io_manager, spectrogram_manager, settings);
-        }
+        self.finish_footer_frame(
+            ui.ctx(),
+            load_instrument,
+            load_rois,
+            export_spectrum_data,
+            left_action.or(right_action),
+            io_manager,
+            spectrogram_manager,
+            settings,
+        )
     }
     fn handle_footer_event(
         &mut self,
@@ -517,7 +516,7 @@ impl DataLibraryWindow {
     ) {
         match event {
             FooterEvent::Delete => self.initiate_delete(),
-            FooterEvent::Close => self.open = false,
+            FooterEvent::Close => {}
             FooterEvent::Edit => match self.active_tab {
                 DataLibraryTab::Spectrum => {
                     if let Some(path) = self.selected_spectrums.iter().next().cloned() {

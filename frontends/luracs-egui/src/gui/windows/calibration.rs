@@ -39,7 +39,6 @@ enum CalRowCol {
 }
 
 pub struct CalibrationWindow {
-    pub open: bool,
     sort: SortState<CalRowCol>,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
@@ -64,7 +63,6 @@ impl CalibrationWindow {
             plot
         });
         Self {
-            open: false,
             sort: SortState::new(CalRowCol::Measured, SortDir::Asc),
             selected_spectrum: String::new(),
             rows: Vec::new(),
@@ -77,9 +75,6 @@ impl CalibrationWindow {
             plot,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-    pub const fn open(&mut self) {
-        self.open = true;
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
@@ -750,9 +745,9 @@ mod tests {
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    if w.open && w.render_contents(ui, sm, io, true) {
-                        w.open = false;
+                |ui, (w, sm, io, closed): &mut (CalibrationWindow, SpectrumManager, IoManager, bool)| {
+                    if !*closed && w.render_contents(ui, sm, io, true) {
+                        *closed = true;
                     }
                     for ev in w.gui_actions.drain() {
                         if let crate::gui::GuiAction::Command(cmd) = ev {
@@ -761,15 +756,10 @@ mod tests {
                         }
                     }
                 },
-                (win, sm, io),
+                (win, sm, io, false),
             );
 
-        // Closed by default
-        harness.run();
-        assert!(!harness.state().0.open);
-
-        // Open
-        harness.state_mut().0.open();
+        // Initial render populates selected_spectrum
         harness.run();
         assert_eq!(harness.state().0.selected_spectrum, "CalSpec");
 
@@ -840,7 +830,7 @@ mod tests {
         // Close
         harness.get_by_label("Close").click();
         harness.run();
-        assert!(!harness.state().0.open);
+        assert!(harness.state().3);
 
         // Add a real ROI, fit it onto CalSpec, reopen CalibrationWindow -> live sync adds it
         // while keeping the 2 manual rows
@@ -852,7 +842,7 @@ mod tests {
             let tag = roi_mgr.add_roi(roi);
             roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
         }
-        harness.state_mut().0.open();
+        harness.state_mut().3 = false;
         harness.run();
         assert_eq!(harness.state().0.rows.len(), 3);
         assert!(
@@ -909,8 +899,7 @@ mod tests {
             sm.create_spectrum("CalSpec", 1024, None, false).unwrap();
             let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
             let io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
-            let mut win = CalibrationWindow::new(None);
-            win.open();
+            let win = CalibrationWindow::new(None);
             (dir, win, sm, io)
         };
 
@@ -920,9 +909,7 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    if w.open && w.render_contents(ui, sm, io, true) {
-                        w.open = false;
-                    }
+                    let _ = w.render_contents(ui, sm, io, true);
                 },
                 (win1, sm1, io1),
             );
@@ -951,9 +938,7 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    if w.open && w.render_contents(ui, sm, io, true) {
-                        w.open = false;
-                    }
+                    let _ = w.render_contents(ui, sm, io, true);
                 },
                 (win2, sm2, io2),
             );

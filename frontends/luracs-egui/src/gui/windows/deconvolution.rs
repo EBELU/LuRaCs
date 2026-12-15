@@ -1,8 +1,7 @@
-//! Deconvolution window.
+//! Deconvolution panel.
 //!
 //! Port of `luracs.gui.deconvolution_window.DeconvolutionWindow`. Renders as a
-//! floating `egui::Window` owned by `Gui`. The window checks its own
-//! `open` flag; `render` is a no-op when `open == false`.
+//! docked workbench panel via [`DeconvolutionWindow::render_contents`].
 //!
 //! ## Algorithm backends
 //!
@@ -16,10 +15,9 @@
 //!
 //! ## Integration
 //!
-//! Follows the same contract as every other real window:
-//! - Field `pub open: bool` — toggled by the menu bar.
-//! - `render(&mut self, ui, spectrum_manager, io_manager, settings)` — called from
-//!   `Gui::render_windows`; exits immediately when `open == false`.
+//! Rendered inside the Craft workbench dock via
+//! `render_contents(&mut self, ui, spectrum_manager, io_manager, settings, allow_close)`,
+//! returning `true` when the user clicks Close.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
@@ -72,8 +70,6 @@ struct PendingConfirmation {
 pub const VIEWPORT_ID: &str = "deconvolution_window";
 
 pub struct DeconvolutionWindow {
-    pub open: bool,
-
     // Algorithm selection
     algorithm: Algorithm,
 
@@ -130,7 +126,6 @@ impl DeconvolutionWindow {
 
     pub const fn new() -> Self {
         Self {
-            open: false,
             algorithm: Algorithm::Mlem,
             rl_iterations: 30,
             rl_use_resolution: true,
@@ -938,7 +933,6 @@ mod tests {
         use std::sync::{Arc, RwLock};
 
         let mut win = DeconvolutionWindow::new();
-        win.open = true;
         win.instruments = vec![("inst1".into(), "Inst 1".into())];
         win.spectra = vec![("spec1".into(), "Spec 1".into())];
         win.selected_instrument = Some("inst1".into());
@@ -1076,7 +1070,6 @@ mod tests {
         use std::sync::{Arc, RwLock};
 
         let mut win = DeconvolutionWindow::new();
-        win.open = true;
         win.lists_dirty = false;
         win.instruments = vec![("inst1".into(), "Inst 1".into())];
         win.spectra = vec![("spec1".into(), "Spec 1".into())];
@@ -1107,16 +1100,16 @@ mod tests {
             .with_size(egui::vec2(viewport_w, viewport_h))
             .with_accessibility_check(false)
             .build_ui_state(
-                move |ui, win: &mut DeconvolutionWindow| {
+                move |ui, (win, closed): &mut (DeconvolutionWindow, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    if win.open
+                    if !*closed
                         && win.render_contents(ui, &spectrum_manager, &io_manager, &settings, true)
                     {
-                        win.open = false;
+                        *closed = true;
                     }
                 },
-                win,
+                (win, false),
             );
         harness.run();
 
@@ -1130,6 +1123,7 @@ mod tests {
         let long_path = format!("/{}/response_matrix.npz", "a".repeat(200));
         harness
             .state_mut()
+            .0
             .set_error(format!("{long_path} is not a file!"));
         harness.run();
 
@@ -1144,11 +1138,11 @@ mod tests {
 
         harness.get_by_label("OK").click();
         harness.run();
-        assert!(harness.state().error_message.is_none());
+        assert!(harness.state().0.error_message.is_none());
 
         harness.get_by_label("Close").click();
         harness.run();
-        assert!(!harness.state().open);
+        assert!(harness.state().1);
 
         drop(std::fs::remove_dir_all(&dir));
     }

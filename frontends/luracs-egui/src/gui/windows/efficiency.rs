@@ -479,7 +479,6 @@ enum EffPeakCol {
 }
 
 pub struct EfficiencyWindow {
-    pub open: bool,
     sort: SortState<EffPeakCol>,
     needs_init: bool,
     source_num: usize,
@@ -524,7 +523,6 @@ impl EfficiencyWindow {
     }
 
     pub const fn open(&mut self) {
-        self.open = true;
         self.needs_init = true;
     }
 
@@ -696,7 +694,6 @@ impl EfficiencyWindow {
 
     fn with_plot(plot: Option<Plot1D>) -> Self {
         Self {
-            open: false,
             sort: SortState::new(EffPeakCol::Energy, SortDir::Asc),
             needs_init: true,
             source_num: 0,
@@ -2048,40 +2045,6 @@ mod tests {
     }
 
     #[test]
-    fn test_kittest_closed_render_is_noop() {
-        let mut win = EfficiencyWindow::new(None);
-        let dir = std::env::temp_dir().join("luracs_eff_win_closed");
-        drop(std::fs::create_dir_all(&dir));
-        let sm = SpectrumManager::new(
-            ColorScheme::default(),
-            dir,
-            Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let io = IoManager::new(
-            std::path::Path::new("."),
-            std::path::PathBuf::from("."),
-            false,
-            noop(),
-            noop(),
-            noop(),
-            noop(),
-        );
-        let mut harness = Harness::builder().build_ui(|ui| {
-            if win.open {
-                win.render_contents(ui, &sm, &io, true);
-            }
-        });
-        harness.run();
-        drop(harness);
-        assert!(!win.open);
-    }
-
-    #[test]
     fn test_kittest_auto_assign_sources_calculate_and_assign() {
         struct State {
             win: EfficiencyWindow,
@@ -2109,10 +2072,9 @@ mod tests {
                 |ui, state: &mut State| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    if state.win.render_contents(ui, &state.sm, &state.io, true) {
-                        state.win.open = false;
+                    if !state.closed && state.win.render_contents(ui, &state.sm, &state.io, true) {
+                        state.closed = true;
                     }
-                    state.closed = !state.win.open;
                 },
                 State {
                     win,

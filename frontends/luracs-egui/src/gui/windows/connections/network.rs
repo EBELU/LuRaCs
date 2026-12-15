@@ -8,11 +8,9 @@ use crate::gui::widgets::form_grid::form_grid;
 // ---------------------------------------------------------------------------
 
 pub struct NetworkWindow {
-    pub open: bool,
     pub address: String,
     pub kind: NetworkDeviceKind,
     pub use_gps: bool,
-    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for NetworkWindow {
@@ -25,17 +23,10 @@ impl NetworkWindow {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             address: String::new(),
             kind: NetworkDeviceKind::DetectiveX,
             use_gps: false,
-            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-
-    pub fn open_with_last_ip(&mut self, last_ip: &str) {
-        self.init_last_ip(last_ip);
-        self.open = true;
     }
 
     pub(crate) fn init_last_ip(&mut self, last_ip: &str) {

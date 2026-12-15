@@ -51,7 +51,6 @@ enum ResPeakCol {
 }
 
 pub struct ResolutionWindow {
-    pub open: bool,
     sort: SortState<ResPeakCol>,
     selected_peaks: HashSet<String>,
     selected_instrument: String,
@@ -78,7 +77,6 @@ impl ResolutionWindow {
             plot
         });
         Self {
-            open: false,
             sort: SortState::new(ResPeakCol::Energy, SortDir::Asc),
             selected_peaks: HashSet::new(),
             selected_instrument: String::new(),
@@ -94,9 +92,6 @@ impl ResolutionWindow {
             plot,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-    pub const fn open(&mut self) {
-        self.open = true;
     }
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
@@ -714,20 +709,16 @@ mod tests {
         let mut harness = Harness::builder()
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
+                |ui, (w, sm, io, closed): &mut (ResolutionWindow, SpectrumManager, IoManager, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    if w.open && w.render_contents(ui, sm, io, true) {
-                        w.open = false;
+                    if !*closed && w.render_contents(ui, sm, io, true) {
+                        *closed = true;
                     }
                 },
-                (ResolutionWindow::new(None), sm, io),
+                (ResolutionWindow::new(None), sm, io, false),
             );
 
-        harness.run();
-        assert!(!harness.state().0.open);
-
-        harness.state_mut().0.open();
         harness.run();
 
         // No peaks selected -> status_msg
@@ -801,7 +792,7 @@ mod tests {
 
         harness.get_by_label("Close").click();
         harness.run();
-        assert!(!harness.state().0.open);
+        assert!(harness.state().3);
 
         drop(std::fs::remove_dir_all(&dir));
     }
@@ -886,7 +877,6 @@ mod tests {
 
             let mut win = ResolutionWindow::new(None);
             win.result_text = "R(E) = 1.8000/SQRT(E)   R² = 0.9999".into();
-            win.open();
 
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(width, height))
@@ -895,9 +885,7 @@ mod tests {
                     |ui, (w, sm, io): &mut (ResolutionWindow, SpectrumManager, IoManager)| {
                         ui.ctx()
                             .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                        if w.open && w.render_contents(ui, sm, io, true) {
-                        w.open = false;
-                    }
+                        let _ = w.render_contents(ui, sm, io, true);
                     },
                     (win, sm, io),
                 );

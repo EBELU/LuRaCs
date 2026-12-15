@@ -8,7 +8,6 @@ use crate::gui::chrome::{ModalOutcome, ModalShell};
 
 #[derive(Debug, Default)]
 pub struct DriverLibraryDialog {
-    pub open: bool,
     pub(super) drivers: Vec<std::path::PathBuf>,
     pub(super) selected: Option<usize>,
     pub(super) last_dir: Option<std::path::PathBuf>,
@@ -20,17 +19,12 @@ impl DriverLibraryDialog {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             drivers: Vec::new(),
             selected: None,
             last_dir: None,
             pending_delete: None,
             error_message: None,
         }
-    }
-    pub fn open(&mut self) {
-        self.open = true;
-        self.prepare_for_open();
     }
 
     pub(crate) fn prepare_for_open(&mut self) {

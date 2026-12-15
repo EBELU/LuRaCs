@@ -17,12 +17,10 @@ pub struct SerialPortEntry {
 }
 
 pub struct SerialGpsWindow {
-    pub open: bool,
     pub port: String,
     pub baud_rate: u32,
     pub(super) ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
-    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for SerialGpsWindow {
@@ -35,18 +33,11 @@ impl SerialGpsWindow {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             port: String::new(),
             baud_rate: 4800,
             ports: Vec::new(),
             error_message: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-
-    pub fn open_and_scan(&mut self) {
-        self.open = true;
-        self.refresh_ports();
     }
 
     pub fn refresh_ports(&mut self) {

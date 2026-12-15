@@ -21,14 +21,12 @@ pub struct UsbScannedDevice {
 }
 
 pub struct UsbWindow {
-    pub open: bool,
     pub(super) scanning: bool,
     pub(super) rx: Option<mpsc::Receiver<Result<Vec<UsbScannedDevice>, String>>>,
     pub(super) devices: Vec<UsbScannedDevice>,
     selected_idx: Option<usize>,
     selected_kind: UsbDeviceKind,
     pub(super) error_message: Option<String>,
-    pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl Default for UsbWindow {
@@ -44,19 +42,13 @@ impl UsbWindow {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             scanning: false,
             rx: None,
             devices: Vec::new(),
             selected_idx: None,
             selected_kind: UsbDeviceKind::Auto,
             error_message: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-    pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
-        self.open = true;
-        self.start_scan(handle, ctx);
     }
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.devices.clear();

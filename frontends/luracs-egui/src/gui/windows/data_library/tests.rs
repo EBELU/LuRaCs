@@ -7,7 +7,6 @@ use std::path::Path;
 #[test]
 fn test_data_library_initial_state() {
     let win = DataLibraryWindow::new();
-    assert!(!win.open);
     assert_eq!(win.active_tab, DataLibraryTab::Spectrum);
     assert!(win.load_instrument);
     assert!(win.load_rois);
@@ -19,7 +18,7 @@ fn test_data_library_initial_state() {
 fn test_data_library_open_tab() {
     let mut win = DataLibraryWindow::new();
     win.open_tab(0);
-    assert!(win.open);
+    assert!(win.needs_refresh);
     assert_eq!(win.active_tab, DataLibraryTab::Spectrum);
 
     win.open_tab(1);
@@ -243,18 +242,21 @@ fn test_data_library_app_handlers_load_edit_delete() {
     struct AppState {
         win: DataLibraryWindow,
         app: EguiApp,
+        closed: bool,
     }
     let mut harness = Harness::builder()
         .with_size(egui::vec2(820.0, 200.0))
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut AppState| {
-                st.win.render_bottom_bar(
+                if st.win.render_bottom_bar(
                     ui,
                     st.app.core.io_manager(),
                     st.app.core.spectrogram_manager(),
                     &st.app.core.settings,
-                );
+                ) {
+                    st.closed = true;
+                }
                 st.win.render_modals(
                     ui,
                     st.app.core.io_manager(),
@@ -272,7 +274,11 @@ fn test_data_library_app_handlers_load_edit_delete() {
                     .collect();
                 drop(st.app.core.step_with_commands(cmds));
             },
-            AppState { win, app },
+            AppState {
+                win,
+                app,
+                closed: false,
+            },
         );
     harness.run();
 
@@ -292,10 +298,10 @@ fn test_data_library_app_handlers_load_edit_delete() {
     harness.run();
     assert!(!spec_path.exists());
 
-    // Close button sets open = false
+    // Close button signals close
     harness.get_by_label("Close").click();
     harness.run();
-    assert!(!harness.state().win.open);
+    assert!(harness.state().closed);
 
     drop(std::fs::remove_dir_all(&dir));
 }

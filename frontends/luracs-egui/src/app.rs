@@ -1597,10 +1597,6 @@ impl Gui {
         out.extend(self.deconvolution_window.gui_actions.drain());
         out.extend(self.data_library.gui_actions.drain());
         out.extend(self.settings_dialog.gui_actions.drain());
-        out.extend(self.bluetooth_window.gui_actions.drain());
-        out.extend(self.usb_window.gui_actions.drain());
-        out.extend(self.network_window.gui_actions.drain());
-        out.extend(self.serial_gps_window.gui_actions.drain());
         out.extend(self.console_tab.gui_actions.drain());
         out
     }
@@ -2113,14 +2109,11 @@ impl Gui {
         }
         match panel {
             PanelId::DataLibrary => self.data_library.open(),
-            PanelId::Calibration => self.calibration_window.open(),
-            PanelId::Resolution => self.resolution_window.open(),
             PanelId::Efficiency => {
                 if !self.workbench.is_panel_open(PanelId::Efficiency) {
                     self.efficiency_window.open();
                 }
             }
-            PanelId::Deconvolution => self.deconvolution_window.open = true,
             PanelId::PeakFeatures => self.peak_features_window.open(),
             _ => {}
         }
