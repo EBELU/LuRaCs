@@ -87,12 +87,11 @@ pub struct DeconvolutionWindow {
     mlem_response_path: String,
     response_file_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
 
-    // Cached combo lists (refreshed when `lists_dirty`)
+    // Cached combo lists (synced from managers each rendered frame)
     instruments: Vec<(String, String)>,
     spectra: Vec<(String, String)>,
     selected_instrument: Option<String>,
     selected_spectrum: Option<String>,
-    lists_dirty: bool,
 
     // Common
     subtract_background: bool,
@@ -141,7 +140,6 @@ impl DeconvolutionWindow {
             spectra: Vec::new(),
             selected_instrument: None,
             selected_spectrum: None,
-            lists_dirty: true,
             response_file_slot: crate::gui::PendingFileSlot::new(),
             subtract_background: false,
             progress_percent: 0,
@@ -181,10 +179,7 @@ impl DeconvolutionWindow {
             return;
         }
 
-        if self.lists_dirty {
-            self.refresh_lists(io_manager, spectrum_manager);
-            self.lists_dirty = false;
-        }
+        self.refresh_lists(io_manager, spectrum_manager);
 
         self.poll_events(spectrum_manager);
 
@@ -266,6 +261,7 @@ impl DeconvolutionWindow {
                 .iter()
                 .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string())),
         );
+        instruments.sort_by(|(ka, la), (kb, lb)| la.cmp(lb).then_with(|| ka.cmp(kb)));
         self.instruments = instruments;
 
         let mut spectra: Vec<(String, String)> = spectrum_manager
@@ -276,10 +272,18 @@ impl DeconvolutionWindow {
         spectra.sort_by(|(a, _), (b, _)| a.cmp(b));
         self.spectra = spectra;
 
-        if self.selected_spectrum.is_none() {
+        if self
+            .selected_spectrum
+            .as_ref()
+            .is_none_or(|sel| !self.spectra.iter().any(|(k, _)| k == sel))
+        {
             self.selected_spectrum = self.spectra.first().map(|(k, _)| k.clone());
         }
-        if self.selected_instrument.is_none() {
+        if self
+            .selected_instrument
+            .as_ref()
+            .is_none_or(|sel| !self.instruments.iter().any(|(k, _)| k == sel))
+        {
             self.selected_instrument = self.instruments.first().map(|(k, _)| k.clone());
         }
     }
@@ -361,8 +365,6 @@ impl DeconvolutionWindow {
                 x_axis,
                 data: sd,
             });
-
-        self.lists_dirty = true;
     }
 
     // -----------------------------------------------------------------------
@@ -942,7 +944,6 @@ mod tests {
         win.spectra = vec![("spec1".into(), "Spec 1".into())];
         win.selected_instrument = Some("inst1".into());
         win.selected_spectrum = Some("spec1".into());
-        win.lists_dirty = false;
 
         let mut harness = Harness::builder()
             .with_size(egui::vec2(620.0, 340.0))
@@ -1055,9 +1056,6 @@ mod tests {
 
         let mut win = DeconvolutionWindow::new();
         win.open = true;
-        win.lists_dirty = false;
-        win.instruments = vec![("inst1".into(), "Inst 1".into())];
-        win.spectra = vec![("spec1".into(), "Spec 1".into())];
         win.selected_instrument = Some("inst1".into());
         win.selected_spectrum = Some("spec1".into());
 
@@ -1065,7 +1063,7 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
 
-        let spectrum_manager = SpectrumManager::new(
+        let mut spectrum_manager = SpectrumManager::new(
             luracs_core::theme::ColorScheme::default(),
             dir.clone(),
             Path::new(concat!(
@@ -1074,6 +1072,9 @@ mod tests {
             )),
         )
         .unwrap();
+        spectrum_manager
+            .spectrum_registry
+            .insert("spec1".into(), Spectrum::new(32, "Spec 1"));
         let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
         let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let settings: SharedSettings =
@@ -1155,6 +1156,57 @@ mod tests {
         assert!((mat[[1, 1]] - 2.0).abs() < 1e-6);
         assert_eq!(idx.to_vec(), vec![10.0, 20.0]);
         assert_eq!(bins.to_vec(), vec![100.5, 200.5]);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn deconvolution_picks_up_spectra_loaded_after_initial_render() {
+        use std::sync::{Arc, RwLock};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_deconv_live_sync_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut spectrum_manager = SpectrumManager::new(
+            luracs_core::theme::ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let settings: SharedSettings =
+            Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
+
+        let mut win = DeconvolutionWindow::new();
+        let ctx = egui::Context::default();
+
+        // Frame 1: no spectra loaded yet.
+        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        assert!(win.spectra.is_empty());
+        assert!(win.selected_spectrum.is_none());
+
+        // Frame 2: spectrum loaded dynamically -> immediately visible & auto-selected.
+        spectrum_manager
+            .spectrum_registry
+            .insert("Raysid-GRF-Eu152".into(), Spectrum::new(1024, "Raysid"));
+        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        assert_eq!(
+            win.selected_spectrum.as_deref(),
+            Some("Raysid-GRF-Eu152")
+        );
+
+        // Frame 3: spectrum removed -> selection cleared cleanly.
+        spectrum_manager.spectrum_registry.clear();
+        win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
+        assert!(win.selected_spectrum.is_none());
 
         drop(std::fs::remove_dir_all(&dir));
     }
