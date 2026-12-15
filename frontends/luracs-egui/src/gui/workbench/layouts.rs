@@ -115,7 +115,7 @@ impl PanelId {
             Self::Efficiency => IconId::Curve,
             Self::Deconvolution => IconId::Waves,
             Self::PeakFeatures => IconId::PeakMarker,
-            Self::RealTimeValues => IconId::RealTime,
+            Self::RealTimeValues => IconId::Pulse,
             Self::Detectors => IconId::Crosshair,
             Self::Console => IconId::Console,
             Self::SystemLog => IconId::Log,

@@ -1,20 +1,17 @@
-//! Settings dialog: egui port of Python's `SettingsDialog` +
-//! `AdvancedSettingsDialog`.
+//! Two-pane Craft Settings dialog with a left navigation sidebar (Application
+//! categories — Theme, Shortcuts, Plotting, Importing, Scanning, GPS & map,
+//! Optimizer, Real-time values, Spectrogram, Logging, Layouts — plus connected
+//! Detectors).
 //!
-//! Adapted to the categorised [`Settings`] layout: one collapsible section
-//! per [`Category`], rendered in `Category::ALL` order. Changes are staged
-//! in a [`SettingsDraft`] and only committed on Apply, matching the Python
-//! "build a dict, then dispatch" pattern via
-//! [`Settings::update`](luracs_core::settings::Settings::update).
-//!
-//! Theme changes are applied through [`ThemeManager::apply`] (which also
-//! emits `ThemeChanged`; the app's event loop then persists
-//! `theme.name` back to settings). Every other field goes straight through
-//! `Settings::update`, which emits `SettingChanged` as usual.
+//! Changes are staged in a [`SettingsDraft`] and committed on Apply via
+//! [`Settings::update`](luracs_core::settings::Settings::update), which emits
+//! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
+//! when the active theme name changes. All 5 appearance controls (Theme,
+//! Surface Style, Craft Tone, UI Density, and Font Size) live-preview through
+//! [`crate::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
 //!
 //! Fields whose new value only takes effect on next launch
-//! (`logging.buffer_length` today) trigger a restart-required modal on
-//! Apply.
+//! (`logging.buffer_length` today) trigger a restart-required modal on Apply.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -451,14 +448,10 @@ impl SettingsDialog {
             && (cancel_clicked || outcome.close_requested)
             && self.request_cancel(settings, modal_stack)
         {
-            self.revert_live_preview(ui.ctx(), theme_manager.registry());
-            self.capturing_command = None;
-            self.open = false;
+            self.discard_and_close(ui.ctx(), theme_manager.registry());
         }
         if close_from_modal {
-            self.revert_live_preview(ui.ctx(), theme_manager.registry());
-            self.capturing_command = None;
-            self.open = false;
+            self.discard_and_close(ui.ctx(), theme_manager.registry());
         }
         if effects.color_scheme.is_some()
             || effects.spectrogram_history_len.is_some()
@@ -467,6 +460,30 @@ impl SettingsDialog {
             self.gui_actions
                 .push(crate::gui::GuiAction::SettingsApplied(effects));
         }
+    }
+
+    /// Returns `true` when the Settings dialog is open and has an active
+    /// unapplied appearance live preview.
+    #[must_use]
+    pub const fn has_live_preview(&self) -> bool {
+        self.open && self.live_preview_dirty
+    }
+
+    /// Keep `committed_theme_name` in sync when an external theme change occurs
+    /// so canceling an active live preview reverts to the latest active theme.
+    pub fn sync_external_theme_change(&mut self, theme_name: &str) {
+        self.committed_theme_name = theme_name.to_owned();
+    }
+
+    /// Revert any active live preview, clear shortcut capture, and close the dialog.
+    pub(crate) fn discard_and_close(
+        &mut self,
+        ctx: &egui::Context,
+        registry: &luracs_core::theme::ThemeRegistry,
+    ) {
+        self.revert_live_preview(ctx, registry);
+        self.capturing_command = None;
+        self.open = false;
     }
 
     pub(crate) fn revert_live_preview(
@@ -1463,11 +1480,6 @@ impl SettingsDialog {
         let mut effects = SettingsSideEffects::default();
         let current_theme_name = settings.read_settings().theme.name.clone();
         let theme_name_changed = current_theme_name != self.draft.theme_name;
-        if theme_name_changed
-            && self.draft.appearance.brightness == self.committed_appearance.brightness
-        {
-            self.draft.appearance.brightness = None;
-        }
 
         // ---- 1. Apply appearance & commit theme/appearance/font state ----
         let appearance_changed = self.draft.appearance != self.committed_appearance;
@@ -1516,10 +1528,29 @@ impl SettingsDialog {
 
             // Theme
             if theme_name_changed {
-                s.theme.name = self.draft.theme_name.clone();
+                put!(Category::Theme, "name", self.draft.theme_name.clone());
             }
             if appearance_changed {
-                self.draft.appearance.write_to_theme_settings(&mut s.theme);
+                let scheme_val = Some(
+                    crate::theme_egui::format_craft_scheme(self.draft.appearance.scheme)
+                        .to_owned(),
+                );
+                if s.theme.craft_scheme != scheme_val {
+                    put!(Category::Theme, "craft_scheme", scheme_val);
+                }
+                let brightness_val =
+                    crate::theme_egui::format_craft_brightness(self.draft.appearance.brightness)
+                        .map(str::to_owned);
+                if s.theme.craft_brightness != brightness_val {
+                    put!(Category::Theme, "craft_brightness", brightness_val);
+                }
+                let density_val = Some(
+                    crate::theme_egui::format_craft_density(self.draft.appearance.density)
+                        .to_owned(),
+                );
+                if s.theme.craft_density != density_val {
+                    put!(Category::Theme, "craft_density", density_val);
+                }
             }
             if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {
                 put!(
@@ -2271,11 +2302,20 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().modals.len(), 1);
 
-        // Simulate a repeated OS close request while DiscardSettingsChanges is already open.
+        // Simulate a repeated OS close request while DiscardSettingsChanges is already open
+        // (targeting both SettingsDialog's viewport ID and ROOT for single-viewport harnesses).
+        let settings_vp = egui::ViewportId::from_hash_of(VIEWPORT_ID);
         harness
             .input_mut()
             .events
             .push(egui::Event::WindowFocused(true));
+        harness
+            .input_mut()
+            .viewports
+            .entry(settings_vp)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
         harness
             .input_mut()
             .viewports
@@ -2289,6 +2329,189 @@ mod tests {
             1,
             "repeated OS close while DiscardSettingsChanges is open must not push duplicate modals"
         );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply() {
+        use crate::theme_egui::apply_startup_theme;
+        use luracs_ui_theme::{Brightness, tokens_from_ctx};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_reselect_tone_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        {
+            let mut s = app.core.settings.write_settings();
+            s.theme.craft_brightness = Some("dark".to_owned());
+        }
+        let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+        let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct HarnessState {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut HarnessState| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                HarnessState {
+                    dlg,
+                    app,
+                    modals: Vec::new(),
+                },
+            );
+
+        apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.draft.appearance.brightness,
+            Some(Brightness::Dark)
+        );
+
+        // 1. Switch Theme to Catppuccin Latte -> clears Craft Tone to None for live preview.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme")
+            .click();
+        harness.run();
+        harness.get_by_label("Catppuccin Latte").click();
+        harness.run();
+        assert_eq!(harness.state().dlg.draft.appearance.brightness, None);
+
+        // 2. Explicitly re-select the SAME Craft Tone (Dark) that was originally committed.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Craft Tone")
+            .click();
+        harness.run();
+        harness.get_by_label("Dark").click();
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.draft.appearance.brightness,
+            Some(Brightness::Dark)
+        );
+        assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
+
+        // 3. Apply must preserve the user's explicit Dark tone rather than clearing it!
+        harness.get_by_label("Apply").click();
+        harness.run();
+        assert_eq!(
+            harness.state().dlg.draft.appearance.brightness,
+            Some(Brightness::Dark)
+        );
+        assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
+        assert_eq!(
+            harness
+                .state()
+                .app
+                .core
+                .settings
+                .read_settings()
+                .theme
+                .craft_brightness
+                .as_deref(),
+            Some("dark")
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn os_close_reverts_active_live_preview_after_discard_confirmation() {
+        use crate::theme_egui::apply_startup_theme;
+        use luracs_ui_theme::{Scheme, tokens_from_ctx};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_settings_os_close_revert_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let app = crate::app::tests::make_headless_app(&dir);
+        let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+        let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+
+        struct HarnessState {
+            dlg: SettingsDialog,
+            app: crate::app::EguiApp,
+            modals: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_max_steps(10)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut HarnessState| {
+                    st.dlg.render(
+                        ui,
+                        &st.app.core.settings,
+                        st.app.core.theme_manager().unwrap(),
+                        st.app.core.run_manager(),
+                        &mut st.modals,
+                    );
+                },
+                HarnessState {
+                    dlg,
+                    app,
+                    modals: Vec::new(),
+                },
+            );
+
+        apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+        // Trigger a live preview change.
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+        assert!(harness.state().dlg.has_live_preview());
+
+        // Simulate OS window close (×) -> opens discard modal.
+        let settings_vp = egui::ViewportId::from_hash_of(VIEWPORT_ID);
+        harness
+            .input_mut()
+            .viewports
+            .entry(settings_vp)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.run();
+        assert!(harness.state().dlg.open);
+        assert_eq!(harness.state().modals.len(), 1);
+
+        // Confirm discard -> closes dialog and reverts live preview to Flat.
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().dlg.open);
+        assert!(!harness.state().dlg.has_live_preview());
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
 
         drop(std::fs::remove_dir_all(&dir));
     }

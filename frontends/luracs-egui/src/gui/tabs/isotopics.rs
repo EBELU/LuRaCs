@@ -1146,6 +1146,7 @@ impl IsotopicsTab {
                             .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
                             .speed(1.0)
                             .fixed_decimals(0)
+                            .live_commit(false)
                             .width(84.0 * em)
                             .show(ui)
                             .on_hover_text("Odd channel count, at least 5")

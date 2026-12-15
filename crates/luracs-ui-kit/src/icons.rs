@@ -28,7 +28,7 @@ pub enum IconId {
     Curve,
     Waves,
     PeakMarker,
-    RealTime,
+    Pulse,
     Console,
     Log,
     Search,
@@ -78,7 +78,7 @@ impl IconId {
         Self::Curve,
         Self::Waves,
         Self::PeakMarker,
-        Self::RealTime,
+        Self::Pulse,
         Self::Console,
         Self::Log,
         Self::Search,
@@ -400,7 +400,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.dot(painter, 0.50, 0.16, 0.07);
         }
-        IconId::RealTime => {
+        IconId::Pulse => {
             // Activity / pulse trace.
             c.poly(
                 painter,

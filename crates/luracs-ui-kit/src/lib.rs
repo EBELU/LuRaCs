@@ -5213,4 +5213,125 @@ mod tests {
             "reloaded workspace with same LeafId must use its own fresh position/size"
         );
     }
+
+    #[test]
+    fn number_field_live_commit_false_defers_until_enter_or_blur() {
+        struct State {
+            value: f64,
+            changed_count: usize,
+            rect: Rect,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    init_craft_ctx(ui.ctx());
+                    let resp = NumberField::new(&mut st.value)
+                        .id_salt("nf_deferred_commit")
+                        .range(5.0..=101.0)
+                        .speed(1.0)
+                        .fixed_decimals(0)
+                        .live_commit(false)
+                        .width(120.0)
+                        .show(ui);
+                    st.rect = resp.rect;
+                    if resp.changed() {
+                        st.changed_count += 1;
+                    }
+                },
+                State {
+                    value: 31.0,
+                    changed_count: 0,
+                    rect: Rect::NOTHING,
+                },
+            );
+
+        harness.run();
+        let center = harness.state().rect.center();
+
+        // Click to enter text edit mode.
+        harness.input_mut().events.push(Event::PointerMoved(center));
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        // Type "3" then "0" -> intermediate keystrokes must NOT commit while live_commit is false.
+        harness
+            .input_mut()
+            .events
+            .push(Event::Text("3".to_owned()));
+        harness.run();
+        assert_eq!(harness.state().value, 31.0);
+        assert_eq!(harness.state().changed_count, 0);
+
+        harness
+            .input_mut()
+            .events
+            .push(Event::Text("0".to_owned()));
+        harness.run();
+        assert_eq!(harness.state().value, 31.0);
+        assert_eq!(harness.state().changed_count, 0);
+
+        // Press Enter -> commits the complete multi-digit value 30.0 once.
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().value, 30.0);
+        assert_eq!(harness.state().changed_count, 1);
+
+        // Click again, type "45", then click outside (blur) -> commits 45.0 on focus loss.
+        harness.input_mut().events.push(Event::PointerMoved(center));
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        harness
+            .input_mut()
+            .events
+            .push(Event::Text("45".to_owned()));
+        harness.run();
+        assert_eq!(harness.state().value, 30.0);
+
+        let outside = Pos2::new(260.0, 100.0);
+        harness.input_mut().events.push(Event::PointerMoved(outside));
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: outside,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.input_mut().events.push(Event::PointerButton {
+            pos: outside,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(harness.state().value, 45.0);
+        assert_eq!(harness.state().changed_count, 2);
+    }
 }

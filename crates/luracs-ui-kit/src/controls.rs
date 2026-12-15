@@ -134,6 +134,7 @@ pub struct NumberField<'a, T: Numeric> {
     width: Option<f32>,
     height: Option<f32>,
     a11y_label: Option<String>,
+    live_commit: bool,
 }
 
 impl<'a, T: Numeric> NumberField<'a, T> {
@@ -152,6 +153,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             width: None,
             height: None,
             a11y_label: None,
+            live_commit: true,
         }
     }
 
@@ -237,6 +239,14 @@ impl<'a, T: Numeric> NumberField<'a, T> {
     #[must_use]
     pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
         self.a11y_label = Some(label.into());
+        self
+    }
+
+    /// Control whether typed text commits live on every keystroke (`true`, default) or
+    /// only on `Enter` / focus loss (`false`). Drag-scrubbing and arrow keys always commit live.
+    #[must_use]
+    pub const fn live_commit(mut self, live_commit: bool) -> Self {
+        self.live_commit = live_commit;
         self
     }
 
@@ -398,8 +408,11 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                     .data_mut(|d| d.remove_temp::<NumberEditState>(edit_state_id));
                 ui.memory_mut(|m| m.surrender_focus(text_edit_id));
             } else {
-                // Live commit while typing when valid & finite, so clicking footer Apply sees it on frame 1.
-                if (edit_resp.changed() || enter_pressed || (!just_entered && edit_resp.lost_focus()))
+                // Commit typed text either live (default) or only on Enter / focus loss.
+                let should_commit = (self.live_commit && edit_resp.changed())
+                    || enter_pressed
+                    || (!just_entered && edit_resp.lost_focus());
+                if should_commit
                     && let Ok(parsed) = edit_state.text.trim().parse::<f64>()
                     && parsed.is_finite()
                 {

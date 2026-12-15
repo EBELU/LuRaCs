@@ -612,13 +612,17 @@ impl Gui {
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
-            let theme_settings = core.settings.read_settings().theme.clone();
-            crate::theme_egui::apply_appearance(
-                ui.ctx(),
-                tm.current(),
-                crate::theme_egui::CraftAppearance::from_theme_settings(&theme_settings),
-                theme_settings.font_size as f32,
-            );
+            self.settings_dialog
+                .sync_external_theme_change(&tm.current().meta.name);
+            if !self.settings_dialog.has_live_preview() {
+                let theme_settings = core.settings.read_settings().theme.clone();
+                crate::theme_egui::apply_appearance(
+                    ui.ctx(),
+                    tm.current(),
+                    crate::theme_egui::CraftAppearance::from_theme_settings(&theme_settings),
+                    theme_settings.font_size as f32,
+                );
+            }
             self.last_theme_version = tm.version();
             let colors = tm.current().resolved_plot();
             self.spectrum_screen.retheme(&colors);
@@ -857,7 +861,7 @@ impl Gui {
         if let Some(action) =
             render_modals_in_stack(ui, &mut self.modal_stack, egui::ViewportId::ROOT)
         {
-            self.handle_confirm_action(action);
+            self.handle_confirm_action(ui.ctx(), core, action);
         }
 
         // --- Transient status toasts ---
@@ -1098,9 +1102,10 @@ impl Gui {
                     {
                         if let Some(tm) = core.theme_manager() {
                             self.settings_dialog
-                                .revert_live_preview(ctx, tm.registry());
+                                .discard_and_close(ctx, tm.registry());
+                        } else {
+                            self.settings_dialog.open = false;
                         }
-                        self.settings_dialog.open = false;
                         let settings_vp =
                             egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
                         self.modal_stack.retain(|m| m.target != settings_vp);
@@ -2089,7 +2094,12 @@ impl Gui {
         }
     }
 
-    fn handle_confirm_action(&mut self, action: ConfirmAction) {
+    fn handle_confirm_action(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        action: ConfirmAction,
+    ) {
         match action {
             ConfirmAction::ResetAllSpectra => {
                 self.pending_commands.push(AppCommand::ResetAllSpectra);
@@ -2104,7 +2114,11 @@ impl Gui {
             ConfirmAction::EnterSiMode => self.set_si_mode(true),
             ConfirmAction::ExitSiMode => self.set_si_mode(false),
             ConfirmAction::DiscardSettingsChanges => {
-                self.settings_dialog.open = false;
+                if let Some(tm) = core.theme_manager() {
+                    self.settings_dialog.discard_and_close(ctx, tm.registry());
+                } else {
+                    self.settings_dialog.open = false;
+                }
             }
             ConfirmAction::MapOnlineSource {
                 url,
@@ -3130,7 +3144,8 @@ pub mod tests {
         assert!(app.gui.acquiring_devices.is_empty());
 
         app.gui.acquiring_devices.insert("DetB".into());
-        app.gui.handle_confirm_action(ConfirmAction::DisconnectAll);
+        app.gui
+            .handle_confirm_action(&ctx, &app.core, ConfirmAction::DisconnectAll);
         assert!(app.gui.acquiring_devices.is_empty());
 
         // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
@@ -3726,6 +3741,159 @@ pub mod tests {
             );
         });
         out.textures_delta.clear();
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn external_theme_version_bump_preserves_settings_live_preview_and_updates_revert_target() {
+        use crate::theme_egui::apply_startup_theme;
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_ui_theme::{Scheme, tokens_from_ctx};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_external_theme_live_preview_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+        let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+        let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+        app.gui
+            .settings_dialog
+            .open_with(&app.core.settings.read_settings());
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+        // Start a live preview in Settings (Surface Style -> Quiet).
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+        assert!(harness.state().gui.settings_dialog.has_live_preview());
+
+        // Trigger an external theme change (e.g. via AppCommand::SetTheme) while live preview is active.
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::SetTheme {
+                name: luracs_core::theme::names::CATPPUCCIN_LATTE.to_owned(),
+            });
+        harness.run();
+        // Run one more frame so Gui::render polls the bumped ThemeManager version.
+        harness.run();
+
+        // Live preview must NOT be clobbered by the external theme version bump.
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+        assert!(harness.state().gui.settings_dialog.has_live_preview());
+
+        // Canceling the live preview must revert to the updated external theme (Catppuccin Latte, light).
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().gui.settings_dialog.open);
+        let reverted = tokens_from_ctx(&harness.ctx);
+        assert_eq!(reverted.scheme, Scheme::Flat);
+        assert!(
+            !reverted.dark_mode,
+            "reverting after an external light theme switch must restore the light theme"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn rail_toggle_settings_reverts_active_craft_live_preview() {
+        use crate::theme_egui::apply_startup_theme;
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_ui_theme::{Scheme, tokens_from_ctx};
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_rail_toggle_settings_revert_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+        let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+        let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+        app.gui
+            .settings_dialog
+            .open_with(&app.core.settings.read_settings());
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+        // Trigger a live preview change (Surface Style -> Quiet).
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+        assert!(harness.state().gui.settings_dialog.has_live_preview());
+
+        // Toggle Settings from the activity rail -> pushes DiscardSettingsChanges modal.
+        {
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            app.gui
+                .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+        }
+        harness.run();
+        assert!(harness.state().gui.settings_dialog.open);
+
+        // Confirm discard via OK -> closes dialog and reverts live preview to Flat.
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().gui.settings_dialog.open);
+        assert!(!harness.state().gui.settings_dialog.has_live_preview());
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+        // Also verify handle_confirm_action(DiscardSettingsChanges) fallback arm reverts live preview.
+        {
+            let app = harness.state_mut();
+            app.gui
+                .settings_dialog
+                .open_with(&app.core.settings.read_settings());
+        }
+        harness.run();
+        harness.get_by_label("Quiet").click();
+        harness.run();
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+        {
+            let ctx = harness.ctx.clone();
+            let app = harness.state_mut();
+            app.gui
+                .handle_confirm_action(&ctx, &app.core, ConfirmAction::DiscardSettingsChanges);
+        }
+        assert!(!harness.state().gui.settings_dialog.open);
+        assert!(!harness.state().gui.settings_dialog.has_live_preview());
+        assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
 
         drop(std::fs::remove_dir_all(&dir));
     }
