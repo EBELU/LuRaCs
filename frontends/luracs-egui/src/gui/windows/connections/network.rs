@@ -73,13 +73,19 @@ impl NetworkWindow {
             ui.end_row();
 
             ui.label("Device Type:");
-            egui::ComboBox::from_id_salt("network_device_kind")
-                .selected_text(self.kind.label())
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("network_device_kind", self.kind.label()).show(
+                ui,
+                |ui| {
                     for kind in NetworkDeviceKind::ALL {
-                        ui.selectable_value(&mut self.kind, kind, kind.label());
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.kind,
+                            kind,
+                            kind.label(),
+                        );
                     }
-                });
+                },
+            );
             ui.end_row();
 
             ui.label("");

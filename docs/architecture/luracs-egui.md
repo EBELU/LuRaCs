@@ -1,6 +1,6 @@
 # `luracs-egui` — Subsystem Architecture
 
-Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses the native Craft `DockWorkspace` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v2, with automatic fallback from legacy v1), icon-collapsed side dock columns (`36 px` vertical icon strips) with resizable Craft flyout overlays, persisted Craft `Scheme`, `Brightness`, and `Density` (`Compact` | `Comfortable`) settings in `luracs-core::settings::Theme`, 45 geometric vector `IconId`s, Craft form controls (`NumberField`, `CraftSlider`, `CraftSelect`) adopted across `SettingsDialog`, `ROIs`, and `Calibration`, dynamic `KeyChord`/`Keymap` shortcut dispatch backed by `luracs-core` (`settings.keybindings`) with live conflict detection in the Settings Shortcuts editor + dynamic menu/palette shortcut labels, `Badge`-tagged Command Palette, Craft `Order::Tooltip` semantic toasts, `TabStrip`-based Connections Hub, proportional internal splits (`gui::layout`), and a single viewport/`CraftDialog`-backed modal gateway (`gui::chrome`).
+Desktop GUI built on `eframe 0.38` (`wgpu`), `luracs-ui-theme`, `luracs-ui-kit`, `rsplot`, `walkers`, and `egui_histogram_lut`. Uses the native Craft `DockWorkspace` workbench (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v2, with automatic fallback from legacy v1), icon-collapsed side dock columns (`36 px` vertical icon strips) with resizable Craft flyout overlays, persisted Craft `Scheme`, `Brightness`, and `Density` (`Compact` | `Comfortable`) settings in `luracs-core::settings::Theme`, 45 geometric vector `IconId`s, uniform Craft form controls (`NumberField`, `CraftSlider`, `CraftSelect`, `Divider`) across every screen, tab, analytical panel, modal, and secondary viewport, dynamic `KeyChord`/`Keymap` shortcut dispatch backed by `luracs-core` (`settings.keybindings`) with live conflict detection in the Settings Shortcuts editor + dynamic menu/palette shortcut labels, `Badge`-tagged Command Palette, Craft `Order::Tooltip` semantic toasts, `TabStrip`-based Connections Hub, proportional internal splits (`gui::layout`), and a single viewport/`CraftDialog`-backed modal gateway (`gui::chrome`).
 
 ```mermaid
 flowchart TD
@@ -29,13 +29,13 @@ flowchart TD
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
         CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · CraftDialog-Backed ModalShell · FooterBar · StatusStrip)"]
-        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view w/ NumberField & CraftSelect · table_sort · form_grid/data_table · file_dialog · plot_lines)"]
+        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · Uniform Craft NumberField/CraftSelect/Divider)"]
     end
 
-    subgraph PANELS["20 Dockable Panels (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
+    subgraph PANELS["20 Dockable Panels — Uniform Craft Controls (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
         P_SCR["4 Main Screens: Spectrum · Spectrogram · Map · Measure"]
-        P_TAB["8 Dock Tabs: SpectrumInfo · SpectrumRois (CraftSelect) · SpectrogramRois · RealTimeValues · Detectors (Badge) · Isotopics · Console · SystemLog"]
-        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary · Calibration (NumberField & CraftSelect) · Resolution · Efficiency · Deconvolution · PeakFeatures"]
+        P_TAB["8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors (Badge) · Isotopics · Console · SystemLog"]
+        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures"]
         P_WB["2 Workbench Panels: SpectrumDerivatives · Inspector"]
     end
 

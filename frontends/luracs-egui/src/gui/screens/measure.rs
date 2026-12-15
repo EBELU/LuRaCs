@@ -195,22 +195,25 @@ impl ReportFormDialog {
             ui.text_edit_singleline(&mut self.location);
             ui.end_row();
 
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Longitude (°):");
-            ui.add(
-                egui::DragValue::new(&mut self.longitude)
-                    .range(-180.0..=180.0)
-                    .speed(0.0001)
-                    .max_decimals(6),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.longitude)
+                .id_salt("report_longitude")
+                .range(-180.0..=180.0)
+                .speed(0.0001)
+                .decimals(6)
+                .width(120.0 * em)
+                .show(ui);
             ui.end_row();
 
             ui.label("Latitude (°):");
-            ui.add(
-                egui::DragValue::new(&mut self.latitude)
-                    .range(-90.0..=90.0)
-                    .speed(0.0001)
-                    .max_decimals(6),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.latitude)
+                .id_salt("report_latitude")
+                .range(-90.0..=90.0)
+                .speed(0.0001)
+                .decimals(6)
+                .width(120.0 * em)
+                .show(ui);
             ui.end_row();
 
             ui.label("Weather:");
@@ -218,31 +221,40 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Wind Direction:");
-            egui::ComboBox::from_id_salt("report_wind_dir")
-                .selected_text(WIND_DIRECTIONS[self.wind_direction_idx])
-                .show_ui(ui, |ui| {
-                    for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
-                        ui.selectable_value(&mut self.wind_direction_idx, i, *dir);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new(
+                "report_wind_dir",
+                WIND_DIRECTIONS[self.wind_direction_idx],
+            )
+            .show(ui, |ui| {
+                for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.wind_direction_idx,
+                        i,
+                        dir,
+                    );
+                }
+            });
             ui.end_row();
 
             ui.label("Wind Speed (m/s):");
-            ui.add(
-                egui::DragValue::new(&mut self.wind_speed)
-                    .range(0.0..=100.0)
-                    .speed(0.1)
-                    .max_decimals(1),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.wind_speed)
+                .id_salt("report_wind_speed")
+                .range(0.0..=100.0)
+                .speed(0.1)
+                .decimals(1)
+                .width(96.0 * em)
+                .show(ui);
             ui.end_row();
 
             ui.label("Air Temperature (°C):");
-            ui.add(
-                egui::DragValue::new(&mut self.air_temperature)
-                    .range(-100.0..=100.0)
-                    .speed(0.1)
-                    .max_decimals(1),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.air_temperature)
+                .id_salt("report_air_temp")
+                .range(-100.0..=100.0)
+                .speed(0.1)
+                .decimals(1)
+                .width(96.0 * em)
+                .show(ui);
             ui.end_row();
 
             ui.label("Comments:");
@@ -804,18 +816,21 @@ impl MeasureScreen {
             ui.label("Detector:");
             let current_det = self.selected_detector.clone();
             let mut chosen = current_det.clone();
-            egui::ComboBox::from_id_salt("measure_detector_combo")
-                .width(180.0)
-                .selected_text(if current_det.is_empty() {
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            luracs_ui_kit::CraftSelect::new(
+                "measure_detector_combo",
+                if current_det.is_empty() {
                     "(none)"
                 } else {
                     &current_det
-                })
-                .show_ui(ui, |ui| {
-                    for det in &self.detectors {
-                        ui.selectable_value(&mut chosen, det.clone(), det);
-                    }
-                });
+                },
+            )
+            .width(180.0 * em)
+            .show(ui, |ui| {
+                for det in &self.detectors {
+                    luracs_ui_kit::CraftSelect::option_value(ui, &mut chosen, det.clone(), det);
+                }
+            });
             if chosen != current_det {
                 pending_detector_change = Some(chosen);
             }
@@ -848,14 +863,27 @@ impl MeasureScreen {
         pending_detector_change
     }
     fn render_timer_row(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         toolbar(ui, |ui| {
             ui.strong("Timer");
             ui.label("Hours:");
-            ui.add(egui::DragValue::new(&mut self.hours).range(0..=100));
+            luracs_ui_kit::NumberField::new(&mut self.hours)
+                .id_salt("measure_timer_hours")
+                .range(0..=100)
+                .width(60.0 * em)
+                .show(ui);
             ui.label("Minutes:");
-            ui.add(egui::DragValue::new(&mut self.minutes).range(0..=59));
+            luracs_ui_kit::NumberField::new(&mut self.minutes)
+                .id_salt("measure_timer_minutes")
+                .range(0..=59)
+                .width(60.0 * em)
+                .show(ui);
             ui.label("Seconds:");
-            ui.add(egui::DragValue::new(&mut self.seconds).range(0..=59));
+            luracs_ui_kit::NumberField::new(&mut self.seconds)
+                .id_salt("measure_timer_seconds")
+                .range(0..=59)
+                .width(60.0 * em)
+                .show(ui);
 
             if ui.button("Confirm Time").clicked() {
                 self.confirm_time();

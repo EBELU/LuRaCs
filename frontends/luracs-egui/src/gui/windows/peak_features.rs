@@ -137,23 +137,24 @@ impl PeakFeaturesWindow {
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Input Energy:");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.input_energy)
-                        .range(0.0..=10_000.0)
-                        .speed(1.0)
-                        .max_decimals(2)
-                        .suffix(" keV"),
-                )
+            if luracs_ui_kit::NumberField::new(&mut self.input_energy)
+                .id_salt("peak_features_input_energy")
+                .range(0.0..=10_000.0)
+                .speed(1.0)
+                .decimals(2)
+                .suffix(" keV")
+                .width(128.0 * em)
+                .show(ui)
                 .changed()
             {
                 self.calculate();
             }
         });
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         form_grid(ui, "peak_features_grid", 4, |ui| {
             for row in &mut self.rows {

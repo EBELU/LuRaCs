@@ -870,22 +870,25 @@ impl IsotopicsTab {
                                         .small()
                                         .color(tokens.colors.text.muted),
                                 );
-                                egui::ComboBox::from_id_salt("isotopics_filter_source")
-                                    .selected_text(self.filter_options.source.label())
-                                    .width(ui.available_width())
-                                    .show_ui(ui, |ui| {
-                                        for opt in [
-                                            SourceFilter::All,
-                                            SourceFilter::DdepOnly,
-                                            SourceFilter::EnsdfWithEmissions,
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut self.filter_options.source,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                luracs_ui_kit::CraftSelect::new(
+                                    "isotopics_filter_source",
+                                    self.filter_options.source.label(),
+                                )
+                                .width(ui.available_width())
+                                .show(ui, |ui| {
+                                    for opt in [
+                                        SourceFilter::All,
+                                        SourceFilter::DdepOnly,
+                                        SourceFilter::EnsdfWithEmissions,
+                                    ] {
+                                        luracs_ui_kit::CraftSelect::option_value(
+                                            ui,
+                                            &mut self.filter_options.source,
+                                            opt,
+                                            opt.label(),
+                                        );
+                                    }
+                                });
 
                                 ui.add_space(6.0);
 
@@ -895,25 +898,28 @@ impl IsotopicsTab {
                                         .small()
                                         .color(tokens.colors.text.muted),
                                 );
-                                egui::ComboBox::from_id_salt("isotopics_filter_radiation")
-                                    .selected_text(self.filter_options.radiation.label())
-                                    .width(ui.available_width())
-                                    .show_ui(ui, |ui| {
-                                        for opt in [
-                                            RadiationFilter::All,
-                                            RadiationFilter::Photons,
-                                            RadiationFilter::Gamma,
-                                            RadiationFilter::XRay,
-                                            RadiationFilter::Alpha,
-                                            RadiationFilter::Beta,
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut self.filter_options.radiation,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                luracs_ui_kit::CraftSelect::new(
+                                    "isotopics_filter_radiation",
+                                    self.filter_options.radiation.label(),
+                                )
+                                .width(ui.available_width())
+                                .show(ui, |ui| {
+                                    for opt in [
+                                        RadiationFilter::All,
+                                        RadiationFilter::Photons,
+                                        RadiationFilter::Gamma,
+                                        RadiationFilter::XRay,
+                                        RadiationFilter::Alpha,
+                                        RadiationFilter::Beta,
+                                    ] {
+                                        luracs_ui_kit::CraftSelect::option_value(
+                                            ui,
+                                            &mut self.filter_options.radiation,
+                                            opt,
+                                            opt.label(),
+                                        );
+                                    }
+                                });
 
                                 ui.add_space(6.0);
 
@@ -923,25 +929,28 @@ impl IsotopicsTab {
                                         .small()
                                         .color(tokens.colors.text.muted),
                                 );
-                                egui::ComboBox::from_id_salt("isotopics_filter_halflife")
-                                    .selected_text(self.filter_options.min_half_life.label())
-                                    .width(ui.available_width())
-                                    .show_ui(ui, |ui| {
-                                        for opt in [
-                                            MinHalfLifeFilter::Any,
-                                            MinHalfLifeFilter::OneSecond,
-                                            MinHalfLifeFilter::OneMinute,
-                                            MinHalfLifeFilter::OneHour,
-                                            MinHalfLifeFilter::OneDay,
-                                            MinHalfLifeFilter::OneYear,
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut self.filter_options.min_half_life,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                luracs_ui_kit::CraftSelect::new(
+                                    "isotopics_filter_halflife",
+                                    self.filter_options.min_half_life.label(),
+                                )
+                                .width(ui.available_width())
+                                .show(ui, |ui| {
+                                    for opt in [
+                                        MinHalfLifeFilter::Any,
+                                        MinHalfLifeFilter::OneSecond,
+                                        MinHalfLifeFilter::OneMinute,
+                                        MinHalfLifeFilter::OneHour,
+                                        MinHalfLifeFilter::OneDay,
+                                        MinHalfLifeFilter::OneYear,
+                                    ] {
+                                        luracs_ui_kit::CraftSelect::option_value(
+                                            ui,
+                                            &mut self.filter_options.min_half_life,
+                                            opt,
+                                            opt.label(),
+                                        );
+                                    }
+                                });
 
                                 ui.add_space(6.0);
 
@@ -1081,18 +1090,20 @@ impl IsotopicsTab {
             .as_ref()
             .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
             .unwrap_or_else(|| "(none)".into());
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
         let combo_w = ui.available_width().max(80.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-            egui::ComboBox::from_id_salt("isotopics_search_spectrum")
-                .selected_text(selected_name)
+            luracs_ui_kit::CraftSelect::new("isotopics_search_spectrum", selected_name)
                 .width(combo_w)
-                .show_ui(ui, |ui| {
+                .show(ui, |ui| {
                     for (name, key) in &names {
-                        let is_sel = self.search_spectrum.as_deref() == Some(key.as_str());
-                        if ui.selectable_label(is_sel, name).clicked() {
-                            self.search_spectrum = Some(key.clone());
-                        }
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.search_spectrum,
+                            Some(key.clone()),
+                            name,
+                        );
                     }
                 });
         })
@@ -1101,16 +1112,17 @@ impl IsotopicsTab {
 
         ui.add_space(4.0);
         ui.label("Sensitivity (σ)");
-        ui.add(
-            egui::DragValue::new(&mut self.sensitivity_sigma)
-                .range(SENSITIVITY_RANGE)
-                .speed(0.05)
-                .fixed_decimals(1),
-        )
-        .on_hover_text(
-            "Detection threshold in standard deviations above the local continuum. \
-             Lower finds weaker peaks (and more false positives).",
-        );
+        luracs_ui_kit::NumberField::new(&mut self.sensitivity_sigma)
+            .id_salt("isotopics_sensitivity_sigma")
+            .range(SENSITIVITY_RANGE)
+            .speed(0.05)
+            .fixed_decimals(1)
+            .width(88.0 * em)
+            .show(ui)
+            .on_hover_text(
+                "Detection threshold in standard deviations above the local continuum. \
+                 Lower finds weaker peaks (and more false positives).",
+            );
 
         ui.add_space(4.0);
         luracs_ui_kit::Section::new("isotopics_peak_search_advanced", "Advanced")
@@ -1128,19 +1140,20 @@ impl IsotopicsTab {
                 ui.add_enabled_ui(self.manual_window_enabled, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Channels");
-                        let wl = &mut self.search_window_length;
-                        ui.add(
-                            egui::DragValue::from_get_set(|v| {
-                                if let Some(v) = v {
-                                    *wl = snap_odd_window(v, *wl);
-                                }
-                                *wl as f64
-                            })
-                            .range(MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW)
-                            .speed(1)
-                            .fixed_decimals(0),
-                        )
-                        .on_hover_text("Odd channel count, at least 5");
+                        let mut wl_f = self.search_window_length as f64;
+                        if luracs_ui_kit::NumberField::new(&mut wl_f)
+                            .id_salt("isotopics_manual_window_channels")
+                            .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
+                            .speed(1.0)
+                            .fixed_decimals(0)
+                            .width(84.0 * em)
+                            .show(ui)
+                            .on_hover_text("Odd channel count, at least 5")
+                            .changed()
+                        {
+                            self.search_window_length =
+                                snap_odd_window(wl_f, self.search_window_length);
+                        }
                     });
                 });
             });

@@ -277,58 +277,87 @@ impl SpectrogramRoisTab {
                                 remove_calc_idx = Some(idx);
                             }
                             ui.label(&calc.label);
-                            egui::ComboBox::from_id_salt(("calc_sg1", &calc.label))
-                                .selected_text(&calc.sg1)
-                                .show_ui(ui, |ui| {
+                            luracs_ui_kit::CraftSelect::new(("calc_sg1", &calc.label), &calc.sg1)
+                                .show(ui, |ui| {
                                     for s in &sg_names {
-                                        ui.selectable_value(&mut calc.sg1, s.clone(), s);
+                                        luracs_ui_kit::CraftSelect::option_value(
+                                            ui,
+                                            &mut calc.sg1,
+                                            s.clone(),
+                                            s,
+                                        );
                                     }
                                 });
-                            egui::ComboBox::from_id_salt(("calc_r1", &calc.label))
-                                .selected_text(if calc.roi1.is_empty() {
+                            luracs_ui_kit::CraftSelect::new(
+                                ("calc_r1", &calc.label),
+                                if calc.roi1.is_empty() {
                                     "Select ROI"
                                 } else {
                                     &calc.roi1
-                                })
-                                .show_ui(ui, |ui| {
-                                    for tag in &roi_tags {
-                                        let alias = spectrogram_manager
-                                            .roi_registry
-                                            .get(tag)
-                                            .map_or(tag.as_str(), |r| r.alias.as_str());
-                                        ui.selectable_value(&mut calc.roi1, tag.clone(), alias);
-                                    }
-                                });
-                            egui::ComboBox::from_id_salt(("calc_op", &calc.label))
-                                .selected_text(calc.op.label())
-                                .width(metrics.clamp_em(3.5, 44.0, 64.0))
-                                .show_ui(ui, |ui| {
-                                    for op in [CalcOp::Add, CalcOp::Sub, CalcOp::Div] {
-                                        ui.selectable_value(&mut calc.op, op, op.label());
-                                    }
-                                });
-                            egui::ComboBox::from_id_salt(("calc_sg2", &calc.label))
-                                .selected_text(&calc.sg2)
-                                .show_ui(ui, |ui| {
+                                },
+                            )
+                            .show(ui, |ui| {
+                                for tag in &roi_tags {
+                                    let alias = spectrogram_manager
+                                        .roi_registry
+                                        .get(tag)
+                                        .map_or(tag.as_str(), |r| r.alias.as_str());
+                                    luracs_ui_kit::CraftSelect::option_value(
+                                        ui,
+                                        &mut calc.roi1,
+                                        tag.clone(),
+                                        alias,
+                                    );
+                                }
+                            });
+                            luracs_ui_kit::CraftSelect::new(
+                                ("calc_op", &calc.label),
+                                calc.op.label(),
+                            )
+                            .width(metrics.clamp_em(3.5, 48.0, 72.0))
+                            .show(ui, |ui| {
+                                for op in [CalcOp::Add, CalcOp::Sub, CalcOp::Div] {
+                                    luracs_ui_kit::CraftSelect::option_value(
+                                        ui,
+                                        &mut calc.op,
+                                        op,
+                                        op.label(),
+                                    );
+                                }
+                            });
+                            luracs_ui_kit::CraftSelect::new(("calc_sg2", &calc.label), &calc.sg2)
+                                .show(ui, |ui| {
                                     for s in &sg_names {
-                                        ui.selectable_value(&mut calc.sg2, s.clone(), s);
+                                        luracs_ui_kit::CraftSelect::option_value(
+                                            ui,
+                                            &mut calc.sg2,
+                                            s.clone(),
+                                            s,
+                                        );
                                     }
                                 });
-                            egui::ComboBox::from_id_salt(("calc_r2", &calc.label))
-                                .selected_text(if calc.roi2.is_empty() {
+                            luracs_ui_kit::CraftSelect::new(
+                                ("calc_r2", &calc.label),
+                                if calc.roi2.is_empty() {
                                     "Select ROI"
                                 } else {
                                     &calc.roi2
-                                })
-                                .show_ui(ui, |ui| {
-                                    for tag in &roi_tags {
-                                        let alias = spectrogram_manager
-                                            .roi_registry
-                                            .get(tag)
-                                            .map_or(tag.as_str(), |r| r.alias.as_str());
-                                        ui.selectable_value(&mut calc.roi2, tag.clone(), alias);
-                                    }
-                                });
+                                },
+                            )
+                            .show(ui, |ui| {
+                                for tag in &roi_tags {
+                                    let alias = spectrogram_manager
+                                        .roi_registry
+                                        .get(tag)
+                                        .map_or(tag.as_str(), |r| r.alias.as_str());
+                                    luracs_ui_kit::CraftSelect::option_value(
+                                        ui,
+                                        &mut calc.roi2,
+                                        tag.clone(),
+                                        alias,
+                                    );
+                                }
+                            });
                         });
 
                         let d1 = self

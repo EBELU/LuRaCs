@@ -551,17 +551,17 @@ fn render_toolbar(
             commands.push(luracs_core::AppCommand::AddAndFitRoi(Box::new(nr)));
         }
 
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let mut new_mode = state.bkg_mode;
-        egui::ComboBox::from_id_salt("spectrum_bkg_mode")
-            .selected_text(state.bkg_mode.label())
+        luracs_ui_kit::CraftSelect::new("spectrum_bkg_mode", state.bkg_mode.label())
             .width(combo_w)
-            .show_ui(ui, |ui| {
+            .show(ui, |ui| {
                 for m in [
                     BkgDisplayMode::None,
                     BkgDisplayMode::Overlay,
                     BkgDisplayMode::Subtract,
                 ] {
-                    ui.selectable_value(&mut new_mode, m, m.label());
+                    luracs_ui_kit::CraftSelect::option_value(ui, &mut new_mode, m, m.label());
                 }
             });
         if new_mode != state.bkg_mode {
@@ -569,12 +569,13 @@ fn render_toolbar(
         }
         if state.bkg_mode != BkgDisplayMode::None {
             ui.label("Bkg ×");
-            ui.add(
-                egui::DragValue::new(&mut state.bkg_scale)
-                    .range(0.0..=10.0)
-                    .speed(0.02)
-                    .fixed_decimals(2),
-            );
+            luracs_ui_kit::NumberField::new(&mut state.bkg_scale)
+                .id_salt("spectrum_bkg_scale")
+                .range(0.0..=10.0)
+                .speed(0.02)
+                .fixed_decimals(2)
+                .width(72.0 * em)
+                .show(ui);
             if (state.bkg_scale - 1.0).abs() > 1e-6 && ui.small_button("1×").clicked() {
                 state.bkg_scale = 1.0;
             }

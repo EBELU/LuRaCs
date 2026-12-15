@@ -210,7 +210,7 @@ fn render_roi_edit_modal(
             ui,
             |ui| {
                 ui.strong(&draft.tag);
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
                 form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     ui.text_edit_singleline(&mut draft.alias);
@@ -500,7 +500,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
                 });
 
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
                 ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
                 if ui.checkbox(&mut movable, "Movable").changed() {
                     ui.data_mut(|d| d.insert_temp(movable_id, movable));

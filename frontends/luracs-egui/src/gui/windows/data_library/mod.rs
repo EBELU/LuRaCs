@@ -494,7 +494,7 @@ impl DataLibraryWindow {
             self.status_message = None;
         }
 
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         match self.active_tab {
             DataLibraryTab::Spectrum => self

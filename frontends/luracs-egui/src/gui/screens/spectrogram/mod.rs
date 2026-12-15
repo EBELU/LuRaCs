@@ -645,15 +645,16 @@ impl SpectrogramScreen {
             .selected_spectrogram
             .clone()
             .unwrap_or_else(|| "(none)".into());
-        egui::ComboBox::from_id_salt("spectrogram_selection")
-            .selected_text(current_label)
+        luracs_ui_kit::CraftSelect::new("spectrogram_selection", current_label)
             .width(ui.available_width().max(120.0))
-            .show_ui(ui, |ui| {
+            .show(ui, |ui| {
                 for name in &available {
-                    let is_sel = self.selected_spectrogram.as_deref() == Some(name.as_str());
-                    if ui.selectable_label(is_sel, name).clicked() {
-                        self.selected_spectrogram = Some(name.clone());
-                    }
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.selected_spectrogram,
+                        Some(name.clone()),
+                        name,
+                    );
                 }
             });
 
@@ -700,10 +701,10 @@ impl SpectrogramScreen {
                 if ui.button("Accumulated to Spectrum").clicked() {
                     self.begin_export(false);
                 }
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
                 ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
                 ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
                 if ui.button("Add ROI").clicked() {
                     self.add_roi_dialog = Some(AddRoiDialogState::default());
                 }

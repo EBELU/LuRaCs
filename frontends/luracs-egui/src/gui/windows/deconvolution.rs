@@ -667,29 +667,26 @@ impl DeconvolutionWindow {
         form_grid(ui, "deconv_form", 2, |ui| {
             // Algorithm selector
             ui.label("Algorithm");
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             let current = match self.algorithm {
                 Algorithm::Rl => "Generalized Richardson-Lucy",
                 Algorithm::Mlem => "ML-EM",
             };
-            egui::ComboBox::from_id_salt("deconv_algorithm_combo")
-                .selected_text(current)
-                .width(280.0)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(
-                            self.algorithm == Algorithm::Rl,
-                            "Generalized Richardson-Lucy",
-                        )
-                        .clicked()
-                    {
-                        self.algorithm = Algorithm::Rl;
-                    }
-                    if ui
-                        .selectable_label(self.algorithm == Algorithm::Mlem, "ML-EM")
-                        .clicked()
-                    {
-                        self.algorithm = Algorithm::Mlem;
-                    }
+            luracs_ui_kit::CraftSelect::new("deconv_algorithm_combo", current)
+                .width(280.0 * em)
+                .show(ui, |ui| {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.algorithm,
+                        Algorithm::Rl,
+                        "Generalized Richardson-Lucy",
+                    );
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.algorithm,
+                        Algorithm::Mlem,
+                        "ML-EM",
+                    );
                 });
             ui.end_row();
 
@@ -731,8 +728,13 @@ impl DeconvolutionWindow {
     }
 
     fn draw_rl_rows(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        ui.add(egui::DragValue::new(&mut self.rl_iterations).range(1..=100_000));
+        luracs_ui_kit::NumberField::new(&mut self.rl_iterations)
+            .id_salt("deconv_rl_iterations")
+            .range(1..=100_000)
+            .width(110.0 * em)
+            .show(ui);
         ui.end_row();
 
         ui.label("Priors");
@@ -752,8 +754,13 @@ impl DeconvolutionWindow {
         if let Some(Some(path)) = self.response_file_slot.take_ready() {
             self.mlem_response_path = path.display().to_string();
         }
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        ui.add(egui::DragValue::new(&mut self.mlem_iterations).range(1..=100_000));
+        luracs_ui_kit::NumberField::new(&mut self.mlem_iterations)
+            .id_salt("deconv_mlem_iterations")
+            .range(1..=100_000)
+            .width(110.0 * em)
+            .show(ui);
         ui.end_row();
 
         ui.label("Response Matrix");
@@ -773,41 +780,45 @@ impl DeconvolutionWindow {
     }
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let current = self
             .selected_instrument
             .as_ref()
             .and_then(|k| self.instruments.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
             .unwrap_or_else(|| MISSING_VALUE.into());
-        egui::ComboBox::from_id_salt("deconv_instrument_combo")
-            .selected_text(current)
-            .width(280.0)
-            .show_ui(ui, |ui| {
+        luracs_ui_kit::CraftSelect::new("deconv_instrument_combo", current)
+            .width(280.0 * em)
+            .show(ui, |ui| {
                 for (key, display) in self.instruments.clone() {
-                    let selected = self.selected_instrument.as_deref() == Some(&key);
-                    if ui.selectable_label(selected, &display).clicked() {
-                        self.selected_instrument = Some(key);
-                    }
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.selected_instrument,
+                        Some(key),
+                        &display,
+                    );
                 }
             });
     }
 
     fn draw_spectrum_combo(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let current = self
             .selected_spectrum
             .as_ref()
             .and_then(|k| self.spectra.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
             .unwrap_or_else(|| MISSING_VALUE.into());
-        egui::ComboBox::from_id_salt("deconv_spectrum_combo")
-            .selected_text(current)
-            .width(280.0)
-            .show_ui(ui, |ui| {
+        luracs_ui_kit::CraftSelect::new("deconv_spectrum_combo", current)
+            .width(280.0 * em)
+            .show(ui, |ui| {
                 for (key, display) in self.spectra.clone() {
-                    let selected = self.selected_spectrum.as_deref() == Some(&key);
-                    if ui.selectable_label(selected, &display).clicked() {
-                        self.selected_spectrum = Some(key);
-                    }
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.selected_spectrum,
+                        Some(key),
+                        &display,
+                    );
                 }
             });
     }

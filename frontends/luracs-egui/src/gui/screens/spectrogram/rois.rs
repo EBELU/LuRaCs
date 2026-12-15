@@ -518,20 +518,23 @@ impl SpectrogramScreen {
             return;
         }
 
-        // DragValue range matches half-open `[0, n_rows]`.
+        // NumberField range matches half-open `[0, n_rows]`.
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Time selector:");
-            ui.add(
-                egui::DragValue::new(&mut self.selector_range.0)
-                    .speed(0.2)
-                    .range(0.0..=n_rows as f64),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.selector_range.0)
+                .id_salt("sg_time_sel_start")
+                .speed(0.2)
+                .range(0.0..=n_rows as f64)
+                .width(88.0 * em)
+                .show(ui);
             ui.label("→");
-            ui.add(
-                egui::DragValue::new(&mut self.selector_range.1)
-                    .speed(0.2)
-                    .range(0.0..=n_rows as f64),
-            );
+            luracs_ui_kit::NumberField::new(&mut self.selector_range.1)
+                .id_salt("sg_time_sel_end")
+                .speed(0.2)
+                .range(0.0..=n_rows as f64)
+                .width(88.0 * em)
+                .show(ui);
         });
     }
 }

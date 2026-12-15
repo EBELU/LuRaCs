@@ -138,15 +138,15 @@ pub fn render_detector_settings_pane(
         ui.label(format!("State: {state:?}"));
         if let Some(s) = &status {
             if s.voltage.is_finite() {
-                ui.separator();
+                luracs_ui_kit::Divider::vertical().show(ui);
                 ui.label(format!("HV: {:.1} V", s.voltage));
             }
             if s.temperature.is_finite() {
-                ui.separator();
+                luracs_ui_kit::Divider::vertical().show(ui);
                 ui.label(format!("Temp: {:.1} °C", s.temperature));
             }
             if let Some(b) = s.battery {
-                ui.separator();
+                luracs_ui_kit::Divider::vertical().show(ui);
                 ui.label(format!("Battery: {b}%"));
             }
         }
@@ -283,11 +283,16 @@ fn render_setting_row(
             SettingValue::Float(num),
         ) => {
             ui.label(format!("{}:", desc.label));
-            let mut dv = egui::DragValue::new(num).speed(*step).range(*min..=*max);
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let mut nf = luracs_ui_kit::NumberField::new(num)
+                .id_salt(("det_setting_float", device_name, desc.id))
+                .speed(*step)
+                .range(*min..=*max)
+                .width(120.0 * em);
             if !unit.is_empty() {
-                dv = dv.suffix(format!(" {unit}"));
+                nf = nf.suffix(format!(" {unit}"));
             }
-            ui.add(dv);
+            nf.show(ui);
             if ui.button("Set").clicked() {
                 let v = *num;
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
@@ -307,11 +312,16 @@ fn render_setting_row(
         }
         (SettingKind::Int { min, max, unit }, SettingValue::Int(num)) => {
             ui.label(format!("{}:", desc.label));
-            let mut dv = egui::DragValue::new(num).speed(1.0).range(*min..=*max);
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let mut nf = luracs_ui_kit::NumberField::new(num)
+                .id_salt(("det_setting_int", device_name, desc.id))
+                .speed(1.0)
+                .range(*min..=*max)
+                .width(120.0 * em);
             if !unit.is_empty() {
-                dv = dv.suffix(format!(" {unit}"));
+                nf = nf.suffix(format!(" {unit}"));
             }
-            ui.add(dv);
+            nf.show(ui);
             if ui.button("Set").clicked() {
                 let v = *num;
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
@@ -331,13 +341,15 @@ fn render_setting_row(
         }
         (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
             ui.label(format!("{}:", desc.label));
-            egui::ComboBox::from_id_salt(("det_setting_choice", device_name, desc.id))
-                .selected_text(selected.as_str())
-                .show_ui(ui, |ui| {
-                    for opt in options {
-                        ui.selectable_value(selected, opt.clone(), opt);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new(
+                ("det_setting_choice", device_name, desc.id),
+                selected.as_str(),
+            )
+            .show(ui, |ui| {
+                for opt in options {
+                    luracs_ui_kit::CraftSelect::option_value(ui, selected, opt.clone(), opt);
+                }
+            });
             if ui.button("Set").clicked() {
                 let chosen = selected.clone();
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
@@ -358,10 +370,17 @@ fn render_setting_row(
             }
             ui.label(format!("{}:", desc.label));
             ui.vertical(|ui| {
+                let em =
+                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 for (i, c) in coeffs.iter_mut().take(needed).enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(format!("a{i}:"));
-                        ui.add(egui::DragValue::new(c).speed(0.01).max_decimals(6));
+                        luracs_ui_kit::NumberField::new(c)
+                            .id_salt(("det_setting_cal_poly", device_name, desc.id, i))
+                            .speed(0.01)
+                            .decimals(6)
+                            .width(120.0 * em)
+                            .show(ui);
                     });
                 }
             });

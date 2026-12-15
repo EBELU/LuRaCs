@@ -125,16 +125,28 @@ impl LoadOnlineMapDialog {
             ui.end_row();
 
             ui.label("Tile Type:");
-            egui::ComboBox::from_id_salt("online_map_tile_type")
-                .selected_text(if self.is_vector {
+            luracs_ui_kit::CraftSelect::new(
+                "online_map_tile_type",
+                if self.is_vector {
                     "Vector Tiles"
                 } else {
                     "Raster Tiles"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.is_vector, false, "Raster Tiles");
-                    ui.selectable_value(&mut self.is_vector, true, "Vector Tiles");
-                });
+                },
+            )
+            .show(ui, |ui| {
+                luracs_ui_kit::CraftSelect::option_value(
+                    ui,
+                    &mut self.is_vector,
+                    false,
+                    "Raster Tiles",
+                );
+                luracs_ui_kit::CraftSelect::option_value(
+                    ui,
+                    &mut self.is_vector,
+                    true,
+                    "Vector Tiles",
+                );
+            });
             ui.end_row();
 
             ui.label("");
@@ -149,7 +161,7 @@ impl LoadOnlineMapDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
             if ui

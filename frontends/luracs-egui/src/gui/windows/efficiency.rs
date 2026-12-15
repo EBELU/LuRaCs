@@ -727,7 +727,7 @@ impl EfficiencyWindow {
             .resizable(true)
             .pane(
                 SizeSpec::Fraction {
-                    ratio: 0.65,
+                    ratio: 0.70,
                     min: 180.0,
                     max: None,
                 },
@@ -736,10 +736,10 @@ impl EfficiencyWindow {
                     let mut win = win_cell.borrow_mut();
                     win.last_controls_rect = ui.clip_rect();
                     win.render_peaks_table(ui, &peaks);
-                    ui.separator();
+                    luracs_ui_kit::Divider::horizontal().show(ui);
                     win.render_sources_toolbar(ui);
                     win.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-                    ui.separator();
+                    luracs_ui_kit::Divider::horizontal().show(ui);
                     win.render_instrument_and_calc(
                         ui,
                         &generic_instruments,
@@ -1421,16 +1421,18 @@ impl EfficiencyWindow {
                 let selected_text = current_src_idx
                     .and_then(|i| source_labels.get(i))
                     .map_or(MISSING_VALUE, String::as_str);
-                egui::ComboBox::from_id_salt(("eff_peak_src", &row.tag))
-                    .selected_text(selected_text)
-                    .show_ui(ui, |ui| {
+                luracs_ui_kit::CraftSelect::new(("eff_peak_src", &row.tag), selected_text).show(
+                    ui,
+                    |ui| {
                         for (si, label) in source_labels.iter().enumerate() {
                             let is_sel = current_src_idx == Some(si);
-                            if ui.selectable_label(is_sel, label).clicked() {
+                            if luracs_ui_kit::CraftSelect::option(ui, is_sel, label).clicked() {
                                 self.peak_sources.insert(row.tag.clone(), si);
+                                ui.close();
                             }
                         }
-                    });
+                    },
+                );
 
                 ui.label(&row.roi_alias);
                 ui.label(&row.spectrum);
@@ -1580,17 +1582,16 @@ impl EfficiencyWindow {
         let (act_start_txt, act_end_txt) = d.live_activity_texts();
         let meas_dur_txt = d.measurement_duration_text();
 
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "eff_source_form", 4, |ui| {
             // Row 1: Nuclide + Half Life
             ui.label("Nuclide:");
             let prev_nuc = d.nuclide.clone();
-            egui::ComboBox::from_id_salt("eff_src_nuc")
-                .selected_text(&d.nuclide)
-                .show_ui(ui, |ui| {
-                    for n in nuclides {
-                        ui.selectable_value(&mut d.nuclide, n.clone(), n);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new("eff_src_nuc", &d.nuclide).show(ui, |ui| {
+                for n in nuclides {
+                    luracs_ui_kit::CraftSelect::option_value(ui, &mut d.nuclide, n.clone(), n);
+                }
+            });
             if d.nuclide != prev_nuc {
                 if d.nuclide == "Other" {
                     d.half_life_val = 0.0;
@@ -1608,17 +1609,22 @@ impl EfficiencyWindow {
             }
             ui.label("Half Life:");
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::DragValue::new(&mut d.half_life_val)
-                        .range(0.0..=1e14)
-                        .speed(0.1),
-                );
-                egui::ComboBox::from_id_salt("eff_hl_u")
-                    .width(55.0)
-                    .selected_text(d.half_life_unit.symbol())
-                    .show_ui(ui, |ui| {
+                luracs_ui_kit::NumberField::new(&mut d.half_life_val)
+                    .id_salt("eff_src_half_life")
+                    .range(0.0..=1e14)
+                    .speed(0.1)
+                    .width(96.0 * em)
+                    .show(ui);
+                luracs_ui_kit::CraftSelect::new("eff_hl_u", d.half_life_unit.symbol())
+                    .width(64.0 * em)
+                    .show(ui, |ui| {
                         for &u in TimeUnit::ALL {
-                            ui.selectable_value(&mut d.half_life_unit, u, u.symbol());
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
+                                &mut d.half_life_unit,
+                                u,
+                                u.symbol(),
+                            );
                         }
                     });
             });
@@ -1627,35 +1633,39 @@ impl EfficiencyWindow {
             // Row 2: Ref Activity + Spectrum
             ui.label("Ref Activity:");
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::DragValue::new(&mut d.activity_val)
-                        .range(0.0..=1e9)
-                        .speed(1.0),
-                );
+                luracs_ui_kit::NumberField::new(&mut d.activity_val)
+                    .id_salt("eff_src_activity")
+                    .range(0.0..=1e9)
+                    .speed(1.0)
+                    .width(96.0 * em)
+                    .show(ui);
                 ui.label("±");
-                ui.add(
-                    egui::DragValue::new(&mut d.activity_uncert)
-                        .range(0.0..=1e9)
-                        .speed(0.5),
-                );
-                egui::ComboBox::from_id_salt("eff_act_u")
-                    .width(60.0)
-                    .selected_text(d.activity_unit.symbol())
-                    .show_ui(ui, |ui| {
+                luracs_ui_kit::NumberField::new(&mut d.activity_uncert)
+                    .id_salt("eff_src_activity_unc")
+                    .range(0.0..=1e9)
+                    .speed(0.5)
+                    .width(88.0 * em)
+                    .show(ui);
+                luracs_ui_kit::CraftSelect::new("eff_act_u", d.activity_unit.symbol())
+                    .width(68.0 * em)
+                    .show(ui, |ui| {
                         for &u in ActivityUnit::ALL {
-                            ui.selectable_value(&mut d.activity_unit, u, u.symbol());
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
+                                &mut d.activity_unit,
+                                u,
+                                u.symbol(),
+                            );
                         }
                     });
             });
             ui.label("Spectrum:");
             let prev_spec = d.spectrum.clone();
-            egui::ComboBox::from_id_salt("eff_src_spec")
-                .selected_text(&d.spectrum)
-                .show_ui(ui, |ui| {
-                    for s in spectra {
-                        ui.selectable_value(&mut d.spectrum, s.clone(), s);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new("eff_src_spec", &d.spectrum).show(ui, |ui| {
+                for s in spectra {
+                    luracs_ui_kit::CraftSelect::option_value(ui, &mut d.spectrum, s.clone(), s);
+                }
+            });
             if d.spectrum != prev_spec {
                 d.apply_spectrum_timestamps(spectrum_manager);
             }
@@ -1701,22 +1711,22 @@ impl EfficiencyWindow {
             let mut dist_changed = false;
             let mut dist_u_changed = false;
             ui.horizontal(|ui| {
-                dist_changed = ui
-                    .add(
-                        egui::DragValue::new(&mut d.distance_cm)
-                            .range(0.0..=1e6)
-                            .speed(0.1)
-                            .suffix(" cm"),
-                    )
+                dist_changed = luracs_ui_kit::NumberField::new(&mut d.distance_cm)
+                    .id_salt("eff_src_distance")
+                    .range(0.0..=1e6)
+                    .speed(0.1)
+                    .suffix(" cm")
+                    .width(110.0 * em)
+                    .show(ui)
                     .changed();
-                dist_u_changed = ui
-                    .add(
-                        egui::DragValue::new(&mut d.distance_uncert_cm)
-                            .range(0.0..=1e6)
-                            .speed(0.05)
-                            .prefix("± ")
-                            .suffix(" cm"),
-                    )
+                dist_u_changed = luracs_ui_kit::NumberField::new(&mut d.distance_uncert_cm)
+                    .id_salt("eff_src_distance_unc")
+                    .range(0.0..=1e6)
+                    .speed(0.05)
+                    .prefix("± ")
+                    .suffix(" cm")
+                    .width(120.0 * em)
+                    .show(ui)
                     .changed();
             });
             ui.end_row();
@@ -1731,23 +1741,26 @@ impl EfficiencyWindow {
             }
             ui.label("Solid Angle:");
             ui.horizontal(|ui| {
-                ui.add_enabled(
-                    d.manual_solid_angle,
-                    egui::DragValue::new(&mut d.solid_angle)
+                ui.add_enabled_ui(d.manual_solid_angle, |ui| {
+                    luracs_ui_kit::NumberField::new(&mut d.solid_angle)
+                        .id_salt("eff_src_solid_angle")
                         .range(0.0..=1e6)
                         .speed(1e-5)
                         .fixed_decimals(7)
-                        .suffix(" sr"),
-                );
-                ui.add_enabled(
-                    d.manual_solid_angle,
-                    egui::DragValue::new(&mut d.solid_angle_uncert)
+                        .suffix(" sr")
+                        .width(120.0 * em)
+                        .show(ui);
+                    luracs_ui_kit::NumberField::new(&mut d.solid_angle_uncert)
+                        .id_salt("eff_src_solid_angle_unc")
                         .range(0.0..=1e6)
                         .speed(1e-6)
                         .fixed_decimals(7)
                         .prefix("± ")
-                        .suffix(" sr"),
-                );
+                        .suffix(" sr")
+                        .a11y_label("Solid angle uncertainty (± sr)")
+                        .width(130.0 * em)
+                        .show(ui);
+                });
             });
             ui.end_row();
         });
@@ -1761,41 +1774,53 @@ impl EfficiencyWindow {
         peaks: &[PeakRow],
     ) {
         let mut area_changed = false;
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            egui::ComboBox::from_id_salt("eff_instr_combo")
-                .selected_text(&self.selected_instrument)
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("eff_instr_combo", &self.selected_instrument).show(
+                ui,
+                |ui| {
                     for k in generic_instruments {
-                        ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_instrument,
+                            k.clone(),
+                            k,
+                        );
                     }
                     if !generic_instruments.is_empty() && !unique_instruments.is_empty() {
-                        ui.separator();
+                        luracs_ui_kit::Divider::horizontal().show(ui);
                     }
                     for k in unique_instruments {
-                        ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_instrument,
+                            k.clone(),
+                            k,
+                        );
                     }
-                });
+                },
+            );
             ui.label("Detector area:");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.detector_area_cm2)
-                        .range(0.0..=1e12)
-                        .speed(0.1)
-                        .suffix(" cm²"),
-                )
+            if luracs_ui_kit::NumberField::new(&mut self.detector_area_cm2)
+                .id_salt("eff_detector_area")
+                .range(0.0..=1e12)
+                .speed(0.1)
+                .suffix(" cm²")
+                .width(120.0 * em)
+                .show(ui)
                 .changed()
             {
                 area_changed = true;
             }
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.detector_area_unc_cm2)
-                        .range(0.0..=1e12)
-                        .speed(0.01)
-                        .prefix("± ")
-                        .suffix(" cm²"),
-                )
+            if luracs_ui_kit::NumberField::new(&mut self.detector_area_unc_cm2)
+                .id_salt("eff_detector_area_unc")
+                .range(0.0..=1e12)
+                .speed(0.01)
+                .prefix("± ")
+                .suffix(" cm²")
+                .width(130.0 * em)
+                .show(ui)
                 .changed()
             {
                 area_changed = true;

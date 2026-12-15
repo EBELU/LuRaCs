@@ -311,7 +311,7 @@ impl MapScreen {
                     action_load_online = true;
                     ui.close();
                 }
-                ui.separator();
+                luracs_ui_kit::Divider::horizontal().show(ui);
                 if ui.button("Import Simple Track").clicked() {
                     action_import_track = true;
                     ui.close();
@@ -332,18 +332,25 @@ impl MapScreen {
             ));
 
             let prev_track = self.selected_track.clone();
-            egui::ComboBox::from_id_salt("map_track_combo")
-                .width(metrics.clamp_em(11.0, 130.0, 180.0))
-                .selected_text(if prev_track.is_empty() {
+            luracs_ui_kit::CraftSelect::new(
+                "map_track_combo",
+                if prev_track.is_empty() {
                     "(no track)"
                 } else {
                     &prev_track
-                })
-                .show_ui(ui, |ui| {
-                    for name in &self.track_names {
-                        ui.selectable_value(&mut self.selected_track, name.clone(), name);
-                    }
-                });
+                },
+            )
+            .width(metrics.clamp_em(11.0, 130.0, 180.0))
+            .show(ui, |ui| {
+                for name in &self.track_names {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.selected_track,
+                        name.clone(),
+                        name,
+                    );
+                }
+            });
             if self.selected_track != prev_track {
                 self.recompute_auto_levels();
             }
@@ -355,13 +362,16 @@ impl MapScreen {
                 .map_or("Count Rate [/s]", |(l, _)| l.as_str())
                 .to_string();
             let prev_key = self.selected_data_key.clone();
-            egui::ComboBox::from_id_salt("map_data_kind_combo")
-                .selected_text(curr_label)
-                .show_ui(ui, |ui| {
-                    for (label, key) in &self.data_kinds {
-                        ui.selectable_value(&mut self.selected_data_key, key.clone(), label);
-                    }
-                });
+            luracs_ui_kit::CraftSelect::new("map_data_kind_combo", curr_label).show(ui, |ui| {
+                for (label, key) in &self.data_kinds {
+                    luracs_ui_kit::CraftSelect::option_value(
+                        ui,
+                        &mut self.selected_data_key,
+                        key.clone(),
+                        label,
+                    );
+                }
+            });
             if self.selected_data_key != prev_key {
                 self.recompute_auto_levels();
             }
@@ -628,19 +638,19 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
         .gradient
         .preset
         .map_or("custom", GradientPreset::label);
-    egui::ComboBox::from_id_salt("map_colormap_preset")
+    luracs_ui_kit::CraftSelect::new("map_colormap_preset", selected_label)
         .width(avail_w)
-        .selected_text(selected_label)
-        .show_ui(ui, |ui| {
+        .show(ui, |ui| {
             for preset in GradientPreset::ALL {
-                if ui
-                    .selectable_label(
-                        screen.lut_state.gradient.preset == Some(preset),
-                        preset.label(),
-                    )
-                    .clicked()
+                if luracs_ui_kit::CraftSelect::option(
+                    ui,
+                    screen.lut_state.gradient.preset == Some(preset),
+                    preset.label(),
+                )
+                .clicked()
                 {
                     screen.lut_state.gradient.load_preset_with_stops(preset, 4);
+                    ui.close();
                 }
             }
         });
@@ -657,12 +667,13 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
 
     ui.horizontal(|ui| {
         ui.label("Max:");
-        if ui
-            .add(
-                egui::DragValue::new(&mut screen.lut_state.levels.1)
-                    .speed(0.1)
-                    .range((screen.lut_state.levels.0 + 0.001)..=1e6),
-            )
+        let field_w = ui.available_width().max(64.0);
+        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.1)
+            .id_salt("map_lut_max")
+            .speed(0.1)
+            .range((screen.lut_state.levels.0 + 0.001)..=1e6)
+            .width(field_w)
+            .show(ui)
             .changed()
         {
             screen.auto_levels = false;
@@ -670,12 +681,13 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         ui.label("Min:");
-        if ui
-            .add(
-                egui::DragValue::new(&mut screen.lut_state.levels.0)
-                    .speed(0.1)
-                    .range(0.0..=(screen.lut_state.levels.1 - 0.001).max(0.0)),
-            )
+        let field_w = ui.available_width().max(64.0);
+        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.0)
+            .id_salt("map_lut_min")
+            .speed(0.1)
+            .range(0.0..=(screen.lut_state.levels.1 - 0.001).max(0.0))
+            .width(field_w)
+            .show(ui)
             .changed()
         {
             screen.auto_levels = false;

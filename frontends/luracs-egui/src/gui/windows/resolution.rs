@@ -127,17 +127,23 @@ impl ResolutionWindow {
         do_calc: &mut bool,
     ) {
         self.render_peaks_table(ui, peaks);
-        ui.separator();
+        luracs_ui_kit::Divider::horizontal().show(ui);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            egui::ComboBox::from_id_salt("res_instr_combo")
-                .selected_text(&self.selected_instrument)
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
+                ui,
+                |ui| {
                     for k in instruments {
-                        ui.selectable_value(&mut self.selected_instrument, k.clone(), k);
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_instrument,
+                            k.clone(),
+                            k,
+                        );
                     }
-                });
+                },
+            );
             if ui.button("Calculate").clicked() {
                 *do_calc = true;
             }

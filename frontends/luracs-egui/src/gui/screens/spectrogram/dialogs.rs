@@ -42,15 +42,23 @@ impl SpectrogramScreen {
             .primary_label("OK")
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
+                let em =
+                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 form_grid(ui, "sg_start_grid", 2, |ui| {
                     ui.label("Instrument:");
-                    egui::ComboBox::from_id_salt("sg_start_device")
-                        .selected_text(&dialog.device)
-                        .show_ui(ui, |ui| {
+                    luracs_ui_kit::CraftSelect::new("sg_start_device", &dialog.device).show(
+                        ui,
+                        |ui| {
                             for d in &dialog.devices {
-                                ui.selectable_value(&mut dialog.device, d.clone(), d);
+                                luracs_ui_kit::CraftSelect::option_value(
+                                    ui,
+                                    &mut dialog.device,
+                                    d.clone(),
+                                    d,
+                                );
                             }
-                        });
+                        },
+                    );
                     ui.end_row();
 
                     ui.label("File name:");
@@ -58,11 +66,12 @@ impl SpectrogramScreen {
                     ui.end_row();
 
                     ui.label("Interval (s):");
-                    ui.add(
-                        egui::DragValue::new(&mut dialog.interval)
-                            .speed(0.1)
-                            .range(0.001..=1_000_000.0),
-                    );
+                    luracs_ui_kit::NumberField::new(&mut dialog.interval)
+                        .id_salt("sg_start_interval")
+                        .speed(0.1)
+                        .range(0.001..=1_000_000.0)
+                        .width(110.0 * em)
+                        .show(ui);
                     ui.end_row();
 
                     ui.label("Channel trunc:");

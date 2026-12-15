@@ -328,31 +328,38 @@ impl DataLibraryWindow {
                             .selected_generic_template
                             .clone()
                             .unwrap_or_else(|| "None".into());
-                        egui::ComboBox::from_id_salt("inst_template_combo")
-                            .selected_text(&current_template)
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(
-                                        state.selected_generic_template.is_none(),
-                                        "None",
-                                    )
-                                    .clicked()
+                        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body
+                            / 13.5)
+                            .max(1.0);
+                        luracs_ui_kit::CraftSelect::new("inst_template_combo", &current_template)
+                            .width(200.0 * em)
+                            .show(ui, |ui| {
+                                if luracs_ui_kit::CraftSelect::option(
+                                    ui,
+                                    state.selected_generic_template.is_none(),
+                                    "None",
+                                )
+                                .clicked()
                                 {
                                     state.selected_generic_template = None;
+                                    ui.close();
                                 }
                                 for (key, inst) in io_manager.generic_instrument_library.iter() {
                                     let selected =
                                         state.selected_generic_template.as_deref() == Some(key);
-                                    if ui
-                                        .selectable_label(selected, inst.name_or_model())
-                                        .clicked()
+                                    if luracs_ui_kit::CraftSelect::option(
+                                        ui,
+                                        selected,
+                                        inst.name_or_model(),
+                                    )
+                                    .clicked()
                                     {
                                         state.selected_generic_template = Some(key.clone());
                                         if let Some(g) = inst.as_generic() {
                                             state.model.clone_from(&g.model);
                                             state.manufacturer.clone_from(&g.manufacturer);
                                         }
+                                        ui.close();
                                     }
                                 }
                             });
@@ -480,7 +487,7 @@ fn render_instrument_calibration_plots(ui: &mut egui::Ui, generic: &GenericInstr
     }
 
     ui.add_space(6.0);
-    ui.separator();
+    luracs_ui_kit::Divider::horizontal().show(ui);
     ui.strong("Saved Calibration Curves");
     ui.add_space(4.0);
 

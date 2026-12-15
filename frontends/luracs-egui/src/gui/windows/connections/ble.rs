@@ -155,13 +155,19 @@ impl BluetoothWindow {
 
         ui.horizontal(|ui| {
             ui.label("Device Type:");
-            egui::ComboBox::from_id_salt("ble_device_kind")
-                .selected_text(self.selected_kind.label())
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("ble_device_kind", self.selected_kind.label()).show(
+                ui,
+                |ui| {
                     for kind in BleDeviceKind::ALL {
-                        ui.selectable_value(&mut self.selected_kind, kind, kind.label());
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_kind,
+                            kind,
+                            kind.label(),
+                        );
                     }
-                });
+                },
+            );
         });
 
         luracs_ui_kit::Divider::horizontal().show(ui);

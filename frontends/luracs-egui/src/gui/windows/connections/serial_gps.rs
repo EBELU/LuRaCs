@@ -135,13 +135,20 @@ impl SerialGpsWindow {
             ui.end_row();
 
             ui.label("Baud Rate:");
-            egui::ComboBox::from_id_salt("serial_gps_baud")
-                .selected_text(self.baud_rate.to_string())
-                .show_ui(ui, |ui| {
+            luracs_ui_kit::CraftSelect::new("serial_gps_baud", self.baud_rate.to_string()).show(
+                ui,
+                |ui| {
                     for baud in BAUD_RATES {
-                        ui.selectable_value(&mut self.baud_rate, baud, baud.to_string());
+                        let label = baud.to_string();
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.baud_rate,
+                            baud,
+                            &label,
+                        );
                     }
-                });
+                },
+            );
             ui.end_row();
         });
 
