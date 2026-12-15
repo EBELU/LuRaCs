@@ -29,42 +29,16 @@ use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
 // Entry
 // ===========================================================================
 
+/// Action emitted by the top menu bar.
+///
+/// Every static menu item emits its canonical [`CommandRegistry`] ID directly;
+/// only dynamic history entries (`Recent Files`, `Retry Last Connection`) carry
+/// runtime payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MenuBarCommand {
-    Import,
+pub enum MenuAction {
+    Command(&'static str),
     OpenRecentFile(std::path::PathBuf),
-    ClearRecentFiles,
-    OpenDataLibrary,
-    ExportDataLibrary,
-    ImportDataLibrary,
-    ShowFileLocation,
-    ImportDrivers,
-    OpenDrivers,
-    Exit,
-    MapMoveToCurrent,
-    MapMoveToStart,
-    MapMoveToEnd,
-    StartAcquisition,
-    StopAcquisition,
-    ResetAllSpectra,
-    DisconnectAll,
-    OpenBluetooth,
     RetryBluetooth(String),
-    OpenUsb,
-    OpenNetwork,
-    OpenSerialGps,
-    OpenCalibration,
-    OpenDeconvolution,
-    OpenEfficiency,
-    OpenPeakFeatures,
-    OpenResolution,
-    AddCalcRoi,
-    OpenSettings,
-    ToggleSiMode(bool),
-    SetSpectrumTabbed(bool),
-    OpenDocumentation,
-    OpenBibliography,
-    ShowAbout,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -90,11 +64,12 @@ fn menu_divider(ui: &mut egui::Ui) {
 
 fn gated_button(
     ui: &mut egui::Ui,
-    label: &str,
-    command_id: &str,
+    command_id: &'static str,
+    label_override: Option<&str>,
     state: &MenuBarViewState,
-) -> bool {
+) -> Option<&'static str> {
     let spec = CommandRegistry::find(command_id);
+    let label = label_override.unwrap_or_else(|| spec.map_or(command_id, |s| s.label));
     let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, &state.availability));
     let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, &state.availability));
     let mut button = egui::Button::new(label);
@@ -105,37 +80,54 @@ fn gated_button(
     if let Some(text) = reason {
         resp = resp.on_disabled_hover_text(text);
     }
-    resp.clicked()
+    resp.clicked().then_some(command_id)
 }
 
-fn gated_radio(
+fn gated_checkbox(
     ui: &mut egui::Ui,
-    current: &mut bool,
-    target: bool,
-    label: &str,
-    command_id: &str,
+    checked: bool,
+    command_id: &'static str,
+    label_override: Option<&str>,
     state: &MenuBarViewState,
-) {
+) -> Option<&'static str> {
     let spec = CommandRegistry::find(command_id);
+    let label = label_override.unwrap_or_else(|| spec.map_or(command_id, |s| s.label));
     let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, &state.availability));
     let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, &state.availability));
     let display_label = state
         .keymap
         .effective_label(command_id, cfg!(target_os = "macos"))
         .map_or_else(|| label.to_owned(), |sc| format!("{label} ({sc})"));
-    let mut resp = ui.add_enabled(
-        enabled,
-        egui::RadioButton::new(*current == target, display_label),
-    );
+    let mut value = checked;
+    let mut resp = ui.add_enabled(enabled, egui::Checkbox::new(&mut value, display_label));
     if let Some(text) = reason {
         resp = resp.on_disabled_hover_text(text);
     }
-    if resp.clicked() {
-        *current = target;
-    }
+    resp.changed().then_some(command_id)
 }
 
-pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
+fn gated_radio(
+    ui: &mut egui::Ui,
+    selected: bool,
+    command_id: &'static str,
+    state: &MenuBarViewState,
+) -> Option<&'static str> {
+    let spec = CommandRegistry::find(command_id);
+    let label = spec.map_or(command_id, |s| s.label);
+    let enabled = spec.is_none_or(|s| CommandRegistry::is_enabled(s, &state.availability));
+    let reason = spec.and_then(|s| CommandRegistry::disabled_reason(s, &state.availability));
+    let display_label = state
+        .keymap
+        .effective_label(command_id, cfg!(target_os = "macos"))
+        .map_or_else(|| label.to_owned(), |sc| format!("{label} ({sc})"));
+    let mut resp = ui.add_enabled(enabled, egui::RadioButton::new(selected, display_label));
+    if let Some(text) = reason {
+        resp = resp.on_disabled_hover_text(text);
+    }
+    (resp.clicked() && !selected).then_some(command_id)
+}
+
+pub fn draw_menus(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let mut cmds = Vec::new();
     egui::MenuBar::new().ui(ui, |ui| {
         cmds.extend(draw_menu_items(ui, state));
@@ -145,7 +137,7 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBa
 
 /// Draws all 8 LuRaCs menu groups (`File`, `View`, `Detector`, `Devices`,
 /// `Gamma Tools`, `Tools`, `Options`, `Help`) directly into the current menu bar.
-pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<MenuBarCommand> {
+pub fn draw_menu_items(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let mut cmds = Vec::new();
     draw_file_menu(ui, state, &mut cmds);
     draw_view_menu(ui, state, &mut cmds);
@@ -161,10 +153,7 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &mut MenuBarViewState) -> Vec<M
 /// Draws a compact menu bar for very narrow large-font viewports: keeps `File`,
 /// `View`, `Options`, and `Help` directly visible while folding `Detector`,
 /// `Devices`, `Gamma Tools`, and `Tools` into an overflow `...` menu.
-pub fn draw_menu_items_compact(
-    ui: &mut egui::Ui,
-    state: &mut MenuBarViewState,
-) -> Vec<MenuBarCommand> {
+pub fn draw_menu_items_compact(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let mut cmds = Vec::new();
     draw_file_menu(ui, state, &mut cmds);
     draw_view_menu(ui, state, &mut cmds);
@@ -179,10 +168,10 @@ pub fn draw_menu_items_compact(
     cmds
 }
 
-fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("File", |ui| {
-        if gated_button(ui, "Import", "file.import", state) {
-            cmds.push(MenuBarCommand::Import);
+        if let Some(id) = gated_button(ui, "file.import", None, state) {
+            cmds.push(MenuAction::Command(id));
         }
         ui.menu_button("Recent Files", |ui| {
             if state.recent_files.is_empty() {
@@ -198,105 +187,125 @@ fn draw_file_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
                         .on_hover_text(path.display().to_string())
                         .clicked()
                     {
-                        cmds.push(MenuBarCommand::OpenRecentFile(path.clone()));
+                        cmds.push(MenuAction::OpenRecentFile(path.clone()));
                     }
                 }
                 menu_divider(ui);
-                if gated_button(ui, "Clear Recent", "file.recent.clear", state) {
-                    cmds.push(MenuBarCommand::ClearRecentFiles);
+                if let Some(id) = gated_button(ui, "file.recent.clear", Some("Clear Recent"), state) {
+                    cmds.push(MenuAction::Command(id));
                 }
             }
         });
         menu_divider(ui);
-        if gated_button(ui, "Data Library", "file.data_library.open", state) {
-            cmds.push(MenuBarCommand::OpenDataLibrary);
-        }
-        if gated_button(
-            ui,
-            "Export Data Library",
-            "file.data_library.export",
-            state,
-        ) {
-            cmds.push(MenuBarCommand::ExportDataLibrary);
-        }
-        if gated_button(
-            ui,
-            "Import Data Library",
-            "file.data_library.import",
-            state,
-        ) {
-            cmds.push(MenuBarCommand::ImportDataLibrary);
-        }
-        if gated_button(ui, "File Location", "file.location.show", state) {
-            cmds.push(MenuBarCommand::ShowFileLocation);
+        for (id, label_override) in [
+            ("file.data_library.open", None),
+            ("file.data_library.export", None),
+            ("file.data_library.import", None),
+            ("file.location.show", Some("File Location")),
+        ] {
+            if let Some(cmd) = gated_button(ui, id, label_override, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
         menu_divider(ui);
-        if gated_button(ui, "Import Drivers", "file.drivers.import", state) {
-            cmds.push(MenuBarCommand::ImportDrivers);
-        }
-        if gated_button(ui, "Drivers", "file.drivers.open", state) {
-            cmds.push(MenuBarCommand::OpenDrivers);
+        for id in ["file.drivers.import", "file.drivers.open"] {
+            if let Some(cmd) = gated_button(ui, id, None, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
         menu_divider(ui);
-        if gated_button(ui, "Exit", "file.exit", state) {
-            cmds.push(MenuBarCommand::Exit);
+        if let Some(id) = gated_button(ui, "file.exit", None, state) {
+            cmds.push(MenuAction::Command(id));
         }
     });
 }
 
-fn draw_view_menu(ui: &mut egui::Ui, state: &mut MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_view_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("View", |ui| {
         ui.menu_button("Map", |ui| {
-            ui.checkbox(&mut state.track_current_location, "Track Current Location");
-            if gated_button(
+            if let Some(id) = gated_checkbox(
                 ui,
-                "Move to Current Location",
-                "view.map.move_current",
+                state.track_current_location,
+                "view.map.track_location",
+                None,
                 state,
             ) {
-                cmds.push(MenuBarCommand::MapMoveToCurrent);
+                cmds.push(MenuAction::Command(id));
             }
-            if gated_button(ui, "Move to Track Start", "view.map.move_start", state) {
-                cmds.push(MenuBarCommand::MapMoveToStart);
-            }
-            if gated_button(ui, "Move to Track End", "view.map.move_end", state) {
-                cmds.push(MenuBarCommand::MapMoveToEnd);
+            for (id, label) in [
+                ("view.map.move_current", "Move to Current Location"),
+                ("view.map.move_start", "Move to Track Start"),
+                ("view.map.move_end", "Move to Track End"),
+            ] {
+                if let Some(cmd) = gated_button(ui, id, Some(label), state) {
+                    cmds.push(MenuAction::Command(cmd));
+                }
             }
         });
         ui.menu_button("Real Time Data", |ui| {
-            ui.checkbox(&mut state.view_realtime_avg_line, "Mark Average");
+            if let Some(id) = gated_checkbox(
+                ui,
+                state.view_realtime_avg_line,
+                "view.map.mark_average",
+                None,
+                state,
+            ) {
+                cmds.push(MenuAction::Command(id));
+            }
         });
         ui.menu_button("Spectrogram ROIs", |ui| {
-            ui.checkbox(&mut state.view_spectrogram_rois_compact, "Compact View");
+            if let Some(id) = gated_checkbox(
+                ui,
+                state.view_spectrogram_rois_compact,
+                "view.map.compact",
+                None,
+                state,
+            ) {
+                cmds.push(MenuAction::Command(id));
+            }
         });
         ui.menu_button("Spectrum", |ui| {
-            ui.checkbox(&mut state.show_cursor_emissions, "Show Cursor Emissions");
-            ui.checkbox(&mut state.show_roi_labels, "Show ROI Labels");
+            if let Some(id) = gated_checkbox(
+                ui,
+                state.show_cursor_emissions,
+                "view.spectrum.cursor_emissions",
+                None,
+                state,
+            ) {
+                cmds.push(MenuAction::Command(id));
+            }
+            if let Some(id) = gated_checkbox(
+                ui,
+                state.show_roi_labels,
+                "view.spectrum.roi_labels",
+                None,
+                state,
+            ) {
+                cmds.push(MenuAction::Command(id));
+            }
         });
     });
 }
 
-fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_detector_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Detector", |ui| {
-        if gated_button(ui, "Start Acquisition", "detector.acquisition.start", state) {
-            cmds.push(MenuBarCommand::StartAcquisition);
-        }
-        if gated_button(ui, "Stop Acquisition", "detector.acquisition.stop", state) {
-            cmds.push(MenuBarCommand::StopAcquisition);
-        }
-        if gated_button(ui, "Reset All Spectra", "detector.reset_all", state) {
-            cmds.push(MenuBarCommand::ResetAllSpectra);
-        }
-        if gated_button(ui, "Disconnect All", "detector.disconnect_all", state) {
-            cmds.push(MenuBarCommand::DisconnectAll);
+        for id in [
+            "detector.acquisition.start",
+            "detector.acquisition.stop",
+            "detector.reset_all",
+            "detector.disconnect_all",
+        ] {
+            if let Some(cmd) = gated_button(ui, id, None, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
     });
 }
 
-fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Devices", |ui| {
-        if gated_button(ui, "Connect Bluetooth", "devices.ble.open", state) {
-            cmds.push(MenuBarCommand::OpenBluetooth);
+        if let Some(id) = gated_button(ui, "devices.ble.open", None, state) {
+            cmds.push(MenuAction::Command(id));
         }
         ui.menu_button("Retry Last Connection", |ui| {
             if state.recent_connections.is_empty() {
@@ -304,114 +313,92 @@ fn draw_devices_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec
             } else {
                 for name in &state.recent_connections {
                     if ui.button(name).clicked() {
-                        cmds.push(MenuBarCommand::RetryBluetooth(name.clone()));
+                        cmds.push(MenuAction::RetryBluetooth(name.clone()));
                     }
                 }
             }
         });
-        if gated_button(ui, "Connect USB", "devices.usb.open", state) {
-            cmds.push(MenuBarCommand::OpenUsb);
-        }
-        if gated_button(ui, "Connect Network", "devices.network.open", state) {
-            cmds.push(MenuBarCommand::OpenNetwork);
-        }
-        if gated_button(ui, "Connect Serial GPS", "devices.serial_gps.open", state) {
-            cmds.push(MenuBarCommand::OpenSerialGps);
+        for id in [
+            "devices.usb.open",
+            "devices.network.open",
+            "devices.serial_gps.open",
+        ] {
+            if let Some(cmd) = gated_button(ui, id, None, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
     });
 }
 
-fn draw_gamma_tools_menu(
-    ui: &mut egui::Ui,
-    state: &MenuBarViewState,
-    cmds: &mut Vec<MenuBarCommand>,
-) {
+fn draw_gamma_tools_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Gamma Tools", |ui| {
-        if gated_button(ui, "Calibration", "gamma.calibration.open", state) {
-            cmds.push(MenuBarCommand::OpenCalibration);
-        }
-        if gated_button(ui, "Deconvolution", "gamma.deconvolution.open", state) {
-            cmds.push(MenuBarCommand::OpenDeconvolution);
-        }
-        if gated_button(ui, "Efficiency", "gamma.efficiency.open", state) {
-            cmds.push(MenuBarCommand::OpenEfficiency);
-        }
-        if gated_button(ui, "Peak Features", "gamma.peak_features.open", state) {
-            cmds.push(MenuBarCommand::OpenPeakFeatures);
-        }
-        if gated_button(ui, "Resolution", "gamma.resolution.open", state) {
-            cmds.push(MenuBarCommand::OpenResolution);
+        for id in [
+            "gamma.calibration.open",
+            "gamma.deconvolution.open",
+            "gamma.efficiency.open",
+            "gamma.peak_features.open",
+            "gamma.resolution.open",
+        ] {
+            if let Some(cmd) = gated_button(ui, id, None, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
     });
 }
 
-fn draw_tools_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_tools_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Tools", |ui| {
-        if gated_button(ui, "Add Calc ROI", "tools.calc_roi.add", state) {
-            cmds.push(MenuBarCommand::AddCalcRoi);
+        if let Some(id) = gated_button(ui, "tools.calc_roi.add", None, state) {
+            cmds.push(MenuAction::Command(id));
         }
     });
 }
 
-fn draw_options_menu(
-    ui: &mut egui::Ui,
-    state: &mut MenuBarViewState,
-    cmds: &mut Vec<MenuBarCommand>,
-) {
+fn draw_options_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Options", |ui| {
-        if gated_button(ui, "Settings", "options.settings.open", state) {
-            cmds.push(MenuBarCommand::OpenSettings);
+        if let Some(id) = gated_button(ui, "options.settings.open", None, state) {
+            cmds.push(MenuAction::Command(id));
         }
         menu_divider(ui);
-        let mut si_clicked = state.si_mode;
-        let si_label = state
-            .keymap
-            .effective_label("options.si_mode.toggle", cfg!(target_os = "macos"))
-            .map_or_else(
-                || "Toggle Si-Mode".to_owned(),
-                |sc| format!("Toggle Si-Mode ({sc})"),
-            );
-        if ui.checkbox(&mut si_clicked, si_label).changed() {
-            cmds.push(MenuBarCommand::ToggleSiMode(si_clicked));
-        }
-        menu_divider(ui);
-        let prev_tabbed = state.tabbed_spectrum_view;
-        let mut tabbed = state.tabbed_spectrum_view;
-        gated_radio(
+        if let Some(id) = gated_checkbox(
             ui,
-            &mut tabbed,
-            false,
-            "Combined Spectrum View",
+            state.si_mode,
+            "options.si_mode.toggle",
+            Some("Toggle Si-Mode"),
+            state,
+        ) {
+            cmds.push(MenuAction::Command(id));
+        }
+        menu_divider(ui);
+        if let Some(id) = gated_radio(
+            ui,
+            !state.tabbed_spectrum_view,
             "view.spectrum.combined",
             state,
-        );
-        gated_radio(
+        ) {
+            cmds.push(MenuAction::Command(id));
+        }
+        if let Some(id) = gated_radio(
             ui,
-            &mut tabbed,
-            true,
-            "Tabbed Spectrum View",
+            state.tabbed_spectrum_view,
             "view.spectrum.tabbed",
             state,
-        );
-        state.tabbed_spectrum_view = tabbed;
-        if state.tabbed_spectrum_view != prev_tabbed {
-            cmds.push(MenuBarCommand::SetSpectrumTabbed(
-                state.tabbed_spectrum_view,
-            ));
+        ) {
+            cmds.push(MenuAction::Command(id));
         }
     });
 }
 
-fn draw_help_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuBarCommand>) {
+fn draw_help_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<MenuAction>) {
     ui.menu_button("Help", |ui| {
-        if gated_button(ui, "Documentation", "help.documentation.open", state) {
-            cmds.push(MenuBarCommand::OpenDocumentation);
-        }
-        if gated_button(ui, "Bibliography", "help.bibliography.open", state) {
-            cmds.push(MenuBarCommand::OpenBibliography);
-        }
-        if gated_button(ui, "About", "help.about.show", state) {
-            cmds.push(MenuBarCommand::ShowAbout);
+        for (id, label_override) in [
+            ("help.documentation.open", None),
+            ("help.bibliography.open", None),
+            ("help.about.show", Some("About")),
+        ] {
+            if let Some(cmd) = gated_button(ui, id, label_override, state) {
+                cmds.push(MenuAction::Command(cmd));
+            }
         }
     });
 }
@@ -447,13 +434,13 @@ mod tests {
     fn test_kittest_menu_bar_all_menus_and_commands() {
         struct State {
             ui_state: MenuBarViewState,
-            cmds: Vec<MenuBarCommand>,
+            cmds: Vec<MenuAction>,
         }
         let mut harness = Harness::builder()
             .with_size(egui::vec2(900.0, 400.0))
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let c = draw_menus(ui, &mut st.ui_state);
+                    let c = draw_menus(ui, &st.ui_state);
                     st.cmds.extend(c);
                 },
                 State {
@@ -478,7 +465,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::OpenDataLibrary)
+            Some(&MenuAction::Command("file.data_library.open"))
         );
 
         // Detector -> Start Acquisition
@@ -488,15 +475,18 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::StartAcquisition)
+            Some(&MenuAction::Command("detector.acquisition.start"))
         );
 
-        // Devices -> Retry Last Connection -> RadiaCode-102
+        // Devices -> Connect USB
         harness.get_by_label("Devices").click();
         harness.run();
         harness.get_by_label("Connect USB").click();
         harness.run();
-        assert_eq!(harness.state().cmds.last(), Some(&MenuBarCommand::OpenUsb));
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuAction::Command("devices.usb.open"))
+        );
 
         // Gamma Tools -> Calibration
         harness.get_by_label("Gamma Tools").click();
@@ -505,7 +495,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::OpenCalibration)
+            Some(&MenuAction::Command("gamma.calibration.open"))
         );
 
         // Tools -> Add Calc ROI
@@ -515,7 +505,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::AddCalcRoi)
+            Some(&MenuAction::Command("tools.calc_roi.add"))
         );
 
         // Options -> Toggle Si-Mode & Tabbed Spectrum View
@@ -525,7 +515,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::ToggleSiMode(true))
+            Some(&MenuAction::Command("options.si_mode.toggle"))
         );
         if harness.query_by_label("Tabbed Spectrum View").is_none() {
             harness.get_by_label("Options").click();
@@ -535,17 +525,20 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::SetSpectrumTabbed(true))
+            Some(&MenuAction::Command("view.spectrum.tabbed"))
         );
 
-        // View -> Real Time Data -> Mark Average
+        // View -> Real Time Data -> Mark Average emits canonical CommandRegistry ID
         harness.get_by_label("View").click();
         harness.run();
         harness.get_by_label("Real Time Data").hover();
         harness.run();
         harness.get_by_label("Mark Average").click();
         harness.run();
-        assert!(harness.state().ui_state.view_realtime_avg_line);
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuAction::Command("view.map.mark_average"))
+        );
 
         // Help -> About
         harness.get_by_label("Help").click();
@@ -554,7 +547,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().cmds.last(),
-            Some(&MenuBarCommand::ShowAbout)
+            Some(&MenuAction::Command("help.about.show"))
         );
     }
 }

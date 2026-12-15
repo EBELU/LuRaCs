@@ -6,16 +6,6 @@ use luracs_ui_kit::{IconId, RailItem, ToolRail};
 /// Fixed width of the left Activity Rail in logical pixels.
 pub const ACTIVITY_RAIL_WIDTH: f32 = ToolRail::DEFAULT_WIDTH;
 
-/// Actions emitted by [`render_activity_rail`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RailAction {
-    ToggleDataLibrary,
-    ToggleDetectors,
-    ToggleDocumentation,
-    ToggleSiMode,
-    ToggleSettings,
-}
-
 /// Active/open indicators consumed by [`render_activity_rail`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RailViewState {
@@ -29,20 +19,26 @@ pub struct RailViewState {
 
 /// Renders the Craft vertical [`ToolRail`] with crisp vector icons
 /// (`Library`, `Detectors`, `Docs` at top; `SiMode`, `Settings` at bottom).
-/// Returns an empty list and draws nothing when `state.locked` is `true` (SI mode).
-pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<RailAction> {
+/// Emits canonical [`CommandRegistry`](luracs_core::command_registry::CommandRegistry) IDs,
+/// and returns an empty list while drawing nothing when `state.locked` is `true` (SI mode).
+pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<&'static str> {
     if state.locked {
         return Vec::new();
     }
 
     let top_items = [
-        RailItem::new("library", IconId::Library, "Data Library").active(state.data_library_open),
-        RailItem::new("detectors", IconId::Crosshair, "Detectors").active(state.detectors_open),
-        RailItem::new("docs", IconId::Docs, "Documentation").active(state.documentation_open),
+        RailItem::new("panel.data_library.focus", IconId::Library, "Data Library")
+            .active(state.data_library_open),
+        RailItem::new("panel.detectors.focus", IconId::Crosshair, "Detectors")
+            .active(state.detectors_open),
+        RailItem::new("help.documentation.open", IconId::Docs, "Documentation")
+            .active(state.documentation_open),
     ];
     let bottom_items = [
-        RailItem::new("si_mode", IconId::Focus, "Toggle SI Mode").active(state.si_mode),
-        RailItem::new("settings", IconId::Settings, "Settings").active(state.settings_open),
+        RailItem::new("options.si_mode.toggle", IconId::Focus, "Toggle SI Mode")
+            .active(state.si_mode),
+        RailItem::new("options.settings.open", IconId::Settings, "Settings")
+            .active(state.settings_open),
     ];
 
     let rail_width = luracs_ui_theme::tokens_from_ctx(ui.ctx()).size.rail_width;
@@ -52,16 +48,16 @@ pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<Rai
 
     let mut actions = Vec::new();
     if let Some(id) = out.clicked.as_deref() {
-        let action = match id {
-            "library" => Some(RailAction::ToggleDataLibrary),
-            "detectors" => Some(RailAction::ToggleDetectors),
-            "docs" => Some(RailAction::ToggleDocumentation),
-            "si_mode" => Some(RailAction::ToggleSiMode),
-            "settings" => Some(RailAction::ToggleSettings),
+        let cmd_id = match id {
+            "panel.data_library.focus" => Some("panel.data_library.focus"),
+            "panel.detectors.focus" => Some("panel.detectors.focus"),
+            "help.documentation.open" => Some("help.documentation.open"),
+            "options.si_mode.toggle" => Some("options.si_mode.toggle"),
+            "options.settings.open" => Some("options.settings.open"),
             _ => None,
         };
-        if let Some(act) = action {
-            actions.push(act);
+        if let Some(cmd) = cmd_id {
+            actions.push(cmd);
         }
     }
 
@@ -79,7 +75,7 @@ mod tests {
     fn activity_rail_hidden_in_si_mode_and_toggles_panels() {
         struct State {
             view: RailViewState,
-            actions: Vec<RailAction>,
+            actions: Vec<&'static str>,
         }
 
         let mut harness = Harness::builder()
@@ -107,11 +103,11 @@ mod tests {
         harness.run();
 
         for (label, expected) in [
-            ("Data Library", RailAction::ToggleDataLibrary),
-            ("Detectors", RailAction::ToggleDetectors),
-            ("Documentation", RailAction::ToggleDocumentation),
-            ("Toggle SI Mode", RailAction::ToggleSiMode),
-            ("Settings", RailAction::ToggleSettings),
+            ("Data Library", "panel.data_library.focus"),
+            ("Detectors", "panel.detectors.focus"),
+            ("Documentation", "help.documentation.open"),
+            ("Toggle SI Mode", "options.si_mode.toggle"),
+            ("Settings", "options.settings.open"),
         ] {
             harness.get_by_label(label).click();
             harness.run();

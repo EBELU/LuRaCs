@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn menu_and_action_routing_opens_promoted_panels_and_preserves_efficiency_state() {
-        use crate::gui::{DataLibraryTab, GuiAction, MenuBarCommand};
+        use crate::gui::{DataLibraryTab, GuiAction};
 
         let dir = TempDirGuard::new("menu_routing");
         let app = make_headless_app(&dir.0);
@@ -479,19 +479,19 @@ mod tests {
         harness.run();
 
         let ctx = harness.ctx.clone();
-        for (cmd, expected_panel) in [
-            (MenuBarCommand::OpenDataLibrary, PanelId::DataLibrary),
-            (MenuBarCommand::OpenCalibration, PanelId::Calibration),
-            (MenuBarCommand::OpenResolution, PanelId::Resolution),
-            (MenuBarCommand::OpenEfficiency, PanelId::Efficiency),
-            (MenuBarCommand::OpenDeconvolution, PanelId::Deconvolution),
-            (MenuBarCommand::OpenPeakFeatures, PanelId::PeakFeatures),
+        for (cmd_id, expected_panel) in [
+            ("file.data_library.open", PanelId::DataLibrary),
+            ("gamma.calibration.open", PanelId::Calibration),
+            ("gamma.resolution.open", PanelId::Resolution),
+            ("gamma.efficiency.open", PanelId::Efficiency),
+            ("gamma.deconvolution.open", PanelId::Deconvolution),
+            ("gamma.peak_features.open", PanelId::PeakFeatures),
         ] {
             let app = harness.state_mut();
-            app.gui.handle_menu_command(&ctx, &app.core, cmd);
+            assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
             assert!(
                 app.gui.workbench.is_panel_open(expected_panel),
-                "{expected_panel:?} should be open after menu command"
+                "{expected_panel:?} should be open after command {cmd_id}"
             );
         }
 
@@ -507,11 +507,12 @@ mod tests {
             "Efficiency should clear needs_init after first render"
         );
 
-        // Re-invoking OpenEfficiency on an already-open tab must not re-arm needs_init.
+        // Re-invoking gamma.efficiency.open on an already-open tab must not re-arm needs_init.
         {
             let app = harness.state_mut();
-            app.gui
-                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenEfficiency);
+            assert!(app
+                .gui
+                .execute_command_id(&ctx, &app.core, "gamma.efficiency.open"));
         }
         assert!(
             !harness.state().gui.efficiency_window.needs_init_for_test(),

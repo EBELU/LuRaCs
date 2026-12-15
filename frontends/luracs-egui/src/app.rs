@@ -48,7 +48,7 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::{
     CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,
-    LayoutStore, PaletteCommand, PanelId, RailAction, RailViewState, RibbonAction, RibbonState,
+    LayoutStore, PaletteCommand, PanelId, RailViewState, RibbonAction, RibbonState,
     RibbonTelemetry, SelectionContext, StatusStripInfo, WorkbenchState, WorkbenchTabViewer,
     render_activity_rail, render_menu_bar, render_options_bar, render_status_strip,
 };
@@ -56,7 +56,7 @@ use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConfirmAction, ConfirmModal,
     ConnectionCommand, ConsoleTab, DataLibraryTab, DataLibraryWindow, DeconvolutionWindow,
     DetectorsTab, DocumentationWindow, DriverLibraryDialog, EfficiencyWindow, GuiAction, InfoModal,
-    IsotopicsTab, MapScreen, MeasureScreen, MenuBarCommand, MenuBarViewState, MenuFileDialog,
+    IsotopicsTab, MapScreen, MeasureScreen, MenuBarViewState, MenuFileDialog,
     MenuFileResult, Modal, ModalKind, NetworkWindow, PeakFeaturesWindow, PlotMode,
     RealTimeValuesTab, ResolutionWindow, SerialGpsWindow, SettingsDialog, SpectrogramCommand,
     SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
@@ -879,7 +879,7 @@ impl Gui {
         let has_detector = !connected_devices.is_empty();
         let has_spectrum = !core.spectrum_manager().spectrum_registry.is_empty();
 
-        let mut menu_state = {
+        let menu_state = {
             let s = core.settings.read_settings();
             MenuBarViewState {
                 track_current_location: self.map_screen.track_current_location,
@@ -945,7 +945,7 @@ impl Gui {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    actions.extend(render_menu_bar(ui, &mut menu_state));
+                    actions.extend(render_menu_bar(ui, &menu_state));
                 });
             });
 
@@ -965,15 +965,6 @@ impl Gui {
                 });
             });
 
-        self.map_screen.track_current_location = menu_state.track_current_location;
-        self.view_realtime_avg_line = menu_state.view_realtime_avg_line;
-        self.view_spectrogram_rois_compact = menu_state.view_spectrogram_rois_compact;
-        {
-            let mut s = core.settings.write_settings();
-            s.temp.spectrum_view_emission_lines_to_cursor = menu_state.show_cursor_emissions;
-            s.temp.spectrum_view_show_roi_labels = menu_state.show_roi_labels;
-        }
-
         for action in actions {
             self.handle_ribbon_action(ui.ctx(), core, action);
         }
@@ -981,12 +972,19 @@ impl Gui {
 
     fn handle_ribbon_action(&mut self, ctx: &egui::Context, core: &AppCore, action: RibbonAction) {
         match action {
-            RibbonAction::Menu(cmd) => self.handle_menu_command(ctx, core, cmd),
+            RibbonAction::Command(command_id) => {
+                self.execute_command_id(ctx, core, command_id);
+            }
+            RibbonAction::OpenRecentFile(path) => {
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths: vec![path] });
+            }
+            RibbonAction::RetryBluetooth(name) => {
+                self.pending_commands
+                    .push(AppCommand::RetryBluetooth { name });
+            }
             RibbonAction::SelectPreset(id) => {
-                if self.workbench.select_preset(&id) {
-                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                }
+                self.select_workspace_preset(ctx, &id);
             }
             RibbonAction::SavePresetAs(name) => {
                 self.workbench.store.save_current_as(&name);
@@ -1004,15 +1002,6 @@ impl Gui {
                     );
                 }
             }
-            RibbonAction::ResetActivePreset => {
-                let id = self.workbench.store.active_preset_id().to_owned();
-                if self.workbench.store.reset_built_in(&id) {
-                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    self.workbench.mark_dirty();
-                    self.workbench.save_if_dirty();
-                    self.toast_with_tone(ToastTone::Success, "Active layout reset to default.");
-                }
-            }
             RibbonAction::DeleteUserPreset(id) => {
                 let was_active = self.workbench.store.active_preset_id() == id;
                 if self.workbench.store.delete_user_preset(&id) {
@@ -1022,11 +1011,6 @@ impl Gui {
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                 }
-            }
-            RibbonAction::OpenCommandPalette => {
-                egui::Popup::close_all(ctx);
-                self.close_connections_hub();
-                self.command_palette.open();
             }
             RibbonAction::ToggleConnectionsHub => {
                 if self.connections_hub.is_open() {
@@ -1051,6 +1035,26 @@ impl Gui {
         }
     }
 
+    fn select_workspace_preset(&mut self, ctx: &egui::Context, id: &str) {
+        if !self.workbench.is_locked() && self.workbench.select_preset(id) {
+            DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+            self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+        }
+    }
+
+    fn reset_active_workspace_preset(&mut self, ctx: &egui::Context) {
+        if self.workbench.is_locked() {
+            return;
+        }
+        let id = self.workbench.store.active_preset_id().to_owned();
+        if self.workbench.store.reset_built_in(&id) {
+            DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+            self.workbench.mark_dirty();
+            self.workbench.save_if_dirty();
+            self.toast_with_tone(ToastTone::Success, "Active layout reset to default.");
+        }
+    }
+
     fn render_activity_rail_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let view = RailViewState {
             data_library_open: self.workbench.is_panel_open(PanelId::DataLibrary),
@@ -1060,59 +1064,48 @@ impl Gui {
             settings_open: self.settings_dialog.open,
             locked: self.workbench.is_locked(),
         };
-        let actions = render_activity_rail(ui, &view);
-        for action in actions {
-            self.handle_rail_action(ui.ctx(), core, action);
+        let command_ids = render_activity_rail(ui, &view);
+        for command_id in command_ids {
+            self.handle_rail_command(ui.ctx(), core, command_id);
         }
     }
 
-    pub(crate) fn handle_rail_action(
+    pub(crate) fn handle_rail_command(
         &mut self,
         ctx: &egui::Context,
         core: &AppCore,
-        action: RailAction,
+        command_id: &str,
     ) {
-        match action {
-            RailAction::ToggleDataLibrary => {
-                if !self.workbench.is_panel_open(PanelId::DataLibrary) {
-                    self.data_library.open();
-                }
+        match command_id {
+            "panel.data_library.focus" if self.workbench.is_panel_open(PanelId::DataLibrary) => {
                 self.workbench.toggle_panel(PanelId::DataLibrary);
                 self.workbench.save_if_dirty();
             }
-            RailAction::ToggleDetectors => {
+            "panel.detectors.focus" if self.workbench.is_panel_open(PanelId::Detectors) => {
                 self.workbench.toggle_panel(PanelId::Detectors);
                 self.workbench.save_if_dirty();
             }
-            RailAction::ToggleDocumentation => {
-                if self.documentation_dialog.open {
-                    self.documentation_dialog.open = false;
-                } else {
-                    self.documentation_dialog.open();
-                }
+            "help.documentation.open" if self.documentation_dialog.open => {
+                self.documentation_dialog.open = false;
             }
-            RailAction::ToggleSiMode => {
-                self.handle_menu_command(ctx, core, MenuBarCommand::ToggleSiMode(!self.si_mode));
-            }
-            RailAction::ToggleSettings => {
-                if self.settings_dialog.open {
-                    if self
-                        .settings_dialog
-                        .request_cancel(&core.settings, &mut self.modal_stack)
-                    {
-                        if let Some(tm) = core.theme_manager() {
-                            self.settings_dialog
-                                .discard_and_close(ctx, tm.registry());
-                        } else {
-                            self.settings_dialog.open = false;
-                        }
-                        let settings_vp =
-                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
-                        self.modal_stack.retain(|m| m.target != settings_vp);
+            "options.settings.open" if self.settings_dialog.open => {
+                if self
+                    .settings_dialog
+                    .request_cancel(&core.settings, &mut self.modal_stack)
+                {
+                    if let Some(tm) = core.theme_manager() {
+                        self.settings_dialog
+                            .discard_and_close(ctx, tm.registry());
+                    } else {
+                        self.settings_dialog.open = false;
                     }
-                } else {
-                    self.handle_menu_command(ctx, core, MenuBarCommand::OpenSettings);
+                    let settings_vp =
+                        egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
+                    self.modal_stack.retain(|m| m.target != settings_vp);
                 }
+            }
+            _ => {
+                self.execute_command_id(ctx, core, command_id);
             }
         }
     }
@@ -1241,7 +1234,7 @@ impl Gui {
                 .push(AppCommand::RetryBluetooth { name });
         }
         if outcome.import_drivers {
-            self.handle_menu_command(ui.ctx(), core, MenuBarCommand::ImportDrivers);
+            self.execute_command_id(ui.ctx(), core, "file.drivers.import");
         }
     }
 
@@ -1284,17 +1277,13 @@ impl Gui {
         }
     }
 
-    fn execute_command_id(&mut self, ctx: &egui::Context, core: &AppCore, command_id: &str) {
-        if command_id == "options.command_palette.open" {
-            self.command_palette.toggle();
-            return;
-        }
-        if let Some(spec) = luracs_core::command_registry::CommandRegistry::find(command_id)
-            && let Some(cmd) =
-                crate::gui::workbench::command_palette::map_command_spec(spec, self.si_mode)
-        {
-            self.execute_palette_command(ctx, core, cmd);
-        }
+    pub(crate) fn execute_command_id(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        command_id: &str,
+    ) -> bool {
+        dispatch_command_id(Some((self, ctx, core)), command_id)
     }
 
     fn execute_palette_command(
@@ -1304,31 +1293,19 @@ impl Gui {
         cmd: PaletteCommand,
     ) {
         match cmd {
-            PaletteCommand::FocusPanel(panel) => {
-                self.focus_or_open_panel(panel);
+            PaletteCommand::Command(command_id) => {
+                self.execute_command_id(ctx, core, command_id);
             }
-            PaletteCommand::SelectPreset(id) => {
-                if !self.workbench.is_locked() && self.workbench.select_preset(&id) {
-                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                }
+            PaletteCommand::SelectUserPreset(id) => {
+                self.select_workspace_preset(ctx, &id);
             }
-            PaletteCommand::ResetActivePreset => {
-                if !self.workbench.is_locked() {
-                    let id = self.workbench.store.active_preset_id().to_owned();
-                    if self.workbench.store.reset_built_in(&id) {
-                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                        self.workbench.mark_dirty();
-                        self.workbench.save_if_dirty();
-                        self.toast_with_tone(
-                            ToastTone::Success,
-                            "Active layout reset to default.",
-                        );
-                    }
-                }
+            PaletteCommand::OpenRecentFile(path) => {
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths: vec![path] });
             }
-            PaletteCommand::Menu(menu_cmd) => {
-                self.handle_menu_command(ctx, core, menu_cmd);
+            PaletteCommand::RetryBluetooth(name) => {
+                self.pending_commands
+                    .push(AppCommand::RetryBluetooth { name });
             }
         }
     }
@@ -1832,172 +1809,16 @@ impl Gui {
         self.pending_commands.extend(app_commands);
     }
 
-    pub(crate) fn handle_menu_command(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        cmd: MenuBarCommand,
-    ) {
-        match cmd {
-            MenuBarCommand::Import => self.open_import_dialog(ctx, core),
-            MenuBarCommand::OpenRecentFile(path) => {
-                self.pending_commands
-                    .push(AppCommand::ImportPaths { paths: vec![path] });
-            }
-            MenuBarCommand::ClearRecentFiles => {
-                core.settings.write_settings().session.recent_files.clear();
-            }
-            MenuBarCommand::OpenDataLibrary => {
-                self.focus_or_open_panel(PanelId::DataLibrary);
-            }
-            MenuBarCommand::ExportDataLibrary => {
-                let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
-                self.menu_file_dialog
-                    .slot
-                    .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
-            }
-            MenuBarCommand::ImportDataLibrary => {
-                let dlg = build_import_library_dialog(&core.io_manager().importer.last_opened_dir);
-                self.menu_file_dialog
-                    .slot
-                    .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
-            }
-            MenuBarCommand::ShowFileLocation => {
-                let path = core.settings.read_settings().paths.appdata.clone();
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "File Location",
-                        format!("Application data directory:\n{}", path.display()),
-                    ))));
-            }
-            MenuBarCommand::ImportDrivers => {
-                let dlg = rfd::FileDialog::new().set_title("Import driver files");
-                self.menu_file_dialog
-                    .slot
-                    .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
-            }
-            MenuBarCommand::OpenDrivers => {
-                self.open_connections_hub(ctx, core, ConnectionTab::Drivers);
-            }
-            MenuBarCommand::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            MenuBarCommand::MapMoveToCurrent => self.map_screen.move_to_current(),
-            MenuBarCommand::MapMoveToStart => self.map_screen.move_to_start(),
-            MenuBarCommand::MapMoveToEnd => self.map_screen.move_to_end(),
-            MenuBarCommand::StartAcquisition => {
-                self.acquiring_devices
-                    .extend(core.run_manager().list_devices());
-                self.pending_commands.push(AppCommand::StartAcquisitionAll);
-            }
-            MenuBarCommand::StopAcquisition => {
-                self.acquiring_devices.clear();
-                self.pending_commands.push(AppCommand::StopAcquisitionAll);
-            }
-            MenuBarCommand::ResetAllSpectra => {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Confirm",
-                        "Reset the accumulated spectrum of all connected devices?",
-                        ConfirmAction::ResetAllSpectra,
-                    ))));
-            }
-            MenuBarCommand::DisconnectAll => {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Confirm",
-                        "Disconnect all devices?",
-                        ConfirmAction::DisconnectAll,
-                    ))));
-            }
-            MenuBarCommand::OpenBluetooth => {
-                self.open_connections_hub(ctx, core, ConnectionTab::Ble);
-            }
-            MenuBarCommand::RetryBluetooth(name) => {
-                self.pending_commands
-                    .push(AppCommand::RetryBluetooth { name });
-            }
-            MenuBarCommand::OpenUsb => {
-                self.open_connections_hub(ctx, core, ConnectionTab::Usb);
-            }
-            MenuBarCommand::OpenNetwork => {
-                self.open_connections_hub(ctx, core, ConnectionTab::Network);
-            }
-            MenuBarCommand::OpenSerialGps => {
-                self.open_connections_hub(ctx, core, ConnectionTab::SerialGps);
-            }
-            MenuBarCommand::OpenCalibration => {
-                self.focus_or_open_panel(PanelId::Calibration);
-            }
-            MenuBarCommand::OpenDeconvolution => {
-                self.focus_or_open_panel(PanelId::Deconvolution);
-            }
-            MenuBarCommand::OpenEfficiency => {
-                self.focus_or_open_panel(PanelId::Efficiency);
-            }
-            MenuBarCommand::OpenPeakFeatures => {
-                self.focus_or_open_panel(PanelId::PeakFeatures);
-            }
-            MenuBarCommand::OpenResolution => {
-                self.focus_or_open_panel(PanelId::Resolution);
-            }
-            MenuBarCommand::AddCalcRoi => {
-                if self.workbench.is_locked() {
-                    return;
-                }
-                self.spectrogram_roi_tab.add_calc_roi();
-                let dock_leaf = self.workbench.find_first_leaf_with_any(&DOCK_PANELS);
-                self.workbench
-                    .focus_or_open_in_leaf(PanelId::SpectrogramRois, dock_leaf);
-                self.workbench.save_if_dirty();
-            }
-            MenuBarCommand::OpenSettings => {
-                if !self.settings_dialog.open {
-                    self.settings_dialog
-                        .open_with(&core.settings.read_settings());
-                }
-            }
-            MenuBarCommand::ToggleSiMode(enter) => {
-                let (message, action) = if enter {
-                    (
-                        "Are you sure you want to enter Si-mode?",
-                        ConfirmAction::EnterSiMode,
-                    )
-                } else {
-                    (
-                        "Are you sure you want to exit Si-mode?",
-                        ConfirmAction::ExitSiMode,
-                    )
-                };
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Confirm", message, action,
-                    ))));
-            }
-            MenuBarCommand::SetSpectrumTabbed(tabbed) => {
-                core.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
-                self.pending_commands
-                    .push(AppCommand::SetTabbedSpectrumView(tabbed));
-                let mode = if tabbed {
-                    PlotMode::Tabbed
-                } else {
-                    PlotMode::Combined
-                };
-                self.spectrum_screen.set_mode(mode);
-            }
-            MenuBarCommand::OpenDocumentation => self.documentation_dialog.open(),
-            MenuBarCommand::OpenBibliography => self.bibliography_dialog.open(),
-            MenuBarCommand::ShowAbout => {
-                self.modal_stack
-                    .push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "About",
-                        "LuRaCs - Lund University radiation computing suite\n\n\
-                         A free and open source tool for measuring and analysing \
-                         radiation spectra.\n\n\
-                         Created by Erik Ewald & Malte Axner\n\n\
-                         Source code licenced under GPL-3.0\n\
-                         Documentation & Images licenced under CC BY-SA 4.0",
-                    ))));
-            }
-        }
+    fn set_spectrum_tabbed(&mut self, core: &AppCore, tabbed: bool) {
+        core.settings.write_settings().plotting.tabbed_spectrum_view = tabbed;
+        self.pending_commands
+            .push(AppCommand::SetTabbedSpectrumView(tabbed));
+        let mode = if tabbed {
+            PlotMode::Tabbed
+        } else {
+            PlotMode::Combined
+        };
+        self.spectrum_screen.set_mode(mode);
     }
 
     fn handle_connection_command(&mut self, core: &AppCore, req: ConnectionCommand) {
@@ -2548,18 +2369,425 @@ fn poll_global_shortcut_command_id(
     None
 }
 
-#[cfg(test)]
-fn poll_global_shortcut_command(
-    ctx: &egui::Context,
-    availability: &luracs_core::command_registry::AvailabilityContext,
-) -> Option<MenuBarCommand> {
-    let keymap = luracs_core::Keymap::new();
-    let id = poll_global_shortcut_command_id(ctx, &keymap, availability)?;
-    let spec = luracs_core::command_registry::CommandRegistry::find(id)?;
-    match crate::gui::workbench::command_palette::map_command_spec(spec, availability.si_mode) {
-        Some(PaletteCommand::Menu(cmd)) => Some(cmd),
-        _ => None,
+/// Single exhaustive dispatch table for every [`CommandRegistry`](luracs_core::command_registry::CommandRegistry) ID.
+///
+/// When `target` is `Some((gui, ctx, core))`, executes the command and returns `true`.
+/// When `target` is `None` (tests), checks whether `command_id` is handled without side effects.
+fn dispatch_command_id(
+    target: Option<(&mut Gui, &egui::Context, &AppCore)>,
+    command_id: &str,
+) -> bool {
+    match command_id {
+        // File
+        "file.import" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_import_dialog(ctx, core);
+            }
+        }
+        "file.data_library.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::DataLibrary);
+            }
+        }
+        "file.data_library.export" => {
+            if let Some((gui, ctx, core)) = target {
+                let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
+                gui.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
+            }
+        }
+        "file.data_library.import" => {
+            if let Some((gui, ctx, core)) = target {
+                let dlg = build_import_library_dialog(&core.io_manager().importer.last_opened_dir);
+                gui.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
+            }
+        }
+        "file.location.show" => {
+            if let Some((gui, _, core)) = target {
+                let path = core.settings.read_settings().paths.appdata.clone();
+                gui.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "File Location",
+                        format!("Application data directory:\n{}", path.display()),
+                    ))));
+            }
+        }
+        "file.drivers.import" => {
+            if let Some((gui, ctx, _)) = target {
+                let dlg = rfd::FileDialog::new().set_title("Import driver files");
+                gui.menu_file_dialog
+                    .slot
+                    .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
+            }
+        }
+        "file.drivers.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::Drivers);
+            }
+        }
+        "file.recent.clear" => {
+            if let Some((_, _, core)) = target {
+                core.settings.write_settings().session.recent_files.clear();
+            }
+        }
+        "file.exit" => {
+            if let Some((_, ctx, _)) = target {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        // View
+        "view.map.track_location" => {
+            if let Some((gui, _, _)) = target {
+                gui.map_screen.track_current_location = !gui.map_screen.track_current_location;
+            }
+        }
+        "view.map.move_current" => {
+            if let Some((gui, _, _)) = target {
+                gui.map_screen.move_to_current();
+            }
+        }
+        "view.map.move_start" => {
+            if let Some((gui, _, _)) = target {
+                gui.map_screen.move_to_start();
+            }
+        }
+        "view.map.move_end" => {
+            if let Some((gui, _, _)) = target {
+                gui.map_screen.move_to_end();
+            }
+        }
+        "view.map.mark_average" => {
+            if let Some((gui, _, _)) = target {
+                gui.view_realtime_avg_line = !gui.view_realtime_avg_line;
+            }
+        }
+        "view.map.compact" => {
+            if let Some((gui, _, _)) = target {
+                gui.view_spectrogram_rois_compact = !gui.view_spectrogram_rois_compact;
+            }
+        }
+        "view.spectrum.cursor_emissions" => {
+            if let Some((_, _, core)) = target {
+                let mut s = core.settings.write_settings();
+                s.temp.spectrum_view_emission_lines_to_cursor =
+                    !s.temp.spectrum_view_emission_lines_to_cursor;
+            }
+        }
+        "view.spectrum.roi_labels" => {
+            if let Some((_, _, core)) = target {
+                let mut s = core.settings.write_settings();
+                s.temp.spectrum_view_show_roi_labels = !s.temp.spectrum_view_show_roi_labels;
+            }
+        }
+        "view.spectrum.tabbed" => {
+            if let Some((gui, _, core)) = target {
+                gui.set_spectrum_tabbed(core, true);
+            }
+        }
+        "view.spectrum.combined" => {
+            if let Some((gui, _, core)) = target {
+                gui.set_spectrum_tabbed(core, false);
+            }
+        }
+        // Detector
+        "detector.acquisition.start" => {
+            if let Some((gui, _, core)) = target {
+                gui.acquiring_devices
+                    .extend(core.run_manager().list_devices());
+                gui.pending_commands.push(AppCommand::StartAcquisitionAll);
+            }
+        }
+        "detector.acquisition.stop" => {
+            if let Some((gui, _, _)) = target {
+                gui.acquiring_devices.clear();
+                gui.pending_commands.push(AppCommand::StopAcquisitionAll);
+            }
+        }
+        "detector.reset_all" => {
+            if let Some((gui, _, _)) = target {
+                gui.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm",
+                        "Reset the accumulated spectrum of all connected devices?",
+                        ConfirmAction::ResetAllSpectra,
+                    ))));
+            }
+        }
+        "detector.disconnect_all" => {
+            if let Some((gui, _, _)) = target {
+                gui.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm",
+                        "Disconnect all devices?",
+                        ConfirmAction::DisconnectAll,
+                    ))));
+            }
+        }
+        // Devices
+        "devices.usb.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::Usb);
+            }
+        }
+        "devices.ble.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::Ble);
+            }
+        }
+        "devices.network.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::Network);
+            }
+        }
+        "devices.serial_gps.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::SerialGps);
+            }
+        }
+        // Gamma Tools
+        "gamma.calibration.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Calibration);
+            }
+        }
+        "gamma.resolution.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Resolution);
+            }
+        }
+        "gamma.efficiency.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Efficiency);
+            }
+        }
+        "gamma.deconvolution.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Deconvolution);
+            }
+        }
+        "gamma.peak_features.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::PeakFeatures);
+            }
+        }
+        // Tools
+        "tools.calc_roi.add" => {
+            if let Some((gui, _, _)) = target
+                && !gui.workbench.is_locked()
+            {
+                gui.spectrogram_roi_tab.add_calc_roi();
+                let dock_leaf = gui.workbench.find_first_leaf_with_any(&DOCK_PANELS);
+                gui.workbench
+                    .focus_or_open_in_leaf(PanelId::SpectrogramRois, dock_leaf);
+                gui.workbench.save_if_dirty();
+            }
+        }
+        // Panels
+        "panel.spectrum.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Spectrum);
+            }
+        }
+        "panel.spectrogram.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Spectrogram);
+            }
+        }
+        "panel.map.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Map);
+            }
+        }
+        "panel.measure.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Measure);
+            }
+        }
+        "panel.isotopics.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Isotopics);
+            }
+        }
+        "panel.derivatives.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrumDerivatives);
+            }
+        }
+        "panel.spectrum_rois.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrumRois);
+            }
+        }
+        "panel.spectrogram_rois.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrogramRois);
+            }
+        }
+        "panel.spectrum_info.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrumInfo);
+            }
+        }
+        "panel.data_library.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::DataLibrary);
+            }
+        }
+        "panel.calibration.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Calibration);
+            }
+        }
+        "panel.resolution.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Resolution);
+            }
+        }
+        "panel.efficiency.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Efficiency);
+            }
+        }
+        "panel.deconvolution.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Deconvolution);
+            }
+        }
+        "panel.peak_features.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::PeakFeatures);
+            }
+        }
+        "panel.real_time.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::RealTimeValues);
+            }
+        }
+        "panel.detectors.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Detectors);
+            }
+        }
+        "panel.console.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Console);
+            }
+        }
+        "panel.system_log.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SystemLog);
+            }
+        }
+        "panel.inspector.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Inspector);
+            }
+        }
+        // Workspace presets
+        "workspace.preset.analysis" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.select_workspace_preset(ctx, "analysis");
+            }
+        }
+        "workspace.preset.survey" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.select_workspace_preset(ctx, "survey");
+            }
+        }
+        "workspace.preset.calibration" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.select_workspace_preset(ctx, "calibration");
+            }
+        }
+        "workspace.preset.measure" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.select_workspace_preset(ctx, "measure");
+            }
+        }
+        "workspace.preset.reset" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.reset_active_workspace_preset(ctx);
+            }
+        }
+        // Options
+        "options.settings.open" => {
+            if let Some((gui, _, core)) = target
+                && !gui.settings_dialog.open
+            {
+                gui.settings_dialog
+                    .open_with(&core.settings.read_settings());
+            }
+        }
+        "options.si_mode.toggle" => {
+            if let Some((gui, _, _)) = target {
+                let (message, action) = if !gui.si_mode {
+                    (
+                        "Are you sure you want to enter Si-mode?",
+                        ConfirmAction::EnterSiMode,
+                    )
+                } else {
+                    (
+                        "Are you sure you want to exit Si-mode?",
+                        ConfirmAction::ExitSiMode,
+                    )
+                };
+                gui.modal_stack
+                    .push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm", message, action,
+                    ))));
+            }
+        }
+        "options.command_palette.open" => {
+            if let Some((gui, ctx, _)) = target {
+                egui::Popup::close_all(ctx);
+                gui.command_palette.toggle();
+                if gui.command_palette.is_open() {
+                    gui.close_connections_hub();
+                }
+            }
+        }
+        // Help
+        "help.documentation.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.documentation_dialog.open();
+            }
+        }
+        "help.bibliography.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.bibliography_dialog.open();
+            }
+        }
+        "help.about.show" => {
+            if let Some((gui, _, _)) = target {
+                gui.modal_stack
+                    .push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "About",
+                        "LuRaCs - Lund University radiation computing suite\n\n\
+                         A free and open source tool for measuring and analysing \
+                         radiation spectra.\n\n\
+                         Created by Erik Ewald & Malte Axner\n\n\
+                         Source code licenced under GPL-3.0\n\
+                         Documentation & Images licenced under CC BY-SA 4.0",
+                    ))));
+            }
+        }
+        other => {
+            debug_assert!(
+                false,
+                "unhandled CommandRegistry id in Gui::execute_command_id: {other}"
+            );
+            return false;
+        }
     }
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn is_command_id_handled(command_id: &str) -> bool {
+    dispatch_command_id(None, command_id)
 }
 
 #[cfg(test)]
@@ -3048,10 +3276,9 @@ pub mod tests {
             .expect("SpectrumRois in analysis preset dock leaf");
         assert_ne!(spectrum_node, dock_node);
 
-        // Trigger MenuBarCommand::AddCalcRoi while Spectrum is focused.
+        // Trigger tools.calc_roi.add while Spectrum is focused.
         let ctx = egui::Context::default();
-        app.gui
-            .handle_menu_command(&ctx, &app.core, MenuBarCommand::AddCalcRoi);
+        assert!(app.gui.execute_command_id(&ctx, &app.core, "tools.calc_roi.add"));
 
         let sg_rois_node = app
             .gui
@@ -3151,23 +3378,23 @@ pub mod tests {
         // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
         app.gui.settings_dialog.open = false;
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleDocumentation);
+            .handle_rail_command(&ctx, &app.core, "help.documentation.open");
         assert!(app.gui.documentation_dialog.open);
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleDocumentation);
+            .handle_rail_command(&ctx, &app.core, "help.documentation.open");
         assert!(!app.gui.documentation_dialog.open);
 
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+            .handle_rail_command(&ctx, &app.core, "options.settings.open");
         assert!(app.gui.settings_dialog.open);
         // Clean settings closes immediately on second toggle.
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+            .handle_rail_command(&ctx, &app.core, "options.settings.open");
         assert!(!app.gui.settings_dialog.open);
 
         // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+            .handle_rail_command(&ctx, &app.core, "options.settings.open");
         assert!(app.gui.settings_dialog.open);
         app.core
             .settings
@@ -3175,7 +3402,7 @@ pub mod tests {
             .plotting
             .tabbed_spectrum_view ^= true;
         app.gui
-            .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+            .handle_rail_command(&ctx, &app.core, "options.settings.open");
         assert!(
             app.gui.settings_dialog.open,
             "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
@@ -3237,18 +3464,17 @@ pub mod tests {
         harness.state_mut().gui.modal_stack.clear();
         harness.run();
 
-        // 3. MenuBarCommand::{OpenUsb, OpenBluetooth, OpenNetwork, OpenSerialGps, OpenDrivers}
-        //    and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
+        // 3. Connection commands and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
         let ctx = harness.ctx.clone();
-        for (cmd, expected_tab) in [
-            (MenuBarCommand::OpenUsb, ConnectionTab::Usb),
-            (MenuBarCommand::OpenBluetooth, ConnectionTab::Ble),
-            (MenuBarCommand::OpenNetwork, ConnectionTab::Network),
-            (MenuBarCommand::OpenSerialGps, ConnectionTab::SerialGps),
-            (MenuBarCommand::OpenDrivers, ConnectionTab::Drivers),
+        for (cmd_id, expected_tab) in [
+            ("devices.usb.open", ConnectionTab::Usb),
+            ("devices.ble.open", ConnectionTab::Ble),
+            ("devices.network.open", ConnectionTab::Network),
+            ("devices.serial_gps.open", ConnectionTab::SerialGps),
+            ("file.drivers.open", ConnectionTab::Drivers),
         ] {
             let app = harness.state_mut();
-            app.gui.handle_menu_command(&ctx, &app.core, cmd);
+            assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
             assert!(app.gui.connections_hub.is_open());
             assert_eq!(app.gui.connections_hub.active_tab(), expected_tab);
         }
@@ -3271,11 +3497,14 @@ pub mod tests {
             assert_eq!(app.gui.connections_hub.active_tab(), ConnectionTab::Usb);
         }
 
-        // RibbonAction::OpenCommandPalette opens palette and closes hub.
+        // RibbonAction::Command("options.command_palette.open") opens palette and closes hub.
         {
             let app = harness.state_mut();
-            app.gui
-                .handle_ribbon_action(&ctx, &app.core, RibbonAction::OpenCommandPalette);
+            app.gui.handle_ribbon_action(
+                &ctx,
+                &app.core,
+                RibbonAction::Command("options.command_palette.open"),
+            );
             assert!(app.gui.command_palette.is_open());
             assert!(!app.gui.connections_hub.is_open());
         }
@@ -3304,8 +3533,7 @@ pub mod tests {
         harness.state_mut().gui.command_palette.close();
         {
             let app = harness.state_mut();
-            app.gui
-                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenNetwork);
+            assert!(app.gui.execute_command_id(&ctx, &app.core, "devices.network.open"));
         }
         harness
             .state_mut()
@@ -3329,8 +3557,7 @@ pub mod tests {
         std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
         {
             let app = harness.state_mut();
-            app.gui
-                .handle_menu_command(&ctx, &app.core, MenuBarCommand::OpenDrivers);
+            assert!(app.gui.execute_command_id(&ctx, &app.core, "file.drivers.open"));
         }
         harness.run();
         assert!(harness.query_by_label("imported_new_driver.so").is_none());
@@ -3371,20 +3598,21 @@ pub mod tests {
         drop(std::fs::remove_dir_all(&dir));
         let app = make_headless_app(&dir);
 
-        // 1. Pure shortcut polling verifies Ctrl+O, Ctrl+Q, Ctrl+,, and F1 dispatch.
+        // 1. Pure shortcut polling verifies Ctrl+O, Ctrl+Q, Ctrl+,, and F1 dispatch directly to CommandRegistry IDs.
         let avail = luracs_core::command_registry::AvailabilityContext::default();
+        let default_keymap = luracs_core::Keymap::new();
         for (mods, key, expected) in [
-            (egui::Modifiers::COMMAND, egui::Key::O, MenuBarCommand::Import),
-            (egui::Modifiers::COMMAND, egui::Key::Q, MenuBarCommand::Exit),
+            (egui::Modifiers::COMMAND, egui::Key::O, "file.import"),
+            (egui::Modifiers::COMMAND, egui::Key::Q, "file.exit"),
             (
                 egui::Modifiers::COMMAND,
                 egui::Key::Comma,
-                MenuBarCommand::OpenSettings,
+                "options.settings.open",
             ),
             (
                 egui::Modifiers::NONE,
                 egui::Key::F1,
-                MenuBarCommand::OpenDocumentation,
+                "help.documentation.open",
             ),
         ] {
             let ctx = egui::Context::default();
@@ -3399,7 +3627,7 @@ pub mod tests {
                 ..Default::default()
             };
             ctx.begin_pass(raw);
-            let got = poll_global_shortcut_command(&ctx, &avail);
+            let got = poll_global_shortcut_command_id(&ctx, &default_keymap, &avail);
             let mut out = ctx.end_pass();
             out.textures_delta.clear();
             assert_eq!(got, Some(expected));
@@ -3420,7 +3648,7 @@ pub mod tests {
                 ..Default::default()
             };
             ctx.begin_pass(raw);
-            let got = poll_global_shortcut_command(&ctx, &avail);
+            let got = poll_global_shortcut_command_id(&ctx, &default_keymap, &avail);
             let mut out = ctx.end_pass();
             out.textures_delta.clear();
             assert_eq!(got, None, "Ctrl+Shift+O must not trigger Ctrl+O");
@@ -3862,7 +4090,7 @@ pub mod tests {
             let ctx = harness.ctx.clone();
             let app = harness.state_mut();
             app.gui
-                .handle_rail_action(&ctx, &app.core, RailAction::ToggleSettings);
+                .handle_rail_command(&ctx, &app.core, "options.settings.open");
         }
         harness.run();
         assert!(harness.state().gui.settings_dialog.open);
@@ -3894,6 +4122,79 @@ pub mod tests {
         assert!(!harness.state().gui.settings_dialog.open);
         assert!(!harness.state().gui.settings_dialog.has_live_preview());
         assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn execute_command_id_handles_all_64_registry_commands_and_view_toggles() {
+        use luracs_core::command_registry::CommandRegistry;
+
+        assert_eq!(CommandRegistry::all().len(), 64);
+        for spec in CommandRegistry::all() {
+            assert!(
+                is_command_id_handled(spec.id),
+                "CommandRegistry command {:?} must be handled in Gui::execute_command_id",
+                spec.id
+            );
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_unified_dispatch_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let mut app = make_headless_app(&dir);
+        let ctx = egui::Context::default();
+
+        // All 5 View toggles mutate their live target state cleanly via execute_command_id.
+        let orig_track = app.gui.map_screen.track_current_location;
+        assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.track_location"));
+        assert_eq!(app.gui.map_screen.track_current_location, !orig_track);
+
+        let orig_avg = app.gui.view_realtime_avg_line;
+        assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.mark_average"));
+        assert_eq!(app.gui.view_realtime_avg_line, !orig_avg);
+
+        let orig_compact = app.gui.view_spectrogram_rois_compact;
+        assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.compact"));
+        assert_eq!(app.gui.view_spectrogram_rois_compact, !orig_compact);
+
+        let orig_cursor = app
+            .core
+            .settings
+            .read_settings()
+            .temp
+            .spectrum_view_emission_lines_to_cursor;
+        assert!(app
+            .gui
+            .execute_command_id(&ctx, &app.core, "view.spectrum.cursor_emissions"));
+        assert_eq!(
+            app.core
+                .settings
+                .read_settings()
+                .temp
+                .spectrum_view_emission_lines_to_cursor,
+            !orig_cursor
+        );
+
+        let orig_roi_labels = app
+            .core
+            .settings
+            .read_settings()
+            .temp
+            .spectrum_view_show_roi_labels;
+        assert!(app
+            .gui
+            .execute_command_id(&ctx, &app.core, "view.spectrum.roi_labels"));
+        assert_eq!(
+            app.core
+                .settings
+                .read_settings()
+                .temp
+                .spectrum_view_show_roi_labels,
+            !orig_roi_labels
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

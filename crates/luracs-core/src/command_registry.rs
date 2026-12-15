@@ -212,6 +212,16 @@ const COMMANDS: &[CommandSpec] = &[
     // View
     // -------------------------------------------------------------------------
     CommandSpec {
+        id: "view.map.track_location",
+        label: "Track Current Location",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
         id: "view.map.move_current",
         label: "Map: Move to Current Location",
         category: CommandCategory::View,
@@ -234,6 +244,46 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: "view.map.move_end",
         label: "Map: Move to Track End",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "view.map.mark_average",
+        label: "Mark Average",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "view.map.compact",
+        label: "Compact View",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "view.spectrum.cursor_emissions",
+        label: "Show Cursor Emissions",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "view.spectrum.roi_labels",
+        label: "Show ROI Labels",
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
@@ -833,7 +883,7 @@ mod tests {
     #[test]
     fn canonical_counts_and_categories_are_complete() {
         assert_eq!(CommandRegistry::by_category(CommandCategory::File).count(), 9);
-        assert_eq!(CommandRegistry::by_category(CommandCategory::View).count(), 5);
+        assert_eq!(CommandRegistry::by_category(CommandCategory::View).count(), 10);
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Detector).count(),
             4
@@ -863,7 +913,7 @@ mod tests {
             3
         );
         assert_eq!(CommandRegistry::by_category(CommandCategory::Help).count(), 3);
-        assert_eq!(CommandRegistry::all().len(), 59);
+        assert_eq!(CommandRegistry::all().len(), 64);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());
@@ -938,6 +988,26 @@ mod tests {
                 "workspace command '{}' should be disabled in SI Mode",
                 preset.id
             );
+        }
+
+        for view_toggle in [
+            "view.map.track_location",
+            "view.map.mark_average",
+            "view.map.compact",
+            "view.spectrum.cursor_emissions",
+            "view.spectrum.roi_labels",
+        ] {
+            let spec = CommandRegistry::find(view_toggle)
+                .unwrap_or_else(|| panic!("missing view toggle command {view_toggle}"));
+            assert_eq!(spec.category, CommandCategory::View);
+            assert!(
+                !CommandRegistry::is_enabled(spec, &si_ctx),
+                "view toggle '{view_toggle}' should be disabled in SI Mode"
+            );
+            assert!(CommandRegistry::is_enabled(
+                spec,
+                &AvailabilityContext::default()
+            ));
         }
     }
 

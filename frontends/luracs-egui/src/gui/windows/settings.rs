@@ -1763,8 +1763,14 @@ impl SettingsDialog {
                 .overrides()
                 .clone();
             if s.keybindings != normalized_kb {
-                s.keybindings = normalized_kb.clone();
-                effects.keybindings = Some(normalized_kb);
+                match s.set_keybindings(normalized_kb) {
+                    Ok(()) => {
+                        effects.keybindings = Some(s.keybindings.clone());
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "failed to update keybindings");
+                    }
+                }
             }
 
             if let Err(e) = s.save() {

@@ -13,7 +13,7 @@ pub use file_dialog::{
 };
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use menu_bar::{
-    MenuBarCommand, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menu_items,
+    MenuAction, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menu_items,
     draw_menu_items_compact, draw_menus,
 };
 pub use modals::*;

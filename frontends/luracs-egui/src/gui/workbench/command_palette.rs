@@ -4,28 +4,28 @@ use std::fmt;
 use std::path::PathBuf;
 
 use eframe::egui;
-use luracs_core::command_registry::{
-    AvailabilityContext, CommandCategory, CommandRegistry, CommandSpec,
-};
+use luracs_core::command_registry::{AvailabilityContext, CommandCategory, CommandRegistry};
 use luracs_ui_kit::{Badge, BadgeTone, Divider, IconId, paint_icon};
 use luracs_ui_theme::tokens_from_ctx;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-use super::{PanelId, WorkspacePreset};
-use crate::gui::MenuBarCommand;
+use super::WorkspacePreset;
 
 const PALETTE_MAX_WIDTH: f32 = 560.0;
 const PALETTE_MAX_RESULTS_HEIGHT: f32 = 340.0;
 const BACKDROP_ALPHA: u8 = 120;
 
 /// Action emitted when the user selects an item in [`CommandPaletteState`].
+///
+/// Static [`CommandRegistry`] entries emit their canonical `&'static str` ID directly;
+/// only dynamic user-created presets and history entries carry runtime payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
-    FocusPanel(PanelId),
-    SelectPreset(String),
-    ResetActivePreset,
-    Menu(MenuBarCommand),
+    Command(&'static str),
+    SelectUserPreset(String),
+    OpenRecentFile(PathBuf),
+    RetryBluetooth(String),
 }
 
 #[derive(Debug, Clone)]
@@ -454,89 +454,6 @@ impl CommandPaletteState {
     }
 }
 
-pub(crate) fn map_command_spec(spec: &CommandSpec, si_mode: bool) -> Option<PaletteCommand> {
-    let cmd = match spec.id {
-        // File
-        "file.import" => PaletteCommand::Menu(MenuBarCommand::Import),
-        "file.data_library.open" => PaletteCommand::Menu(MenuBarCommand::OpenDataLibrary),
-        "file.data_library.export" => PaletteCommand::Menu(MenuBarCommand::ExportDataLibrary),
-        "file.data_library.import" => PaletteCommand::Menu(MenuBarCommand::ImportDataLibrary),
-        "file.location.show" => PaletteCommand::Menu(MenuBarCommand::ShowFileLocation),
-        "file.drivers.import" => PaletteCommand::Menu(MenuBarCommand::ImportDrivers),
-        "file.drivers.open" => PaletteCommand::Menu(MenuBarCommand::OpenDrivers),
-        "file.recent.clear" => PaletteCommand::Menu(MenuBarCommand::ClearRecentFiles),
-        "file.exit" => PaletteCommand::Menu(MenuBarCommand::Exit),
-        // View
-        "view.map.move_current" => PaletteCommand::Menu(MenuBarCommand::MapMoveToCurrent),
-        "view.map.move_start" => PaletteCommand::Menu(MenuBarCommand::MapMoveToStart),
-        "view.map.move_end" => PaletteCommand::Menu(MenuBarCommand::MapMoveToEnd),
-        "view.spectrum.tabbed" => PaletteCommand::Menu(MenuBarCommand::SetSpectrumTabbed(true)),
-        "view.spectrum.combined" => PaletteCommand::Menu(MenuBarCommand::SetSpectrumTabbed(false)),
-        // Detector
-        "detector.acquisition.start" => PaletteCommand::Menu(MenuBarCommand::StartAcquisition),
-        "detector.acquisition.stop" => PaletteCommand::Menu(MenuBarCommand::StopAcquisition),
-        "detector.reset_all" => PaletteCommand::Menu(MenuBarCommand::ResetAllSpectra),
-        "detector.disconnect_all" => PaletteCommand::Menu(MenuBarCommand::DisconnectAll),
-        // Devices
-        "devices.usb.open" => PaletteCommand::Menu(MenuBarCommand::OpenUsb),
-        "devices.ble.open" => PaletteCommand::Menu(MenuBarCommand::OpenBluetooth),
-        "devices.network.open" => PaletteCommand::Menu(MenuBarCommand::OpenNetwork),
-        "devices.serial_gps.open" => PaletteCommand::Menu(MenuBarCommand::OpenSerialGps),
-        // Gamma Tools
-        "gamma.calibration.open" => PaletteCommand::Menu(MenuBarCommand::OpenCalibration),
-        "gamma.resolution.open" => PaletteCommand::Menu(MenuBarCommand::OpenResolution),
-        "gamma.efficiency.open" => PaletteCommand::Menu(MenuBarCommand::OpenEfficiency),
-        "gamma.deconvolution.open" => PaletteCommand::Menu(MenuBarCommand::OpenDeconvolution),
-        "gamma.peak_features.open" => PaletteCommand::Menu(MenuBarCommand::OpenPeakFeatures),
-        // Tools
-        "tools.calc_roi.add" => PaletteCommand::Menu(MenuBarCommand::AddCalcRoi),
-        // Panels
-        "panel.spectrum.focus" => PaletteCommand::FocusPanel(PanelId::Spectrum),
-        "panel.spectrogram.focus" => PaletteCommand::FocusPanel(PanelId::Spectrogram),
-        "panel.map.focus" => PaletteCommand::FocusPanel(PanelId::Map),
-        "panel.measure.focus" => PaletteCommand::FocusPanel(PanelId::Measure),
-        "panel.isotopics.focus" => PaletteCommand::FocusPanel(PanelId::Isotopics),
-        "panel.derivatives.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumDerivatives),
-        "panel.spectrum_rois.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumRois),
-        "panel.spectrogram_rois.focus" => PaletteCommand::FocusPanel(PanelId::SpectrogramRois),
-        "panel.spectrum_info.focus" => PaletteCommand::FocusPanel(PanelId::SpectrumInfo),
-        "panel.data_library.focus" => PaletteCommand::FocusPanel(PanelId::DataLibrary),
-        "panel.calibration.focus" => PaletteCommand::FocusPanel(PanelId::Calibration),
-        "panel.resolution.focus" => PaletteCommand::FocusPanel(PanelId::Resolution),
-        "panel.efficiency.focus" => PaletteCommand::FocusPanel(PanelId::Efficiency),
-        "panel.deconvolution.focus" => PaletteCommand::FocusPanel(PanelId::Deconvolution),
-        "panel.peak_features.focus" => PaletteCommand::FocusPanel(PanelId::PeakFeatures),
-        "panel.real_time.focus" => PaletteCommand::FocusPanel(PanelId::RealTimeValues),
-        "panel.detectors.focus" => PaletteCommand::FocusPanel(PanelId::Detectors),
-        "panel.console.focus" => PaletteCommand::FocusPanel(PanelId::Console),
-        "panel.system_log.focus" => PaletteCommand::FocusPanel(PanelId::SystemLog),
-        "panel.inspector.focus" => PaletteCommand::FocusPanel(PanelId::Inspector),
-        // Workspace presets
-        "workspace.preset.analysis" => PaletteCommand::SelectPreset("analysis".to_owned()),
-        "workspace.preset.survey" => PaletteCommand::SelectPreset("survey".to_owned()),
-        "workspace.preset.calibration" => PaletteCommand::SelectPreset("calibration".to_owned()),
-        "workspace.preset.measure" => PaletteCommand::SelectPreset("measure".to_owned()),
-        "workspace.preset.reset" => PaletteCommand::ResetActivePreset,
-        // Options
-        "options.settings.open" => PaletteCommand::Menu(MenuBarCommand::OpenSettings),
-        "options.si_mode.toggle" => PaletteCommand::Menu(MenuBarCommand::ToggleSiMode(!si_mode)),
-        // Intentionally omitted inside the palette itself (it is already open).
-        "options.command_palette.open" => return None,
-        // Help
-        "help.documentation.open" => PaletteCommand::Menu(MenuBarCommand::OpenDocumentation),
-        "help.bibliography.open" => PaletteCommand::Menu(MenuBarCommand::OpenBibliography),
-        "help.about.show" => PaletteCommand::Menu(MenuBarCommand::ShowAbout),
-        other => {
-            debug_assert!(
-                false,
-                "unmapped CommandRegistry spec id in CommandPalette: {other}"
-            );
-            return None;
-        }
-    };
-    Some(cmd)
-}
-
 fn build_catalog(
     presets: &[WorkspacePreset],
     recent_files: &[PathBuf],
@@ -552,15 +469,16 @@ fn build_catalog(
 
     // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
     for spec in CommandRegistry::all() {
+        // Intentionally omitted inside the palette itself (it is already open).
+        if spec.id == "options.command_palette.open" {
+            continue;
+        }
         if spec.id == "workspace.preset.reset" && !active_is_builtin {
             continue;
         }
         if !CommandRegistry::is_enabled(spec, &availability) {
             continue;
         }
-        let Some(command) = map_command_spec(spec, si_mode) else {
-            continue;
-        };
         let (label, badge_label, badge_tone, priority) = match spec.category {
             CommandCategory::Panel => {
                 (format!("Panel: {}", spec.label), "Panel", BadgeTone::Accent, 0)
@@ -587,7 +505,7 @@ fn build_catalog(
             badge_tone,
             shortcut: keymap.effective_label(spec.id, cfg!(target_os = "macos")),
             priority,
-            command,
+            command: PaletteCommand::Command(spec.id),
         });
     }
 
@@ -600,7 +518,7 @@ fn build_catalog(
                 badge_tone: BadgeTone::Success,
                 shortcut: None,
                 priority: 1,
-                command: PaletteCommand::SelectPreset(preset.id.clone()),
+                command: PaletteCommand::SelectUserPreset(preset.id.clone()),
             });
         }
     }
@@ -617,7 +535,7 @@ fn build_catalog(
             badge_tone: BadgeTone::Neutral,
             shortcut: None,
             priority: 2,
-            command: PaletteCommand::Menu(MenuBarCommand::OpenRecentFile(path.clone())),
+            command: PaletteCommand::OpenRecentFile(path.clone()),
         });
     }
     for name in recent_connections {
@@ -627,7 +545,7 @@ fn build_catalog(
             badge_tone: BadgeTone::Neutral,
             shortcut: None,
             priority: 2,
-            command: PaletteCommand::Menu(MenuBarCommand::RetryBluetooth(name.clone())),
+            command: PaletteCommand::RetryBluetooth(name.clone()),
         });
     }
 
@@ -751,7 +669,7 @@ mod tests {
         assert!(!harness.state().palette.is_open());
         assert_eq!(
             harness.state().executed,
-            vec![PaletteCommand::SelectPreset("calibration".to_owned())]
+            vec![PaletteCommand::Command("workspace.preset.calibration")]
         );
 
         // Re-open, press Escape -> closes without executing anything else.
@@ -766,20 +684,38 @@ mod tests {
 
     #[test]
     fn command_registry_has_zero_silent_drops_and_respects_live_availability() {
+        let store = LayoutStore::default();
+        let presets = store.presets().to_vec();
+        let default_keymap = luracs_core::Keymap::new();
+
+        // Every CommandRegistry spec (except options.command_palette.open) appears in the
+        // unfiltered catalog with full availability, and every entry is handled by Gui::execute_command_id.
+        let full_avail = AvailabilityContext {
+            has_spectrum: true,
+            has_detector: true,
+            si_mode: false,
+        };
+        let entries = build_catalog(&presets, &[], &[], full_avail, &default_keymap, true);
         for spec in CommandRegistry::all() {
+            assert!(
+                crate::app::is_command_id_handled(spec.id),
+                "CommandRegistry spec {:?} must be handled in Gui::execute_command_id",
+                spec.id
+            );
+            let in_palette = entries
+                .iter()
+                .any(|e| e.command == PaletteCommand::Command(spec.id));
             if spec.id == "options.command_palette.open" {
-                assert!(map_command_spec(spec, false).is_none());
+                assert!(!in_palette);
             } else {
                 assert!(
-                    map_command_spec(spec, false).is_some(),
-                    "CommandRegistry spec {:?} must be explicitly mapped in CommandPalette",
+                    in_palette,
+                    "CommandRegistry spec {:?} must appear in CommandPalette catalog",
                     spec.id
                 );
             }
         }
 
-        let store = LayoutStore::default();
-        let presets = store.presets().to_vec();
         let mut palette = CommandPaletteState::new();
 
         // Without a connected detector, needs_detector commands are gated out.

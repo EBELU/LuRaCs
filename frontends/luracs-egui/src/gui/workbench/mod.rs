@@ -16,7 +16,7 @@ pub use connections_hub::{
 };
 pub use inspector::{InspectorContext, SelectionContext, render_inspector};
 pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset};
-pub use rail::{ACTIVITY_RAIL_WIDTH, RailAction, RailViewState, render_activity_rail};
+pub use rail::{ACTIVITY_RAIL_WIDTH, RailViewState, render_activity_rail};
 pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
     render_options_bar, render_status_strip,

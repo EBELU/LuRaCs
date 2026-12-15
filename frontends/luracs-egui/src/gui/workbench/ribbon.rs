@@ -10,18 +10,18 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
-use crate::gui::{MenuBarCommand, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
+use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
 
 /// Actions emitted by [`render_menu_bar`] and [`render_options_bar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RibbonAction {
-    Menu(MenuBarCommand),
+    Command(&'static str),
+    OpenRecentFile(std::path::PathBuf),
+    RetryBluetooth(String),
     SelectPreset(String),
     SavePresetAs(String),
     RenameUserPreset { id: String, new_name: String },
-    ResetActivePreset,
     DeleteUserPreset(String),
-    OpenCommandPalette,
     ToggleConnectionsHub,
     ToggleAcquisition,
 }
@@ -115,7 +115,7 @@ fn apply_flat_menu_bar_style(
 ///   and `Help` never clip).
 pub fn render_menu_bar(
     ui: &mut egui::Ui,
-    menu_state: &mut MenuBarViewState,
+    menu_state: &MenuBarViewState,
 ) -> Vec<RibbonAction> {
     let mut actions = Vec::new();
     let tokens = tokens_from_ctx(ui.ctx());
@@ -135,7 +135,12 @@ pub fn render_menu_bar(
                 draw_menu_items(ui, menu_state)
             };
             for cmd in cmds {
-                actions.push(RibbonAction::Menu(cmd));
+                let action = match cmd {
+                    MenuAction::Command(id) => RibbonAction::Command(id),
+                    MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
+                    MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
+                };
+                actions.push(action);
             }
         });
     });
@@ -461,7 +466,7 @@ pub fn render_options_bar(
                     .show(ui)
                     .clicked()
                 {
-                    actions.push(RibbonAction::Menu(MenuBarCommand::ToggleSiMode(false)));
+                    actions.push(RibbonAction::Command("options.si_mode.toggle"));
                 }
                 Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
             } else {
@@ -638,7 +643,7 @@ pub fn render_options_bar(
                             )
                             .clicked()
                         {
-                            actions.push(RibbonAction::ResetActivePreset);
+                            actions.push(RibbonAction::Command("workspace.preset.reset"));
                             ui.close();
                         }
 
@@ -697,7 +702,7 @@ pub fn render_options_bar(
                 .show(ui)
                 .clicked()
             {
-                actions.push(RibbonAction::OpenCommandPalette);
+                actions.push(RibbonAction::Command("options.command_palette.open"));
             }
         });
     });
@@ -816,7 +821,7 @@ mod tests {
                                 let locked = st.store.active_preset().locked;
                                 let active_id = st.store.active_preset_id().to_owned();
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                                st.actions.extend(render_menu_bar(ui, &st.menu_state));
                                 st.actions.extend(render_options_bar(
                                     ui,
                                     st.store.presets(),
@@ -879,8 +884,8 @@ mod tests {
                 harness
                     .state()
                     .actions
-                    .contains(&RibbonAction::OpenCommandPalette),
-                "clicking Search button must emit OpenCommandPalette"
+                    .contains(&RibbonAction::Command("options.command_palette.open")),
+                "clicking Search button must emit Command(\"options.command_palette.open\")"
             );
 
             let dev_label = if size.x < 960.0 {
@@ -936,8 +941,8 @@ mod tests {
                 harness
                     .state()
                     .actions
-                    .contains(&RibbonAction::Menu(MenuBarCommand::ShowAbout)),
-                "Menu bar Help -> About must emit RibbonAction::Menu(ShowAbout)"
+                    .contains(&RibbonAction::Command("help.about.show")),
+                "Menu bar Help -> About must emit RibbonAction::Command(\"help.about.show\")"
             );
         }
     }
@@ -966,7 +971,7 @@ mod tests {
                             let locked = st.store.active_preset().locked;
                             let active_id = st.store.active_preset_id().to_owned();
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
                             st.actions.extend(render_options_bar(
                                 ui,
                                 st.store.presets(),
@@ -1006,7 +1011,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().actions.last(),
-            Some(&RibbonAction::Menu(MenuBarCommand::ToggleSiMode(false)))
+            Some(&RibbonAction::Command("options.si_mode.toggle"))
         );
     }
 
@@ -1037,7 +1042,7 @@ mod tests {
                             let locked = st.store.active_preset().locked;
                             let active_id = st.store.active_preset_id().to_owned();
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
                             st.actions.extend(render_options_bar(
                                 ui,
                                 st.store.presets(),
@@ -1115,7 +1120,7 @@ mod tests {
             harness
                 .state()
                 .actions
-                .contains(&RibbonAction::ResetActivePreset)
+                .contains(&RibbonAction::Command("workspace.preset.reset"))
         );
 
         // Workspace Switcher dropdown: Rename first user preset inline (duplicate check + Escape + Apply)
@@ -1213,7 +1218,7 @@ mod tests {
                         .resizable(false)
                         .frame(egui::Frame::NONE)
                         .show(ui, |ui| {
-                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
                         });
                     egui::Panel::top("options_bar")
                         .resizable(false)
@@ -1348,7 +1353,7 @@ mod tests {
                         .resizable(false)
                         .frame(egui::Frame::NONE)
                         .show(ui, |ui| {
-                            st.actions.extend(render_menu_bar(ui, &mut st.menu_state));
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
                         });
                     egui::Panel::top("options_bar")
                         .resizable(false)

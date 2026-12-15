@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::command_registry::CommandRegistry;
+use crate::keymap::{KeyChord, Keymap};
 use crate::theme::ColorScheme;
 
 // ===========================================================================
@@ -74,6 +76,7 @@ pub enum Category {
     Logging,
     Connections,
     Session,
+    Keybindings,
 }
 
 impl Category {
@@ -90,6 +93,7 @@ impl Category {
         Self::Logging,
         Self::Connections,
         Self::Session,
+        Self::Keybindings,
     ];
 
     /// Machine-stable identifier — also the JSON key for this category.
@@ -106,6 +110,7 @@ impl Category {
             Self::Logging => "logging",
             Self::Connections => "connections",
             Self::Session => "session",
+            Self::Keybindings => "keybindings",
         }
     }
 
@@ -123,6 +128,7 @@ impl Category {
             Self::Logging => "Logging",
             Self::Connections => "Recent connections",
             Self::Session => "Last session",
+            Self::Keybindings => "Shortcuts",
         }
     }
 
@@ -169,6 +175,7 @@ impl Category {
                 "last_network_ip",
                 "recent_files",
             ],
+            Self::Keybindings => &["overrides"],
         }
     }
 
@@ -847,7 +854,9 @@ impl Settings {
         self.logging = file.logging;
         self.connections = file.connections;
         self.session = file.session;
-        self.keybindings = file.keybindings;
+        self.keybindings = Keymap::from_overrides(&file.keybindings)
+            .overrides()
+            .clone();
         self.connections.trim();
         self.emit_latest_connections();
         Ok(())
@@ -909,10 +918,60 @@ impl Settings {
                 update_field(&mut self.connections, category, field, update_value)?
             }
             Category::Session => update_field(&mut self.session, category, field, update_value)?,
+            Category::Keybindings => {
+                if field != "overrides" {
+                    return Err(SettingsError::UnknownField {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    });
+                }
+                let overrides: BTreeMap<String, String> = serde_json::from_value(update_value)
+                    .map_err(|_| SettingsError::TypeMismatch {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    })?;
+                return self.set_keybindings(overrides);
+            }
         }
         self.emit(SettingsEvent::SettingChanged(SettingChanged {
             category,
             field: field.to_string(),
+            value,
+        }));
+        Ok(())
+    }
+    /// Validate, normalize, and apply keyboard shortcut overrides.
+    ///
+    /// Rejects unknown [`CommandRegistry`] IDs or malformed non-empty [`KeyChord`] strings
+    /// with [`SettingsError::InvalidValue`]. Valid updates normalize chords to canonical form,
+    /// omit redundant defaults, update `self.keybindings`, and emit [`SettingsEvent::SettingChanged`].
+    pub fn set_keybindings(
+        &mut self,
+        overrides: BTreeMap<String, String>,
+    ) -> SettingsResult<()> {
+        for (cmd_id, raw_chord) in &overrides {
+            if CommandRegistry::find(cmd_id).is_none() {
+                return Err(SettingsError::InvalidValue {
+                    category: Category::Keybindings.as_str().to_string(),
+                    field: cmd_id.clone(),
+                    reason: format!("unknown command ID {cmd_id:?}"),
+                });
+            }
+            let trimmed = raw_chord.trim();
+            if !trimmed.is_empty() && KeyChord::parse(trimmed).is_none() {
+                return Err(SettingsError::InvalidValue {
+                    category: Category::Keybindings.as_str().to_string(),
+                    field: cmd_id.clone(),
+                    reason: format!("invalid shortcut chord {raw_chord:?}"),
+                });
+            }
+        }
+        let normalized = Keymap::from_overrides(&overrides).overrides().clone();
+        let value = serde_json::to_value(&normalized)?;
+        self.keybindings = normalized;
+        self.emit(SettingsEvent::SettingChanged(SettingChanged {
+            category: Category::Keybindings,
+            field: "overrides".to_string(),
             value,
         }));
         Ok(())
@@ -931,6 +990,7 @@ impl Settings {
             Category::Logging => serde_json::to_value(&self.logging),
             Category::Connections => serde_json::to_value(&self.connections),
             Category::Session => serde_json::to_value(&self.session),
+            Category::Keybindings => Ok(serde_json::json!({ "overrides": &self.keybindings })),
         }
         .unwrap_or(Value::Null)
     }
@@ -1530,6 +1590,95 @@ mod tests {
         let legacy_json = r#"{"theme":{"font_size":15},"workspace":{"loaded_spectra":["a"],"roi_regions":[]}}"#;
         reloaded2.load_from_str(legacy_json).unwrap();
         assert_eq!(reloaded2.theme.font_size, 15);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_set_keybindings_validation_events_and_load_filtering() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_keybindings_settings_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut s = Settings::with_paths(paths);
+        drop(s.drain_events());
+
+        // Unknown command ID is rejected with InvalidValue and leaves keybindings untouched.
+        let mut bad_cmd = BTreeMap::new();
+        bad_cmd.insert("nonexistent.command".to_owned(), "Ctrl+Shift+X".to_owned());
+        assert!(matches!(
+            s.set_keybindings(bad_cmd),
+            Err(SettingsError::InvalidValue { ref category, ref field, .. })
+                if category == "keybindings" && field == "nonexistent.command"
+        ));
+        assert!(s.keybindings.is_empty());
+        assert!(s.drain_events().is_empty());
+
+        // Malformed chord string is rejected with InvalidValue.
+        let mut bad_chord = BTreeMap::new();
+        bad_chord.insert("file.import".to_owned(), "Ctrl+NotAKey".to_owned());
+        assert!(matches!(
+            s.set_keybindings(bad_chord),
+            Err(SettingsError::InvalidValue { ref category, ref field, .. })
+                if category == "keybindings" && field == "file.import"
+        ));
+        assert!(s.keybindings.is_empty());
+        assert!(s.drain_events().is_empty());
+
+        // Valid overrides (rebind, unbind, and redundant default) normalize and emit SettingChanged.
+        let mut valid = BTreeMap::new();
+        valid.insert("file.import".to_owned(), "ctrl+shift+i".to_owned());
+        valid.insert("help.documentation.open".to_owned(), String::new());
+        valid.insert("file.exit".to_owned(), "Ctrl+Q".to_owned()); // matches default -> omitted
+        s.set_keybindings(valid).unwrap();
+
+        assert_eq!(
+            s.keybindings.get("file.import").map(String::as_str),
+            Some("Ctrl+Shift+I")
+        );
+        assert_eq!(
+            s.keybindings
+                .get("help.documentation.open")
+                .map(String::as_str),
+            Some("")
+        );
+        assert!(!s.keybindings.contains_key("file.exit"));
+
+        let evs = s.drain_events();
+        assert_eq!(evs.len(), 1);
+        let changed = evs[0]
+            .as_setting_changed()
+            .expect("set_keybindings must emit SettingChanged");
+        assert_eq!(changed.category, Category::Keybindings);
+        assert_eq!(changed.field, "overrides");
+        assert_eq!(
+            changed.value.get("file.import").and_then(Value::as_str),
+            Some("Ctrl+Shift+I")
+        );
+
+        // load_from_str safely filters unknown/malformed entries without failing load.
+        let dirty_json = r#"{
+            "keybindings": {
+                "file.import": "ctrl+shift+o",
+                "unknown.old.cmd": "Ctrl+9",
+                "file.exit": "Ctrl+BogusKey"
+            }
+        }"#;
+        s.load_from_str(dirty_json).unwrap();
+        assert_eq!(s.keybindings.len(), 1);
+        assert_eq!(
+            s.keybindings.get("file.import").map(String::as_str),
+            Some("Ctrl+Shift+O")
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }
