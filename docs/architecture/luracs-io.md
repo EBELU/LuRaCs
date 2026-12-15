@@ -1,6 +1,6 @@
 # `luracs-io` — Subsystem Architecture
 
-All file parsing, serialization, SQLite spectrogram reading/converting, tabular export, and internal library persistence.
+All file parsing, serialization, SQLite spectrogram reading/converting, tabular export, internal library persistence, and crash-safe `atomic_write` (`atomic.rs`).
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
         NUM["Fit · compress_spectrum · decompress_spectrum · base64"]
     end
 
-    subgraph WRITERS["Writers & Exporters (file_io/ · save_to_internal.rs)"]
+    subgraph WRITERS["Writers & Exporters (file_io/ · save_to_internal.rs · atomic.rs)"]
         N42W["n42_writer.rs (N42Writer · write_n42_file · write_generic_instrument_xml)"]
         N42R["n42_report_writer.rs (N42ReportWriter)"]
         DBC["db_converter.rs (DbWriter::export_full_xlsx · build_spectrum_from_db)"]

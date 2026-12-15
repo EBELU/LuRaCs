@@ -112,7 +112,7 @@ impl PanelId {
             Self::DataLibrary => IconId::Library,
             Self::Calibration => IconId::Ruler,
             Self::Resolution => IconId::BellCurve,
-            Self::Efficiency => IconId::TrendingUp,
+            Self::Efficiency => IconId::Curve,
             Self::Deconvolution => IconId::Waves,
             Self::PeakFeatures => IconId::PeakMarker,
             Self::RealTimeValues => IconId::RealTime,

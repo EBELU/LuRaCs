@@ -751,6 +751,10 @@ impl DeconvolutionWindow {
     }
 
     fn draw_modal(&mut self, ui: &egui::Ui) {
+        if !ui.is_enabled() {
+            return;
+        }
+
         // Error modal
         if let Some(msg) = self.error_message.clone() {
             let outcome = ModalShell::new("deconv_error_modal", "⚠ Error")

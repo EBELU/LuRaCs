@@ -373,6 +373,39 @@ mod tests {
     }
 
     #[test]
+    fn dock_modal_state_tracks_root_and_panel_blocking() {
+        let idle = DockModalState::default();
+        assert!(!idle.any_open());
+        assert!(!idle.is_panel_blocked(PanelId::Spectrum));
+        assert!(!idle.is_panel_blocked(PanelId::DataLibrary));
+
+        let panel_only = DockModalState {
+            root_modal_open: false,
+            active_modal_panel: Some(PanelId::DataLibrary),
+        };
+        assert!(panel_only.any_open());
+        assert!(!panel_only.is_panel_blocked(PanelId::DataLibrary));
+        assert!(panel_only.is_panel_blocked(PanelId::Spectrum));
+        assert!(panel_only.is_panel_blocked(PanelId::Deconvolution));
+
+        let root_only = DockModalState {
+            root_modal_open: true,
+            active_modal_panel: None,
+        };
+        assert!(root_only.any_open());
+        assert!(root_only.is_panel_blocked(PanelId::Spectrum));
+        assert!(root_only.is_panel_blocked(PanelId::DataLibrary));
+
+        let root_and_panel = DockModalState {
+            root_modal_open: true,
+            active_modal_panel: Some(PanelId::DataLibrary),
+        };
+        assert!(root_and_panel.any_open());
+        assert!(root_and_panel.is_panel_blocked(PanelId::DataLibrary));
+        assert!(root_and_panel.is_panel_blocked(PanelId::Spectrum));
+    }
+
+    #[test]
     fn promoted_analytical_and_library_panels_render_docked() {
         let promoted: [(PanelId, &str); 6] = [
             (PanelId::DataLibrary, "Spectrum Library"),

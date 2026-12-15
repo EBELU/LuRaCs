@@ -104,22 +104,36 @@ mod tests {
 
     use super::atomic_write;
 
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-        let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_io_atomic_test_{label}_{}_{}",
-            std::process::id(),
-            id
-        ));
-        drop(fs::remove_dir_all(&dir));
-        dir
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_io_atomic_test_{label}_{}_{}",
+                std::process::id(),
+                id
+            ));
+            drop(fs::remove_dir_all(&dir));
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
     }
 
     #[test]
     fn atomic_write_creates_overwrites_and_leaves_no_temp_files() {
-        let root = unique_temp_dir("ok");
-        let target = root.join("nested").join("dir").join("config.json");
+        let root = TempDirGuard::new("ok");
+        let target = root.path().join("nested").join("dir").join("config.json");
 
         atomic_write(&target, br#"{"v":1}"#).expect("initial atomic_write should succeed");
         assert_eq!(fs::read(&target).expect("read v1"), br#"{"v":1}"#);
@@ -143,17 +157,15 @@ mod tests {
             })
             .collect();
         assert_eq!(entries, vec!["config.json".to_owned()]);
-
-        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
     fn atomic_write_cleans_up_temp_file_when_rename_fails() {
-        let root = unique_temp_dir("err");
-        fs::create_dir_all(&root).expect("create root");
+        let root = TempDirGuard::new("err");
+        fs::create_dir_all(root.path()).expect("create root");
 
         // Destination is a non-empty directory, so rename of a regular file over it must fail.
-        let dir_dest = root.join("existing_dir");
+        let dir_dest = root.path().join("existing_dir");
         fs::create_dir_all(&dir_dest).expect("create dir_dest");
         fs::write(dir_dest.join("keep.txt"), b"keep").expect("write keep");
 
@@ -162,7 +174,7 @@ mod tests {
         assert_ne!(err.kind(), std::io::ErrorKind::InvalidInput);
 
         // Ensure no sibling .tmp file was left behind in `root`.
-        let leftover_tmps: Vec<_> = fs::read_dir(&root)
+        let leftover_tmps: Vec<_> = fs::read_dir(root.path())
             .expect("read_dir")
             .filter_map(Result::ok)
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
@@ -171,8 +183,6 @@ mod tests {
             leftover_tmps.is_empty(),
             "expected no leftover .tmp files, found {leftover_tmps:?}"
         );
-
-        drop(fs::remove_dir_all(&root));
     }
 
     #[test]

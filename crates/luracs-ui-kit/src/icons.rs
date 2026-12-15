@@ -25,7 +25,7 @@ pub enum IconId {
     Inspector,
     Ruler,
     BellCurve,
-    TrendingUp,
+    Curve,
     Waves,
     PeakMarker,
     RealTime,
@@ -75,7 +75,7 @@ impl IconId {
         Self::Inspector,
         Self::Ruler,
         Self::BellCurve,
-        Self::TrendingUp,
+        Self::Curve,
         Self::Waves,
         Self::PeakMarker,
         Self::RealTime,
@@ -294,7 +294,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.64, 0.24, 0.64, 0.86);
         }
         IconId::Measure => {
-            // Stopwatch / live acquisition timer.
+            // Stopwatch / timer.
             c.circle(painter, 0.50, 0.56, 0.34);
             c.line(painter, 0.38, 0.12, 0.62, 0.12);
             c.line(painter, 0.50, 0.12, 0.50, 0.22);
@@ -373,8 +373,8 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.line(painter, 0.30, 0.50, 0.70, 0.50);
         }
-        IconId::TrendingUp => {
-            // Smooth curve over axes.
+        IconId::Curve => {
+            // Smooth peaked curve over axes.
             c.poly(painter, &[(0.12, 0.14), (0.12, 0.86), (0.88, 0.86)], false);
             c.poly(
                 painter,
