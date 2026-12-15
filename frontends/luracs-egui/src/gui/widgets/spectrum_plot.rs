@@ -44,7 +44,7 @@ use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use super::{VLine, add_vline};
+use super::{VLine, add_vline, apply_default_y_margins, padded_y_bounds};
 
 use crate::gui::draw_rois;
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -156,6 +156,7 @@ impl SpectrumPlotState {
     fn with_id(render_state: Option<&RenderState>, plot_id: u64) -> Self {
         let plot = render_state.map(|rs| {
             let mut plot = Plot1D::new(rs, plot_id);
+            apply_default_y_margins(&mut plot);
             // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
             plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
             plot.set_x_min_pos(Some(0.0));
@@ -346,7 +347,9 @@ fn configure_and_rebuild_plot(
         rsplot::GraphGrid::Major
     });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
+    // In linear mode allow negative bounds so ±15% bottom padding and background-subtracted
+    // spectra are never clipped at zero.
+    plot.set_y_min_pos(if log { Some(1e-12) } else { None });
     if !log {
         plot.set_y_max_pos(Some(1e16));
     }
@@ -1157,12 +1160,8 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 /// Mirrors pyqtgraph's `enableAutoRange(axis='y')` + `setAutoVisible(y=True)`
 /// combination: only data whose x falls inside `state.x_range` contributes.
 ///
-/// * Linear mode: `y` from `get_foreground(false, …)` is raw counts, so the
-///   fit floor is 0 (matches `set_y_min_pos(Some(0.0))`) and the ceiling is
-///   `max * 1.05` for a small margin.
-/// * Log mode: `y` from `get_foreground(true, …)` is already `log10(counts)`,
-///   so the fit floor is `max - 6` (six decades of headroom below the peak)
-///   and the ceiling is `max + 0.5`.
+/// * Linear mode: expands `[y_min, y_max]` by ±15% (`padded_y_bounds`).
+/// * Log mode: expands `[y_min, y_max]` by ±15% in log10 space, staying strictly positive.
 ///
 /// Returns `None` when the window contains no finite data (empty region,
 /// spectrum not loaded, or all-zero data in log mode → all NaN).
@@ -1231,17 +1230,11 @@ fn visible_y_range(
         }
     }
 
-    if !any || !y_max.is_finite() {
+    if !any {
         return None;
     }
 
-    if state.log {
-        let lo = (y_min * 0.7).max(1e-6);
-        let hi = (y_max * 1.5).max(lo * 10.0);
-        Some((lo, hi))
-    } else {
-        Some((0.0, f64::mul_add(y_max, 1.05, 1.0)))
-    }
+    padded_y_bounds(y_min, y_max, state.log)
 }
 
 fn scaled_background(
