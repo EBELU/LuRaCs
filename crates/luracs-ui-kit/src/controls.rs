@@ -392,6 +392,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
                 let restored: T = clamp_and_convert(edit_state.original_value, self.range.as_ref());
                 if restored != *self.value {
                     *self.value = restored;
+                    changed = true;
                 }
                 ui.ctx()
                     .data_mut(|d| d.remove_temp::<NumberEditState>(edit_state_id));

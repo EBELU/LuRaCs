@@ -1721,6 +1721,7 @@ impl EfficiencyWindow {
                     .changed();
                 dist_u_changed = luracs_ui_kit::NumberField::new(&mut d.distance_uncert_cm)
                     .id_salt("eff_src_distance_unc")
+                    .a11y_label("Distance uncertainty (± cm)")
                     .range(0.0..=1e6)
                     .speed(0.05)
                     .prefix("± ")
@@ -1815,6 +1816,7 @@ impl EfficiencyWindow {
             }
             if luracs_ui_kit::NumberField::new(&mut self.detector_area_unc_cm2)
                 .id_salt("eff_detector_area_unc")
+                .a11y_label("Detector area uncertainty (± cm²)")
                 .range(0.0..=1e12)
                 .speed(0.01)
                 .prefix("± ")
@@ -2351,7 +2353,7 @@ mod tests {
                 "TextInput overflowed horizontally at width {width}: rect={rect:?}"
             );
         }
-        // Check `± sr` DragValue fits horizontally.
+        // Check `± sr` NumberField fits horizontally.
         let sr_nodes: Vec<_> = harness
             .query_all_by_role(egui::accesskit::Role::SpinButton)
             .filter(|n| {
@@ -2363,7 +2365,7 @@ mod tests {
             .collect();
         assert!(
             !sr_nodes.is_empty(),
-            "expected at least one `± sr` DragValue node to be matched"
+            "expected at least one `± sr` NumberField node to be matched"
         );
         for node in &sr_nodes {
             let rect = node.rect();

@@ -437,6 +437,7 @@ pub enum DividerAxis {
 pub struct Divider {
     axis: DividerAxis,
     thickness: f32,
+    length: Option<f32>,
 }
 
 impl Divider {
@@ -446,6 +447,7 @@ impl Divider {
         Self {
             axis: DividerAxis::Horizontal,
             thickness: 1.0,
+            length: None,
         }
     }
 
@@ -455,6 +457,7 @@ impl Divider {
         Self {
             axis: DividerAxis::Vertical,
             thickness: 1.0,
+            length: None,
         }
     }
 
@@ -462,6 +465,14 @@ impl Divider {
     #[must_use]
     pub const fn thickness(mut self, thickness: f32) -> Self {
         self.thickness = thickness;
+        self
+    }
+
+    /// Override explicit divider length along its main axis (useful for single-line
+    /// vertical dividers inside scrollable or wrapping horizontal rows).
+    #[must_use]
+    pub const fn length(mut self, length: f32) -> Self {
+        self.length = Some(length);
         self
     }
 
@@ -488,7 +499,11 @@ impl Divider {
                 response
             }
             DividerAxis::Vertical => {
-                let size = Vec2::new(thickness, ui.available_height().max(1.0));
+                let h = self
+                    .length
+                    .unwrap_or_else(|| ui.available_height())
+                    .max(1.0);
+                let size = Vec2::new(thickness, h);
                 let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
                 if ui.is_rect_visible(rect) {
                     ui.painter()

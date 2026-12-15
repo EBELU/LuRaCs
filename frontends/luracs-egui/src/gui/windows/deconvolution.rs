@@ -1024,7 +1024,7 @@ mod tests {
             );
         harness.run();
 
-        // Open Algorithm ComboBox and switch to "Generalized Richardson-Lucy"
+        // Open Algorithm CraftSelect and switch to "Generalized Richardson-Lucy"
         harness
             .query_all_by_role(egui::accesskit::Role::ComboBox)
             .next()

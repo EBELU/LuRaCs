@@ -135,18 +135,19 @@ pub fn render_detector_settings_pane(
     // ---- Live Telemetry Strip ----
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
+        let sep_h = ui.text_style_height(&egui::TextStyle::Body).max(12.0);
         ui.label(format!("State: {state:?}"));
         if let Some(s) = &status {
             if s.voltage.is_finite() {
-                luracs_ui_kit::Divider::vertical().show(ui);
+                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("HV: {:.1} V", s.voltage));
             }
             if s.temperature.is_finite() {
-                luracs_ui_kit::Divider::vertical().show(ui);
+                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("Temp: {:.1} °C", s.temperature));
             }
             if let Some(b) = s.battery {
-                luracs_ui_kit::Divider::vertical().show(ui);
+                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("Battery: {b}%"));
             }
         }
