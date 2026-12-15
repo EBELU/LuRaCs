@@ -133,11 +133,17 @@ impl Gui {
                                 );
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = GAP;
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(ICON_SIZE, ICON_SIZE),
-                                        egui::Sense::hover(),
-                                    );
-                                    paint_icon(ui.painter(), icon_rect, icon, stripe_color);
+
+                                    ui.push_id(toast.id, |ui| {
+                                        if IconButton::new(IconId::Close)
+                                            .size(CLOSE_SIZE)
+                                            .tooltip("Dismiss")
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            dismissed_ids.push(toast.id);
+                                        }
+                                    });
 
                                     ui.scope(|ui| {
                                         ui.set_max_width(MAX_TEXT_WIDTH);
@@ -151,16 +157,11 @@ impl Gui {
                                         );
                                     });
 
-                                    ui.push_id(toast.id, |ui| {
-                                        if IconButton::new(IconId::Close)
-                                            .size(CLOSE_SIZE)
-                                            .tooltip("Dismiss")
-                                            .show(ui)
-                                            .clicked()
-                                        {
-                                            dismissed_ids.push(toast.id);
-                                        }
-                                    });
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(ICON_SIZE, ICON_SIZE),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_icon(ui.painter(), icon_rect, icon, stripe_color);
                                 });
                             });
 
